@@ -1,5 +1,8 @@
 """A new passthrough receiver decodes without waiting for the source GOP."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from copy import copy as copy
 from dataclasses import replace
@@ -12,14 +15,14 @@ import struct
 
 import pytest
 
-from custom_components.voip_stack.const import CONF_SIP_VIDEO
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.parking import ParkingCall, get_parking_lot
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.composition.parking import ParkingCall, get_parking_lot
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.ha.configuration.store import config_entry
 
 from .test_automation_originate_ha import lab as lab, register_shared_phone
 from .test_parking_audio_pickup_ha import invite, media_socket, wait_for
@@ -173,20 +176,20 @@ class H264Receiver:
 
 
 async def test_video_pickup_requests_recovery_for_new_passthrough_receiver(lab, monkeypatch, tmp_path):
-    from custom_components.voip_stack import endpoint_runtime
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
 
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
         "parking": {**entry.data["parking"], "enabled": True}})
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     lab.runtime.transport_config[CONF_SIP_VIDEO] = True
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
+    assert lab.calls is not None and lab.calls.active
     for index in range(2):
         await register_shared_phone(lab, index, network=True)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
     lab.runtime.directory.replace(lab.roster)
     source_audio, picker_audio = media_socket("127.0.0.2"), media_socket("127.0.0.1")
@@ -242,7 +245,11 @@ async def test_video_pickup_requests_recovery_for_new_passthrough_receiver(lab, 
         assert producer.frames < 20  # The next periodic IDR is several seconds away.
         await lab.hass.services.async_call("voip_stack", "park", {"device_id": "device-bedroom0"},
             blocking=True, return_response=True)
-        held = lab.calls.resource_for(call_id, "relay").video_hold
+        parked = get_parking_lot(lab.hass).calls["701"]
+        assert parked.session is lab.calls.get_session(call_id)
+        assert parked.application is parked.session.control.application and parked.application.commit_receipt.current
+        assert lab.calls.resource_for(call_id, "relay") is parked.application.media
+        held = parked.application.media.video_hold
         assert held.current
         source_stream = held.stream
         await new_receiver.start()
@@ -262,7 +269,7 @@ async def test_video_pickup_requests_recovery_for_new_passthrough_receiver(lab, 
             feedback_requests=len(producer.feedback), natural_gop_frames=60, decoded_shape=list(image.shape))
         await picker.terminate()
         await wait_for(lambda: not lab.calls.sessions)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         evidence.update(producer_frames=producer.frames, producer_feedback=producer.feedback,
             producer_errors=[repr(task.exception()) for task in producer.tasks
@@ -291,7 +298,7 @@ async def test_video_pickup_requests_recovery_for_new_passthrough_receiver(lab, 
 
 @pytest.mark.parametrize("mode", ["picked_up", "forwarded", "uncommitted", "audio", "jpeg", "no_feedback", "held", "inactive", "cancelled", "parking", "replaced"])
 async def test_connection_recovery_obeys_committed_media_contract(av_transaction_owner, monkeypatch, mode):
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
     state = av_transaction_owner
     previous = state.video
     fmt = sdp.RtpVideoFormat(payload_type=103, encoding='H264', direction='sendonly', rtcp_feedback=('nack pli',))
@@ -321,7 +328,7 @@ async def test_connection_recovery_obeys_committed_media_contract(av_transaction
             await video.stop()
         elif mode == 'replaced':
             replacement = previous.left_stream.prepare_consumer(object(), lambda *_args: None).commit()
-            from custom_components.voip_stack.media_leg import StaleMediaConnection
+            from custom_components.voip_stack.pbx.bridge.media_leg import StaleMediaConnection
             with pytest.raises(StaleMediaConnection):
                 video.commit()
             assert replacement.current
@@ -331,19 +338,40 @@ async def test_connection_recovery_obeys_committed_media_contract(av_transaction
         assert video.right.receive_state is opposite_state and video.right.rx_ssrc is None
         # Closing either old application is inert: only the current connection
         # commit can request recovery on a physical media leg.
-        call = ParkingCall(hass=state.hass, session=state.original, invite=None,
-            contact=RosterEntry('park.701'), local_ip='127.0.0.1', media=object())
+        from custom_components.voip_stack.apps.parking import Parking, ParkingSettings
+        from custom_components.voip_stack.ha.composition.application_host import bind_application_policy
+        from custom_components.voip_stack.ha.services.parking_services import ParkingServices
+
+        from custom_components.voip_stack.ha.composition.local_application import attach_local_application
+        from custom_components.voip_stack.pbx.call.session import SessionHandoff
+
+        original_control = state.original.control
+        with pytest.raises(RuntimeError, match='withdraw parked attachment'):
+            with SessionHandoff(state.owner, state.original):
+                slot = state.lot.reserve(state.original, slot='701')
+                call = attach_local_application(ParkingCall, state.hass, state.original, None,
+                    RosterEntry('park.701'), '127.0.0.1', lot=state.lot, parked=slot,
+                    settings=ParkingSettings(timeout=0))
+                bind_application_policy(call, lambda capability: Parking(capability,
+                    ParkingServices(call.hass, call.lot, call.parked, call.settings, call.return_call), call.settings))
+                receipt = call.commit_receipt
+                assert receipt.current and state.original.control.application is call
+                raise RuntimeError('withdraw parked attachment')
+        assert not receipt.current and state.original.control is original_control
+        successor = state.lot.reserve(state.original, slot='701')
         before = request.call_count
         await call.close('picked_up')
         await call.close('forwarded')
         assert request.call_count == before and state.original.live
+        assert state.lot.calls['701'] is successor
+        state.lot.release(successor)
     finally:
         await video.stop()
         await previous.stop()
 
 
 async def test_connection_recovery_error_cannot_drop_committed_rtp(av_transaction_owner, monkeypatch):
-    from custom_components.voip_stack import sip_video_relay
+    from custom_components.voip_stack.drivers.sip import sip_video_relay
     from custom_components.voip_stack.core import rtp
     state = av_transaction_owner
     video = state.video

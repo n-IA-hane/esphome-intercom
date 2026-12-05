@@ -9,18 +9,15 @@ so this joins HA's actual URI builder to the ESP's actual registration engine.
 from pathlib import Path
 import os
 import subprocess
-import sys
 
 import pytest
 
-from tests.test_video_rtp import _load
+from custom_components.voip_stack.core import sip
+from custom_components.voip_stack.pbx.plan import peer as peer_module
 
 ROOT = Path(__file__).resolve().parents[1]
 VOIP = Path(os.environ.get("VOIP_STACK_REPO", ROOT.parent / "esphome-voip-stack"))
 SOURCE = VOIP / "esphome/components/voip_stack"
-
-peer_module = _load("peer")
-sip = sys.modules[peer_module.SipUri.__module__]
 
 
 def wire_user(**fields) -> str:

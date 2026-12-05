@@ -1,5 +1,7 @@
 """Public audio frame contracts retain every sample across legal RTP quanta."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from importlib import import_module
 from dataclasses import replace
 import json
@@ -10,7 +12,7 @@ import pytest
 
 from .voip_phase1_support import _load_intercom_module, audio_format, rtp, sdp, sip_client
 
-RtpAudioReceiver = _load_intercom_module("rtp_audio_receiver").RtpAudioReceiver
+RtpAudioReceiver = _load_intercom_module("core.media.rtp_audio_receiver").RtpAudioReceiver
 
 
 @pytest.mark.parametrize("frame_ms", [10, 16, 20, 32])
@@ -68,7 +70,7 @@ def test_generic_offer_quantum_and_maxptime_are_receivable_for_every_codec(
     monkeypatch.setattr(import_module(sdp.common_sip_codecs.__module__), "common_sip_codecs", lambda: frozenset({"OPUS", "G722"}))
     formats = list(audio_format.HA_SIP_PCM_FORMATS)
     receive_formats = sorted(formats, key=lambda fmt: fmt.frame_ms != receive_preference_ms)
-    offer = sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 40000,
+    offer = media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 40000,
         formats, receive_formats, include_common_codecs=True,
         local_capabilities=sip_client.HA_AUDIO_CAPABILITIES)
     parsed = sdp.parse_sdp(offer)

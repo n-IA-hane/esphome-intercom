@@ -6,6 +6,8 @@ caller-leg resolution. It reports every combination that breaks a rule rather
 than stopping at the first one.
 """
 
+from tests import media_negotiation_inputs as media_inputs
+
 from itertools import product
 from types import SimpleNamespace
 
@@ -20,10 +22,10 @@ from custom_components.voip_stack.core.audio_format import (
 )
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_bridge import bridge_source_audio
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.bridge_contract import bridge_source_audio
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 pytestmark = pytest.mark.ha
 
@@ -249,7 +251,7 @@ def test_every_answer_to_our_offer_is_accepted_within_the_wire_rules(profile, re
     send, receive, dahua = OUTBOUND[profile]
     if reverse_receive_order:
         receive = tuple(reversed(receive))
-    offer = sdp.build_offer_directional(
+    offer = media_inputs.build_offer_directional(
         "127.0.0.1", "127.0.0.1", 40000, list(send), list(receive), include_common_codecs=True,
         compatibility=legacy_pcm_compatibility(dahua), local_capabilities=HA_AUDIO_CAPABILITIES)
     offered = sdp.offered_pcm_formats(offer, optional_mappings=legacy_pcm_compatibility(dahua).optional_mappings)
@@ -272,7 +274,7 @@ def test_every_answer_to_our_offer_is_accepted_within_the_wire_rules(profile, re
         )
         case = f"{profile} answer {describe(fmt)} ptime={packet_ms} maxptime={max_packet_ms}"
         try:
-            selected = sdp.negotiate_answer_directional(
+            selected = media_inputs.negotiate_answer_directional(
                 answer, list(send), list(receive), local_offer_sdp=offer,
                 compatibility=legacy_pcm_compatibility(dahua), local_capabilities=HA_AUDIO_CAPABILITIES)
         except Exception as error:  # noqa: BLE001

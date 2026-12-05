@@ -1,5 +1,8 @@
 """A real registered baresip telephone uses the common voicemail IVR and MWI."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from pathlib import Path
 import shutil
@@ -11,11 +14,11 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import callback
 
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.mailbox import get_archive
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.media.mailbox import get_archive
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
 pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None, reason="baresip is not installed")]
@@ -27,7 +30,7 @@ async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_
     from tools.ha_softphone_matrix import BareSip
 
     lab = trunks
-    from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs = {}
     lab.runtime.trunk_config = {}
@@ -46,7 +49,7 @@ async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="baresip", name="Baresip", username="baresip",
                                                extension="101", kind=EndpointKind.SIP_ACCOUNT))
     lab.roster.append(RosterEntry("baresip", address="127.0.0.2", metadata={"endpoint_id": "baresip"}))
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount("baresip", "Baresip", "voicemail-lab-only", extension="101")])
     class Speech:
@@ -55,7 +58,7 @@ async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_
         async def async_stream_result(self):
             yield bytes(640)
     monkeypatch.setattr(tts, "async_create_stream", lambda *_args: Speech())
-    from custom_components.voip_stack import voicemail_config
+    from custom_components.voip_stack.ha.configuration import voicemail_config
     from types import SimpleNamespace
     monkeypatch.setattr(voicemail_config, "voice_engine", lambda *_: SimpleNamespace(available=True))
     archive = await get_archive(lab.hass)

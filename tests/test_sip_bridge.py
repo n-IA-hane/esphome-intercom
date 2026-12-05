@@ -3,11 +3,24 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
+sip_calls = _load_sip_adapter("drivers.sip.calls")
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import dataclasses
 from unittest.mock import AsyncMock, patch
 from .permanent_media_support import make_audio_leg, make_relay, close_relay, attach_runtime
-from custom_components.voip_stack.media_leg import MediaStream
-from custom_components.voip_stack.media_connections import DirectBrowserConnection
+from custom_components.voip_stack.core.media.bridge_video import video_bridge_offer_formats
+from custom_components.voip_stack.drivers.sip import bridge_contract
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+from custom_components.voip_stack.pbx.bridge.pcm_connection import PcmDuplexConnection
+from custom_components.voip_stack.drivers.ws.frame_audio_port import FrameAudioPort
 
 from .voip_phase1_support import (
     _reserved_udp_ports,
@@ -59,7 +72,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_port=40000,
         )
 
-        selected = sdp.negotiate_directional(invite.remote_sdp,
+        selected = media_inputs.negotiate_directional(invite.remote_sdp,
             [pcm_48k.audio_format, pcm_16k.audio_format],
             [pcm_48k.audio_format, pcm_16k.audio_format],
             established=sdp.RtpPcmDirection(pcm_16k, pcm_16k),
@@ -71,7 +84,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         invite = dataclasses.replace(invite, send_format=selected.send, recv_format=selected.recv,
             send_formats=selected.send_formats, recv_formats=selected.recv_formats)
 
-        updated = sip_bridge.invite_rtp_peer(invite)
+        updated = bridge_contract.invite_rtp_peer(invite)
 
         self.assertEqual(updated.inbound_rtp_format, selected.recv)
         self.assertEqual(updated.outbound_rtp_format, selected.send)
@@ -92,7 +105,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
 
         pcm_16k = sdp.RtpPcmFormat(97, "L16", 16000, 1, 20)
         pcm_48k_tx = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10)
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             invite.remote_sdp,
             [pcm_48k_tx.audio_format, pcm_16k.audio_format],
             [pcm_48k.audio_format, pcm_16k.audio_format],
@@ -105,7 +118,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
                          (96, 48000, 20))
         invite = dataclasses.replace(invite, send_format=selected.send, recv_format=selected.recv,
             send_formats=selected.send_formats, recv_formats=selected.recv_formats)
-        updated = sip_bridge.invite_rtp_peer(invite)
+        updated = bridge_contract.invite_rtp_peer(invite)
 
         self.assertEqual(updated.inbound_rtp_format, selected.recv)
         self.assertEqual(updated.outbound_rtp_format, selected.send)
@@ -170,7 +183,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
     def test_cross_codec_video_offer_keeps_direct_codec_first(self) -> None:
         invite, _dialog, _relay = self._cross_codec_video_fixture()
 
-        offered = sip_bridge.video_bridge_offer_formats(
+        offered = video_bridge_offer_formats(
             invite.video_format,
             enable_transcoding=True,
         )
@@ -193,7 +206,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             packetization_mode=1,
         )
 
-        offered = sip_bridge.video_bridge_offer_formats(
+        offered = video_bridge_offer_formats(
             source_send,
             source_receive=source_receive,
             enable_transcoding=True,
@@ -202,7 +215,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(offered[0].profile_level_id, "42c01f")
 
     def test_cross_codec_direction_requires_transcoding(self) -> None:
-        offered = sip_bridge.video_bridge_offer_formats(
+        offered = video_bridge_offer_formats(
             sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"),
             source_receive=sdp.CONSTRAINED_BASELINE_H264_FORMAT,
             enable_transcoding=False,
@@ -220,7 +233,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             transport_profile=invite.video_format.transport_profile,
         )
 
-        offered = sip_bridge.video_bridge_offer_formats(
+        offered = video_bridge_offer_formats(
             source,
             enable_transcoding=True,
             target_codec="jpeg",
@@ -240,7 +253,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             rtcp_feedback=("nack pli", "ccm fir"),
         )
 
-        offered = sip_bridge.video_bridge_offer_formats(
+        offered = video_bridge_offer_formats(
             source,
             enable_transcoding=True,
             target_codec="h264",
@@ -251,7 +264,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(offered[0].rtcp_feedback, ())
 
     def test_known_audio_only_destination_gets_no_video_offer(self) -> None:
-        offered = sip_bridge.video_bridge_offer_formats(
+        offered = video_bridge_offer_formats(
             sdp.CONSTRAINED_BASELINE_H264_FORMAT,
             enable_transcoding=True,
             target_codec="",
@@ -269,14 +282,14 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(sip_bridge, "acquire_leg_video", side_effect=[MediaStream(44000), MediaStream(44002)]):
             relay = sip_bridge.prepare_pending_video_connection(object(), invite,
                 remote_host=dialog.remote_host, destination_leg_id="destination", source_leg_id=invite.call_id)
-        answer = sip_bridge.configure_answered_invite_video_relay(invite, dialog, relay)
+        answer = bridge_contract.configure_answered_video_relay(invite, dialog, relay, codecs=None)
         self.assertIsNotNone(answer)
         self.assertEqual(answer.direction, "inactive")
         self.assertEqual(relay.left.video_format.direction, "inactive")
         self.assertFalse(relay.transcoding)
         invite = dataclasses.replace(invite, video_format=dataclasses.replace(video, direction="sendrecv"))
         dialog.local_video_direction = "sendonly"
-        answer = sip_bridge.configure_answered_invite_video_relay(invite, dialog, relay)
+        answer = bridge_contract.configure_answered_video_relay(invite, dialog, relay, codecs=None)
         self.assertIsNotNone(answer)
         self.assertEqual(answer.direction, "recvonly")
         self.assertEqual(relay.left.video_format.direction, "sendonly")
@@ -285,11 +298,11 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         invite, dialog, relay = self._cross_codec_video_fixture()
         hass = types.SimpleNamespace(data={})
 
-        answer = sip_bridge.configure_answered_invite_video_relay(
+        answer = bridge_contract.configure_answered_video_relay(
             invite,
             dialog,
             relay,
-            hass=hass,
+            codecs=sip_bridge.RelayCodecs(hass),
             enable_transcoding=True,
         )
 
@@ -305,11 +318,11 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             direction="recvonly",
         )
 
-        answer = sip_bridge.configure_answered_invite_video_relay(
+        answer = bridge_contract.configure_answered_video_relay(
             invite,
             dialog,
             relay,
-            hass=types.SimpleNamespace(data={}),
+            codecs=sip_bridge.RelayCodecs(types.SimpleNamespace(data={})),
             enable_transcoding=True,
         )
 
@@ -317,49 +330,47 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer.direction, "recvonly")
         self.assertEqual(relay.left.video_format.direction, "sendonly")
 
-    async def test_cross_codec_h264_start_requests_rfc5168_keyframe(self) -> None:
+    async def test_cross_codec_h264_recovery_uses_the_current_sip_driver(self) -> None:
+        from tests.permanent_media_support import sip_leg_ports
+        from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+        from custom_components.voip_stack.drivers.sip.sip_participation_driver import SipLegDriver
+
         invite, dialog, video_relay = self._cross_codec_video_fixture()
-        sip_bridge.configure_answered_invite_video_relay(
+        bridge_contract.configure_answered_video_relay(
             invite,
             dialog,
             video_relay,
-            hass=types.SimpleNamespace(data={}),
+            codecs=sip_bridge.RelayCodecs(types.SimpleNamespace(data={})),
             enable_transcoding=True,
         )
-        media = types.SimpleNamespace(
-            video_relay=video_relay,
-            start=AsyncMock(),
-        )
         client = types.SimpleNamespace(
             request_video_keyframe=AsyncMock(return_value=True),
             dialog_ids=types.SimpleNamespace(call_id="destination"),
         )
-
-        needs_keyframe = await sip_bridge.async_start_sip_bridge_media(media)
-
-        media.start.assert_awaited_once()
-        self.assertTrue(needs_keyframe)
+        self.assertTrue(video_relay.transcodes_from("right"))
+        self.assertEqual(video_relay.right.recv_format.encoding, "H264")
+        self.assertFalse(video_relay.arm_keyframe_request("right"))
         client.request_video_keyframe.assert_not_awaited()
+        registry = CallRegistry(allow_dark_sessions=True)
+        session = registry.upsert("video-control", owner="sip_bridge", state="in_call")
+        registry.observe_leg(session.call_id, "destination", kind=LegKind.SIP, role="callee", state="in_call", bind_signaling=SipClientBinding(client))
+        leg = session.legs["destination"]
+        driver = leg.bind_driver(SipLegDriver(sip_leg_ports(registry), registry, session, leg,
+            local_ip=lambda: "127.0.0.1", incoming_invite=lambda _wire: None))
+        try:
+            self.assertTrue(await driver.request_video_keyframe())
+            client.request_video_keyframe.assert_awaited_once()
+            session.legs.pop(leg.leg_id)
+            self.assertFalse(await driver.request_video_keyframe())
+            client.request_video_keyframe.assert_awaited_once()
+        finally:
+            await registry.shutdown()
 
-        await sip_bridge.async_request_sip_bridge_keyframe(client)
-        client.request_video_keyframe.assert_awaited_once()
-
-    async def test_passthrough_video_start_does_not_request_keyframe(self) -> None:
+    async def test_passthrough_video_does_not_arm_transcoder_recovery(self) -> None:
         _invite, _dialog, video_relay = self._cross_codec_video_fixture()
-        media = types.SimpleNamespace(
-            video_relay=video_relay,
-            start=AsyncMock(),
-        )
-        client = types.SimpleNamespace(
-            request_video_keyframe=AsyncMock(return_value=True),
-            dialog_ids=types.SimpleNamespace(call_id="destination"),
-        )
-
-        needs_keyframe = await sip_bridge.async_start_sip_bridge_media(media)
-
-        media.start.assert_awaited_once()
-        self.assertFalse(needs_keyframe)
-        client.request_video_keyframe.assert_not_awaited()
+        self.assertFalse(video_relay.arm_keyframe_request("left"))
+        self.assertFalse(video_relay.arm_keyframe_request("right"))
+        self.assertEqual(video_relay._keyframe_requests, {})
 
     async def test_local_client_connection_uses_permanent_leg_without_synthetic_sdp(self) -> None:
         local_to_relay = sdp.RtpPcmFormat(96, "L16", 16000, 1, 16)
@@ -377,42 +388,42 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             send_format=local_to_relay,
             recv_format=local_to_relay,
         )
-        leg = make_audio_leg(sip_bridge.dialog_rtp_peer(dialog))
+        leg = make_audio_leg(bridge_contract.dialog_rtp_peer(dialog))
         from .permanent_media_support import attach_runtime
-        from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-        registry = SipEndpointRuntime(allow_dark_sessions=True)
+        from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+        registry = CallRegistry(allow_dark_sessions=True)
         hass = types.SimpleNamespace(data={}, loop=asyncio.get_running_loop(),
             async_create_task=lambda coro, **_: asyncio.create_task(coro))
         attach_runtime(hass, registry)
-        registry.upsert(dialog.call_id, owner="ha_softphone", state="in_call", endpoint_id="browser")
-        registry.add_leg(dialog.call_id, dialog.call_id, role="caller", state="in_call")
+        session = registry.upsert(dialog.call_id, owner="ha_softphone", state="in_call", endpoint_id="browser")
+        registry.add_leg(dialog.call_id, dialog.call_id, kind=LegKind.SIP, role="caller", state="in_call")
         registry.attach_leg_media(dialog.call_id, dialog.call_id, "audio", leg)
-        received = []
-        browser = types.SimpleNamespace(audio_leg=leg, prepared_attachment=None)
-        def prepare_attachment(*, audio_leg):
-            browser.prepared_attachment = audio_leg.prepare_consumer(browser,
-                on_pcm=lambda pcm, _format: received.append(pcm),
-                pcm_format=relay_to_local.audio_format)
-            return browser.prepared_attachment
-        browser.prepare_attachment = prepare_attachment
-        browser.activate_attachment = lambda **_: None
-        connection = DirectBrowserConnection(hass, leg, session_call_id=dialog.call_id,
-            endpoint_id="browser", active_session=browser)
+        browser = FrameAudioPort(input_format=relay_to_local.audio_format,
+            output_format=relay_to_local.audio_format)
+        registry.add_leg(dialog.call_id, "browser:document", kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+        registry.attach_leg_media(dialog.call_id, "browser:document", "audio", browser)
+        connection = PcmDuplexConnection(session, browser, leg)
         sockets = leg.stream.rtp_socket, leg.stream.rtcp_socket
         try:
-            await connection.start()
+            await connection.prepare()
+            connection.commit()
             self.assertIs(connection.audio_leg, leg)
+            self.assertIs(connection.left_media, browser)
             self.assertEqual(leg.contract.recv_format, local_to_relay)
             self.assertEqual(leg.contract.send_format, local_to_relay)
             self.assertEqual((leg.remote_host, leg.remote_port), ("192.0.2.20", 41000))
-            self.assertEqual(browser.prepared_attachment.attachment.pcm_format, relay_to_local.audio_format)
+            self.assertEqual(browser.input_format, relay_to_local.audio_format)
+            self.assertEqual(browser.output_format, relay_to_local.audio_format)
+            self.assertEqual(browser.attachment.pcm_format, relay_to_local.audio_format)
+            self.assertIs(leg.attachment.owner, connection)
             self.assertTrue(connection.connected)
             await connection.stop()
             self.assertFalse(leg.closed)
+            self.assertFalse(browser.closed)
             self.assertTrue(all(sock.fileno() >= 0 for sock in sockets))
         finally:
             await connection.stop()
-            await leg.close()
+            await registry.shutdown()
 
     async def test_sip_relay_latches_authenticated_ephemeral_rtp_port_bidirectionally(self) -> None:
         local = "127.0.0.1"
@@ -594,9 +605,9 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             await dest_server.stop()
 
     async def test_symbolic_target_bridges_through_ha_with_rtp_relay(self) -> None:
-        from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
-        registry = SipEndpointRuntime(allow_dark_sessions=True)
+        from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+        registry = CallRegistry(allow_dark_sessions=True)
         hass = types.SimpleNamespace(data={})
         attach_runtime(hass, registry)
         local = "127.0.0.1"
@@ -723,15 +734,15 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, "in_call")
             assert dest_client.dialog is not None
             registry.upsert(invite.call_id, owner="sip_bridge", state="in_call")
-            registry.attach_sip_client(invite.call_id, dest_client.dialog_ids.call_id,
+            sip_calls.attach_sip_client(registry, invite.call_id, dest_client.dialog_ids.call_id,
                 dest_client, role="callee", state="in_call")
-            relay = sip_bridge.build_invite_client_relay(
-                hass=hass,
-                invite=invite,
-                client=dest_client,
-                source_relay_port=ha_rtp_left,
-                dest_relay_port=ha_rtp_right,
-            )
+            relay = sip_rtp_bridge.SipRtpRelay(
+                left_media=sip_bridge.acquire_leg_audio(hass, invite, ha_rtp_left),
+                right_media=sip_bridge.acquire_leg_audio(hass, dest_client.dialog, ha_rtp_right,
+                    call_id=invite.call_id, client=dest_client))
+            from custom_components.voip_stack.ha.media.media_signaling import prepare_bridge_audio_strategies
+            relay.prepare_signaling(lambda prepared: prepare_bridge_audio_strategies(
+                hass, invite.call_id, prepared, invite.call_id, dest_client.dialog_ids.call_id))
             await relay.start()
             return sip_listener.SipInviteResult(
                 200,
@@ -811,7 +822,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             if relay is not None:
                 await close_relay(relay)
             for session in tuple(registry.sessions.values()):
-                await session.terminate(TerminationIntent.from_external("test_complete"))
+                await session.terminate(legacy_intent_from(TerminationIntent, "test_complete"))
             await ha_server.stop()
             await dest_server.stop()
             dest_transport.close()

@@ -426,7 +426,9 @@ with that destination's resolved budget. A no-answer policy cannot replace this
 still-ringing announcement destination with a mailbox; handing an answered
 Automation call to voicemail is a separate action.
 
-### `voip_stack.set_ha_softphone_settings`
+### `voip_stack.set_account_settings`
+
+This administrator action persists preferences for the selected account. Update existing automations to use this action name.
 
 Update the configured SIP account's HA client preferences and group membership.
 The action retains its existing service name for automation compatibility.
@@ -673,8 +675,8 @@ actions:
 ```
 
 The event carries one key at a time plus both call IDs, caller, callee,
-`source`, `source_leg`, diagnostic `side`, and the transport (`rtp_event` or
-`sip_info`). It is available only for calls that pass through VoIP Stack in
+`source`, `source_leg`, diagnostic `side`, and the transport (`rtp_event`,
+`sip_info`, or `browser` for the document's keypad). It is available only for calls that pass through VoIP Stack in
 HA; direct peer-to-peer ESP calls remain invisible to HA.
 
 See the complete

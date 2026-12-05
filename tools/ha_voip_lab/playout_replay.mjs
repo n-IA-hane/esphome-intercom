@@ -12,7 +12,7 @@ class Worklet {
   constructor() { this.port = {onmessage: null, postMessage: item => stats.push({time: now - 1, ...item})}; }
 }
 const context = vm.createContext({AudioWorkletProcessor: Worklet, sampleRate: contextRate,
-  registerProcessor: (_, value) => { Processor = value; }, ArrayBuffer, DataView,
+  registerProcessor: (_, value) => { Processor = workletSource.pcmProcessorClass(value); }, ArrayBuffer, DataView,
   Float32Array, Math, Number, Object, Error});
 Object.defineProperty(context, 'currentTime', {get: () => now});
 vm.runInContext(workletSource.readPcmWorklet(sourcePath), context);
@@ -37,7 +37,7 @@ for (let elapsed = 0; elapsed <= trace.times.at(-1) + 128 / contextRate; elapsed
         view.setInt16((i * format.channels + ch) * 2, Math.round(10000 / (ch + 1) * Math.sin(2 * Math.PI * 440 * phase / format.sampleRate + ch * Math.PI / 2)), true);
       }
     }
-    processor.port.onmessage({data: {type: 'audio', buffer: data}});
+    processor.pcmPort.onmessage({data: {type: 'audio', buffer: data}});
     next++;
   }
   began ||= processor._started;

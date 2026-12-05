@@ -17,17 +17,15 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("incoming", [False, True])
 @pytest.mark.parametrize("sensor_absent", [False, True])
 async def test_public_transfer_addresses_logical_phone_and_preserves_failure_conversation(
-    registered_phones, trunks, monkeypatch, tmp_path, reject, incoming, sensor_absent, sip_messages,
+    registered_phones, trunks, monkeypatch, tmp_path, reject, incoming, sensor_absent,
+    sip_messages, hass_admin_user,
 ):
-    if sensor_absent:
-        from custom_components.voip_stack import softphone_originate
-        from custom_components.voip_stack.phone_directory import PhoneDirectory
-
-        trunks.runtime.directory = PhoneDirectory(trunks.roster)
-        monkeypatch.setattr(softphone_originate, "phonebook_state", lambda _hass: None, raising=False)
     # The permanent public Dashboard scenario proves duplex media, ownership,
     # rejected-DND conversation survival, and complete teardown independently.
-    await exercise_transfer(registered_phones, trunks, monkeypatch, tmp_path, reject, incoming)
+    await exercise_transfer(
+        registered_phones, trunks, monkeypatch, tmp_path, reject, incoming,
+        hass_admin_user, sensor_absent=sensor_absent,
+    )
     references = [message for message, _remote, _tcp, outgoing in sip_messages
                   if outgoing and message.method == "REFER"]
     assert references == [], "Local dashboard transfers remain owned by the PBX"

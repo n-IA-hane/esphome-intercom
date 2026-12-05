@@ -319,6 +319,7 @@ jobs:
             | sort -z | xargs -0 sha256sum > "$asterisk_evidence/runtime-sha256.txt"
           echo "VOIP_TEST_ASTERISK_ROOT=$asterisk_root" >> "$GITHUB_ENV"
       - name: Install Home Assistant test dependencies
+        id: ha-dependencies
         run: |
           python -m pip install uv==0.13.7
           uv pip install --system -r requirements-ha-test.txt
@@ -335,6 +336,12 @@ jobs:
         run: PYTHON=python HA_PYTHON=python scripts/test_suite.sh ha --keep-going
       - name: Require executed Home Assistant tests
         run: python scripts/check_test_results.py test-results/home-assistant.xml
+      - name: Type check all PBX and application contracts
+        if: ${{ !cancelled() && steps.ha-dependencies.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          PYTHON=python HA_PYTHON=python scripts/test_suite.sh pbx-types | tee test-results/pbx-types.log
       - name: Preserve Home Assistant test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -343,6 +350,7 @@ jobs:
           path: |
             test-results/home-assistant.xml
             test-results/call-smoke.xml
+            test-results/pbx-types.log
             test-results/asterisk-runtime/
           if-no-files-found: error
 

@@ -65,7 +65,7 @@ async def test_ldap3_paging_round_trip_has_bounded_pages_and_opaque_cookie(serve
 
 
 async def test_ldap3_starttls_on_configured_plain_listener_verifies_certificate(managed, tmp_path, socket_enabled):
-    from custom_components.voip_stack import phone_services
+    from custom_components.voip_stack.ha.device import phone_services
     lab = managed
     directory_actions(lab.native.runtime_data)
     await lab.controller.async_sync()
@@ -107,7 +107,7 @@ async def test_unknown_extended_operation_returns_protocol_error(server):
 
 @pytest.mark.parametrize("invalid", ["unknown", "replay", "different-query", "directory-change", "rebind", "expired"])
 async def test_paging_cookie_is_bound_to_one_query_directory_and_authorization(server, invalid):
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     def first_page():
         connection = ldap3.Connection(ldap3.Server("127.0.0.1", port=server.port, get_info=ldap3.NONE),
             user="kitchen", password="fixture-only-password", auto_bind=True)
@@ -160,8 +160,8 @@ async def test_paging_zero_abandons_cookie_and_active_cursors_are_bounded(server
 
 async def test_starttls_resets_authorization_and_disallows_repeated_upgrade(socket_enabled, tmp_path):
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import ldap_codec as codec
-    from custom_components.voip_stack.ldap_server import LdapDirectoryServer
+    from custom_components.voip_stack.core.utilities import ldap_codec as codec
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
     from .test_ldap_directory_ha import connected, message, tlv, receive, response, search, collect, bind
     certificate, key = certificate_paths(tmp_path)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

@@ -9,7 +9,7 @@ from homeassistant.core import Context
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult, SipUdpEndpoint
 
 from .test_automation_originate_ha import assert_call_resources_released, dial, lab as lab
 

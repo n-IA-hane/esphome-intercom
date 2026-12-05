@@ -106,12 +106,6 @@ def _digest(value: str | bytes, algorithm: str) -> str:
     return hashlib.new(name, data, usedforsecurity=False).hexdigest()
 
 
-def sip_digest_md5(value: str) -> str:
-    """Return the legacy MD5 hex used by existing registrar callers."""
-
-    return _digest(value, "MD5")
-
-
 def parse_digest_challenge(value: str) -> dict[str, str]:
     raw = (value or "").strip()
     if raw.lower().startswith("digest "):

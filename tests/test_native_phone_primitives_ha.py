@@ -27,9 +27,9 @@ async def test_native_services_expose_all_registered_actions_in_each_language(ha
     from homeassistant.helpers.translation import async_get_translations
     from homeassistant.setup import async_setup_component
 
-    from custom_components.voip_stack import _async_register_services
-    from custom_components.voip_stack.physical_phone_services import register_physical_phone_services
-    from custom_components.voip_stack.sip_capture_service import async_register_sip_capture
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services as _async_register_services
+    from custom_components.voip_stack.ha.services.physical_phone_services import register_physical_phone_services
+    from custom_components.voip_stack.ha.composition.sip_capture import async_register_sip_capture
     from .test_config_hardening import _leaf_values
 
     assert await async_setup_component(hass, "http", {})
@@ -64,10 +64,11 @@ def platform_for(lab, domain):
     ("", False, set(), None),
 ])
 async def test_default_selection_agrees_across_setup_runtime_and_service(phone_lab, configured, default, bound, expected):
-    from custom_components.voip_stack import _preferred_phone_device_id
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry, PhoneOperation
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.runtime_data import preferred_browser_phone
+    from custom_components.voip_stack.ha.composition.integration import _preferred_phone_device_id
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.ha.runtime.phone_commands import PhoneOperation
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.runtime.entry import preferred_browser_phone
 
     lab = phone_lab
     for identity in (("default", "other", "third") if default else ("other", "third")):
@@ -91,7 +92,7 @@ async def test_default_selection_agrees_across_setup_runtime_and_service(phone_l
 
 @pytest.mark.parametrize("kind", ["text", "dnd", "conference", "answer", "video", "state", "event"])
 async def test_native_entity_delete_unlinks_only_its_own_id_and_keeps_the_call(phone_lab, kind):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
     from custom_components.voip_stack.event import PhoneEndpointCallEvent
     from custom_components.voip_stack.switch import (PhoneEndpointDndSwitch, PhoneEndpointConferenceRingSwitch,
@@ -127,9 +128,11 @@ async def test_native_entity_delete_unlinks_only_its_own_id_and_keeps_the_call(p
 
 
 async def test_subentry_delete_uses_native_registry_cleanup_and_keeps_pbx_cleanup_separate(phone_lab, monkeypatch):
-    from custom_components.voip_stack.endpoint_entity_manager import EndpointEntityManager
-    from custom_components.voip_stack.endpoint_lifecycle import call_registry
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.entities.endpoint_entity_manager import EndpointEntityManager
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
     from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
 
     lab = phone_lab
@@ -137,6 +140,8 @@ async def test_subentry_delete_uses_native_registry_cleanup_and_keeps_pbx_cleanu
         data={"kind": "sip_account", "name": "Desk", "username": "desk"})
     lab.hass.config_entries.async_add_subentry(lab.entry, child)
     lab.runtime.endpoints = async_setup_endpoint_registry(lab.hass, lab.entry)
+    lab.runtime.phones = PhoneAdapterRegistry(lab.hass, lab.runtime.endpoints)
+    compose_call_runtime(lab.hass, lab.runtime)
     platform = platform_for(lab, "sensor")
     def add_entities(entities, *, config_subentry_id=None):
         lab.entry.async_create_task(lab.hass,
@@ -148,6 +153,7 @@ async def test_subentry_delete_uses_native_registry_cleanup_and_keeps_pbx_cleanu
     remove = AsyncMock(wraps=entity.async_remove)
     monkeypatch.setattr(entity, "async_remove", remove)
     calls = call_registry(lab.hass)
+    assert calls.endpoint_registry is lab.runtime.endpoints
     session = calls.upsert("existing-call", state="in_call", owner="router", source_endpoint_id="sip:desk")
     calls.claim_endpoint(session.call_id, "sip:desk", role="source")
     try:
@@ -168,8 +174,8 @@ async def test_subentry_delete_uses_native_registry_cleanup_and_keeps_pbx_cleanu
 
 async def test_phonebook_failed_start_detaches_registry_and_service_listeners(phone_lab, monkeypatch):
     from homeassistant.const import EVENT_SERVICE_REGISTERED
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
 
     lab = phone_lab
     coordinator = entry_phonebook(lab.hass, lab.runtime)
@@ -183,8 +189,8 @@ async def test_phonebook_failed_start_detaches_registry_and_service_listeners(ph
 
 
 async def test_phonebook_close_cancels_active_refresh_and_queued_state_event(phone_lab, monkeypatch):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
 
     lab = phone_lab
     role = er.async_get(lab.hass).async_get_or_create("text", "esphome", "board-voip_ring_groups")
@@ -213,9 +219,9 @@ async def test_phonebook_close_cancels_active_refresh_and_queued_state_event(pho
 
 
 async def test_phonebook_tracks_availability_edges_without_sensor_or_call_state_refreshes(phone_lab, monkeypatch):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
 
     lab = phone_lab
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="Board", kind="sip_account",
@@ -249,9 +255,9 @@ async def test_phonebook_tracks_availability_edges_without_sensor_or_call_state_
 
 
 async def test_phonebook_recomputes_when_endpoint_metadata_changes(phone_lab, monkeypatch):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
 
     lab = phone_lab
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="Board", kind="sip_account",

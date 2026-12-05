@@ -6,10 +6,11 @@ import pytest
 
 from .test_groups import _load_module
 
-queues = _load_module("call_queues")
-phones = _load_module("phone_endpoint")
-registry = _load_module("endpoint_registry")
-queue_config = _load_module("queue_config")
+queues = _load_module("ha.composition.queue.queue_manager")
+phones = _load_module("pbx.account.phone_endpoint")
+registry = _load_module("pbx.account.endpoint_registry")
+queue_config = _load_module("ha.configuration.queue_config")
+queue_policy = _load_module("apps.queue.coordinator")
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def manager():
             username=str(index), kind=phones.EndpointKind.SIP_ACCOUNT,
             availability=phones.EndpointAvailability.AVAILABLE))
     now = [100.0]
-    entry = SimpleNamespace(runtime_data=SimpleNamespace(endpoints=endpoints))
+    entry = SimpleNamespace(runtime_data=SimpleNamespace(endpoints=endpoints, sip=None))
     manager = queues.QueueManager(None, entry, clock=lambda: now[0])
     # The configuration writer persists initial durations before runtime reads
     # declarations. Reconciliation must never invent missing duration policies.
@@ -109,7 +110,7 @@ def test_removed_queue_wakes_waiters_and_releases_without_ending_connected_calls
     ticket.changed.clear()
     manager.reconcile([])
     assert ticket.changed.is_set()
-    assert not manager.claim_turn(queues.QueueTicket("1002", "other", 2, 100, 120, ticket.policy))
+    assert not manager.claim_turn(queue_policy.QueueTicket("1002", "other", 2, 100, 120, ticket.policy))
     manager.finish(ticket)
     manager.finish(ticket)
     assert not manager.reservations and not manager.waiting
@@ -309,6 +310,36 @@ def test_late_unanswered_offer_cannot_override_explicit_operator_state(manager, 
     assert manager.agent_states['1002']['sip:1'] == state
     expected_reason = 'operator_choice' if state == 'paused' else ''
     assert manager.get_state('1002')['members'][0]['pause_reason'] == expected_reason
+
+
+@pytest.mark.parametrize("exit_kind", ["abandoned", "transferred"])
+def test_late_ring_all_results_leave_successor_offers_and_agent_availability_intact(manager, exit_kind):
+    manager.configure("1002", {"auto_pause_after": 1, "strategy": "ring_all"})
+    old = manager.enqueue("1002", "first-caller", 1)
+    next_caller = manager.enqueue("1002", "next-caller", 2)
+    members = manager.claim_turn(old)
+    assert members == ("sip:1", "sip:2")
+    old_attempts = {member: manager.begin_offer(old, member) for member in members}
+    assert manager.claim_turn(next_caller) == ()
+    if exit_kind == "transferred":
+        with manager.transferring(old, "Support") as replacement:
+            manager.commit_transfer(old, replacement)
+    else:
+        manager.finish(old, reason="abandoned")
+
+    assert manager.claim_turn(next_caller) == members
+    fresh = {member: manager.begin_offer(next_caller, member) for member in members}
+    manager.finish_offer(old, "sip:1", "timeout", True, old_attempts["sip:1"])
+    manager.finish_offer(old, "sip:2", "in_call", True, old_attempts["sip:2"])
+    manager.release_attempt(old)
+
+    state = manager.get_state("1002")
+    assert state["waiting"] == 1
+    assert {row["phone"]: row["reserved_attempt_id"] for row in state["members"]} == fresh
+    assert all(row["state"] == "available" and row["consecutive_misses"] == 0 for row in state["members"])
+    assert manager.get_state("Support")["waiting"] == (1 if exit_kind == "transferred" else 0)
+    manager.connected(next_caller, "sip:2")
+    assert manager.get_state("1002")["waiting"] == 0
 
 
 def test_sequential_queue_never_reselects_its_own_caller_ahead_of_idle_agent(manager):

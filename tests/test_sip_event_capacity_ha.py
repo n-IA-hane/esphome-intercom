@@ -9,12 +9,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar, SipRegistration
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar, SipRegistration
 
 pytestmark = pytest.mark.ha
 
@@ -27,7 +27,7 @@ async def office_blf(hass):
     for index in range(30):
         user = f"target{index}"
         endpoints.register(PhoneEndpoint(endpoint_id=user, username=user, name=user, kind="sip_account"))
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     calls.activate()
     calls.bind_endpoint_registry(endpoints)
     entry.runtime_data = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
@@ -38,7 +38,7 @@ async def office_blf(hass):
         registrar.registrations[account.username] = SipRegistration(username=account.username,
             contact_uri=f"sip:{account.username}@127.0.0.{index+2}:5060", source_host=f"127.0.0.{index+2}",
             source_port=5060, transport="UDP", expires_at=time.time()+300)
-    methods = SipApplicationMethods(hass, registrar)
+    methods = compose_sip_application(hass, registrar)
     async def sender(_request, _address, _result):
         return sip.SipMessage(status_code=200, reason="OK")
     async def admit(index, *, tag="", sequence=1, expires=60, owner=None):

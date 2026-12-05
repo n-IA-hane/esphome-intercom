@@ -165,9 +165,13 @@ Restricting the codec list to the peer's actual capabilities keeps SDP offers
 smaller. It does not replace SIP transport handling: authentication headers can
 also make an INVITE grow beyond the safe UDP size.
 
-For an INVITE larger than 1300 bytes with unknown path MTU, the call client
-attempts TCP, including when the authenticated retry crosses that threshold.
-The trunk's UDP registration remains active. A refused or reset TCP connection,
+A call using the trunk's current UDP registration sends its initial INVITE and
+any authenticated retry on the registration socket. Providers that associate
+the call with this flow therefore receive both requests from the registered
+source port. Large datagrams can require IP fragmentation.
+
+When a call has no registered flow, an INVITE larger than 1300 bytes with
+unknown path MTU triggers a TCP attempt. A refused or reset TCP connection,
 or a confirmed plain TCP connection-setup timeout toward a resolved address,
 can fall back to the original UDP route before the INVITE is sent. DNS and SIP
 response timeouts do not enable that recovery; a request already queued or sent

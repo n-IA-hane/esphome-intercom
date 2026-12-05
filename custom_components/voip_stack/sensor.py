@@ -1,5 +1,8 @@
 """Home Assistant sensor projections for the phonebook and logical phone call state."""
 
+from .ha.runtime.entry import integration_services as _integration_services
+
+
 import time
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
@@ -8,22 +11,23 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .endpoint_device import (
+from .ha.entities.endpoint_device import (
     endpoint_call_state_attributes,
     endpoint_public_attributes,
     enum_value,
 )
-from .endpoint_entity_manager import (
+from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     event_projects_endpoint_state,
     register_endpoint_entity_manager,
 )
-from .phonebook_coordinator import PHONEBOOK_UPDATED, PhonebookCoordinator
-from .pbx_media_diagnostics import PROCESSING_STATES
-from .pbx_device import pbx_subentry_id
-from .phone_entity import PhoneEndpointEntity
-from .runtime_data import require_runtime_data, runtime_data
-from .service_entity import NativeServiceEntity, async_setup_native_service_entities
+from .ha.runtime.phonebook import PHONEBOOK_UPDATED
+from .ha.runtime.ports import PhonebookRuntimePort
+from .ha.diagnostics.pbx_media_diagnostics import PROCESSING_STATES
+from .ha.entities.pbx_device import pbx_subentry_id
+from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.runtime.entry import require_runtime_data, runtime_data
+from .ha.entities.service_entity import NativeServiceEntity, async_setup_native_service_entities
 
 PARALLEL_UPDATES = 0
 PHONE_CALL_STATES = [
@@ -53,7 +57,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    from .physical_phone_entity import async_setup_physical_phone_sensors
+    from .ha.entities.physical_phone_entity import async_setup_physical_phone_sensors
     await async_setup_physical_phone_sensors(hass, entry, async_add_entities)
     runtime = require_runtime_data(hass)
     async_add_entities([VoipPhonebookSensor(runtime.phonebook)])
@@ -67,14 +71,14 @@ async def async_setup_entry(
 
     if runtime.sip is not None:
         entry.async_on_unload(runtime.sip.subscribe_state(refresh_counters))
-        registrar = runtime.sip.component("registrar")
+        registrar = runtime.services.get("registrar")
         if registrar is not None:
             entry.async_on_unload(registrar.subscribe_contact_changes(refresh_counters))
             entry.async_on_unload(registrar.subscribe_account_changes(refresh_counters))
     reconcile_queues = async_setup_native_service_entities(hass, entry, async_add_entities,
         lambda owner, row: [QueueCountSensor(owner, row.subentry_id, key) for key in ("waiting", "available_agents")],
         include=lambda row: row.subentry_type == "group" and row.data.get("kind") == "queue")
-    from .call_queues import EVENT_QUEUE_CHANGED
+    from .ha.configuration.const import EVENT_QUEUE_CHANGED
     entry.async_on_unload(hass.bus.async_listen(EVENT_QUEUE_CHANGED, reconcile_queues))
     media_manager = EndpointEntityManager(hass, entry, async_add_entities, PhoneEndpointMediaProcessingSensor)
     media_manager.async_setup()
@@ -107,7 +111,7 @@ class PbxCountSensor(NativeServiceEntity, SensorEntity):
             return None
         if self.key == "active_calls":
             return sum(session.live for session in owner.sessions.values())
-        registrar = owner.component("registrar")
+        registrar = _integration_services(self.hass).get("registrar")
         if registrar is None:
             return 0
         now = time.time()
@@ -154,7 +158,7 @@ class PhoneEndpointMediaProcessingSensor(PhoneEndpointEntity, SensorEntity):
         self._apply_phone({"calls": []})
 
     async def async_added_to_hass(self):
-        from .phone_state import phone_state_observer
+        from .ha.presentation.phone_state import phone_state_observer
 
         await super().async_added_to_hass()
         observer = self._observer = phone_state_observer(self.hass)
@@ -163,7 +167,7 @@ class PhoneEndpointMediaProcessingSensor(PhoneEndpointEntity, SensorEntity):
         self._apply_phone(observer.previous.get(self.endpoint.endpoint_id, {"calls": []}))
 
     def _apply_phone(self, phone):
-        from .pbx_media_diagnostics import account_media_processing
+        from .ha.diagnostics.pbx_media_diagnostics import account_media_processing
 
         value, attributes = account_media_processing(self._runtime, self.endpoint.endpoint_id, phone["calls"])
         changed = (value != getattr(self, "_attr_native_value", None)
@@ -204,12 +208,12 @@ class PhoneEndpointCallStateSensor(PhoneEndpointEntity, SensorEntity):
         self._revision = -1
 
     async def async_added_to_hass(self) -> None:
-        from .const import CALL_EVENT
-        from .browser_phone_projection import _ha_softphone_state
+        from .ha.configuration.const import CALL_EVENT
+        from .ha.presentation.browser_phone_projection import _ha_softphone_state
 
         await super().async_added_to_hass()
         if self.endpoint.account_device_id:
-            from .phone_state import phone_state_observer
+            from .ha.presentation.phone_state import phone_state_observer
 
             observer = phone_state_observer(self.hass)
             self.async_on_remove(observer.subscribe(self._on_managed_phone_state))
@@ -328,7 +332,7 @@ class VoipPhonebookSensor(SensorEntity):
     _attr_name = "VoIP Phonebook"
     _unrecorded_attributes = frozenset({"phonebook", "roster_json"})
 
-    def __init__(self, coordinator: PhonebookCoordinator) -> None:
+    def __init__(self, coordinator: PhonebookRuntimePort) -> None:
         self.coordinator = coordinator
         self.entity_id = "sensor.voip_phonebook"
 
@@ -352,6 +356,6 @@ class VoipPhonebookSensor(SensorEntity):
         self.async_on_remove(async_dispatcher_connect(self.hass, PHONEBOOK_UPDATED, self._directory_updated))
 
     @callback
-    def _directory_updated(self, coordinator: PhonebookCoordinator) -> None:
+    def _directory_updated(self, coordinator: PhonebookRuntimePort) -> None:
         if self.coordinator is coordinator:
             self.async_write_ha_state()

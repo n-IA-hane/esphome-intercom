@@ -9,7 +9,7 @@ from homeassistant.components.conversation.agent_manager import async_converse
 import pytest
 import yaml
 
-from custom_components.voip_stack import assist_intents
+from custom_components.voip_stack.ha.assist import assist_intents
 
 pytestmark = pytest.mark.ha
 EXAMPLES = Path(__file__).parents[1] / "examples/home-assistant/custom_sentences"

@@ -15,7 +15,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("assigned", [False, True])
 async def test_one_form_adoption_uses_native_identity_and_optional_account(physical_flow, assigned):
-    from custom_components.voip_stack.physical_phone import physical_phone_data
+    from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_data
 
     state = physical_flow
     before = set(state.lab.entry.subentries)
@@ -41,7 +41,7 @@ async def test_one_form_adoption_uses_native_identity_and_optional_account(physi
     "change_and_drag", "target_edit_and_drag", "unknown_origin", "duplicate_origin", "legacy_payload",
 ])
 async def test_physical_key_rows_keep_explicit_new_slots_and_reorder_managed_keys(physical_flow, scenario):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone, physical_phone_data
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone, physical_phone_data
 
     state = physical_flow
     caps = state.catalog.profiles["fanvil/x3u-pro"][0]["capabilities"]
@@ -135,7 +135,7 @@ async def test_physical_key_rows_keep_explicit_new_slots_and_reorder_managed_key
 @pytest.mark.parametrize("case", ["one_line", "two_lines", "no_lines", "choose_line", "free_hole",
                                   "new_drag", "restricted_positions", "full"])
 async def test_native_add_key_uses_bound_sip_accounts_and_display_order(physical_flow, case):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone, physical_phone_data
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone, physical_phone_data
 
     state = physical_flow
     caps = state.catalog.profiles["fanvil/x3u-pro"][0]["capabilities"]
@@ -200,7 +200,7 @@ async def test_native_add_key_uses_bound_sip_accounts_and_display_order(physical
 
 
 async def test_admin_password_is_not_prefilled_and_explicit_username_clear_removes_credentials(physical_flow):
-    from custom_components.voip_stack.physical_phone import draft_physical_subentry, normalize_physical_phone, physical_phone_data
+    from custom_components.voip_stack.ha.configuration.physical_phone import draft_physical_subentry, normalize_physical_phone, physical_phone_data
 
     state = physical_flow
     data = normalize_physical_phone({**identity(), "catalog_commit": "a" * 40,

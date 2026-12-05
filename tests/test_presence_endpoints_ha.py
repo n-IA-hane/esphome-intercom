@@ -1,4 +1,7 @@
 """Canonical phone availability reaches SIP PIDF through the existing owner."""
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
 import asyncio
 import socket
 import time
@@ -7,14 +10,14 @@ from xml.etree import ElementTree
 
 import pytest
 
-from custom_components.voip_stack.phone_endpoint import (
+from custom_components.voip_stack.pbx.account.phone_endpoint import (
     EndpointAvailability, EndpointKind, PhoneEndpoint,
 )
 from .test_dialog_info_ha import blf as blf, lab as lab, subscribe
 from .test_trunk_calls_ha import trunks as trunks
 from .test_ha_sip_application import _publish
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistration
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistration
 
 pytestmark = pytest.mark.ha
 PIDF = {"p": "urn:ietf:params:xml:ns:pidf"}
@@ -30,7 +33,7 @@ async def test_logical_presence_initial_notify_uses_canonical_availability_witho
         endpoint_id="browser:Casa", name="Casa", username="Casa", extension="667",
         kind=EndpointKind.BROWSER, availability=EndpointAvailability.AVAILABLE,
     ))
-    assert not lab.runtime.softphone_presence
+    assert not lab.runtime.browser_documents.counts
     dialog = await methods.handle(subscribe(target="Casa", call_id="logical-dialog"),
                                   ("127.0.0.3", 5060), "UDP", send)
     assert dialog.status == 200
@@ -54,7 +57,7 @@ async def test_canonical_availability_notifies_closed_open_and_releases_owner(la
     assert result.status == 200
     result.follow_up_scheduler()
     assert basic(await asyncio.wait_for(notifications.get(), 1)) == "open"
-    owner = lab.calls.component("phone_state")
+    owner = _integration_services(lab.hass).get("phone_state")
     assert len(owner.listeners) == 1
     lab.runtime.endpoints.update("subject", availability=EndpointAvailability.OFFLINE)
     assert basic(await asyncio.wait_for(notifications.get(), 1)) == "closed"
@@ -133,13 +136,13 @@ async def test_presence_rejects_unknown_or_forged_and_target_disable_ends_alias_
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_real_udp_subscribe_and_notify_for_logical_phones_without_cards(trunks):
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("watcher", "Watcher", "test-only")])
     for name in ("Casa", "Test"):
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="browser:"+name, name=name, username=name,
             kind=EndpointKind.BROWSER, availability=EndpointAvailability.AVAILABLE))
-    assert not lab.runtime.softphone_presence
+    assert not lab.runtime.browser_documents.counts
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
         client.bind(("127.0.0.1", 0))
         client.setblocking(False)

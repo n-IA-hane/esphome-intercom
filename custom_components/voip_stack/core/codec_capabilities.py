@@ -19,22 +19,17 @@ def supports_dahua_pcm(user_agent: str | None) -> bool:
     return str(user_agent or "").strip().casefold().startswith("dahua uac/")
 
 
-def codec_available(name: str, *, receive: bool = False) -> bool:
-    """Share one directional result across default and keyword call forms."""
-    return _probe_codec_available(name, receive)
-
-
 @lru_cache(maxsize=64)
 def _probe_codec_available(name: str, receive: bool) -> bool:
     """Probe the actual adapter in one direction, including two live packets."""
-    from .media.codecs import CODECS
+    from .rtp_codecs import CODECS
 
     spec = CODECS.get(name)
     if spec is None:
         return False
     if name in {"L16", "L24", "PCMA", "PCMU", "PCM"}:
         return True
-    adapter = None
+    adapter: RtpPayloadDecoder | RtpPayloadEncoder | None = None
     try:
         from .rtp_payload import RtpPayloadDecoder, RtpPayloadEncoder
         from .sdp_types import RtpPcmFormat
@@ -42,8 +37,9 @@ def _probe_codec_available(name: str, receive: bool) -> bool:
         rate = spec.conventional_clock_rate or spec.static_clock_rate or spec.decoded_rate or 8000
         channels = spec.conventional_channels if spec.conventional_clock_rate else 1
         fmt = RtpPcmFormat(96, name, rate, channels, spec.assumed_packet_ms or 20)
-        adapter = RtpPayloadDecoder(fmt) if receive else RtpPayloadEncoder(fmt)
         if receive:
+            decoder = RtpPayloadDecoder(fmt)
+            adapter = decoder
             if name == "OPUS":
                 payload = b"\xf8\xff\xfe"  # An independently specified Opus silence packet.
             elif name == "G723":
@@ -51,11 +47,15 @@ def _probe_codec_available(name: str, receive: bool) -> bool:
             elif name == "CN":
                 payload = bytes([64])
             else:
+                if spec.octets_per_sample is None:
+                    return False
                 payload = bytes(round(rate * fmt.frame_ms / 1000 * spec.octets_per_sample))
             expected = fmt.audio_format.nominal_frame_bytes
-            return all(len(adapter.decode(payload)) == expected for _ in range(2))
+            return all(len(decoder.decode(payload)) == expected for _ in range(2))
+        encoder = RtpPayloadEncoder(fmt)
+        adapter = encoder
         pcm = bytes(fmt.audio_format.nominal_frame_bytes)
-        return all(bool(adapter.encode(pcm)) for _ in range(2))
+        return all(bool(encoder.encode(pcm)) for _ in range(2))
     except Exception as err:
         _LOGGER.debug(
             "Optional SIP codec unavailable encoding=%s direction=%s (%s)",
@@ -67,13 +67,34 @@ def _probe_codec_available(name: str, receive: bool) -> bool:
             adapter.close()
 
 
-def common_sip_codecs() -> frozenset[str]:
-    """Return optional codecs safe to advertise for both RTP directions."""
-    from .media.codecs import CODECS
+class _CodecAvailability:
+    """Expose one directional probe, independent of positional or keyword spelling."""
 
-    return frozenset(name for name, spec in CODECS.items()
-                     if (spec.pyav_encoder or spec.pyav_decoder or spec.auxiliary)
-                     and codec_available(name) and codec_available(name, receive=True))
+    cache_clear = staticmethod(_probe_codec_available.cache_clear)
+    cache_info = staticmethod(_probe_codec_available.cache_info)
+    cache_parameters = staticmethod(_probe_codec_available.cache_parameters)
+
+    def __call__(self, name: str, *, receive: bool = False) -> bool:
+        return _probe_codec_available(name, receive)
+
+
+codec_available = _CodecAvailability()
+
+
+class _CommonSipCodecs:
+    """Project the existing directional cache without introducing another result store."""
+
+    cache_clear = staticmethod(_probe_codec_available.cache_clear)
+
+    def __call__(self) -> frozenset[str]:
+        from .rtp_codecs import CODECS
+
+        return frozenset(name for name, spec in CODECS.items()
+                         if (spec.pyav_encoder or spec.pyav_decoder or spec.auxiliary)
+                         and codec_available(name) and codec_available(name, receive=True))
+
+
+common_sip_codecs = _CommonSipCodecs()
 
 
 def codec_directions(name: str) -> dict[str, bool]:
@@ -87,15 +108,8 @@ def preload_codec_capabilities() -> None:
     Probe both directions independently: an absent encoder must not leave the
     decoder's first library lookup to a later SDP or configuration request.
     """
-    from .media.codecs import CODECS
+    from .rtp_codecs import CODECS
 
     for name in CODECS:
         codec_available(name)
         codec_available(name, receive=True)
-
-
-# Keep the existing cache inspection/invalidation API on the public boundary.
-codec_available.cache_clear = _probe_codec_available.cache_clear
-codec_available.cache_info = _probe_codec_available.cache_info
-codec_available.cache_parameters = _probe_codec_available.cache_parameters
-common_sip_codecs.cache_clear = codec_available.cache_clear

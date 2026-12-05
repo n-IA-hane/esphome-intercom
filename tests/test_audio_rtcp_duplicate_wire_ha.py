@@ -1,5 +1,6 @@
 """Real UDP receive counts include duplicates while existing PCM stays unique."""
 
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 import asyncio
@@ -10,7 +11,6 @@ from unittest.mock import AsyncMock
 
 from aiohttp import WSMsgType, web
 import pytest
-from homeassistant.core import Context
 
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -48,21 +48,26 @@ async def wait_for(predicate):
 
 @pytest.mark.parametrize("owner_kind", ["local", "relay"])
 async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_kind):
-    from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_audio
+    from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer
     from .permanent_media_support import make_reserved_relay, close_relay
     wire = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     incoming, control, destination, destination_control = (datagram() for _ in range(4))
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     pcm = []
     if owner_kind == "local":
         contract = LocalAudioContract("duplicate-local", "127.0.0.1", incoming.getsockname()[1], wire, wire,
             local_audio_direction="recvonly", source_host="127.0.0.1", audio_rtcp_min_interval=5,
             remote_audio_rtcp_host="127.0.0.1", remote_audio_rtcp_port=control.getsockname()[1])
         lab.calls.upsert(contract.call_id, state="in_call", owner="automation")
-        media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-                              reservation=reservation, on_complete=AsyncMock())
+        audio_leg = acquire_leg_audio(lab.hass, contract, reservation.ports[0], reservation=reservation)
+        media = bind_local_call_media(
+            lab.hass, invite=contract, port=audio_leg, reservation=reservation,
+            session_id=contract.call_id, leg_id=contract.call_id, on_complete=AsyncMock(),
+        )
         media.decoder.add_pcm_observer(lambda frame, _format: pcm.append(frame))
     else:
         def peer(sock, rtcp):
@@ -92,44 +97,61 @@ async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_ki
         else:
             await close_relay(media)
         reservation.release()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         for sock in (incoming, control, destination, destination_control):
             sock.close()
 
 
 async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
-        lab, monkeypatch, aiohttp_client, hass_admin_user):
-    from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack import audio_ws_view, softphone_originate
-    from custom_components.voip_stack.audio_ws import decode_audio_frame
+    lab, monkeypatch, aiohttp_client, hass_admin_user,
+):
+    from custom_components.voip_stack.ha.web import audio_ws_view
+    from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.websocket_api import _ha_softphone_state
-    entity = er.async_get(lab.hass).async_get_or_create("event", "voip_stack", "duplicate-browser")
-    endpoint = PhoneEndpoint(endpoint_id="duplicate-browser", name="Duplicate browser", username="duplicate-browser",
-        device_id="duplicate-browser-device", kind="browser", availability="available", entity_ids={entity.entity_id})
-    lab.runtime.endpoints.register(endpoint)
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from .http_document_test_inputs import open_document_audio, wait_document_media
+    from .native_document_test_inputs import drain_tasks, register_documents
+
+    endpoint = PhoneEndpoint(
+        endpoint_id="duplicate-browser", name="Duplicate browser", username="duplicate-browser",
+        device_id="duplicate-browser-device", kind="browser", availability="available",
+    )
+    document_id = "duplicate-browser-owner"
+    context = await register_documents(lab, (endpoint,), hass_admin_user, (document_id,))
     phone = lab.phones[0]
     phone.auto_answer = False
     control = datagram()
+
     @web.middleware
     async def authenticate(request, handler):
         request["hass_user"] = hass_admin_user
         return await handler(request)
+
     app = web.Application(middlewares=[authenticate])
     app["hass"] = lab.hass
     app.router.add_get("/api/voip_stack/ws", audio_ws_view.VoipAudioWebSocketView().get)
     http = await aiohttp_client(app)
+    tasks = []
     call_id, ws = "", None
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {"device_id": endpoint.device_id,
-            "destination": "bedroom0", "media_client_id": "duplicate-browser-owner"}, blocking=True,
-            context=Context(user_id=hass_admin_user.id))
-        call_id = lab.runtime.endpoints.require(endpoint.endpoint_id).active_call_id
-        client = lab.calls.sip_client_for(call_id)
+        command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
+            "device_id": endpoint.device_id, "destination": "bedroom0", "media_client_id": document_id,
+        }, blocking=True, context=context))
+        tasks.append(command)
+        prepared = await wait_document_media(lab, endpoint.endpoint_id, document_id, command=command)
+        call_id = prepared.call_id
+        session = lab.calls.get_session(call_id)
+        document = await open_document_audio(
+            lab, http, endpoint.endpoint_id, document_id, command=command, media=prepared
+        )
+        ws = document.socket
+        frame_audio = document.media.frame_audio
+        frame_lease = frame_audio.document
+        assert frame_lease.current
         await asyncio.wait_for(phone.invited.wait(), 2)
+        sip_leg, = [leg for leg in session.legs.values() if leg.dialog is not None]
+        client = sip_leg.dialog
         request = phone.last_request
         headers = [(name, request.header(name)) for name in ("Via", "From", "Call-ID", "CSeq")]
         headers += [("To", request.header("To") + ";tag=duplicate"), ("Content-Type", "application/sdp"),
@@ -139,38 +161,61 @@ async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
             f"a=rtcp:{control.getsockname()[1]} IN IP4 127.0.0.1\r\na=ptime:20\r\na=sendrecv\r\n").encode()
         phone.transport.sendto(sip.build_response(200, "OK", headers, body), phone.remote)
         await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
-        ws = await http.ws_connect("/api/voip_stack/ws?endpoint_id=" + endpoint.endpoint_id
-            + "&call_id=" + call_id + "&client_id=duplicate-browser-owner")
-        await ws.send_json({"type": "audio_ready"})
-        await wait_for(lambda: (call_id, endpoint.endpoint_id) in lab.runtime.media.sessions_for("audio"))
-        media = lab.runtime.media.sessions_for("audio")[(call_id, endpoint.endpoint_id)]
-        await wait_for(lambda: media.audio_leg is not None and media.audio_leg.rtcp is not None)
+        await asyncio.wait_for(asyncio.shield(command), 2)
+        media = sip_leg.media.audio
+        assert media is client.audio_media
+        await wait_for(lambda: media.rtcp is not None)
         pcm = []
-        media.audio_leg.receiver.add_pcm_observer(lambda frame, _format: pcm.append(frame))
+        media.receiver.add_pcm_observer(lambda frame, _format: pcm.append(frame))
         for sequence, value in [(10, 1000), (11, 2000)]:
-            await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(sequence, value, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
+            await lab.hass.loop.sock_sendto(phone.rtp_socket,
+                packet(sequence, value, client.dialog.recv_format.payload_type),
+                ("127.0.0.1", client.local_rtp_port))
         delivered = []
-        while len(delivered) < 2:
-            message = await ws.receive(timeout=2)
-            if message.type == WSMsgType.BINARY:
-                delivered.append(decode_audio_frame(message.data))
-        await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(11, 2000, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
-        await wait_for(lambda: media.audio_leg.counters["drop_sequence"] == 1)
+        levels = set()
+        async with asyncio.timeout(2):
+            while True:
+                message = await ws.receive()
+                assert message.type not in {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR}, message
+                if message.type != WSMsgType.BINARY:
+                    continue
+                frame = decode_audio_frame(message.data)
+                delivered.append(frame)
+                samples = struct.unpack("<" + "h" * (len(frame) // 2), frame)
+                levels.update(value for value in (1000, 2000) if value in samples)
+                if levels == {1000, 2000} and not any(frame):
+                    break
+        assert len(delivered) >= 2 and levels == {1000, 2000}
+        await lab.hass.loop.sock_sendto(phone.rtp_socket,
+            packet(11, 2000, client.dialog.recv_format.payload_type),
+            ("127.0.0.1", client.local_rtp_port))
+        await wait_for(lambda: media.counters["drop_sequence"] == 1)
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
+        # Native rendering keeps its own clock. A duplicate may not create
+        # another signal quantum; clock-generated zero PCM remains legitimate.
         with suppress(asyncio.TimeoutError):
-            message = await ws.receive(timeout=.05)
-            assert message.type != WSMsgType.BINARY
-        owner = media.audio_leg.rtcp
+            async with asyncio.timeout(.05):
+                while True:
+                    message = await ws.receive()
+                    assert message.type not in {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR}, message
+                    if message.type == WSMsgType.BINARY:
+                        assert not any(decode_audio_frame(message.data))
+        owner = media.rtcp
         owner.send_report()
         raw, _address = await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), 2)
         assert loss_block(raw) == -1 and owner.reception.received == 3
+        assert frame_audio.document is frame_lease and frame_lease.current
+        assert sip_leg.media.audio is media
     finally:
         if call_id:
-            await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": endpoint.device_id,
-                "call_id": call_id}, blocking=True, context=Context(user_id=hass_admin_user.id))
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": endpoint.device_id, "call_id": call_id,
+            }, blocking=True, context=context)
         if ws is not None:
             await ws.close()
+        await drain_tasks(tasks)
         await http.close()
         control.close()
         await lab.hass.async_block_till_done()
+    assert frame_audio.closed and frame_lease.released.is_set()
     assert_call_resources_released(lab)

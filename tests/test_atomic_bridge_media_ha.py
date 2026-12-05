@@ -1,6 +1,8 @@
 """Joint bridge updates publish audio only after the video owner accepts."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 import asyncio
 from dataclasses import replace
@@ -19,9 +21,9 @@ pytestmark = pytest.mark.ha
 
 
 def _invite(dialog):
-    from custom_components.voip_stack.core import sdp, sip
-    from custom_components.voip_stack.sip_listener import SipInvite
-    body = sdp.build_offer_directional('127.0.0.1', '127.0.0.1', dialog.remote_rtp_port,
+    from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
+    body = media_inputs.build_offer_directional('127.0.0.1', '127.0.0.1', dialog.remote_rtp_port,
         [dialog.send_format.audio_format], [dialog.recv_format.audio_format],
         video_port=dialog.remote_video_rtp_port, video_formats=(dialog.video_format,),
         audio_direction=dialog.remote_audio_direction, video_direction=dialog.video_format.direction)
@@ -38,12 +40,15 @@ def _invite(dialog):
 
 
 @pytest.mark.parametrize('branch', ['retained_left', 'retained_right', 'destination', 'uas_right'])
-@pytest.mark.parametrize('outcome', ['success', 'video_failure', 'cancel', 'stale_audio', 'stale_owner', 'stale_generation'])
+@pytest.mark.parametrize('outcome', ['success', 'video_failure', 'cancel', 'stale_audio', 'stale_owner', 'stale_control'])
 async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatch, socket_enabled, branch, outcome):
-    from custom_components.voip_stack import bridge_media_updates as binder, media_renegotiation as uas, call_projection
+    from custom_components.voip_stack.ha.media import bridge_media_updates as binder
+    from custom_components.voip_stack.ha.media import media_renegotiation as uas
+    from custom_components.voip_stack.ha.diagnostics import media_route
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
     from custom_components.voip_stack.core.sip_dialog import apply_remote_offer_media
-    from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer, dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
 
     previous, other = _dialog(), _dialog(call_id='other-dialog')
     updated = replace(previous, remote_rtp_port=45000,
@@ -62,15 +67,26 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
     await video.start()
     relay.attach_video_relay(video)
     dialogs = (previous, other) if side == "left" else (other, previous)
-    clients = tuple(SimpleNamespace(dialog=dialog, dialog_ids=SimpleNamespace(call_id=dialog.call_id),
-        on_connected_identity=None, async_update_connected_identity=AsyncMock(return_value=True)) for dialog in dialogs)
+    from .accepted_sip_test_inputs import accepted_sip_client
+    clients = tuple(accepted_sip_client(dialog.call_id, dialog=dialog) for dialog in dialogs)
+    for peer in clients:
+        peer.async_update_connected_identity = AsyncMock(return_value=True)
     client = clients[0 if side == "left" else 1]
     registered = (clients[0], None) if branch == "uas_right" else clients
-    context = registered_relay(relay, dialogs, clients=registered)
+    context = registered_relay(relay, dialogs, clients=registered, compose_drivers=True)
     hass, registry, session = context.hass, context.registry, context.session
+    if branch == "uas_right":
+        # This participation is a UAS. Adopt its initial accepted offer on the
+        # actual inbound driver before the peer sends the in-dialog re-INVITE.
+        accepted_invite = replace(_invite(previous), initial_response_sent=True)
+        incoming = session.legs[previous.call_id]
+        incoming.media.audio.prepare_media_update(accepted_invite).commit()
+        incoming.driver.bind_incoming_contract(accepted_invite)
+    assert all(leg.accepted_media_receipt.current for leg in session.legs.values())
     monkeypatch.setattr(call_projection, 'publish_bridge_projection', Mock())
-    monkeypatch.setattr(call_projection, 'publish_media_route', Mock())
-    real_prepare = binder.prepare_owned_video_generation
+    monkeypatch.setattr(media_route, 'publish_media_route', Mock())
+    from custom_components.voip_stack.drivers.sip import video_generation
+    real_prepare = video_generation.prepare_owned_video_generation
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def prepare_with_barrier(*args, **kwargs):
@@ -82,7 +98,7 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
         commit_after_barrier.validate = commit.validate
         return commit_after_barrier, rollback
 
-    monkeypatch.setattr(binder, 'prepare_owned_video_generation', prepare_with_barrier)
+    monkeypatch.setattr(video_generation, 'prepare_owned_video_generation', prepare_with_barrier)
     previous_audio, previous_video = getattr(relay, side), getattr(video, side)
     audio_leg = getattr(relay, f'{side}_media')
     previous_contract = audio_leg.contract
@@ -90,13 +106,21 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
         audio_leg.stream.rtcp_socket.fileno(), audio_leg.stream.rtp_transport, audio_leg.stream.rtcp_transport)
     replacement = None
     replacement_owner = object()
+    previous_control = session.control
+    generation = session.generation
     task = None
     revisions = []
-    remove_revision = audio_leg.observe_revision(lambda: revisions.append((
-        relay.left_media.contract, relay.right_media.contract, video.left, video.right)))
+    revision_published = asyncio.Event()
+
+    def observe_revision():
+        revisions.append((relay.left_media.contract, relay.right_media.contract, video.left, video.right))
+        revision_published.set()
+
+    remove_revision = audio_leg.observe_revision(observe_revision)
     try:
-        from custom_components.voip_stack.media_signaling import MediaStrategy, incoming_media_strategy
-        builder = binder.BridgeMediaUpdateBinder(hass)
+        from custom_components.voip_stack.drivers.sip.dialog_signaling import MediaStrategy
+        from custom_components.voip_stack.ha.media.media_signaling import incoming_media_strategy
+        builder = binder.bridge_media_binder(hass)
         strategies = {name: (endpoint, MediaStrategy(kind="bridge"))
             for name, endpoint in zip(("left", "right"), registered, strict=True)}
         if branch.startswith('retained'):
@@ -106,12 +130,12 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
             strategies[side] = (client, builder.prepare_pair(client, relay,
                 source_call_id=session.call_id, source_client=clients[0]))
         else:
-            strategies[side] = (None, incoming_media_strategy("bridge"))
+            strategies[side] = (None, incoming_media_strategy(hass, "bridge"))
         await publish_relay_strategies(hass, relay, strategies)
         if branch != 'uas_right':
             prepared = await client.on_media_update(previous, updated, 'INVITE')
         else:
-            prepared = await uas.async_prepare_media_update(hass, '127.0.0.1', _invite(previous), _invite(updated), 'INVITE')
+            prepared = await uas.async_prepare_media_update(hass, '127.0.0.1', accepted_invite, _invite(updated), 'INVITE')
             assert prepared.status == 200
         assert prepared is not None and getattr(relay, side) is previous_audio
         task = asyncio.create_task(apply_remote_offer_media(prepared.commit, prepared.rollback))
@@ -125,8 +149,10 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
         elif outcome == 'stale_owner':
             registry.release_resource(session.call_id, f"relay:{session.call_id}", value=relay)
             registry.own_resource(session.call_id, f"relay:{session.call_id}", replacement_owner, None)
-        elif outcome == 'stale_generation':
-            session.generation += 1
+        elif outcome == 'stale_control':
+            session.install_conversation_control('successor')
+            assert session.control is not previous_control
+            assert session.generation == generation
         if outcome == 'cancel':
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -136,17 +162,33 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
             release.set()
             accepted = await asyncio.wait_for(task, 1)
         assert inflight_audio is previous_audio, 'audio became visible before video accepted'
+        assert client.dialog is previous
         if outcome == 'success':
             assert accepted and getattr(relay, side).port == 45000
+            from custom_components.voip_stack.core.sip_dialog import (
+                AcceptedMediaCommitResult, commit_accepted_media, notify_media_commit,
+            )
+            # The physical change is staged. Only the SIP owner may publish
+            # the final channel revision once its accepted answer is installed.
+            if branch == "uas_right":
+                contract = prepared.media_contract
+                assert contract is not None
+                incoming.driver.bind_incoming_contract(contract)
+            else:
+                contract = updated
+                client.dialog = contract
+            assert commit_accepted_media(prepared.commit_accepted, contract) is AcceptedMediaCommitResult.COMMITTED
+            notify_media_commit(prepared.on_committed, contract)
+            await asyncio.wait_for(revision_published.wait(), 1)
             assert revisions
             assert revisions[-1] == (relay.left_media.contract, relay.right_media.contract,
                 video.left, video.right)
         else:
             assert not accepted
             assert getattr(relay, side) is (replacement if outcome == 'stale_audio' else previous_audio)
-            if outcome not in {'stale_owner', 'stale_generation'}:
+            if outcome not in {'stale_owner', 'stale_control'}:
                 assert getattr(video, side) is previous_video
-        assert client.dialog is previous
+            assert client.dialog is previous
         assert registry.resource_for(session.call_id, "relay") is (replacement_owner if outcome == 'stale_owner' else relay)
         assert not video._staged_peers
         assert (getattr(relay, f'{side}_media'), audio_leg.stream, audio_leg.stream.rtp_socket.fileno(),
@@ -165,9 +207,9 @@ async def test_joint_update_does_not_publish_audio_during_video_await(monkeypatc
 @pytest.mark.parametrize('change', ['restore', 'owner', 'generation', 'peer', 'stage',
     'restore_failure', 'owner_during_restore', 'stage_during_restore'])
 async def test_committed_video_compensation_respects_the_current_owner(monkeypatch, change):
-    from custom_components.voip_stack.bridge_media_updates import prepare_owned_video_generation
-    from custom_components.voip_stack.sip_bridge import dialog_video_rtp_peer
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoTranscodeRestoreError
+    from custom_components.voip_stack.drivers.sip.video_generation import prepare_owned_video_generation
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoTranscodeRestoreError
 
     old_left, old_right = dialog_video_rtp_peer(_dialog()), dialog_video_rtp_peer(_dialog(call_id='other'))
     left, right = replace(old_left, port=45000), replace(old_right, port=45002)

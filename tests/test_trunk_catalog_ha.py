@@ -12,14 +12,14 @@ import pytest
 from homeassistant.config_entries import ConfigSubentry
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.config import normalized_trunk_config, trunk_config
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.endpoint_runtime import _classify_trunk_invite
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-from custom_components.voip_stack.runtime_data import VoipStackRuntime, sip_trunk, sip_trunks
-from custom_components.voip_stack.trunk_config import entry_trunk_configs, entry_default_trunk
-from custom_components.voip_stack.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config, trunk_config
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.drivers.sip.sip_ingress import classify_trunk_invite
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime, sip_trunk, sip_trunks
+from custom_components.voip_stack.ha.configuration.trunk_config import entry_trunk_configs, entry_default_trunk
+from custom_components.voip_stack.ha.sip.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
 
 from .test_invite_router_behavior import _invite
 
@@ -46,16 +46,18 @@ def catalog(hass):
         "trunk_server": "192.0.2.1", "trunk_transport": "udp",
         "trunk_allowed_ips": [source], "trunk_inbound_default_target": target,
     }) for name, source, target in (("home", "192.0.2.1", "Kitchen"), ("work", "192.0.2.2", "Office"))]
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
     entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({"default_trunk_id": "home"}))
     entry.add_to_hass(hass)
     for record in records:
         hass.config_entries.async_add_subentry(entry, record)
     endpoints = EndpointRegistry()
-    sip = SipEndpointRuntime(allow_dark_sessions=True)
+    sip = CallRegistry(allow_dark_sessions=True)
     sip.activate()
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
     entry.runtime_data = VoipStackRuntime(
+        reconcile_trunks=lambda: async_reconcile_trunks(hass, entry),
         transport_config={**entry_transport_config(entry), "sip_port": 5060}, assist_config={}, trunk_config=normalized_trunk_config({"trunk_options_interval": 30, }),
         endpoints=endpoints, phones=PhoneAdapterRegistry(hass, endpoints), sip=sip,
         trunk_configs=entry_trunk_configs(entry), default_trunk_id=entry_default_trunk(entry, entry_trunk_configs(entry)),
@@ -86,10 +88,10 @@ async def test_inbound_static_trunk_carries_its_own_identity(hass, catalog):
     await async_start_sip_trunk(hass, local_ip="127.0.0.1")
     try:
         invite = replace(_invite(), source_host="192.0.2.2", signaling_transport="UDP")
-        selected = _classify_trunk_invite(invite, enabled=True, trunk=None, trunks=sip_trunks(hass))
+        selected = classify_trunk_invite(invite, enabled=True, trunk=None, trunks=sip_trunks(hass))
         assert selected.received_via_trunk and selected.trunk_id == "work"
         assert trunk_config(hass, selected.trunk_id)["trunk_inbound_default_target"] == "Office"
-        stranger = _classify_trunk_invite(replace(invite, source_host="198.51.100.7"),
+        stranger = classify_trunk_invite(replace(invite, source_host="198.51.100.7"),
                                         enabled=True, trunk=None, trunks=sip_trunks(hass))
         assert not stranger.received_via_trunk and not stranger.trunk_id
     finally:
@@ -104,8 +106,8 @@ def test_trunk_rename_does_not_change_identity_or_selection(hass, catalog):
 
 
 async def test_public_named_trunk_destination_resolves_for_an_account(hass, catalog):
-    from custom_components.voip_stack.endpoint_routing import ha_router_decision
-    from custom_components.voip_stack.router import RouteAction, RouteReason
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import ha_router_decision
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteReason
 
     await async_start_sip_trunk(hass, local_ip="127.0.0.1")
     try:
@@ -207,8 +209,8 @@ async def tcp_registrar(hass, socket_enabled):
 
 
 async def test_native_flow_adopts_validated_registration_without_second_register(hass, catalog, registrar, monkeypatch):
-    from custom_components.voip_stack import trunk_flow
-    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
+    from custom_components.voip_stack.ha.configuration import trunk_flow
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
 
     peer, port = registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
@@ -223,7 +225,7 @@ async def test_native_flow_adopts_validated_registration_without_second_register
     })
     assert result["type"] == "create_entry", result
     identity = result["data"]["trunk_id"]
-    candidate = catalog.runtime_data.sip.component(f"pending_trunk:{identity}")
+    candidate = catalog.runtime_data.services.get(f"pending_trunk:{identity}")
     assert candidate is not None and candidate.ready
     assert len(peer.contacts) == 1
     count = len(peer.requests)
@@ -239,8 +241,8 @@ async def test_native_flow_adopts_validated_registration_without_second_register
 
 
 async def test_failed_reconfiguration_preserves_live_registration_and_saved_credentials(hass, catalog, registrar, monkeypatch):
-    from custom_components.voip_stack import trunk_flow
-    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
+    from custom_components.voip_stack.ha.configuration import trunk_flow
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
 
     peer, port = registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
@@ -278,8 +280,8 @@ async def test_failed_reconfiguration_preserves_live_registration_and_saved_cred
 
 
 async def test_tcp_reconfiguration_unregisters_only_the_old_outbound_flow(hass, catalog, tcp_registrar, monkeypatch):
-    from custom_components.voip_stack import trunk_flow
-    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
+    from custom_components.voip_stack.ha.configuration import trunk_flow
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
 
     peer, port = tcp_registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
@@ -298,6 +300,8 @@ async def test_tcp_reconfiguration_unregisters_only_the_old_outbound_flow(hass, 
     await async_reconcile_trunks(hass, catalog)
     original = sip_trunk(hass, identity)
     record = next(item for item in catalog.subentries.values() if item.data["trunk_id"] == identity)
+    retained = {"legacy_trunk_id": "original-line", "vendor_settings": {"future": [1, 2]}}
+    hass.config_entries.async_update_subentry(catalog, record, data={**record.data, **retained})
     try:
         form = await hass.config_entries.subentries.async_init((catalog.entry_id, "trunk"),
             context={"source": "reconfigure", "subentry_id": record.subentry_id})
@@ -314,13 +318,14 @@ async def test_tcp_reconfiguration_unregisters_only_the_old_outbound_flow(hass, 
         assert replacement.config.registration_id != original.config.registration_id
         assert peer.contacts == {(f"<{replacement._instance_id}>", replacement.config.registration_id)}
         assert catalog.subentries[record.subentry_id].data["trunk_registration_id"] == replacement.config.registration_id
+        assert all(catalog.subentries[record.subentry_id].data[key] == value for key, value in retained.items())
     finally:
         await async_stop_sip_trunk(hass)
     assert not peer.contacts
 
 
 async def test_failed_multi_trunk_update_keeps_every_previous_client(hass, catalog, monkeypatch):
-    from custom_components.voip_stack import trunk_runtime
+    from custom_components.voip_stack.ha.sip import trunk_runtime
 
     await async_start_sip_trunk(hass, local_ip="127.0.0.1")
     previous = sip_trunks(hass)
@@ -348,7 +353,7 @@ async def test_failed_multi_trunk_update_keeps_every_previous_client(hass, catal
 
 
 def test_legacy_trunk_migrates_once_without_losing_phone_settings(hass):
-    from custom_components.voip_stack.trunk_config import migrate_legacy_trunk
+    from custom_components.voip_stack.ha.configuration.trunk_config import migrate_legacy_trunk
 
     entry = MockConfigEntry(domain="voip_stack", data={
         "trunk_enabled": True, "trunk_server": "provider.example", "trunk_username": "ha",
@@ -409,12 +414,12 @@ async def test_native_trunk_readiness_updates_from_lifecycle_events_without_poll
 @pytest.mark.parametrize('with_listener', [True, False])
 @pytest.mark.parametrize('make_default', [True, False])
 async def test_native_flow_live_listener_adopts_new_trunk_and_creates_sensor(hass, catalog, registrar, monkeypatch, with_listener, make_default):
-    from custom_components.voip_stack import trunk_flow
+    from custom_components.voip_stack.ha.configuration import trunk_flow
 
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
     from custom_components.voip_stack.binary_sensor import async_setup_entry
-    from custom_components.voip_stack import mailbox
-    monkeypatch.setattr(mailbox, 'async_refresh_mailbox_state', AsyncMock())
+    from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
+    monkeypatch.setattr(mailbox_observers, 'async_refresh_mailbox_state', AsyncMock())
     unsubscribe = catalog.add_update_listener(async_config_entry_updated) if with_listener else lambda: None
     added = []
     await async_setup_entry(hass, catalog, lambda entities, **kwargs: added.extend(entities))
@@ -449,7 +454,7 @@ async def test_native_flow_live_listener_adopts_new_trunk_and_creates_sensor(has
 
 
 async def test_global_codec_change_reconciles_inherited_clients(hass, catalog):
-    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
 
     assert await async_start_sip_trunk(hass, local_ip="127.0.0.1")
     previous = sip_trunks(hass)
@@ -472,7 +477,7 @@ async def test_global_codec_change_reconciles_inherited_clients(hass, catalog):
 async def test_sensor_exists_while_saved_trunk_waits_for_runtime_adoption(hass, catalog):
     from custom_components.voip_stack.binary_sensor import async_setup_entry
     from homeassistant.helpers.dispatcher import async_dispatcher_send
-    from custom_components.voip_stack.trunk_config import TRUNK_UPDATE_SIGNAL
+    from custom_components.voip_stack.ha.configuration.trunk_config import TRUNK_UPDATE_SIGNAL
     record = ConfigSubentry(subentry_type='trunk',title='Pending carrier',unique_id='trunk:pending',
         data={'trunk_id':'pending','trunk_enabled':True,'trunk_register':True,'trunk_server':'example.invalid','trunk_transport':'udp'})
     hass.config_entries.async_add_subentry(catalog,record)
@@ -491,9 +496,9 @@ async def test_sensor_exists_while_saved_trunk_waits_for_runtime_adoption(hass, 
 
 @pytest.mark.parametrize('remaining', [0, 1, 2])
 async def test_removing_default_clears_saved_and_runtime_selection_without_failover(hass,catalog,monkeypatch,remaining):
-    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
-    from custom_components.voip_stack import peer_snapshot
-    monkeypatch.setattr(peer_snapshot,'async_advertise_host',AsyncMock(return_value='127.0.0.1'))
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host",AsyncMock(return_value='127.0.0.1'))
     records=list(catalog.subentries.values())
     if remaining==0:
         hass.config_entries.async_remove_subentry(catalog,records[1].subentry_id)
@@ -512,11 +517,12 @@ async def test_removing_default_clears_saved_and_runtime_selection_without_failo
 
 
 async def test_native_subentry_delete_notifies_runtime_and_repairs_selection(hass,catalog,monkeypatch):
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
-    from custom_components.voip_stack import peer_snapshot,mailbox
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
     from homeassistant.helpers import issue_registry as ir
-    monkeypatch.setattr(peer_snapshot,'async_advertise_host',AsyncMock(return_value='127.0.0.1'))
-    monkeypatch.setattr(mailbox,'async_refresh_mailbox_state',AsyncMock())
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host",AsyncMock(return_value='127.0.0.1'))
+    monkeypatch.setattr(mailbox_observers,'async_refresh_mailbox_state',AsyncMock())
     unsubscribe=catalog.add_update_listener(async_config_entry_updated)
     record=next(s for s in catalog.subentries.values() if s.data['trunk_id']=='home')
     try:
@@ -553,7 +559,7 @@ async def test_startup_heals_saved_deleted_default_without_selecting_survivor(ha
 async def test_native_first_trunk_offers_default_choice_and_persists_it(
     hass, catalog, registrar, monkeypatch, stored_empty_default, make_default,
 ):
-    from custom_components.voip_stack import trunk_flow
+    from custom_components.voip_stack.ha.configuration import trunk_flow
     from homeassistant.helpers import issue_registry as ir
 
     peer,port=registrar
@@ -601,14 +607,15 @@ async def test_native_first_trunk_offers_default_choice_and_persists_it(
 
 @pytest.mark.parametrize("edited,sole", [("home", True), ("home", False), ("work", False)])
 async def test_native_trunk_uncheck_clears_only_its_own_default(hass, catalog, monkeypatch, edited, sole):
-    from custom_components.voip_stack import peer_snapshot, trunk_flow
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.configuration import trunk_flow
 
     if sole:
         work = next(item for item in catalog.subentries.values() if item.data['trunk_id'] == 'work')
         hass.config_entries.async_remove_subentry(catalog, work.subentry_id)
         catalog.runtime_data.trunk_configs = entry_trunk_configs(catalog)
     monkeypatch.setattr(trunk_flow, 'async_advertise_host', AsyncMock(return_value='127.0.0.1'))
-    monkeypatch.setattr(peer_snapshot, 'async_advertise_host', AsyncMock(return_value='127.0.0.1'))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value='127.0.0.1'))
     hass.config.components.update({'assist_pipeline','ffmpeg','http','lovelace','media_source','network'})
     prepare_frontend_dependency(hass)
     await async_start_sip_trunk(hass, local_ip='127.0.0.1')
@@ -641,7 +648,7 @@ async def test_native_trunk_uncheck_clears_only_its_own_default(hass, catalog, m
 
 
 async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disabled(hass,catalog,registrar,monkeypatch):
-    from custom_components.voip_stack import trunk_flow
+    from custom_components.voip_stack.ha.configuration import trunk_flow
     peer,port=registrar
     monkeypatch.setattr(trunk_flow,'async_advertise_host',AsyncMock(return_value='127.0.0.1'))
     hass.config.components.update({'assist_pipeline','ffmpeg','http','lovelace','media_source','network'})
@@ -678,8 +685,8 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
 
 
 def test_trunk_destination_picker_uses_real_phone_names(hass, catalog, monkeypatch):
-    from custom_components.voip_stack.config_flow import _trunk_target_choices
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.configuration.trunk_form import _trunk_target_choices
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     monkeypatch.setattr(hass.config, 'location_name', 'Casa')
     runtime = catalog.runtime_data
     runtime.endpoints.register(PhoneEndpoint(endpoint_id='browser:initial', name='Casa', kind='browser', device_id='home-device'))
@@ -698,7 +705,7 @@ def test_trunk_destination_picker_uses_real_phone_names(hass, catalog, monkeypat
 
 async def test_home_assistant_stop_unregisters_owned_trunk_binding(hass, catalog, registrar):
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-    from custom_components.voip_stack import _register_runtime_shutdown
+    from custom_components.voip_stack.ha.composition.integration import _register_runtime_shutdown
     peer, port = registrar
     runtime = catalog.runtime_data
     runtime.trunk_configs = {'home': normalized_trunk_config({"trunk_options_interval": 30,
@@ -751,8 +758,8 @@ async def test_trunk_rejects_invalid_outbound_media_address(hass, catalog, addre
 async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(
     hass, catalog, registrar, monkeypatch, register, make_default,
 ):
-    from custom_components.voip_stack import trunk_flow
-    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
+    from custom_components.voip_stack.ha.configuration import trunk_flow
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
 
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
@@ -782,7 +789,7 @@ async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(
         identity = result["data"]["trunk_id"]
         client = sip_trunk(hass, identity)
         assert client is not None and client.ready
-        assert catalog.runtime_data.sip.component(f"pending_trunk:{identity}") is None
+        assert catalog.runtime_data.services.get(f"pending_trunk:{identity}") is None
         assert catalog.data["default_trunk_id"] == (identity if make_default else "")
         assert catalog.runtime_data.default_trunk_id == (identity if make_default else "")
     finally:

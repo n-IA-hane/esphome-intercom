@@ -1,5 +1,8 @@
 """Actual UDP local applications admit and learn only their negotiated NAT peer."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import socket
 import struct
@@ -7,16 +10,17 @@ import struct
 import pytest
 from homeassistant.config_entries import ConfigSubentry
 
-from custom_components.voip_stack.conference import ConferenceRoom
+from custom_components.voip_stack.ha.composition.conference import ConferenceRoom
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.fsm import TerminalReason
-from custom_components.voip_stack.paging import PagingCall, async_setup_paging
-from custom_components.voip_stack.paging_config import paging_group_entries
-from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
-from custom_components.voip_stack.sip_listener import SipInvite
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.ha.composition.paging import PagingCall
+from custom_components.voip_stack.ha.composition.paging_runtime import async_setup_paging
+from custom_components.voip_stack.ha.configuration.paging_config import paging_group_entries
+from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from .test_queue_call_ha import queue_lab as queue_lab
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 
@@ -149,13 +153,13 @@ async def test_paging_actual_fanout_keeps_nat_source_guards(queue_lab, monkeypat
         assert media.invite.source_host == "127.0.0.2"
         processed = asyncio.Queue()
         attachment = media.audio_leg.stream.attachment
-        original = attachment.on_rtp
+        original = attachment.on_data
 
         def observed(data, address):
             original(data, address)
             processed.put_nowait(data)
 
-        monkeypatch.setattr(attachment, "on_rtp", observed)
+        monkeypatch.setattr(attachment, "on_data", observed)
         fmt = caller.dialog.send_format
         loop = asyncio.get_running_loop()
         for sequence in range(1, 7):
@@ -177,7 +181,7 @@ async def test_paging_actual_fanout_keeps_nat_source_guards(queue_lab, monkeypat
     finally:
         await caller.terminate()
         if call_id:
-            barrier = runtime.calls.request_termination(call_id, TerminationIntent.from_external("nat_test_cleanup"))
+            barrier = runtime.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "nat_test_cleanup"))
             if barrier is not None:
                 await barrier
         if watcher is not None:
@@ -194,17 +198,40 @@ async def test_conference_actual_mixer_keeps_nat_source_guards(queue_lab, monkey
     nat, declared, wrong, recipient = (udp(host) for host in
         ("127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5"))
     room = ConferenceRoom(runtime.hass, name="VoIP QA NAT conference", local_ip="127.0.0.1")
+    from dataclasses import replace
+    from custom_components.voip_stack.ha.composition.conference import conference_manager
+    from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg, reserve_rtp_ports
+    manager = conference_manager(runtime.hass, local_ip="127.0.0.1")
+    manager.rooms[room.name] = room
     processed = asyncio.Queue()
     try:
-        assert (await room.join(incoming(fmt, declared, "nat-leg"))).status == 200
-        assert (await room.join(incoming(fmt, recipient, "other-leg", signal="127.0.0.5"))).status == 200
+        for offer in (incoming(fmt, declared, "nat-leg"),
+                incoming(fmt, recipient, "other-leg", signal="127.0.0.5")):
+            # Both wire dialogs are already established; the mixer adopts their SIP legs.
+            offer = replace(offer, initial_response_sent=True)
+            session = runtime.calls.upsert(offer.call_id, caller=offer.caller, callee=room.name,
+                state="in_call", owner="router")
+            assert runtime.calls.observe_leg(session.call_id, offer.call_id, kind=LegKind.SIP, role="caller",
+                state="in_call", sip_call_id=offer.call_id)
+            runtime.calls.set_pending_invite(session.call_id, offer)
+            leg = session.legs[offer.call_id]
+            leg.driver.bind_incoming_contract(offer)
+            reservation = reserve_rtp_ports(runtime.hass, count=1)
+            try:
+                audio = acquire_audio_leg(runtime.hass, offer, reservation.ports[0],
+                    reservation=reservation)
+                runtime.calls.attach_leg_media(session.call_id, leg.leg_id, "audio", audio)
+            finally:
+                reservation.release()
+            result = await manager.join_participation(room.name, session, leg.driver, caller=offer.caller)
+            assert result.application is session.control.application
         leg, other = room.legs["nat-leg"], room.legs["other-leg"]
         attachment = leg.media.stream.attachment
-        original = attachment.on_rtp
+        original = attachment.on_data
         def observed(data, address):
             original(data, address)
             processed.put_nowait(data)
-        monkeypatch.setattr(attachment, "on_rtp", observed)
+        monkeypatch.setattr(attachment, "on_data", observed)
         loop = asyncio.get_running_loop()
         for sequence in range(1, 7):
             await loop.sock_sendto(nat, packet(fmt, sequence), ("127.0.0.1", leg.media.local_port))

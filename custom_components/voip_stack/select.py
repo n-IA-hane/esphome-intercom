@@ -9,8 +9,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .call_queues import get_queue_manager
-from .const import DOMAIN
+from .ha.runtime.entry import get_queue_manager
+from .ha.configuration.const import DOMAIN
 
 
 async def async_setup_entry(
@@ -104,7 +104,10 @@ class QueueAgentStateSelect(SelectEntity):
         endpoint = self.manager.endpoints.get(self.endpoint_id)
         queue = self.manager.resolve(self.queue_id)
         self._attr_translation_placeholders["phone"] = endpoint.name if endpoint is not None else self.endpoint_id
-        self._attr_device_info["name"] = queue.name if queue is not None else self.queue_id
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"group:{self.queue_id}")},
+            name=queue.name if queue is not None else self.queue_id,
+        )
         if self.entity_id is not None:
             self.async_write_ha_state()
 

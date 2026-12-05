@@ -1,5 +1,7 @@
 """Two answered Cards retain their authenticated media through UAS REFER."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import json
 from dataclasses import replace
@@ -10,10 +12,10 @@ import struct
 from homeassistant.config_entries import ConfigSubentry
 import pytest
 
-from custom_components.voip_stack.account_runtime import recompute_account_availability
-from custom_components.voip_stack.phone_config import endpoint_from_subentry, migrate_browser_accounts
-from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry, migrate_browser_accounts
+from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from tests.test_canonical_account_calls_ha import (
     canonical_browser as canonical_browser, logical_browser as logical_browser,
     registered_phones as registered_phones, trunks as trunks, lab as lab,
@@ -59,9 +61,7 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
     canonical_browser, registered_phones, hass_ws_client, hass_admin_user, tmp_path, monkeypatch,
 ):
     state = canonical_browser
-    from custom_components.voip_stack.local_softphone_runtime import async_setup_local_softphone_bridge
-    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
-    async_setup_local_softphone_bridge(state.hass)
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
     entry = config_entry(state.hass)
     second = ConfigSubentry(subentry_type='phone', title='Second receiver', unique_id='phone:second',
         data={'endpoint_id': 'second', 'name': 'Second receiver', 'kind': 'browser',
@@ -143,10 +143,11 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
             'B_tx': measured(restored[1], 'tx', 880), 'A_rx': measured(restored[0], 'rx', 880)}
         assert all(not stats['errors'] for stats in restored)
         evidence['local_HELLO'] = [stats['messages'][-1] for stats in restored]
-        assert all(hello['selected_tx_rtp_format'] == 'local/websocket'
+        assert all(hello['media_transport'] == 'websocket'
+            and hello['selected_tx_rtp_format'] == hello['selected_rx_rtp_format'] == ''
             and hello['audio_direction'] == 'sendrecv' for hello in evidence['local_HELLO'])
         watching = await spectator.command('stats')
-        assert watching['media_connections'] == 0 and not watching['card']['ownedCallId']
+        assert watching['media_connections'] == 0 and not watching['card']['localMediaCallId']
         evidence['spectator_media_connections'] = watching['media_connections']
         assert watching['card']['mediaHandoff'] == {
             'previous_call_id': evidence['B_before']['card']['callId'], 'endpoint_id': identities[1]}
@@ -161,16 +162,16 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
                 await asyncio.sleep(.02)
         evidence['cleanup'] = resources(state)
         for card in cards:
-            ended = await current(card, lambda s: not s['card']['ownedCallId'] and not s['active_media'])
+            ended = await current(card, lambda s: not s['card']['localMediaCallId'] and not s['active_media'])
             assert not ended['card']['active'] and ended['card']['contextState'] is None
             assert ended['card']['tracks'] == []
     finally:
         evidence['after'] = [await card.command('stats') for card in cards if card.process is not None and card.process.returncode is None]
         evidence['snapshots'] = [_ha_softphone_state(state.hass, endpoint) for endpoint in identities]
         (tmp_path / 'DIRECT-UAS-TWO-CARDS.json').write_text(json.dumps(evidence, indent=2))
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         for session in list(state.calls.sessions.values()):
-            barrier = state.calls.request_termination(session.call_id, TerminationIntent.from_external('test_cleanup'), generation=session.generation)
+            barrier = state.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'test_cleanup'), generation=session.generation)
             if barrier is not None:
                 await barrier
         for peer in registered_phones:

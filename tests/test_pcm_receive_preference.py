@@ -1,5 +1,7 @@
 """Default 16 kHz packet preference, with independent transmit and receive clocks."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import struct
 from dataclasses import replace
 
@@ -9,7 +11,13 @@ from .voip_phase1_support import (
     _load_intercom_module, audio_format, sdp, sip_client,
 )
 from custom_components.voip_stack.core.media import leg, negotiator
+from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
+
+
+def endpoint_compatibility(role):
+    """The fixed phone keeps its native capture policy; HA uses the PBX default."""
+    return MediaCompatibility(answer_order=AnswerOrder.LOCAL) if role == "esp" else MediaCompatibility()
 
 
 @pytest.mark.parametrize("initiator", ["esp", "ha"])
@@ -35,30 +43,34 @@ def test_default_ha_and_full_esp_negotiate_both_directions(initiator, esp_suppor
         narrow = sdp.RtpPcmFormat(97, "L16", 16000, 1, 20 if esp_supports_20 else 10,
                                  max_frame_ms=20 if esp_supports_20 else 10)
         offer_options = {"send_rtp_formats": (wide, narrow), "recv_rtp_formats": (wide, narrow)}
-    offer = sdp.build_offer_directional(
+    offer = media_inputs.build_offer_directional(
         "192.0.2.1", "192.0.2.1", 40000, *local[initiator],
         local_capabilities=sip_client.HA_AUDIO_CAPABILITIES if initiator == "ha" else None,
         codec_policy=pcm_policy if initiator == "esp" else None,
+        compatibility=endpoint_compatibility(initiator),
         **offer_options,
     )
     if answerer == "esp":
         # The fixed ESP receiver asks for 10 ms independently of the native
         # transmitter's 20 ms preference and its declared fallback formats.
-        policy = replace(negotiator.policy_for_leg(*local[answerer], codec_policy=pcm_policy), default_packet_ms=10)
+        policy = replace(negotiator.policy_for_leg(*local[answerer], codec_policy=pcm_policy,
+            compatibility=endpoint_compatibility(answerer)), default_packet_ms=10)
         selected = negotiator.as_direction(leg.answer_offer(offer, policy), offer)
     else:
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             offer, *local[answerer], local_capabilities=sip_client.HA_AUDIO_CAPABILITIES,
+            compatibility=endpoint_compatibility(answerer),
         )
     assert selected is not None
     answer = sdp.build_answer_directional(
         "192.0.2.2", "192.0.2.2", 41000,
         selected.send, selected.recv, remote_sdp=offer, recv_formats=selected.recv_formats,
     )
-    accepted = sdp.negotiate_answer_directional(
+    accepted = media_inputs.negotiate_answer_directional(
         answer, *local[initiator], local_offer_sdp=offer,
         local_capabilities=sip_client.HA_AUDIO_CAPABILITIES if initiator == "ha" else None,
         codec_policy=pcm_policy if initiator == "esp" else None,
+        compatibility=endpoint_compatibility(initiator),
     )
     assert accepted is not None
     ha, esp = (selected, accepted) if answerer == "ha" else (accepted, selected)
@@ -72,7 +84,7 @@ def test_default_ha_and_full_esp_negotiate_both_directions(initiator, esp_suppor
 
     # A 10 ms-only transmitter may ignore the receiver's 20 ms preference.
     # The existing receiver repacks its packets into the chosen local quantum.
-    receiver = _load_intercom_module("rtp_audio_receiver").RtpAudioReceiver(ha.recv)
+    receiver = _load_intercom_module("core.media.rtp_audio_receiver").RtpAudioReceiver(ha.recv)
     encoder = sip_client.RtpPayloadEncoder(esp.send)
     expected, frames = [], []
     for index in range(4):

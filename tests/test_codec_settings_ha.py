@@ -9,9 +9,9 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import Context
 
 from custom_components.voip_stack.core import sdp
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.sip_ingress import SipIngressPolicy
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
+from custom_components.voip_stack.ha.configuration.store import config_entry
 
 from .test_automation_originate_ha import lab as lab
 from .test_trunk_calls_ha import trunks as trunks
@@ -49,21 +49,34 @@ async def test_registered_ingress_inherits_global_and_account_codec_rows(lab, ac
 @pytest.mark.parametrize("account_audio,destination_audio,expected", [
     (None, None, "PCMU"), (["PCMA"], None, "PCMA"), (["PCMA"], ["L16"], "L16"),
 ])
-async def test_browser_outbound_sdp_uses_effective_account_codec_policy(lab, monkeypatch, account_audio, destination_audio, expected):
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
-    from custom_components.voip_stack.roster import dump_roster_json
+async def test_browser_outbound_sdp_uses_effective_account_codec_policy(
+    lab, monkeypatch, hass_admin_user, account_audio, destination_audio, expected,
+):
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_playback
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from homeassistant.helpers import entity_registry as er
+    from .browser_document_test_inputs import connect_browser
+    from .document_media_test_inputs import connected_document, document_context
 
     entry = configure(lab, account_audio)
     if destination_audio is not None:
         destination = next(row for row in entry.subentries.values() if row.data.get("username") == "bedroom0")
         lab.hass.config_entries.async_update_subentry(entry, destination,
             data={**destination.data, "audio_codecs": destination_audio})
-    source = PhoneEndpoint("codec", "Codec browser", "browser", username="codec", device_id="codec-browser-device")
+    source = PhoneEndpoint("codec", "Codec browser", "sip_account", username="codec", device_id="codec-browser-device")
     lab.runtime.endpoints.register(source)
+    entity = er.async_get(lab.hass).async_get_or_create(
+        "event", "voip_stack", "codec-call", config_entry=entry,
+        suggested_object_id="codec_call",
+    )
+    lab.runtime.endpoints.update(source.endpoint_id, entity_ids=(entity.entity_id,))
+    document_id = "codec-document"
+    connect_browser(lab.runtime, source.endpoint_id, document_id=document_id, user_id=hass_admin_user.id)
     lab.runtime.endpoints.update("bedroom0", availability="available")
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    assert lab.runtime.transport_config["advertise_host"] == "127.0.0.1"
     monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     peer = lab.phones[0]
 
@@ -76,25 +89,39 @@ async def test_browser_outbound_sdp_uses_effective_account_codec_policy(lab, mon
         peer.answered.set()
 
     monkeypatch.setattr(peer, "answer", answer)
-    await lab.hass.services.async_call("voip_stack", "call", {
-        "device_id": source.device_id, "destination": "bedroom0",
-    }, blocking=True)
-    async with asyncio.timeout(2):
-        while _ha_softphone_state(lab.hass, source.endpoint_id)["state"] != "in_call":
-            await asyncio.sleep(.01)
-    current = _ha_softphone_state(lab.hass, source.endpoint_id)
-    assert {item.encoding for item in sdp.offered_pcm_formats(peer.invites[-1].body)} == {expected}
-    assert not sdp.offered_video_formats(peer.invites[-1].body)
-    await lab.hass.services.async_call("voip_stack", "hangup", {
-        "device_id": source.device_id, "call_id": current["call_id"],
-    }, blocking=True)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+    context = document_context(lab.runtime, source.endpoint_id, document_id)
+    action = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
+        "device_id": source.device_id, "destination": "bedroom0", "media_client_id": document_id,
+    }, blocking=True, context=context))
+    try:
+        async with connected_document(lab, source.endpoint_id, document_id, command=action) as document:
+            await action
+            async with asyncio.timeout(2):
+                while _ha_softphone_state(lab.hass, source.endpoint_id)["state"] != "in_call":
+                    await asyncio.sleep(.01)
+                playback = browser_media_playback(lab.calls, document.media.call_id,
+                    source.endpoint_id, document_id=document_id)
+                assert playback is not None
+                await playback.wait_ready(fail_on_detach=True)
+            current = _ha_softphone_state(lab.hass, source.endpoint_id)
+            assert document.media.call_id == current["call_id"]
+            assert document.socket.contracts
+            assert {item.encoding for item in sdp.offered_pcm_formats(peer.invites[-1].body)} == {expected}
+            assert not sdp.offered_video_formats(peer.invites[-1].body)
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": source.device_id, "call_id": current["call_id"],
+            }, blocking=True, context=context)
+    finally:
+        if not action.done():
+            action.cancel()
+        await asyncio.gather(action, return_exceptions=True)
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("audio,expected", [(None, ("PCMU",)), (["PCMA"], ("PCMA",))])
 async def test_trunk_policy_inherits_global_media_without_mutating_storage(lab, audio, expected):
-    from custom_components.voip_stack.codec_settings import effective_codec_policy
-    from custom_components.voip_stack.config import normalized_trunk_config
+    from custom_components.voip_stack.ha.configuration.codec_settings import effective_codec_policy
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 
     configure(lab)
     raw = {} if audio is None else {"trunk_audio_codecs": audio}
@@ -128,7 +155,7 @@ async def test_sip_target_leg_uses_destination_account_codec_policy(lab, monkeyp
     await dial(lab, context)
     assert {item.encoding for item in sdp.offered_pcm_formats(peer.invites[-1].body)} == {"PCMA"}
     await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=context)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -148,15 +175,21 @@ async def test_registered_pcma_source_reaches_l16_destination_without_policy_int
     try:
         await asyncio.to_thread(caller.dial, "transfer_b")
         session, = lab.calls.sessions.values()
-        source = lab.calls.artifact_for(session.call_id, "caller_invite")
-        destination = lab.calls.sip_client_for(lab.calls.bridge_link_for(session.call_id))
+        source_leg = next(leg for leg in session.legs.values() if leg.endpoint_id == "transfer_a")
+        destination_leg = next(leg for leg in session.legs.values() if leg.endpoint_id == "transfer_b")
+        source = source_leg.driver.media_source().invite
+        destination = destination_leg.driver.media_source().invite
         assert source.send_format.encoding == source.recv_format.encoding == "PCMA"
-        assert destination.dialog.send_format.encoding == destination.dialog.recv_format.encoding == "L16"
-        target_shape = (destination.dialog.send_format.sample_rate, destination.dialog.send_format.channels)
+        assert destination.send_format.encoding == destination.recv_format.encoding == "L16"
+        target_shape = (destination.send_format.sample_rate, destination.send_format.channels)
+        permanent = (source_leg, source_leg.driver, source_leg.media,
+            destination_leg, destination_leg.driver, destination_leg.media)
         relay = lab.calls.resource_for(session.call_id, "relay")
         async with asyncio.timeout(3):
             while min(relay.left_tx_packets, relay.right_tx_packets) < 30:
                 await asyncio.sleep(.01)
+        assert (session.legs[source_leg.leg_id], source_leg.driver, source_leg.media,
+            session.legs[destination_leg.leg_id], destination_leg.driver, destination_leg.media) == permanent
     finally:
         await asyncio.to_thread(caller.hangup)
         async with asyncio.timeout(3):
@@ -179,4 +212,4 @@ async def test_registered_pcma_source_reaches_l16_destination_without_policy_int
             powers = {frequency: abs(np.dot(channel, np.exp(2j * np.pi * frequency * times)))
                       for frequency in (450, 550, 650)}
             assert max(powers, key=powers.get) == 450 and powers[450] > 10000
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports

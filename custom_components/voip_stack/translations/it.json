@@ -2820,6 +2820,14 @@
         "accept_video": {
           "name": "Accetta video",
           "description": "Accetta il video offerto su un telefono browser. Disattiva per rispondere soltanto in audio, indipendentemente dalla preferenza della videocamera locale."
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
         }
       },
       "sections": {
@@ -2852,6 +2860,18 @@
         },
         "decline_reason": {
           "name": "Motivo dell'automazione"
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
+        },
+        "media_client_id": {
+          "name": "Documento del browser",
+          "description": "Identità del documento del browser. Se specificata, rifiuta solo l'offerta in attesa di questo documento."
         }
       },
       "sections": {
@@ -2976,6 +2996,14 @@
         "replaces_call_id": {
           "name": "ID della chiamata di consultazione",
           "description": "Usa la chiamata di consultazione stabilita per un trasferimento con consultazione."
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
         }
       },
       "sections": {
@@ -3006,6 +3034,14 @@
         "expected_sequence": {
           "name": "Sequenza attesa",
           "description": "Protezione facoltativa dalle automazioni obsolete, copiata dall'evento di chiamata."
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
         }
       },
       "sections": {
@@ -3021,6 +3057,14 @@
       "fields": {
         "call_id": {
           "name": "ID chiamata"
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
         }
       },
       "sections": {
@@ -3064,6 +3108,14 @@
         "trunk_id": {
           "name": "Trunk SIP in uscita",
           "description": "Linea in uscita configurata facoltativa per questa destinazione."
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
         }
       },
       "sections": {
@@ -3097,6 +3149,14 @@
         "ringing_timeout": {
           "name": "Durata squillo predefinita",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Generazione della chiamata acquisita all'avvio del comando. Rifiuta i comandi relativi a uno stato precedente."
+        },
+        "dial_id": {
+          "name": "Tentativo di chiamata",
+          "description": "Tentativo acquisito all'avvio del comando. Un comando tardivo non può modificare un tentativo successivo."
         }
       },
       "sections": {
@@ -3349,8 +3409,8 @@
         }
       }
     },
-    "set_ha_softphone_settings": {
-      "name": "Configura telefono Home Assistant",
+    "set_account_settings": {
+      "name": "Configura le impostazioni dell'account",
       "description": "Set persistent account preferences. Ring membership updates the same native group records used by the group editor.",
       "fields": {
         "device_id": {

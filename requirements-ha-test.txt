@@ -1,4 +1,6 @@
 -r requirements-test.txt
+# Strict PBX/app contracts use the same HA dependency graph as the native suite.
+mypy==2.4.1
 # Use Python >=3.14.4 for CPython's official autospec/forward-reference fix.
 # Core's runtime minimum remains unchanged; CI selects the latest 3.14 patch.
 # Native fixtures from the same immutable official Core revision as the runtime.

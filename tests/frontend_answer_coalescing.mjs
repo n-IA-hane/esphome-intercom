@@ -71,7 +71,7 @@ async function fixture() {
   engine._hass = hass;
   engine.recordAutoAnswerMedia("audio", true);
   engine.prepareAudioCall = async () => { prepares++; await preflight.promise; };
-  engine.syncOwnedSoftphoneState = async () => {};
+  engine.syncDocumentMedia = async () => {};
   function card(endpoint = "desk", call = "incoming") {
     const element = new Card();
     element.config = {mode: "ha_softphone", device_id: `${endpoint}-device`};
@@ -109,8 +109,8 @@ for (const phase of ["preflight", "answer-request"]) {
   assert.equal(first._errorMsg, "");
   assert.equal(popup._errorMsg, "");
   assert.equal(lab.engine._mediaIntent, null);
-  assert.equal(lab.engine.ownsSoftphoneSession("incoming", "desk"), true);
-  assert.equal(lab.engine._softphoneAnswerOperations.size, 0);
+  assert.equal(lab.engine.hasLocalMedia("incoming", "desk"), true);
+  assert.equal(lab.engine._phoneCommands.answerCount, 0);
 }
 
 for (const dashboardFirst of [false, true]) {
@@ -128,7 +128,7 @@ for (const dashboardFirst of [false, true]) {
   const results = await Promise.all([first, second]);
   assert.equal(lab.services.length, 1, "Dashboard and card use the same admitted answer");
   assert.equal(results[dashboardFirst ? 0 : 1].state, "in_call");
-  assert.equal(lab.engine._softphoneAnswerOperations.size, 0);
+  assert.equal(lab.engine._phoneCommands.answerCount, 0);
 }
 
 for (const [endpoint, call] of [["other-phone", "incoming"], ["desk", "different-call"]]) {
@@ -138,7 +138,7 @@ for (const [endpoint, call] of [["other-phone", "incoming"], ["desk", "different
   await settle();
   other.focusPhoneView();
   await other._answer();
-  assert.match(other._errorMsg, /already handling another phone call/i);
+  assert.match(other._errorMsg, /already handling another phone call|command is already in progress/i);
   assert.equal(lab.prepares(), 1, "Another account or call cannot borrow the pending operation");
   assert.equal(lab.services.length, 0);
   lab.preflight.resolve();
@@ -146,7 +146,7 @@ for (const [endpoint, call] of [["other-phone", "incoming"], ["desk", "different
   await pending;
   assert.equal(lab.services.length, 1);
   assert.equal(lab.services[0].data.call_id, "incoming");
-  assert.equal(lab.engine._softphoneAnswerOperations.size, 0);
+  assert.equal(lab.engine._phoneCommands.answerCount, 0);
 }
 
 {
@@ -162,8 +162,8 @@ for (const [endpoint, call] of [["other-phone", "incoming"], ["desk", "different
   await Promise.all([original, joined]);
   for (const card of [first, popup]) assert.equal(card._errorMsg, "Independent answer failure");
   assert.equal(lab.engine._mediaIntent, null);
-  assert.equal(lab.engine.ownsSoftphoneSession("incoming", "desk"), false);
-  assert.equal(lab.engine._softphoneAnswerOperations.size, 0);
+  assert.equal(lab.engine.hasLocalMedia("incoming", "desk"), false);
+  assert.equal(lab.engine._phoneCommands.answerCount, 0);
   lab.fail(false);
   popup.focusPhoneView();
   await Promise.all([popup._answer(), first._answer()]);
@@ -188,7 +188,7 @@ for (const superseded of ["call", "view"]) {
   assert.equal(first._errorMsg, "Independent answer failure");
   assert.equal(popup._errorMsg, "", "A retired waiter cannot paint an error on its replacement");
   assert.equal(lab.services.length, 1);
-  assert.equal(lab.engine._softphoneAnswerOperations.size, 0);
+  assert.equal(lab.engine._phoneCommands.answerCount, 0);
 }
 
 console.log(JSON.stringify({same_call_preflight: true, same_call_answer_request: true,

@@ -1,5 +1,14 @@
 """A retained video caller can resume audio on an ordinary SIP pickup phone."""
 
+from custom_components.voip_stack.ha.directory.directory_runtime import routing_snapshot
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import json
 import re
@@ -10,15 +19,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack.const import CONF_SIP_VIDEO
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_local_media import same_media_contract
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_local_media import same_media_contract
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from .test_automation_originate_ha import lab as lab, register_shared_phone
 from .test_trunk_calls_ha import sip_test_account
 from .test_voicemail_ha import custom_integrations as custom_integrations
@@ -47,7 +56,7 @@ async def invite(client, runtime, target):
 
 async def verify_browser_audio(lab, source, source_audio, browser):
     from aiohttp import WSMsgType
-    from custom_components.voip_stack.audio_ws import encode_audio_frame, decode_audio_frame
+    from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame, decode_audio_frame
     while True:
         try:
             source_audio.recv(65535)
@@ -119,24 +128,24 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
     ("repark_reject", None), ("repark_other_wire", None),
 ])
 async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
-    lab, monkeypatch, tmp_path, pickup_method, pickup_failure, *, selected_destination=None,
+    lab, monkeypatch, tmp_path, pickup_method, pickup_failure, hass_admin_user, *, selected_destination=None,
 ):
-    from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
         "parking": {**entry.data["parking"], "enabled": True}})
     # Configure the normal listener before accepting the first video offer.
-    from custom_components.voip_stack import endpoint_runtime
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     lab.runtime.transport_config[CONF_SIP_VIDEO] = True
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
+    assert lab.calls is not None and lab.calls.active
     for index in range(2):
         await register_shared_phone(lab, index, network=True)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
     lab.runtime.directory.replace(lab.roster)
     source_audio, source_video, picker_audio, operator_video = (
@@ -218,14 +227,14 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
     source.on_media_update = accept_source_update
     watchers = []
     evidence = {"wire": wire}
-    from custom_components.voip_stack.runtime_data import registration_data
+    from custom_components.voip_stack.ha.runtime.entry import registration_data
     route_filters = registration_data(lab.hass).route_trigger_filters
     route_key = object()
     if pickup_method == "sip_route":
         route_filters[route_key] = {"destination": "701"}
     browser_state = SimpleNamespace(lab=lab, tasks=watchers)
     try:
-        from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg as video_leg
+        from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection, video_leg as video_leg
         assert await invite(source, lab, "bedroom0") == "in_call"
         watchers.append(asyncio.create_task(source.wait_for_dialog_termination()))
         source_id = source.dialog_ids.call_id
@@ -261,7 +270,11 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         assert result["slot"] == "701" and result["call_id"] == source_id
         lot = get_parking_lot(lab.hass)
         await wait_for(lambda: "701" in lot.calls)
-        parked_media = lab.calls.resource_for(source_id, "relay")
+        parked = lot.calls["701"]
+        assert parked.session is session and parked.application is session.control.application
+        assert parked.application.commit_receipt.current
+        parked_media = parked.application.media
+        assert lab.calls.resource_for(source_id, "relay") is parked_media
         assert parked_media.audio_leg is audio_leg and parked_media.transport is identity[2]
         held = parked_media.video_hold
         assert isinstance(held, VideoHoldConnection) and held.current and held.stream is video_stream
@@ -271,8 +284,8 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         # MediaStream.closed marks the start of asynchronous cleanup. The
         # signaling leg becomes terminal only after both media owners drain.
         await wait_for(lambda: operator_leg.closed)
-        assert set(lab.runtime.rtp_port_pool["used"]) == {audio_leg.local_port, video_stream.local_port}
-        evidence.update(source_id=source_id, parked_ports=sorted(lab.runtime.rtp_port_pool["used"]))
+        assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == {audio_leg.local_port, video_stream.local_port}
+        evidence.update(source_id=source_id, parked_ports=sorted(lab.runtime.rtp_port_pool.snapshot().used_ports))
         if pickup_failure == "reject":
             # This peer refuses any needless offer. A pure reconnection must
             # still succeed: retained capability needs no port-move exchange.
@@ -295,7 +308,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             assert lab.calls.resource_for(source_id, "relay") is parked_media
             assert held.current and video_stream.attachment.owner is held
             assert parked_media._attachment.current and retained_identity() == identity
-            assert sorted(lab.runtime.rtp_port_pool["used"]) == evidence["parked_ports"]
+            assert sorted(lab.runtime.rtp_port_pool.snapshot().used_ports) == evidence["parked_ports"]
             assert same_media_contract(source.dialog, accepted_source)
             evidence["rollback_preserved"] = True
             await picker.close()
@@ -303,25 +316,26 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
                 username=picker_account.username, password=picker_account.password,
                 local_rtp_port=picker_audio.getsockname()[1], **common)
         if pickup_method in {"browser", "browser_no_video", "browser_video"}:
-            from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-            from custom_components.voip_stack.roster import RosterEntry
+            from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
             from .test_retained_browser_video_handoff_ha import attach_recipient_audio
             endpoint = PhoneEndpoint(endpoint_id="audio-browser", device_id="audio-browser-device",
                 name="Audio browser", username="audio_browser", kind=EndpointKind.BROWSER, availability="available",
                 capabilities=frozenset({"audio", "dtmf", "video"} if pickup_method != "browser_no_video"
                     else {"audio", "dtmf"}))
-            lab.runtime.endpoints.register(endpoint)
-            lab.roster.append(RosterEntry(endpoint.name,
-                metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id}))
+            from .test_parking_browser_rollback_ha import install_documents
+            from .document_media_test_inputs import document_context
+            document_id = "audio-browser-owner"
+            install_documents(lab, endpoint, hass_admin_user, document_id)
+            context = document_context(lab.runtime, endpoint.endpoint_id, document_id)
             if pickup_method == "browser_video":
-                from custom_components.voip_stack.const import CONF_VIDEO_CAMERA_SEND
+                from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_CAMERA_SEND
                 lab.runtime.transport_config[CONF_VIDEO_CAMERA_SEND] = True
             pickup = asyncio.create_task(lab.hass.services.async_call("voip_stack", "pickup", {
-                "device_id": endpoint.device_id, "slot": "701", "media_client_id": "audio-browser-owner",
+                "device_id": endpoint.device_id, "slot": "701", "media_client_id": document_id,
                 "answer_timeout": 3,
                 **({"accept_video": False, "send_video": False} if pickup_method == "browser" else
                    {"send_video": True} if pickup_method == "browser_video" else {}),
-            }, blocking=True))
+            }, blocking=True, context=context))
             watchers.append(pickup)
             await wait_for(lambda: pickup.done() or lab.calls.resource_for(source_id,
                 f"softphone_media_endpoint:{endpoint.endpoint_id}") is not None)
@@ -330,8 +344,10 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             _, boundary = await attach_recipient_audio(browser_state, endpoint, client_id="audio-browser-owner")
             await pickup
             assert not lot.calls and lab.calls.get_session(source_id) is session
-            descriptor = lab.calls.resource_for(source_id, "softphone_media")
-            assert descriptor["audio_leg"] is audio_leg
+            descriptor = lab.calls.resource_for(source_id, f"softphone_media_endpoint:{endpoint.endpoint_id}")
+            connection = lab.calls.resource_for(source_id, "relay")
+            assert connection.connected and connection.left_media is audio_leg
+            assert connection.right_media is descriptor["frame_audio"]
             assert bool(descriptor.get("camera_send_authorized")) == (pickup_method == "browser_video")
             assert same_media_contract(source.dialog, accepted_source) and len(source_offers()) == offers_before
             assert retained_identity() == identity
@@ -340,7 +356,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": endpoint.device_id}, blocking=True)
             await wait_for(lambda: not lab.calls.sessions)
-            assert not lab.runtime.rtp_port_pool["used"]
+            assert not lab.runtime.rtp_port_pool.snapshot().used_ports
             evidence["cleanup"] = True
             return
         if pickup_method == "service":
@@ -356,7 +372,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         relay = lab.calls.resource_for(source_id, "relay")
         assert lab.calls.get_session(source_id) is session and relay.left_media is audio_leg
         assert retained_identity() == identity
-        destination_client = picker if native_pickup else lab.calls.sip_client_for(lab.calls.bridge_link_for(source_id))
+        destination_client = picker if native_pickup else sip_calls.sip_client_for(lab.calls, lab.calls.bridge_link_for(source_id))
         if selected_destination is not None:
             picked_leg = next(leg for leg in session.legs.values()
                 if leg.media is not None and leg.media.audio is relay.right_media)
@@ -368,12 +384,12 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
                                                         else picked_leg.endpoint_id)
             assert session.routing_origin == admission_before[0]
             assert set(admission_before[1].endpoint_ids) <= set(session.routing_permissions.endpoint_ids)
-            from custom_components.voip_stack.routing_selection import DestinationScope
+            from custom_components.voip_stack.pbx.call.route_selection import DestinationScope
             if selected_destination.scope is DestinationScope.LOCAL_DESTINATIONS:
-                from custom_components.voip_stack.call_transfer import async_transfer_target
+                from custom_components.voip_stack.ha.sip.transfer import async_transfer_target
                 from custom_components.voip_stack.core.sip_transfer import SipReferTarget
-                from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
-                from custom_components.voip_stack.router import RouteAction, RouteDecision
+                from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+                from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
                 # The actual admitted picker must reject a later provider REFER
                 # before changing its audio connection or inviting a new target.
                 with monkeypatch.context() as routing:
@@ -381,7 +397,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
                         RouteDecision(RouteAction.TRUNK, target="12025550123"))
                     result = await async_transfer_target(lab.runtime, picked_leg.sip_call_id or picked_leg.leg_id,
                         SipReferTarget("sip:12025550123@provider.example"),
-                        source_client=picked_leg.dialog, hass=lab.hass)
+                        source_client=picked_leg.dialog, directory_reader=routing_snapshot)
                 assert not result.accepted and result.status == 403
                 assert result.state == "collected_external_destination_denied"
                 assert lab.calls.resource_for(source_id, "relay") is relay and session.live
@@ -477,14 +493,14 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             evidence["repark_video_bidirectional"] = evidence["repark_audio_bidirectional"] = True
         await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": "device-bedroom0"}, blocking=True)
         await wait_for(lambda: not lab.calls.sessions)
-        assert not lot.calls and not lab.runtime.rtp_port_pool["used"]
+        assert not lot.calls and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not lab.calls.endpoint_claims_snapshot() and not lab.calls.relays_snapshot()
         evidence["cleanup"] = True
     finally:
         route_filters.pop(route_key, None)
         (tmp_path / "video-park-audio-pickup.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for call in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(call.call_id, TerminationIntent.from_external("test_cleanup"))
+            await lab.calls.request_termination(call.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         for client in (picker, source):
             await client.close()
         for task in watchers:
@@ -513,8 +529,8 @@ async def verify_video_held(lab, video, source_video, operator_video):
     ("sip", None, True), ("service", None, True), ("sip", "commit", False),
 ])
 async def test_parking_pickup_inherits_the_retired_destination_selection(
-        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, external_allowed):
-    from custom_components.voip_stack.routing_selection import DestinationSelection
+        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, external_allowed, hass_admin_user):
+    from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
     selected = DestinationSelection.collected("bedroom0", allow_external_numbers=external_allowed)
     await test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
-        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, selected_destination=selected)
+        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, hass_admin_user, selected_destination=selected)

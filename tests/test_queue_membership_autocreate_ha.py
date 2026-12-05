@@ -11,9 +11,9 @@ pytestmark = pytest.mark.ha
 
 
 async def test_public_membership_creates_queue_policy_before_runtime_reads_it(phone_lab):
-    from custom_components.voip_stack.call_queues import async_setup_queues
-    from custom_components.voip_stack.group_config import group_records, group_subentries
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships_service
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import async_setup_queues
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, group_subentries
+    from custom_components.voip_stack.ha.services.group_membership_commands import async_set_phone_memberships_service
 
     lab = phone_lab
     account, device = add_account(lab, "Operator")
@@ -54,3 +54,29 @@ async def test_public_membership_creates_queue_policy_before_runtime_reads_it(ph
         assert not manager.policies and not manager.agent_states
     finally:
         await manager.close()
+
+
+async def test_account_unloaded_during_authorization_cannot_create_a_queue(phone_lab, monkeypatch):
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.configuration.group_records import group_records
+    from custom_components.voip_stack.ha.services import service_endpoints
+    from custom_components.voip_stack.ha.services.group_membership_commands import async_set_phone_memberships_service
+
+    lab = phone_lab
+    _, device = add_account(lab, "Operator")
+    authorize = service_endpoints.async_require_phone_service_control
+
+    async def unload_after_authorization(hass, call, *, endpoint):
+        await authorize(hass, call, endpoint=endpoint)
+        lab.entry.runtime_data = None
+
+    monkeypatch.setattr(service_endpoints, "async_require_phone_service_control", unload_after_authorization)
+    try:
+        with pytest.raises(ServiceValidationError, match="configuration changed"):
+            await async_set_phone_memberships_service(ServiceCall(
+                lab.hass, "voip_stack", "set_phone_memberships",
+                {"phone": device.id, "field": "queues", "value": ["New support"]},
+            ))
+        assert group_records(lab.entry) == {}
+    finally:
+        lab.entry.runtime_data = lab.runtime

@@ -6,22 +6,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack import media_ports
+from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
+from custom_components.voip_stack.ha.media import media_ports
 from custom_components.voip_stack.core import rtp, sdp
-from custom_components.voip_stack.media_leg import MediaConnection
-from custom_components.voip_stack.sip_video_relay import VideoRtpPeer
-from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
+from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
+from custom_components.voip_stack.drivers.sip.sip_video_relay import VideoRtpPeer
+from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection, video_leg
 from .sip_peer_sockets import bind_media_pair
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("withdrawn", [False, True])
-@pytest.mark.parametrize("successor", [False, True])
+@pytest.mark.parametrize("successor", [False, True, "same-peer", "consumer-round-trip"])
 async def test_failed_video_activation_restores_only_its_exact_contract(
     monkeypatch, socket_enabled, withdrawn, successor,
 ):
-    runtime = SimpleNamespace(rtp_port_pool={})
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     local_pair, remote_pair = bind_media_pair(), bind_media_pair()
     stream = media_ports.acquire_media_stream(object(), local_pair[0].getsockname()[1],
@@ -51,7 +53,21 @@ async def test_failed_video_activation_restores_only_its_exact_contract(
         assert stream.attachment is not initial_token
         assert video_leg(stream).peer is (None if withdrawn else candidate.peer)
         assert connection.rollback()
-        if successor:
+        if successor == "same-peer":
+            # Even an unchanged SDP or a second withdrawal is a newer decision.
+            current = video_leg(stream).peer
+            video_leg(stream).accept(current)
+            assert not candidate.rollback_activation()
+            assert video_leg(stream).peer is current
+        elif successor == "consumer-round-trip":
+            newer = MediaConnection(stream.prepare_disconnect(object()))
+            newer.commit()
+            assert newer.rollback()
+            assert stream.attachment is initial_token
+            current = video_leg(stream).peer
+            assert not candidate.rollback_activation()
+            assert video_leg(stream).peer is current
+        elif successor:
             newer = replace(peer, video_format=replace(fmt, direction="sendonly"),
                 local_video_format=replace(fmt, direction="sendonly"))
             video_leg(stream).accept(newer)
@@ -85,5 +101,5 @@ async def test_failed_video_activation_restores_only_its_exact_contract(
         await stream.close()
         for sock in (*local_pair, *remote_pair):
             sock.close()
-    assert not runtime.rtp_port_pool["used"]
-    assert not runtime.rtp_port_pool["leases"]
+    assert not runtime.rtp_port_pool.snapshot().used_ports
+    assert not runtime.rtp_port_pool.snapshot().lease_counts

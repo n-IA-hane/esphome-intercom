@@ -422,7 +422,7 @@ def _refer_scenario(target: str) -> str:
 
 async def _run_refer() -> dict[str, object]:
     from custom_components.voip_stack.core import sip_transfer
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     callee = ReferCalleePeer(20020)
     callee.start()

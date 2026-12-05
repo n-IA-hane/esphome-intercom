@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
 from .support.sip_policy import configured_registrar_policy
 
 from .voip_phase1_support import (
@@ -21,7 +23,7 @@ from .voip_phase1_support import (
     types,
     unittest,
 )
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
 class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
@@ -60,7 +62,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 ]
                 writer.write(sip.build_request(
                     "INVITE", f"sip:Casa@{local}:{sip_port}", headers,
-                    sdp.build_offer(local, local, rtp_port + 2, [audio]).encode(),
+                    media_inputs.build_offer(local, local, rtp_port + 2, [audio]).encode(),
                 ))
                 await writer.drain()
                 while True:
@@ -266,7 +268,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await server.start())
         reader, writer = await asyncio.open_connection(local, sip_port)
         try:
-            body = sdp.build_offer(local, local, rtp_port + 2, [audio]).encode()
+            body = media_inputs.build_offer(local, local, rtp_port + 2, [audio]).encode()
             raw = sip.build_request(
                 "INVITE",
                 f"sip:HA@{local}:{sip_port}",
@@ -537,7 +539,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
             )
 
         def accepted(invite):
-            from custom_components.voip_stack.sip_server_state import answered_media_contract
+            from custom_components.voip_stack.drivers.sip.sip_server_state import answered_media_contract
             body = answer(invite)
             return sip_listener.SipInviteResult(200, "OK", answer_sdp=body,
                 media_contract=answered_media_contract(invite, body))
@@ -578,7 +580,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 ("Contact", f"<sip:Wildix@{local}:43210>"),
                 ("Content-Type", "application/sdp"),
             ]
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 local,
                 local,
                 remote_rtp,

@@ -10,7 +10,7 @@ from .voip_phase1_support import _load_intercom_module, _reserved_udp_ports, aud
 from custom_components.voip_stack.core.media.bridge import payload_relay_compatible
 from .permanent_media_support import close_relay, make_relay
 
-relay_module = _load_intercom_module('sip_rtp_bridge')
+relay_module = _load_intercom_module('drivers.sip.sip_rtp_bridge')
 PcmFrameConverter = _load_intercom_module('core.audio_pcm').PcmFrameConverter
 
 

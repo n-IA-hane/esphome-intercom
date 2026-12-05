@@ -18,7 +18,7 @@ from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers import config_validation as cv
 from homeassistant.setup import async_setup_component
 
-from custom_components.voip_stack.announcement_media import async_audio_stream
+from custom_components.voip_stack.ha.media.announcement_media import async_audio_stream
 from custom_components.voip_stack.core import rtp
 
 from .test_automation_originate_ha import lab as lab, dial, sequence, assert_call_resources_released
@@ -164,6 +164,8 @@ async def test_interrupted_playback_reaps_decoder_and_call(lab, media_file, tmp_
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
     context = Context()
     result = await dial(lab, context)
+    session = lab.calls.get_session(result["call_id"], generation=result["generation"])
+    assert session is not None
     task = asyncio.create_task(lab.hass.services.async_call('voip_stack', 'play_media', {
         'call_id':result['call_id'], 'expected_generation':result['generation'],
         'timeout': 1 if ending == 'timeout' else 10,
@@ -179,6 +181,7 @@ async def test_interrupted_playback_reaps_decoder_and_call(lab, media_file, tmp_
     if ending == 'cancel':
         task.cancel()
     await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),3)
+    await asyncio.wait_for(session.terminated.wait(), 3)
     await lab.hass.async_block_till_done()
     assert processes and all(p.returncode is not None for p in processes)
     assert not lab.calls.sessions

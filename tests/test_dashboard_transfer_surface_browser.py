@@ -78,15 +78,21 @@ def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embe
         card.get_by_role("button", name="Transfer", exact=True).click()
         page.wait_for_function("transfers.length===1&&!card._transferDraft")
         assert page.evaluate("transfers[0].service_data") == {
-            "device_id": "desk-device", "call_id": "active-call", "destination": "other"}
+            "device_id": "desk-device", "call_id": "active-call", "destination": "other",
+            "expected_generation": 7}
     elif finish == "cancel":
         card.get_by_role("button", name="Cancel transfer", exact=True).click()
         assert page.evaluate("card._transferDraft") is None
         assert page.evaluate("transfers") == []
     else:
         page.evaluate("""() => {
-          card._applySoftphoneSnapshot({...card._softphoneSnapshot,state:'idle',
-            sequence:card._softphoneSnapshot.sequence+1});card._render();
+          push({state:'idle',can_attach_media:false,terminal_reason:'remote_hangup'});
+          phone={...phone,state:'idle',calls:[]};
+          for(const record of streams){
+            if(record.active&&record.request.type==='voip_stack/subscribe_phone_states'){
+              record.callback({kind:'delta',revision:2,phones:[phone]});
+            }
+          }
         }""")
         page.wait_for_function("!card._transferDraft")
         expect(card.get_by_role("button", name="Transfer", exact=True)).to_be_hidden()

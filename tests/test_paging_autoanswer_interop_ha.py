@@ -5,9 +5,9 @@ import re
 
 import pytest
 
-from custom_components.voip_stack import paging
+from custom_components.voip_stack.ha.services import paging
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from .test_automation_originate_ha import assert_call_resources_released, tts_fixture
 from .test_paging_ha import announce, manager
 from .test_paging_authorization_ha import prepare_paging
@@ -38,7 +38,7 @@ def require_header_autoanswer(phones, monkeypatch, header):
 
 @pytest.mark.parametrize("header", ["Call-Info", "Alert-Info"])
 async def test_announcement_reaches_header_controlled_intercom_peer(lab, monkeypatch, header):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab)
     require_header_autoanswer(lab.phones, monkeypatch, header)
     result = await asyncio.wait_for(paging.async_announce(announce(lab, answer_timeout=1)), 6)

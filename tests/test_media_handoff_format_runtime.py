@@ -1,6 +1,8 @@
 """Actual receive handoff and browser concealment retain the PCM contract."""
 
 import asyncio
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from collections import defaultdict
 import socket
 import struct
@@ -11,11 +13,11 @@ import pytest
 
 from .voip_phase1_support import _load_audio_ws_runtime_module, _load_intercom_module, audio_format, audio_pcm as audio_pcm, rtp, sdp
 
-frames = _load_intercom_module("audio_ws_frames")
-receiver_module = _load_intercom_module("rtp_audio_receiver")
-audio_module = _load_intercom_module("audio_media_leg")
+frames = _load_intercom_module("drivers.ws.audio_ws_frames")
+receiver_module = _load_intercom_module("core.media.rtp_audio_receiver")
+audio_module = _load_intercom_module("drivers.sip.audio_media_leg")
 from .permanent_media_support import attach_runtime, make_audio_leg  # noqa: E402 - load fixture modules before media helpers
-relay_module = _load_intercom_module("sip_rtp_bridge")
+relay_module = _load_intercom_module("drivers.sip.sip_rtp_bridge")
 
 
 def native_leg(fmt):
@@ -144,7 +146,8 @@ def test_browser_playout_plc_and_recovery_follow_real_sample_format(pcm_format, 
     pcm = _encode_independent(values, pcm_format)
     values = _decode_independent(pcm, fmt)
     counters = defaultdict(int)
-    playout = frames.BrowserPcmPlayout(fmt, counters)
+    from custom_components.voip_stack.core.media.pcm_playout import PcmPlayout
+    playout = PcmPlayout(fmt, counters)
     for _ in range(playout.target_frames):
         playout.append(pcm)
     for _ in range(playout.target_frames):
@@ -173,68 +176,69 @@ def test_browser_playout_plc_and_recovery_follow_real_sample_format(pcm_format, 
 
 @pytest.mark.parametrize("failure", ["prepare", "cancel", "stale"])
 async def test_failed_browser_connection_keeps_live_transport_and_original_owner(monkeypatch, failure):
-    from .test_dahua_audio_socket import _Browser
+    from .socket_document_test_inputs import SocketBrowser
+    from .socket_document_test_inputs import connected_socket_document
 
-    view = _load_audio_ws_runtime_module()
-    browser = _Browser()
+    _load_audio_ws_runtime_module()
     fmt = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10)
     owner = native_leg(fmt)
-    peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    peer.bind(("127.0.0.1", 0))
-    peer.setblocking(False)
-    owner.remote_port = peer.getsockname()[1]
-    await owner.start(reporting=False)
-    call_id = "connection-failure"
-    registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime()
+    registry = _load_intercom_module("pbx.runtime.registry").CallRegistry()
     registry.activate()
-    registry.upsert(call_id, state="in_call", owner="ha_softphone")
-    registry.add_leg(call_id, call_id, role="callee", state="in_call")
-    registry.attach_leg_media(call_id, call_id, "audio", owner)
-    hass = SimpleNamespace(store={"call_id": call_id})
-    attach_runtime(hass, registry)
-    monkeypatch.setattr(view, "media_capture_enabled", lambda _: False)
-    monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_args: hass.store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_args, **_kwargs: (asyncio.Event(), lambda: None))
-    session = view._SoftphoneMediaSession(call_id=call_id, local_rtp_port=owner.local_port,
-        remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
-        send_format=fmt, recv_format=fmt, audio_leg=owner)
-    worker = asyncio.create_task(view._run_audio_session(hass, browser, session, endpoint_id="default"))
+    hass = SimpleNamespace(store={"call_id": "connection-failure"}, data={})
+    runtime = attach_runtime(hass, registry, compose_drivers=True)
+    endpoint = _load_intercom_module("pbx.account.phone_endpoint").PhoneEndpoint(
+        endpoint_id="default", name="Browser", kind="browser")
+    runtime.endpoints.register(endpoint)
+    registry.bind_endpoint_registry(runtime.endpoints)
+    call = registry.upsert("connection-failure", state="in_call", owner="ha_softphone",
+        source_endpoint_id="default")
+    registry.claim_endpoint(call.call_id, "default", role="source")
+    registry.add_leg(call.call_id, "sip-peer", kind=LegKind.SIP, role="callee", state="in_call")
+    registry.attach_leg_media(call.call_id, "sip-peer", "audio", owner)
     try:
-        async with asyncio.timeout(2):
-            while session.prepared_attachment is None or not session.prepared_attachment.attachment.current:
-                await asyncio.sleep(0)
-        original = session.prepared_attachment.attachment
-        transport, protocol = owner.transport, owner.transport.get_protocol()
-        if failure == "stale":
-            pending = owner.prepare_consumer("successor", on_pcm=lambda *_: None)
-            owner.prepare_media_update(owner.contract).commit()
-            with pytest.raises(_load_intercom_module("media_leg").StaleMediaConnection):
-                pending.commit()
-        else:
-            def fail(*_args, **_kwargs):
-                if failure == "cancel":
-                    raise asyncio.CancelledError()
-                raise RuntimeError("injected connection preparation failure")
-            fail.same_pcm_format = audio_module.PcmFrameConverter.same_pcm_format
-            with monkeypatch.context() as patcher:
-                patcher.setattr(audio_module, "PcmFrameConverter", fail)
-                with pytest.raises(asyncio.CancelledError if failure == "cancel" else RuntimeError):
-                    owner.prepare_consumer("successor", on_pcm=lambda *_: None)
-        assert original.current and not transport.is_closing()
-        assert owner.transport is transport and transport.get_protocol() is protocol
-        data = np.full(480, 1234, dtype=">i2").tobytes()
-        await asyncio.get_running_loop().sock_sendto(peer, rtp.build_packet(
-            rtp.RtpPacket(96, 10, 4800, 0x123456, data)), ("127.0.0.1", owner.local_port))
-        async with asyncio.timeout(2):
-            delivered = await browser.audio.get()
-        assert delivered[1:] == np.full(480, 1234, dtype="<i2").tobytes()
-        assert not worker.done()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+            peer.bind(("127.0.0.1", 0))
+            peer.setblocking(False)
+            owner.remote_port = peer.getsockname()[1]
+            browser = SocketBrowser()
+            async with connected_socket_document(hass, runtime, call, owner, browser,
+                    endpoint_id="default", document_id="handoff-document") as graph:
+                original = owner.attachment
+                assert original.current and graph.connection.right_media is owner
+                lease, transport, protocol = graph.source.audio_leg.document, owner.transport, owner.transport.get_protocol()
+                if failure == "stale":
+                    pending = owner.prepare_consumer("successor", on_pcm=lambda *_: None)
+                    owner.prepare_media_update(owner.contract).commit()
+                    with pytest.raises(_load_intercom_module("pbx.bridge.media_leg").StaleMediaConnection):
+                        pending.commit()
+                else:
+                    def fail(*_args, **_kwargs):
+                        if failure == "cancel":
+                            raise asyncio.CancelledError()
+                        raise RuntimeError("injected connection preparation failure")
+                    fail.same_pcm_format = audio_module.PcmFrameConverter.same_pcm_format
+                    with monkeypatch.context() as patcher:
+                        patcher.setattr(audio_module, "PcmFrameConverter", fail)
+                        with pytest.raises(asyncio.CancelledError if failure == "cancel" else RuntimeError):
+                            owner.prepare_consumer("successor", on_pcm=lambda *_: None)
+                assert original is owner.attachment and original.current and not transport.is_closing()
+                assert graph.source.audio_leg.document is lease and lease.current and graph.connection.connected
+                assert owner.transport is transport and transport.get_protocol() is protocol
+                # One 20-ms document output contains both 10-ms native RTP
+                # packets, in their original order and without concealment.
+                for offset, level in enumerate((1234, 2345)):
+                    payload = np.full(480, level, dtype=">i2").tobytes()
+                    await asyncio.get_running_loop().sock_sendto(peer, rtp.build_packet(
+                        rtp.RtpPacket(96, 10 + offset, 4800 + 480 * offset, 0x123456, payload)),
+                        ("127.0.0.1", owner.local_port))
+                async with asyncio.timeout(2):
+                    while not any((delivered := await browser.audio.get())[1:]):
+                        pass
+                assert delivered[1:] == b"".join(np.full(480, value, dtype="<i2").tobytes()
+                    for value in (1234, 2345))
+                assert not graph.worker.done()
+            assert owner.transport is transport and not transport.is_closing()
     finally:
-        browser.messages.put_nowait(None)
-        await asyncio.wait_for(worker, 2)
-        assert owner.transport is not None and not owner.transport.is_closing()
+        await registry.shutdown()
         await owner.close()
-        peer.close()
+    assert owner.closed

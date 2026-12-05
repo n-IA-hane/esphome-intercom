@@ -4,6 +4,7 @@ from copy import deepcopy
 from urllib.parse import quote
 
 import pytest
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from custom_components.voip_stack.config_flow import VoipStackConfigFlow
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
@@ -36,7 +37,7 @@ async def register_client(lab, phone, *, host='127.0.0.9', port=42000):
 
 
 async def test_new_esp_and_manual_account_use_stored_username_as_logical_identity(managed):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, phone_endpoint_id, sip_account_phone_data
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, phone_endpoint_id, sip_account_phone_data
 
     lab = managed
     await lab.controller.async_sync()
@@ -58,7 +59,7 @@ async def test_new_esp_and_manual_account_use_stored_username_as_logical_identit
 
 async def test_v7_3_upgrade_rekeys_only_typed_references_and_keeps_native_owners(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
 
     old = 'esphome:old-hardware-key'
     data = {'initial_phone_created': True,
@@ -147,11 +148,12 @@ async def test_upgrade_collision_reports_repair_without_changing_any_native_reco
 
 
 async def test_sip_registration_keeps_managed_account_callable_without_native_api(managed):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import routing_snapshot
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.router import resolve_ha_router, RouteAction
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import routing_snapshot
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
 
     lab = managed
     await lab.controller.async_sync()
@@ -175,8 +177,8 @@ async def test_sip_registration_keeps_managed_account_callable_without_native_ap
 
 @pytest.mark.parametrize('api,registered', [(True, False), (False, False), (False, True), (True, True)])
 async def test_account_availability_follows_sip_contacts_instead_of_native_api(managed, api, registered):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
 
     lab = managed
     await lab.controller.async_sync()
@@ -194,7 +196,7 @@ async def test_account_availability_follows_sip_contacts_instead_of_native_api(m
 
 @pytest.mark.parametrize('shared', [False, True])
 async def test_hardware_removal_respects_exclusive_account_and_shared_sip_client_ownership(managed, shared):
-    from custom_components.voip_stack.managed_phones import managed_records
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_records
 
     lab = managed
     await lab.controller.async_sync()
@@ -228,7 +230,7 @@ async def test_hardware_removal_respects_exclusive_account_and_shared_sip_client
 @pytest.mark.parametrize('version,minor,kind', [(6, 4, 'browser'), (7, 0, 'sip_account'), (7, 2, 'sip_account')])
 async def test_older_release_login_and_native_subentry_survive_upgrade(hass, version, minor, kind):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
 
     entry = MockConfigEntry(domain='voip_stack', version=version, minor_version=minor, data={'initial_phone_created': True})
     entry.add_to_hass(hass)
@@ -243,8 +245,8 @@ async def test_older_release_login_and_native_subentry_survive_upgrade(hass, ver
 
 
 async def test_equal_display_labels_keep_distinct_username_owners(phone_lab):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
-    from custom_components.voip_stack.endpoint_registry import EndpointAmbiguousError
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointAmbiguousError
 
     lab = phone_lab
     for username in ['alice', 'bob']:
@@ -259,7 +261,7 @@ async def test_equal_display_labels_keep_distinct_username_owners(phone_lab):
 
 async def test_legacy_managed_binding_joins_only_its_existing_account_without_merging_accounts(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
 
     legacy = {'device_id': 'hardware', 'origin_entry_id': 'native', 'mac': '84c7bb000001',
               'username': 'kept-login', 'password': 'fixture-kept-password', 'display_name': 'Hardware label'}
@@ -284,9 +286,9 @@ async def test_automation_created_before_upgrade_keeps_native_account_selector_o
     from homeassistant.components.automation import DATA_COMPONENT
     from homeassistant.setup import async_setup_component
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.const import CALL_EVENT
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 
     lab = phone_lab
     lab.hass.config_entries.async_update_entry(lab.entry, version=7, minor_version=3)
@@ -317,11 +319,11 @@ async def test_automation_created_before_upgrade_keeps_native_account_selector_o
     assert automation.raw_config == before
     session = lab.runtime.sip.upsert('post-upgrade-ring', state='ringing', owner='router',
         caller='Standard SIP caller', callee='Casa', dest_endpoint_id='Casa')
-    lab.runtime.sip.add_leg(session.call_id, 'post-upgrade-callee', role='callee',
+    lab.runtime.sip.add_leg(session.call_id, 'post-upgrade-callee', kind=LegKind.SIP, role='callee',
         state='ringing', endpoint_id='Casa')
     lab.runtime.sip.claim_endpoint(session.call_id, 'Casa', role='destination')
     await lab.hass.async_block_till_done()
-    from custom_components.voip_stack.phone_state import phone_states
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states
     assert phone_states(lab.hass)['Casa']['state'] == 'ringing'
     lab.hass.bus.async_fire(CALL_EVENT, {'call_id': session.call_id, 'generation': session.generation})
     await lab.hass.async_block_till_done()
@@ -383,9 +385,10 @@ async def test_upgrade_rebinds_queue_ownership_and_archive_access_without_changi
 
 
 async def test_saved_ha_endpoint_reference_is_not_a_public_sip_alias(hass):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.sip_account_identity import ha_event_payload, resolve_ha_endpoint
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.presentation.account_fields import ha_event_payload
+    from custom_components.voip_stack.ha.configuration.account_references import resolve_ha_endpoint
 
     old, username = 'sip:old-native-id', 'Account @ 100%'
     entry = MockConfigEntry(domain='voip_stack', version=7, minor_version=4,
@@ -406,7 +409,7 @@ async def test_saved_ha_endpoint_reference_is_not_a_public_sip_alias(hass):
 
 async def test_native_write_failure_rolls_back_queue_bindings_and_registry_owners(hass, monkeypatch):
     from homeassistant.helpers.storage import Store
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
 
     old, username = 'sip:former-account', 'Restored account'
     entry = MockConfigEntry(domain='voip_stack', version=7, minor_version=3,
@@ -455,10 +458,10 @@ async def test_native_write_failure_rolls_back_queue_bindings_and_registry_owner
 
 
 async def test_ldap_invalid_record_does_not_block_an_independent_account_search():
-    from custom_components.voip_stack.ldap_server import LdapDirectoryServer, matches
-    from custom_components.voip_stack.ldap_codec import Filter
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer, matches
+    from custom_components.voip_stack.core.utilities.ldap_codec import Filter
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     username = 'Account, @ 100%'
     invalid = RosterEntry(id='oversized', name='x' * 5000,
@@ -482,7 +485,7 @@ async def test_ldap_invalid_record_does_not_block_an_independent_account_search(
 ])
 async def test_generated_ha_login_uses_exact_origin_reference_and_preserves_native_owners(hass, origin, expected):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
 
     old = 'browser:legacy'
     entry = MockConfigEntry(domain='voip_stack', version=7, minor_version=3, data={'initial_phone_created': True})
@@ -556,8 +559,8 @@ async def test_generated_login_rebinds_both_old_username_and_endpoint_without_to
 
 @pytest.mark.parametrize('offline', [False, True])
 async def test_managed_generated_login_uses_verified_native_name_or_defers_until_inventory(phone_lab, offline):
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
 
     lab = phone_lab
     native = lab.native.runtime_data
@@ -618,7 +621,7 @@ async def test_account_migration_activates_existing_registrar_setting_once_for_a
 
 
 async def test_new_enabled_account_activates_server_but_existing_account_updates_preserve_off(hass):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, update_phone_subentry
     key = 'sip_registrar_enabled'
     entry = MockConfigEntry(domain='voip_stack', version=7, minor_version=4,
         data={'initial_phone_created': True, key: False}, options={key: False})

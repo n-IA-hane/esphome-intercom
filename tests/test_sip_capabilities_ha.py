@@ -1,5 +1,15 @@
 """Advisory OPTIONS uses real signaling without owning a media session."""
 
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -12,11 +22,11 @@ import pytest
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.directory_runtime import compose_directory_entries
-from custom_components.voip_stack.sip_listener import SipTcpServer, SipUdpEndpoint
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar
+from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+from custom_components.voip_stack.drivers.sip.sip_listener import SipTcpServer, SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from .test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 
@@ -127,22 +137,25 @@ async def register_peer(lab, peer, username="caps", *, call_id="registration", c
 @pytest.mark.parametrize("source", ["managed-capabilities", "registered-contact"])
 @pytest.mark.parametrize("receive_twenty", [False, True])
 async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime(
-    trunks, monkeypatch, source, receive_twenty, record_property,
+    trunks, monkeypatch, source, receive_twenty, record_property, hass_admin_user,
 ):
     """Real public origination and answer parsing cannot downgrade48/10 to16/10."""
     import re
     import struct
 
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     from custom_components.voip_stack.core import rtp
-    from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+    from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
 
     lab = trunks
     source_phone = PhoneEndpoint(endpoint_id="browser:pcm", name="Browser PCM",
         device_id="browser-pcm-device", kind=EndpointKind.BROWSER, availability="available")
-    lab.runtime.endpoints.register(source_phone)
+    document_id = 'directional-pcm-document'
+    context = await register_documents(
+        lab, (source_phone,), hass_admin_user, (document_id,)
+    )
     offers = []
 
     def independent_answer(request, media_port):
@@ -160,7 +173,7 @@ async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime
 
     transport = None
     if source == "registered-contact":
-        registrar = lab.calls.component("registrar")
+        registrar = _integration_services(lab.hass).get("registrar")
         registrar.enabled = True
         registrar.update_accounts([*registrar.accounts.values(), SipAccount("caps", "Caps", "fixture-only")])
         transport, peer = await lab.hass.loop.create_datagram_endpoint(
@@ -200,21 +213,27 @@ async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime
         destination = "bedroom0"
     lab.runtime.directory.replace(lab.roster)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-
     def current_client():
         active = lab.runtime.endpoints.require(source_phone.endpoint_id).active_call_id
-        return lab.calls.sip_client_for(active) if active else None
+        session = lab.calls.get_session(active) if active else None
+        clients = tuple(leg.dialog for leg in session.legs.values()
+            if leg.dialog is not None) if session is not None else ()
+        return clients[0] if len(clients) == 1 else None
 
     call_id = ""
+    tasks = []
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source_phone.device_id, "destination": destination,
-        }, blocking=True)
+        session, document, command = await begin_call(
+            lab, source_phone, destination, document_id, context, tasks
+        )
+        await command
         await wait_until(lambda: (client := current_client()) is not None and client.dialog is not None)
+        await wait_until(lambda: session.answer_committed)
         call_id = lab.runtime.endpoints.require(source_phone.endpoint_id).active_call_id
-        dialog = lab.calls.sip_client_for(call_id).dialog
+        dialog = current_client().dialog
+        assert session.committed_state.answer_committed
+        assert document_audio_port(find_document_participant(session, source_phone.endpoint_id)) is document.media.frame_audio
+        assert document.media.frame_audio.attachment.current
         record_property("wire_offer", offers[0])
         assert (dialog.send_format.sample_rate, dialog.send_format.frame_ms) == (48000, 10)
         assert (dialog.recv_format.sample_rate, dialog.recv_format.frame_ms) == (16000, 20)
@@ -235,7 +254,8 @@ async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime
         if call_id:
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": source_phone.device_id, "call_id": call_id,
-            }, blocking=True)
+            }, blocking=True, context=context)
+        await drain_tasks(tasks)
         if transport is not None:
             transport.close()
     assert not lab.calls.sessions
@@ -246,7 +266,7 @@ async def test_peer_origin_full_sdp_uses_ha_receiver_quantum_and_rejects_only_vi
     from custom_components.voip_stack.core.audio_format import (
         HA_SIP_PCM_FORMATS, HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
     )
-    from custom_components.voip_stack.sip_listener import SipInviteResult
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult
 
     accepted = []
 
@@ -331,6 +351,9 @@ async def test_authenticated_renewal_preserves_only_identical_binding_cache(chan
     assert (await registrar.handle_register(first, ("127.0.0.1", 41000), "UDP")).status == 200
     old = registrar.registered_contacts("caps")[0]
     old.capabilities = sdp.options_capabilities(CAPS + b"a=ptime:10\r\n")
+    from custom_components.voip_stack.drivers.sip.sip_runtime import select_registered_outbound_flow
+    catalog, = registrar.registered_roster_entries()
+    selected, = catalog.sip_contacts.contacts()
     request = authorized_register(registrar, cseq=2,
         contact="sip:caps@127.0.0.1:42000" if change == "contact" else "sip:caps@127.0.0.1:41000",
         call_id="new-registration" if change == "call-id" else "registration",
@@ -340,12 +363,18 @@ async def test_authenticated_renewal_preserves_only_identical_binding_cache(chan
     updated = next(item for item in registrar.registered_contacts("caps") if item.cseq == 2)
     assert (updated.capabilities == old.capabilities) == (change == "same")
     assert (updated.capability_generation == old.capability_generation) == (change == "same")
+    live = registrar.registered_contacts("caps")
+    if any(row.capability_generation == selected.lease.generation for row in live):
+        admitted = select_registered_outbound_flow(registrar, selected.uri, entry=catalog)
+        assert admitted is not None and admitted.generation == selected.lease.generation
+    else:
+        with pytest.raises(ConnectionError, match="registration has changed"):
+            select_registered_outbound_flow(registrar, selected.uri, entry=catalog)
 
 
 @pytest.mark.parametrize("change", ["renewal", "contact", "flow", "call-id", "generation", "aba", "registrar", "manager"])
 async def test_late_discovery_publishes_only_to_its_current_binding_lifetime(monkeypatch, change):
-    from custom_components.voip_stack import sip_capabilities as module
-    from custom_components.voip_stack import config_entry_runtime
+    from custom_components.voip_stack.ha.sip import capabilities as module
 
     registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("caps", "Caps", "fixture-only")],
         local_ip="127.0.0.1", local_sip_port=5060)
@@ -359,8 +388,7 @@ async def test_late_discovery_publishes_only_to_its_current_binding_lifetime(mon
     monkeypatch.setattr(module, "sip_registrar", lambda _hass: current["registrar"])
     monkeypatch.setattr(module, "sip_endpoint_manager", lambda _hass: current["manager"])
     refresh = AsyncMock()
-    monkeypatch.setattr(config_entry_runtime, "async_refresh_directory", refresh)
-    task = asyncio.create_task(module.async_probe(object(), "caps"))
+    task = asyncio.create_task(module.async_probe(object(), "caps", refresh=refresh))
     await asyncio.sleep(0)
     if change in {"renewal", "contact", "flow", "call-id"}:
         request = authorized_register(registrar, cseq=2,
@@ -393,7 +421,7 @@ async def test_late_discovery_publishes_only_to_its_current_binding_lifetime(mon
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_two_accounts_on_same_udp_tuple_do_not_share_capabilities(trunks):
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount(name, name, "fixture-only") for name in ("first", "second")])
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
@@ -441,7 +469,7 @@ async def test_unknown_video_attributes_cannot_change_audio_capability_evidence(
 @pytest.mark.parametrize("outcome", ["timeout", 401, 405, "empty", "no-ptime", "known", "wrong-type"])
 async def test_register_discovery_is_advisory_and_final_invite_remains_authoritative(trunks, outcome):
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("caps", "Caps", "fixture-only")])
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
@@ -539,7 +567,7 @@ async def read_stream_message(reader):
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_registered_tcp_discovery_reuses_authenticated_connection_and_has_no_media_owner(trunks):
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount("caps", "Caps", "fixture-only")])
     reader, writer = await asyncio.open_connection("127.0.0.1", lab.runtime.transport_config["sip_port"])
@@ -565,7 +593,7 @@ async def test_registered_tcp_discovery_reuses_authenticated_connection_and_has_
         assert binding.capabilities["sip_audio_tx_formats"] == ["L16/48000/1", "L16/16000/1"]
         assert binding.capabilities["sip_audio_receiver_ptime"] == 0
         assert not lab.calls.sessions
-        from custom_components.voip_stack.runtime_data import sip_endpoint_manager
+        from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
         manager = sip_endpoint_manager(lab.hass)
         assert len(manager.tcp_server._tcp_writers) == 1
         assert not manager.tcp_server.endpoint._client_transaction_responses
@@ -652,7 +680,7 @@ async def test_options_wire_describes_audio_without_allocating_a_call(socket_ena
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_capability_upgrade_replaces_previous_contact_generation(trunks, receive_twenty):
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("caps", "Caps", "fixture-only")])
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
@@ -678,13 +706,13 @@ async def test_capability_upgrade_replaces_previous_contact_generation(trunks, r
 
 @pytest.mark.parametrize("receive_twenty", [False, True])
 def test_options_receiver_envelope_does_not_invent_transmitter_quanta(receive_twenty):
-    from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 
     # A Contact's receiver ceiling constrains our sender. Its ptime cannot
     # establish fixed quanta for its own transmitter.
     body = capability_body(receive_twenty, ptime=10)
     capabilities = sdp.options_capabilities(body)
-    selected_contact = SimpleNamespace(metadata={**capabilities, "sip_capabilities_known": True})
+    selected_contact = ContactEntry("contact", metadata={**capabilities, "sip_capabilities_known": True})
     profile = sip_target_rtp_audio_profile(selected_contact)
     assert profile is not None
     assert all(not item.times.fixed for item in profile.evidence.sends)

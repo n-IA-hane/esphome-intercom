@@ -22,7 +22,7 @@ from .sdp_parser import (
     parse_video_sdp,
 )
 from .sdp_types import RtpH264Format, RtpVideoDirection, RtpVideoFormat, SdpError
-from .media.codecs import STATIC_VIDEO_RTPMAP
+from .rtp_codecs import STATIC_VIDEO_RTPMAP
 
 _RFC6184_DEFAULT_PROFILE_LEVEL_ID = "42000a"
 
@@ -732,15 +732,6 @@ def _unique_video_payloads(
         selected.setdefault(int(fmt.payload_type), fmt)
     return tuple(selected.values())
 
-
-def video_static_rtp_mapping(payload_type: int) -> tuple[str, int, int] | None:
-    """Return static video identity from the shared codec registry."""
-    return STATIC_VIDEO_RTPMAP.get(payload_type)
-
-
-def video_static_rtp_payload(mapping: tuple[str, int, int]) -> int | None:
-    """Return the same registry's preferred static number for an offered codec."""
-    return next((number for number, meaning in STATIC_VIDEO_RTPMAP.items() if meaning == mapping), None)
 
 _VIDEO_ENCODING_ALIASES = {
     "H264": "H264",

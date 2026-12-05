@@ -1,5 +1,17 @@
 """HA session and media authorization in Chromium, without a card login."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -12,9 +24,9 @@ from urllib.parse import urlencode
 import pytest
 from pytest_homeassistant.common import MockUser
 
-from custom_components.voip_stack.authorization import _endpoint_permission_entity_ids
-from custom_components.voip_stack.entity_identity import shared_entity_ids
-from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot as real_peer_snapshot
+from custom_components.voip_stack.ha.web.authorization import _endpoint_permission_entity_ids
+from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot as real_peer_snapshot
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_browser_logical_availability_ha import resources
 from tests.test_shared_account_codec_media_ha import measure_browser
@@ -44,17 +56,15 @@ async def native_local_accounts(lab, monkeypatch):
     """Two persisted SIP accounts declared for HA, without SIP in the browser."""
     from homeassistant.config_entries import ConfigSubentry
     from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack import invite_router, peer_snapshot
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
-    from custom_components.voip_stack.local_softphone_runtime import (
-        async_setup_local_softphone_bridge, async_shutdown_local_softphone_bridge,
-    )
-    from custom_components.voip_stack.phone_config import endpoint_from_subentry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.sip import invite_router
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     entry = config_entry(lab.hass)
     for name in ("Reception", "Office"):
@@ -74,20 +84,21 @@ async def native_local_accounts(lab, monkeypatch):
     # real implementation at module import so its consumers all retain the
     # production roster without accidentally setting a mock as its own effect.
     peer_snapshot.async_build_peer_snapshot.side_effect = real_peer_snapshot
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", roster_from_peers)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", roster_from_peers)
     monkeypatch.setattr(invite_router, "_roster_from_peers", roster_from_peers)
     lab.runtime.directory.replace(compose_directory_entries(lab.hass, [],
-        lab.calls.component("registrar").registered_roster_entries()))
+        _integration_services(lab.hass).get("registrar").registered_roster_entries()))
     bindings = HaCardBindings(lab.hass, entry, lab.runtime,
         lambda ids: recompute_account_availability(lab.hass, ids))
     lab.runtime.ha_bindings = bindings
     await bindings.async_start()
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+    documents = bind_entry_documents(lab.hass, lab.runtime)
     recompute_account_availability(lab.hass)
-    async_setup_local_softphone_bridge(lab.hass)
     try:
         yield lab
     finally:
-        async_shutdown_local_softphone_bridge(lab.hass)
+        documents.close()
         await bindings.async_close()
 
 
@@ -126,25 +137,35 @@ async def test_HA_session_media_permissions_two_accounts_and_real_reload(
                                   device_id=source.ha_device_id, microphone_hz=650)
         await callee.start_native(client, tmp_path / "callee", operator, operator_token,
                                   device_id=target.ha_device_id, microphone_hz=950)
+        await until(lambda: runtime.runtime.browser_documents.count(source.endpoint_id) == 1
+            and runtime.runtime.browser_documents.count(target.endpoint_id) == 1)
         denied_state = await callee.command("control", command={"type": "voip_stack/ha_softphone_state",
             "device_id": source.ha_device_id})
         assert not denied_state["success"] and "unauthorized" in denied_state["error"].lower()
         await caller.command("dial", destination="Office")
         await callee.command("wait-answer")
         await callee.command("answer")
-        first = await media_stats(caller, lambda state: state["card"]["audioReady"]
+        await asyncio.gather(*(media_stats(browser, lambda state: state["card"]["audioReady"]
             and state["card"]["stats"].get("received", 0) >= 40
             and state["card"]["stats"].get("sent", 0) >= 40)
-        second = await media_stats(callee, lambda state: state["card"]["audioReady"]
-            and state["card"]["stats"].get("received", 0) >= 40
-            and state["card"]["stats"].get("sent", 0) >= 40)
+            for browser in (caller, callee)))
+        # Both producers are now live. Measure fresh views of the same duplex
+        # phase, rather than a caller snapshot captured before callee startup.
+        first, second = await asyncio.gather(caller.command("stats"), callee.command("stats"))
         call_id = first["card"]["callId"]
         document_id = second["card"]["mediaClientId"]
         assert call_id and second["card"]["callId"] == call_id
         assert first["native_auth"] == second["native_auth"] == ["auth_required", "auth_ok"]
         session = runtime.calls.get_session(call_id)
-        assert session.metadata["controller_user_ids"] == {"Reception": hass_admin_user.id, "Office": operator.id}
-        assert runtime.runtime.local_bridge.get_call(call_id) is not None
+        assert session.controllers.endpoint_user_ids == {"Reception": hass_admin_user.id, "Office": operator.id}
+        connection = runtime.calls.resource_for(call_id, "relay")
+        assert connection is not None and connection.connected
+        for endpoint_id, user_id in (("Reception", hass_admin_user.id), ("Office", operator.id)):
+            participant = find_document_participant(session, endpoint_id)
+            assert participant is not None and participant.driver.current()
+            assert document_audio_port(participant).attachment.current
+            grant = session.controllers.document_grant_for(participant.leg_id)
+            assert grant.leg is participant and grant.user_id == user_id
         evidence["duplex"] = {"Reception_rx": measure_browser(first, call_id, "rx", 950),
             "Office_rx": measure_browser(second, call_id, "rx", 650),
             "Reception_tx": measure_browser(first, call_id, "tx", 650),
@@ -241,9 +262,9 @@ async def test_real_Chromium_audio_round_trip_through_independent_SIPp_RTP_echo(
     try:
         destination = f"sip:echo@127.0.0.1:{peer_port}"
         if route == "shared_account":
-            from custom_components.voip_stack.sip_registrar import SipAccount
+            from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
-            registrar = runtime.calls.component("registrar")
+            registrar = _integration_services(runtime.hass).get("registrar")
             registrar.update_accounts([*registrar.accounts.values(),
                 SipAccount("Office", "Office", "isolated-fixture-only")])
             evidence["registration"] = await register_sipp_account(tmp_path / "registration",
@@ -273,23 +294,34 @@ async def test_real_Chromium_audio_round_trip_through_independent_SIPp_RTP_echo(
                     evidence["SIP_winner_HA_observer"] = {"state": observed["card"]["state"],
                         "media_websockets": 0, "microphone_tracks": 0,
                         "can_attach_media": observed_snapshot["can_attach_media"]}
-                # Production diagnostics publish every five seconds outside
-                # debug mode; wait for that public sample instead of treating
-                # the initial packet count as the live transport total.
-                async with asyncio.timeout(7):
-                    while True:
-                        snapshot = await card.command("snapshot")
-                        if snapshot["rtp_tx_packets"] >= 40 and snapshot["rtp_rx_packets"] >= 40:
-                            break
-                        await asyncio.sleep(.05)
+                # The browser owns native frames; RTP belongs to the exact
+                # permanent SIP participant talking to this independent peer.
+                session = runtime.calls.get_session(call_id)
+                browser_participant = find_document_participant(session, source.endpoint_id)
+                assert browser_participant is not None and browser_participant.driver.current()
+                assert document_audio_port(browser_participant).attachment.current
+                peer_participants = [leg for leg in session.legs.values()
+                    if leg.sip_call_id and leg.dialog is not None
+                    and leg.dialog.dialog is not None
+                    and leg.dialog.dialog.remote_sip_port == peer_port]
+                assert len(peer_participants) == 1
+                peer_participant = peer_participants[0]
+                peer_audio = peer_participant.media.audio
+                await until(lambda: peer_audio.tx_packets >= 40 and peer_audio.rx_packets >= 40, seconds=7)
+                snapshot = await card.command("snapshot")
+                assert snapshot["generation"] == session.generation
+                assert snapshot["rtp_tx_packets"] == snapshot["rtp_rx_packets"] == 0
+                assert snapshot["selected_tx_rtp_format"] == snapshot["selected_rx_rtp_format"] == "local/websocket"
+                assert peer_participant.driver.current() and not peer_audio.closed
                 evidence["snapshot"] = snapshot
                 # The shared account fork has a browser-facing L16 leg and an
                 # independently negotiated SIP destination. Check the actual
                 # SIP dialog rather than confusing its codec with the browser
                 # participant's public media projection.
-                dialogs = [candidate.dialog for candidate in runtime.calls.sip_clients_snapshot().values()
+                dialogs = [candidate.dialog for candidate in sip_calls.sip_clients_snapshot(runtime.calls).values()
                     if candidate.dialog is not None and candidate.dialog.remote_sip_port == peer_port]
                 assert len(dialogs) == 1
+                assert peer_participant.dialog.dialog is dialogs[0]
                 peer_formats = {"tx": dialogs[0].send_format.wire_token(),
                     "rx": dialogs[0].recv_format.wire_token()}
                 assert all("PCMU" in value for value in peer_formats.values())
@@ -297,9 +329,11 @@ async def test_real_Chromium_audio_round_trip_through_independent_SIPp_RTP_echo(
                 evidence["independent_peer_formats"] = peer_formats
                 evidence["audio"] = {"microphone_tx": measure_browser(state, call_id, "tx", 650),
                     "external_echo_rx": measure_browser(state, call_id, "rx", 650),
-                    "browser": state["card"], "rtp_tx_packets": snapshot["rtp_tx_packets"],
-                    "rtp_rx_packets": snapshot["rtp_rx_packets"]}
-                assert snapshot["rtp_tx_packets"] >= 40 and snapshot["rtp_rx_packets"] >= 40
+                    "browser": state["card"], "rtp_tx_packets": peer_audio.tx_packets,
+                    "rtp_rx_packets": peer_audio.rx_packets,
+                    "rtp_participant_id": peer_participant.leg_id,
+                    "sip_wire_call_id": peer_participant.sip_call_id}
+                assert peer_audio.tx_packets >= 40 and peer_audio.rx_packets >= 40
                 # SIPp clears echo sockets before its final screen. SIGUSR2 is
                 # its documented read-only statistics dump while the call lives.
                 peer.send_signal(signal.SIGUSR2)

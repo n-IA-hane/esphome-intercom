@@ -7,20 +7,23 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from homeassistant.exceptions import ServiceValidationError
+from custom_components.voip_stack.ha.services.plan_errors import translate_plan_failures
+from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
 import pytest
 
-from custom_components.voip_stack import call_forwarder
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.endpoint_session import CallEventContext
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-from custom_components.voip_stack.runtime_data import VoipStackRuntime, require_runtime_data
+from custom_components.voip_stack.ha.composition.routing import call_forwarder
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.call.session import CallEventContext
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime, require_runtime_data
 
 
 pytestmark = pytest.mark.ha
 
 
-def _runtime(registry: SipEndpointRuntime | None = None) -> call_forwarder.ForwardRuntime:
+def _runtime(registry: CallRegistry | None = None) -> call_forwarder.ForwardRuntime:
     resolver = Mock()
     resolver.for_call.return_value = resolver
     hass = SimpleNamespace()
@@ -32,7 +35,7 @@ def _runtime(registry: SipEndpointRuntime | None = None) -> call_forwarder.Forwa
         trunk_config={},
         endpoints=endpoints,
         phones=PhoneAdapterRegistry(hass, endpoints),
-        sip=registry or SipEndpointRuntime(allow_dark_sessions=True),
+        sip=registry or CallRegistry(allow_dark_sessions=True),
     ))
     hass.config_entries = SimpleNamespace(async_entries=lambda _domain: [entry])
     return call_forwarder.ForwardRuntime(
@@ -40,12 +43,18 @@ def _runtime(registry: SipEndpointRuntime | None = None) -> call_forwarder.Forwa
         config=config,
         local_ip="127.0.0.1",
         route_resolver=resolver,
-        browser_leg_for_member=Mock(),
-        defer_invite_to_softphone=Mock(),
+        browser_legs_for_member=Mock(return_value=()),
         prepare_outbound_leg=Mock(),
-        publish_pending_ringing=Mock(),
-        start_local_assist_bridge=Mock(),
     )
+
+
+def forward_commands(runtime):
+    """Bind the same active endpoint and Call owner used by the actual command."""
+    from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
+
+    registry = require_runtime_data(runtime.hass).sip
+    registry.activate()
+    return call_forwarder.bind_forward_admission(runtime, registry)
 
 
 def _registry(
@@ -54,8 +63,8 @@ def _registry(
     state: str = "ringing",
     sequence: int = 4,
     route_history: tuple[str, ...] = (),
-) -> SipEndpointRuntime:
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+) -> CallRegistry:
+    registry = CallRegistry(allow_dark_sessions=True)
     session = registry.upsert("call-1", state=state)
     session.artifacts.pending_invite = invite
     session.event_context = CallEventContext(
@@ -82,9 +91,8 @@ async def test_forward_rejects_invalid_public_request(
     on_failure: str,
     message: str,
 ) -> None:
-    with pytest.raises(ServiceValidationError, match=message):
-        await call_forwarder.async_forward_existing_call(
-            _runtime(),
+    with pytest.raises(PlanAdmissionError, match=message):
+        await forward_commands(_runtime()).forward(
             call_id=call_id,
             destination=destination,
             on_failure=on_failure,
@@ -93,9 +101,9 @@ async def test_forward_rejects_invalid_public_request(
 
 @pytest.mark.asyncio
 async def test_forward_validation_error_exposes_translation_contract() -> None:
+    boundary = translate_plan_failures(forward_commands(_runtime()).forward)
     with pytest.raises(ServiceValidationError) as captured:
-        await call_forwarder.async_forward_existing_call(
-            _runtime(),
+        await boundary(
             call_id="",
             destination="Test",
         )
@@ -124,9 +132,8 @@ async def test_forward_rejects_stale_snapshot_before_route_mutation(
     session = registry.get_session("call-1")
     before = (session.revision, session.state, session.event_context.sequence)
 
-    with pytest.raises(ServiceValidationError, match=message):
-        await call_forwarder.async_forward_existing_call(
-            runtime,
+    with pytest.raises(PlanAdmissionError, match=message):
+        await forward_commands(runtime).forward(
             call_id="call-1",
             destination="Test",
             expected_state=expected_state,
@@ -141,15 +148,15 @@ async def test_forward_rejects_stale_snapshot_before_route_mutation(
 @pytest.mark.asyncio
 async def test_forward_rejects_route_loop_and_missing_invite() -> None:
     registry = _registry(invite=object(), route_history=("hop",) * 8)
-    with pytest.raises(ServiceValidationError, match="exceeded 8 routing hops"):
-        await call_forwarder.async_forward_existing_call(
-            _runtime(registry), call_id="call-1", destination="Test"
+    with pytest.raises(PlanAdmissionError, match="exceeded 8 routing hops"):
+        await forward_commands(_runtime(registry)).forward(
+            call_id="call-1", destination="Test"
         )
 
     registry = _registry()
-    with pytest.raises(ServiceValidationError, match="not a forwardable"):
-        await call_forwarder.async_forward_existing_call(
-            _runtime(registry), call_id="call-1", destination="Test"
+    with pytest.raises(PlanAdmissionError, match="no forwardable participation"):
+        await forward_commands(_runtime(registry)).forward(
+            call_id="call-1", destination="Test"
         )
 
 
@@ -161,9 +168,9 @@ async def test_forward_rejects_concurrent_owner_without_replacing_it() -> None:
     session = registry.get_session("call-1")
 
     try:
-        with pytest.raises(ServiceValidationError, match="already being forwarded"):
-            await call_forwarder.async_forward_existing_call(
-                _runtime(registry), call_id="call-1", destination="Test"
+        with pytest.raises(PlanAdmissionError, match="already being forwarded"):
+            await forward_commands(_runtime(registry)).forward(
+            call_id="call-1", destination="Test"
             )
         assert not owner.cancelled()
         assert registry.task_for("call-1", "forward") is owner
@@ -174,18 +181,60 @@ async def test_forward_rejects_concurrent_owner_without_replacing_it() -> None:
         await asyncio.gather(owner, return_exceptions=True)
 
 
+@pytest.mark.asyncio
+async def test_superseded_forward_releases_admission_but_keeps_late_task_supervised():
+    from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
+
+    registry = _registry(invite=object(), state="in_call")
+    session = registry.get_session("call-1")
+    claim = session.control.admit_route()
+    session.artifacts.forward_claim = claim
+    completed = asyncio.Event()
+    predecessor = session.create_task(completed.wait(), name="forward")
+    successor = None
+    try:
+        session.install_conversation_control("bridge")
+        assert not claim.current and not predecessor.done()
+        admission = call_forwarder._ForwardAdmission(_runtime(registry),
+            call_forwarder.ForwardRequest(call_id=session.call_id,
+                selection=DestinationSelection("Test"), on_failure="resume",
+                expected_state="", expected_sequence=0, initial_selection=False,
+                trunk_id="", precondition=None, control_endpoint_id="",
+                resolved_decision=None, ring_timeout=None, queue_offer=None), registry)
+        assert admission.previous_worker(registry, session.artifacts) is None
+        assert not session.artifacts.forward_claim
+        assert registry.task_for(session.call_id, "forward") is None
+        assert predecessor in session.tasks and not predecessor.cancelled()
+        next_claim = session.control.admit_route()
+        session.artifacts.forward_claim = next_claim
+        successor = session.create_task(asyncio.Event().wait(), name="forward")
+        completed.set()
+        await predecessor
+        assert registry.task_for(session.call_id, "forward") is successor
+        assert session.artifacts.forward_claim is next_claim and next_claim.current
+        assert successor in session.tasks and not successor.done()
+    finally:
+        completed.set()
+        if successor is not None:
+            successor.cancel()
+        await asyncio.gather(predecessor, *([successor] if successor is not None else ()),
+            return_exceptions=True)
+
+
 @pytest.mark.parametrize("direct_uri", [False, True])
 @pytest.mark.parametrize("collected", [False, True])
 async def test_forbidden_external_forward_preserves_current_call(monkeypatch, direct_uri, collected):
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack.router import RouteAction, RouteDecision
-    from custom_components.voip_stack.routing_selection import DestinationSelection
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+    from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
+    from custom_components.voip_stack.pbx.call.origin import CallPermissions
 
     invite = object()
     registry = _registry(invite=invite)
     session = registry.get_session("call-1")
-    session.owner = "ha_softphone"
-    session.metadata.update(source_endpoint_id="sip:restricted")
+    session.describe_owner("ha_softphone")
+    session.update_participants(source_endpoint_id="sip:restricted")
+    session.set_routing(permissions=CallPermissions(("sip:restricted",)))
     monkeypatch.setattr(registry, "transition", Mock(
         side_effect=AssertionError("permission failure changed the source")))
     before = (session.revision, dict(session.metadata), session.state, session.owner)
@@ -200,12 +249,13 @@ async def test_forbidden_external_forward_preserves_current_call(monkeypatch, di
     monkeypatch.setattr(call_forwarder, "_async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr(call_forwarder, "_roster_from_peers", lambda *_: [])
     monkeypatch.setattr(call_forwarder, "_registered_roster_entries", lambda _: [])
-    with pytest.raises(ServiceValidationError) as caught:
-        await call_forwarder.async_forward_existing_call(
-            runtime, call_id="call-1", destination="441234567890",
+    with pytest.raises(PlanAdmissionError) as caught:
+        await forward_commands(runtime).forward(
+            call_id="call-1", destination="441234567890",
             selection=(DestinationSelection.collected("441234567890") if collected else None),
         )
-    assert caught.value.translation_key == (
+    assert caught.value.cause is TerminalReason.FORBIDDEN
+    assert caught.value.code == (
         "collected_external_destination_denied" if collected else "external_calls_disabled")
     assert (session.revision, dict(session.metadata), session.state, session.owner) == before
     assert not session.artifacts.forward_claim and not session.tasks and not session.named_tasks
@@ -216,23 +266,35 @@ async def test_forbidden_external_forward_preserves_current_call(monkeypatch, di
 
 @pytest.mark.asyncio
 async def test_outgoing_route_selection_returns_the_owned_transfer_task(monkeypatch):
-    from custom_components.voip_stack import route_decisions
+    from custom_components.voip_stack.ha.automation import route_decisions
 
     registry = _registry()
-    pending = {"outgoing_automation": True}
+    from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
+    pending = PendingRoute(outgoing_automation=True)
     session = registry.get_session("call-1")
     session.artifacts.pending_route = pending
+    completed = asyncio.Event()
+
+    async def delayed_result(work):
+        await completed.wait()
+        return await work
+
     monkeypatch.setattr(call_forwarder, "create_runtime_task",
-                        lambda _hass, coro: asyncio.create_task(coro, eager_start=False))
+                        lambda _hass, coro: asyncio.create_task(delayed_result(coro), eager_start=False))
     select = Mock()
     monkeypatch.setattr(route_decisions, "set_pending_route_decision", select)
 
-    task = await call_forwarder.async_forward_existing_call(
-        _runtime(registry), call_id="call-1", destination="Reception",
+    task = await forward_commands(_runtime(registry)).forward(
+            call_id="call-1", destination="Reception",
     )
-    assert isinstance(task, asyncio.Task)
-    assert session.tasks == {task}
-    assert session.artifacts.pending_route is pending
-    assert not task.done()
-    assert await task == call_forwarder.TransferResult("started", "Reception")
-    assert select.call_args.args[1]["destination"] == "Reception"
+    try:
+        assert isinstance(task, asyncio.Task)
+        assert session.tasks == {task}
+        assert session.artifacts.pending_route is pending
+        assert not task.done()
+        completed.set()
+        assert await task == call_forwarder.TransferResult("started", "Reception")
+        assert select.call_args.args[1]["destination"] == "Reception"
+    finally:
+        completed.set()
+        await asyncio.gather(task, return_exceptions=True)

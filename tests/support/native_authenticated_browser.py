@@ -14,10 +14,10 @@ import wave
 from aiohttp import web
 from homeassistant.setup import async_setup_component
 
-from custom_components.voip_stack.audio_ws_view import async_register_audio_ws_view
+from custom_components.voip_stack.ha.web.audio_ws_view import async_register_audio_ws_view
 from custom_components.voip_stack.frontend import JSModuleRegistration
-from custom_components.voip_stack.video_ws_view import async_register_video_ws_view
-from custom_components.voip_stack.websocket_api import async_register_websocket_api
+from custom_components.voip_stack.ha.web.video_ws_view import async_register_video_ws_view
+from custom_components.voip_stack.ha.web.websocket_api import async_register_websocket_api
 
 from .shared_codec_browser import Card
 from .shared_codec_peer import tone_pcm

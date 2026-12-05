@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .audio_codec_context import audio_codec_context
 from .audio_format import AudioFormat, PcmFormat
+
+if TYPE_CHECKING:
+    from av.stream import Stream
+    from av import AudioCodecContext, AudioFrame, AudioResampler, Packet
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_FMTP_CHARS = 2048
@@ -52,18 +58,18 @@ def _playback_cutoff(max_playback_rate: int) -> int:
 class OpusDecoder:
     sample_rate: int
     channels: int
-    frame_ms: int = 20
-    _av: object = field(init=False, repr=False)
-    _ctx: object = field(init=False, repr=False)
-    _resampler: object = field(init=False, repr=False)
+    frame_ms: float = 20
+    _packet: type[Packet[Stream]] = field(init=False, repr=False)
+    _ctx: AudioCodecContext = field(init=False, repr=False)
+    _resampler: AudioResampler = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         try:
             import av
         except Exception as err:  # pragma: no cover - depends on HA runtime deps.
             raise RuntimeError("PyAV is required for Opus RTP decoding") from err
-        self._av = av
-        self._ctx = av.CodecContext.create("opus", "r")
+        self._packet = av.Packet
+        self._ctx = audio_codec_context("opus", "r")
         self._resampler = av.AudioResampler(
             format="s16", layout="mono", rate=self.sample_rate
         )
@@ -76,7 +82,7 @@ class OpusDecoder:
         from .rtp import opus_packet_duration_ms
 
         opus_packet_duration_ms(payload)
-        frames = self._ctx.decode(self._av.Packet(payload))
+        frames = self._ctx.decode(self._packet(payload))
         if not frames:
             return b""
         chunks: list[bytes] = []
@@ -85,7 +91,7 @@ class OpusDecoder:
                 channels = frame.to_ndarray()
                 if channels.dtype.kind == "f":
                     interleaved = np.clip(channels.T.reshape(-1), -1.0, 1.0)
-                    scaled = np.minimum(interleaved * 32768.0, 32767.0).astype("<i2")
+                    scaled = np.minimum(np.multiply(interleaved, 32768.0), 32767.0).astype("<i2")
                     chunks.append(scaled.tobytes())
                 else:
                     interleaved = channels.T.reshape(-1).astype("<i2", copy=False)
@@ -97,19 +103,19 @@ class OpusDecoder:
 class OpusEncoder:
     sample_rate: int
     channels: int
-    frame_ms: int = 20
+    frame_ms: float = 20
     bit_rate: int = 64000
     fmtp: str = ""
-    _av: object = field(init=False, repr=False)
-    _ctx: object = field(init=False, repr=False)
+    _frame: type[AudioFrame] = field(init=False, repr=False)
+    _ctx: AudioCodecContext = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         try:
             import av
         except Exception as err:  # pragma: no cover - depends on HA runtime deps.
             raise RuntimeError("PyAV is required for Opus RTP encoding") from err
-        self._av = av
-        self._ctx = av.CodecContext.create("libopus", "w")
+        self._frame = av.AudioFrame
+        self._ctx = audio_codec_context("libopus", "w")
         self._ctx.sample_rate = self.sample_rate
         self._ctx.layout = "stereo" if self.channels == 2 else "mono"
         self._ctx.format = "s16"
@@ -132,7 +138,7 @@ class OpusEncoder:
         if len(pcm) != expected:
             raise ValueError(f"Opus encoder expected {expected} bytes, got {len(pcm)}")
         samples = np.frombuffer(pcm, dtype="<i2").reshape(1, -1)
-        frame = self._av.AudioFrame.from_ndarray(
+        frame = self._frame.from_ndarray(
             samples,
             format="s16",
             layout="stereo" if self.channels == 2 else "mono",

@@ -70,7 +70,7 @@ def test_window_identity_uses_real_navigation_type(scenario):
         original = await open_engine(context, base)
         original_id = await original.evaluate("engine.mediaClientId")
         if scenario == "opener_clone":
-            await original.evaluate("engine.claimSoftphoneSession('call-A','desk')")
+            await original.evaluate("engine.retainLocalMedia('call-A','desk')")
             async with context.expect_page() as opening:
                 await original.evaluate("url=>window.open(url,'_blank')", base)
             clone = await opening.value
@@ -89,12 +89,16 @@ def test_window_identity_uses_real_navigation_type(scenario):
             assert ids[0] != ids[1], "Separate real reloads retained a legacy shared identity"
             assert all(value.startswith("media2-") for value in ids)
         else:
-            await original.evaluate("engine.claimSoftphoneSession('call-A','desk')")
+            await original.evaluate("engine.retainLocalMedia('call-A','desk')")
             await original.reload()
             await original.wait_for_function("window.engine")
             assert await original.evaluate("performance.getEntriesByType('navigation')[0].type") == "reload"
             assert await original.evaluate("engine.mediaClientId") == original_id
-            assert await original.evaluate("engine.softphoneCallIdFor('desk')") == "call-A"
+            assert await original.evaluate("engine.localMediaCallIdFor('desk')") == ""
+            assert not await original.evaluate("engine.documentMediaAuthorized('call-A','desk')")
+            assert await original.evaluate("JSON.parse(sessionStorage.getItem('voip_stack_media_resume_hints_v1')).desk") == {
+                "call_id": "call-A", "generation": 0, "microphone_muted": False,
+            }
             await original.evaluate("history.pushState({},'', '/?view=second')")
             assert await original.evaluate("engine.mediaClientId") == original_id
             fresh = await open_engine(context, base)
@@ -110,7 +114,7 @@ class SoftwareCallPeer:
         self.state = {"endpoint_id": "desk", "device_id": "desk-device", "name": "Desk",
                       "state": "idle", "call_id": "", "enabled": True, "available": True,
                       "capabilities": ["audio"], "audio_mode": "full_duplex",
-                      "audio_direction": "sendrecv", "sequence": 1}
+                      "audio_direction": "sendrecv", "sequence": 1, "generation": 0}
         self.owner = ""
         self.controls = set()
         self.subscriptions = {}
@@ -121,6 +125,9 @@ class SoftwareCallPeer:
         self.delay_calling_event = False
         self.start_reply = asyncio.Event()
         self.start_reply.set()
+        self.state_reply = asyncio.Event()
+        self.state_reply.set()
+        self.pending_state_queries = 0
 
     def attach(self, app):
         app.router.add_post("/rpc", self.rpc)
@@ -128,17 +135,26 @@ class SoftwareCallPeer:
         app.router.add_get("/api/voip_stack/ws", self.media)
 
     def snapshot(self, client_id=""):
-        # Native HA adds owner status only when a media_client_id was supplied.
+        # This controlled peer publishes the document authorization explicitly.
+        # A local correlation hint or an open socket cannot supply that grant.
         result = dict(self.state)
+        result["can_control"] = True
         if client_id:
-            result["media_owner"] = "other" if self.owner and client_id != self.owner else "self"
+            owns_media = bool(self.owner and client_id == self.owner)
+            active = result["state"] in {"calling", "ringing", "connecting", "in_call"}
+            result.update(
+                media_owner=("self" if owns_media else "other" if self.owner else "available"),
+                owns_media=owns_media and active,
+                can_attach_media=owns_media and active,
+                media_prepared=owns_media and active,
+            )
         return result
 
     async def broadcast(self, state):
         self.state = {**self.state, "state": state, "sequence": self.state["sequence"] + 1}
         for (socket, ident), request in tuple(self.subscriptions.items()):
             if request["type"] == "voip_stack/subscribe_ha_softphone_state":
-                await socket.send_json({"id": ident, "event": self.state})
+                await socket.send_json({"id": ident, "event": self.snapshot(request.get("media_client_id", ""))})
 
     async def rpc(self, request):
         from aiohttp import web
@@ -146,7 +162,14 @@ class SoftwareCallPeer:
         kind = message["type"]
         if kind == "auth/sign_path":
             return web.json_response({"path": message["path"]})
+        if kind == "voip_stack/renew_browser_terminal":
+            return web.json_response({"endpoint_ids": [self.state["endpoint_id"]], "renew_after": 60})
         if kind == "voip_stack/ha_softphone_state":
+            self.pending_state_queries += 1
+            try:
+                await self.state_reply.wait()
+            finally:
+                self.pending_state_queries -= 1
             return web.json_response(self.snapshot(message.get("media_client_id", "")))
         if kind == "voip_stack/list_devices":
             return web.json_response({"devices": [{**self.state, "softphone": True}],
@@ -160,11 +183,12 @@ class SoftwareCallPeer:
                     return web.json_response({"error": "controlled call service refusal"})
                 self.owner = data["media_client_id"]
                 self.state["call_id"] = f"software-call-{len(self.attempts)}"
+                self.state["generation"] += 1
                 if self.delay_calling_event:
                     self.state = {**self.state, "state": "calling", "sequence": self.state["sequence"] + 1}
                 else:
                     await self.broadcast("calling")
-                reply = dict(self.state)
+                reply = self.snapshot(self.owner)
                 await self.start_reply.wait()
                 return web.json_response(reply)
             if service in {"hangup", "decline"}:
@@ -184,7 +208,9 @@ class SoftwareCallPeer:
                 if value["type"] == "subscribe":
                     self.subscriptions[key] = value["request"]
                     if value["request"]["type"] == "voip_stack/subscribe_ha_softphone_state":
-                        await socket.send_json({"id": value["id"], "event": self.snapshot()})
+                        await socket.send_json({"id": value["id"], "event": self.snapshot(value["request"].get("media_client_id", ""))})
+                    elif value["request"]["type"] == "voip_stack/subscribe_browser_terminal":
+                        await socket.send_json({"id": value["id"], "event": {"endpoint_id": self.state["endpoint_id"], "renew_after": 60}})
                 elif value["type"] == "unsubscribe":
                     self.subscriptions.pop(key, None)
         finally:
@@ -208,10 +234,11 @@ class SoftwareCallPeer:
         socket = web.WebSocketResponse()
         await socket.prepare(request)
         self.media_sockets.append(socket)
-        record = {"client_id": client_id, "call_id": self.state["call_id"], "tx_frames": 0,
+        record = {"client_id": client_id, "call_id": self.state["call_id"],
+                  "generation": self.state["generation"], "audio_ready": 0, "tx_frames": 0,
                   "rx_frames": 0, "rx_nonzero": 0, "closed": False}
         self.connections.append(record)
-        await socket.send_json({**self.state, "tx_format": "48000:s16le:1:20",
+        await socket.send_json({**self.snapshot(client_id), "tx_format": "48000:s16le:1:20",
                                 "rx_format": "48000:s16le:1:20"})
 
         async def send():
@@ -227,6 +254,8 @@ class SoftwareCallPeer:
         sender = asyncio.create_task(send())
         try:
             async for message in socket:
+                if message.type is WSMsgType.TEXT and message.json().get("type") == "audio_ready":
+                    record["audio_ready"] += 1
                 if message.type is WSMsgType.BINARY and message.data[:1] == b"\x01":
                     assert len(message.data) == 1921, "Unexpected browser PCM frame format"
                     samples = struct.unpack("<960h", message.data[1:])
@@ -240,7 +269,10 @@ class SoftwareCallPeer:
 
     async def close(self):
         self.start_reply.set()
+        self.state_reply.set()
         for socket in tuple(self.controls):
+            await socket.close()
+        for socket in tuple(self.media_sockets):
             await socket.close()
 
 
@@ -286,6 +318,26 @@ async def wait_until(predicate, timeout=5):
             await asyncio.sleep(.01)
 
 
+async def close_document_after_last_view(page, peer):
+    """Keep one live account contact without views, then drain the document."""
+    assert await page.evaluate("document.querySelectorAll('voip-stack-card').length") == 0
+    await wait_until(lambda: peer.phone_subscriptions() == 1)
+    contacts = [value for value in peer.subscriptions.values()
+                if value["type"] == "voip_stack/subscribe_browser_terminal"]
+    # Device and endpoint selectors may be two subscriptions to the same
+    # resolved account/document contact; they must never create two identities.
+    document_id = await page.evaluate("engine.mediaClientId")
+    assert {(peer.state["endpoint_id"], value["document_id"], value["connection_epoch"])
+            for value in contacts} == {(peer.state["endpoint_id"], document_id, 1)}, contacts
+    assert all(value.get("endpoint_id", "") in {"", peer.state["endpoint_id"]}
+               and value.get("device_id", "") in {"", peer.state["device_id"]}
+               for value in contacts), contacts
+    assert len(peer.controls) == 1
+    assert all(record["closed"] for record in peer.connections)
+    await page.close()
+    await wait_until(lambda: not peer.subscriptions and not peer.controls)
+
+
 @pytest.mark.skipif(shutil.which("chromium") is None, reason="Chromium is unavailable")
 @pytest.mark.parametrize("unmount_phase", ["permission", "ringing", "service_reply", "reply_before_event"])
 @pytest.mark.timeout(45)
@@ -321,7 +373,7 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
         if unmount_phase == "reply_before_event":
             peer.start_reply.set()
             await page.wait_for_function("!card._starting")
-            claimed = await page.evaluate("engine.softphoneCallIdFor('desk')")
+            claimed = await page.evaluate("engine.localMediaCallIdFor('desk')")
             assert claimed == peer.state["call_id"], (
                 "Cached idle before INVITE cannot erase the call returned by the service"
             )
@@ -339,12 +391,25 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
             playbackProbe.getFloatTimeDomainData(time);playbackProbe.getFloatFrequencyData(spectrum);
             let peak=1;for(let i=2;i<spectrum.length;i++)if(spectrum[i]>spectrum[peak])peak=i;
             return {rms:Math.sqrt(time.reduce((sum,value)=>sum+value*value,0)/time.length),
-              hz:peak*engine._audioSession.audioContext.sampleRate/playbackProbe.fftSize};
+              hz:peak*engine._audioSession.audioContext.sampleRate/playbackProbe.fftSize,
+              context_time:engine._audioSession.audioContext.currentTime,
+              window_seconds:playbackProbe.fftSize/engine._audioSession.audioContext.sampleRate};
           };
         }""")
         await page.wait_for_function("samplePlayback().rms > .02")
-        rendered = await page.evaluate("samplePlayback()")
-        assert abs(rendered["hz"] - 697) < 35, rendered
+        # An audible first quantum can leave most of the new FFT history empty.
+        # Advance the audio clock through complete, disjoint analysis windows.
+        rendered_probes = []
+        for _ in range(3):
+            previous = await page.evaluate("engine._audioSession.audioContext.currentTime")
+            await page.wait_for_function("""previous =>
+              engine._audioSession.audioContext.currentTime - previous >=
+                playbackProbe.fftSize / engine._audioSession.audioContext.sampleRate
+            """, arg=previous)
+            rendered = await page.evaluate("samplePlayback()")
+            assert rendered["rms"] > .02, rendered
+            assert abs(rendered["hz"] - 697) < 35, rendered
+            rendered_probes.append(rendered)
         original_id = await page.evaluate("engine.mediaClientId")
         clone_probe = None
         if unmount_phase == "ringing":
@@ -390,10 +455,10 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
         await wait_until(lambda: all(item["closed"] for item in peer.connections))
         assert await page.evaluate("gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
         await page.evaluate("card.remove()")
-        await wait_until(lambda: not peer.subscriptions)
+        await close_document_after_last_view(page, peer)
         assert not errors, errors
         (tmp_path / f"{unmount_phase}.json").write_text(json.dumps({
-            "observed_seconds": elapsed, "rendered_probe": rendered, "active_clone_probe": clone_probe, "pcm_connections": peer.connections,
+            "observed_seconds": elapsed, "rendered_probe": rendered, "rendered_probes": rendered_probes, "active_clone_probe": clone_probe, "pcm_connections": peer.connections,
             "originate_requests": peer.attempts, "browser_errors": errors,
             "scope": "Chromium WebAudio and controlled PCM WebSockets, not native HA/SIP/hardware",
         }, indent=2))
@@ -437,35 +502,43 @@ def test_terminal_state_clears_call_identity_after_media_socket_closes(tmp_path)
             call_id = peer.state["call_id"]
             assert await page.evaluate("engine.callId") == call_id
 
-            # The backend is already terminal, but its subscription projection is
-            # delayed behind the media close. A reconnect query must see idle.
+            # Gate the terminal query and push behind the physical socket close.
+            # Closing local media alone must not finish the server's Call view.
             peer.state = {**peer.state, "state": "idle", "sequence": peer.state["sequence"] + 1}
+            peer.state_reply.clear()
             await peer.media_sockets[0].close()
-            await page.wait_for_function("!engine.active && !engine._ws && !engine._audioSession.audioContext && !engine._sessionAttachPromise")
+            await page.wait_for_function("!engine.active && !engine._ws && !engine._audioSession.audioContext")
+            await wait_until(lambda: peer.pending_state_queries > 0)
             observation["before_terminal_projection"] = await page.evaluate("""() => ({
-              callId:engine.callId, ownedCallId:engine.softphoneCallIdFor('desk'),
+              callId:engine.callId, localMediaCallId:engine.localMediaCallIdFor('desk'),
               active:engine.active, socket:!!engine._ws, context:!!engine._audioSession.audioContext,
               cardState:card._softphoneSnapshot?.state
             })""")
             assert observation["before_terminal_projection"]["callId"] == call_id
             assert observation["before_terminal_projection"]["cardState"] == "in_call"
 
-            await peer.broadcast("idle")
+            # The admitted query must use the same publication path as push.
+            peer.state_reply.set()
             await page.wait_for_function("card._softphoneSnapshot?.state === 'idle'")
+            await page.wait_for_function("!engine._sessionAttachPromise && !engine.mediaCleanupPending")
             observation["after_terminal_projection"] = await page.evaluate("""async () => {
               await card._cleanupTask;
-              return {callId:engine.callId, ownedCallId:engine.softphoneCallIdFor('desk'),
+              return {callId:engine.callId, localMediaCallId:engine.localMediaCallIdFor('desk'),
                 active:engine.active, socket:!!engine._ws, context:!!engine._audioSession.audioContext,
                 tracksEnded:gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))};
             }""")
             after = observation["after_terminal_projection"]
             assert after["callId"] == "", after
-            assert after["ownedCallId"] == "", after
+            assert after["localMediaCallId"] == "", after
             assert not after["active"] and not after["socket"] and not after["context"], after
             assert after["tracksEnded"], after
             assert len(peer.connections) == 1, peer.connections
+            assert peer.connections[0]["audio_ready"] == 1
+            await peer.broadcast("idle")
+            assert await page.evaluate("card._softphoneSnapshot.state === 'idle' && !engine.callId")
             assert not errors, errors
         finally:
+            peer.state_reply.set()
             observation["browser_errors"] = errors
             observation["pcm_connections"] = peer.connections
             (tmp_path / "socket_before_terminal.json").write_text(json.dumps(observation, indent=2))
@@ -488,7 +561,7 @@ def test_failed_start_keeps_phone_and_redials_with_fresh_browser_media(tmp_path)
         await page.wait_for_function("card._errorMsg.includes('controlled call service refusal') && !card._starting")
         assert await page.evaluate("card._getSoftphoneEndpointId()") == "desk"
         assert await page.evaluate("card._getConfigDeviceId()") == "desk-device"
-        assert await page.evaluate("!engine._mediaIntent && !engine._audioSession.prepared && !engine._ownedSoftphoneCalls.size")
+        assert await page.evaluate("!engine._mediaIntent && !engine._audioSession.prepared && !engine._localMediaResources.size")
         assert await page.evaluate("gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
         assert not peer.connections
         await page.get_by_role("button", name="Call", exact=True).click()
@@ -504,7 +577,7 @@ def test_failed_start_keeps_phone_and_redials_with_fresh_browser_media(tmp_path)
         await wait_until(lambda: all(item["closed"] for item in peer.connections))
         assert await page.evaluate("gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
         await page.evaluate("card.remove()")
-        await wait_until(lambda: not peer.subscriptions)
+        await close_document_after_last_view(page, peer)
         (tmp_path / "failed-start-redial.json").write_text(json.dumps({
             "originate_requests": peer.attempts, "pcm_connections": peer.connections,
             "scope": "Native Chromium media with a controlled service refusal, not HA or physical media qualification",
@@ -592,9 +665,9 @@ def test_microphone_mute_is_shared_and_survives_media_changes_without_muting_pla
         await page.wait_for_function("window.engine")
         await page.evaluate(HARNESS)
         await page.wait_for_function("engine._audioSession.ready && engine.callId")
-        assert await page.evaluate("engine.microphoneMuted"), "Reloading the same owned call unexpectedly enabled its microphone"
+        assert await page.evaluate("engine.microphoneMuted"), "Recovering the exact authorized media unexpectedly enabled its microphone"
         assert await page.evaluate("engine.mediaClientId") == original_media_client
-        assert await page.evaluate("[...engine._ownedSoftphoneCalls.values()].every(value=>typeof value==='string')")
+        assert await page.evaluate("engine.localMediaCallIdFor('desk') === card._softphoneSnapshot.call_id && engine.documentMediaAuthorized(card._softphoneSnapshot.call_id,'desk')")
         assert await page.evaluate("!engine._audioSession.mediaStream.getAudioTracks()[0].enabled")
         await wait_until(lambda: len(peer.connections) == 3 and all(item["closed"] for item in peer.connections[:-1]))
         await assert_silent_frames()
@@ -621,18 +694,22 @@ def test_microphone_mute_is_shared_and_survives_media_changes_without_muting_pla
         await wait_until(lambda: all(item["closed"] for item in peer.connections))
         assert await page.evaluate("!engine.microphoneMuted && card._videoDurationTimer === null")
         assert await page.evaluate("sessionStorage.getItem('voip_stack_owned_softphone_calls') === null")
+        assert await page.evaluate("sessionStorage.getItem('voip_stack_media_resume_hints_v1') === null")
         assert await page.evaluate("gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
         await page.get_by_role("button", name="Call", exact=True).click()
         await wait_until(lambda: len(peer.attempts) == 2)
         peer.state["connected_at"] = time.time()
         await peer.broadcast("in_call")
         await page.wait_for_function("engine._audioSession.ready && engine.callId && !engine.microphoneMuted")
-        assert await page.evaluate("typeof JSON.parse(sessionStorage.getItem('voip_stack_owned_softphone_calls')).desk === 'string'")
+        assert await page.evaluate("JSON.parse(sessionStorage.getItem('voip_stack_media_resume_hints_v1')).desk") == {
+            "call_id": "software-call-2", "generation": 2, "microphone_muted": False,
+        }
         await wait_until(lambda: len(peer.connections) == 4 and peer.connections[-1]["rx_nonzero"] >= 4)
         await page.get_by_role("button", name="Hang up call", exact=True).click()
         await page.wait_for_function("!engine._ws && !engine._audioSession.audioContext && !engine.mediaCleanupPending")
         await page.evaluate("card.remove()")
-        await wait_until(lambda: not peer.subscriptions)
+        await wait_until(lambda: all(item["closed"] for item in peer.connections))
+        await close_document_after_last_view(page, peer)
         assert not errors, errors
         (tmp_path / "microphone-mute.json").write_text(json.dumps({
             "muted_playback_rms": muted_playback, "pcm_connections": peer.connections,
@@ -647,8 +724,8 @@ def test_remembering_another_owned_call_preserves_active_and_held_microphone_int
     import json
     pytest.importorskip("playwright.async_api")
     peer = SoftwareCallPeer()
-    first = {**peer.state, "state": "in_call", "endpoint_id": "desk", "device_id": "desk-device", "call_id": "call-A"}
-    second = {**first, "endpoint_id": "consult", "device_id": "consult-device", "call_id": "call-B"}
+    first = {**peer.state, "state": "in_call", "endpoint_id": "desk", "device_id": "desk-device", "call_id": "call-A", "generation": 1}
+    second = {**first, "endpoint_id": "consult", "device_id": "consult-device", "call_id": "call-B", "generation": 2}
 
     async def check(context, base):
         page = await open_engine(context, base)
@@ -665,12 +742,12 @@ def test_remembering_another_owned_call_preserves_active_and_held_microphone_int
               body:JSON.stringify(request)})).json();
             if(result.error)throw Error(result.error);return result;
           }});
-          window.savedCalls=()=>JSON.parse(sessionStorage.getItem('voip_stack_owned_softphone_calls')||'{}');
+          window.savedCalls=()=>JSON.parse(sessionStorage.getItem('voip_stack_media_resume_hints_v1')||'{}');
         }""")
         phases = []
 
         async def resume(state):
-            peer.state = dict(state)
+            peer.state = {**state, "sequence": peer.state["sequence"] + 1}
             await page.evaluate("state=>engine.resumeSession({...state,audio_mode:'full_duplex'},state.device_id,state)", state)
             await page.wait_for_function("id=>engine._audioSession.ready&&engine.callId===id", arg=state["call_id"])
 
@@ -683,13 +760,13 @@ def test_remembering_another_owned_call_preserves_active_and_held_microphone_int
             return record["rx_nonzero"] - nonzero
 
         try:
-            await page.evaluate("engine.claimSoftphoneSession('call-A','desk')")
+            await page.evaluate("engine.retainLocalMedia('call-A','desk')")
             await resume(first)
             await wait_until(lambda: peer.connections and peer.connections[-1]["rx_nonzero"] >= 4)
             await page.evaluate("""() => {
               engine.setMicrophoneMuted(true,{call_id:'call-A',endpoint_id:'desk'});
               window.activeContext=engine._audioSession.audioContext;
-              engine.claimSoftphoneSession('call-B','consult');
+              engine.retainLocalMedia('call-B','consult');
             }""")
             await peer.media_sockets[-1].send_json({"audio_direction": "sendrecv"})
             nonzero = await observe(peer.connections[-1])
@@ -699,8 +776,8 @@ def test_remembering_another_owned_call_preserves_active_and_held_microphone_int
             assert nonzero == 0 and remembered["muted"], phases
             assert remembered["unchangedContext"] and len(peer.connections) == 1
             assert remembered["endpoint"] == "desk" and remembered["call"] == "call-A"
-            assert remembered["saved"]["desk"] == {"call_id": "call-A", "microphone_muted": True}
-            assert remembered["saved"]["consult"] == "call-B"
+            assert remembered["saved"]["desk"] == {"call_id": "call-A", "generation": 1, "microphone_muted": True}
+            assert remembered["saved"]["consult"] == {"call_id": "call-B", "generation": 0, "microphone_muted": False}
             await resume(second)
             await wait_until(lambda: len(peer.connections) == 2 and peer.connections[-1]["rx_nonzero"] >= 4)
             assert not await page.evaluate("engine.microphoneMuted")
@@ -710,18 +787,19 @@ def test_remembering_another_owned_call_preserves_active_and_held_microphone_int
             await wait_until(lambda: len(peer.connections) == 3)
             assert await observe(peer.connections[-1]) == 0
             assert await page.evaluate("engine.microphoneMuted&&!engine._audioSession.mediaStream.getAudioTracks()[0].enabled")
-            await page.evaluate("engine.releaseSoftphoneSession('call-B','consult')")
+            await page.evaluate("engine.releaseLocalMedia('call-B','consult')")
             assert await page.evaluate("engine.microphoneMuted&&savedCalls().desk.microphone_muted&&!savedCalls().consult")
             phases.append({"phase": "A-resumed-still-muted"})
         finally:
             await page.evaluate("""async()=>{
-              engine.releaseSoftphoneSession('call-A','desk');
-              engine.releaseSoftphoneSession('call-B','consult');
+              engine.releaseLocalMedia('call-A','desk');
+              engine.releaseLocalMedia('call-B','consult');
               await engine.close('test-complete');
             }""")
         await wait_until(lambda: all(record["closed"] for record in peer.connections))
         assert await page.evaluate("!engine.microphoneMuted&&!engine._audioSession.audioContext&&!engine.mediaCleanupPending&&capturedStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
         assert await page.evaluate("sessionStorage.getItem('voip_stack_owned_softphone_calls')===null")
+        assert await page.evaluate("sessionStorage.getItem('voip_stack_media_resume_hints_v1')===null")
         (tmp_path / "cross-call-mute.json").write_text(json.dumps({"phases": phases, "connections": peer.connections}, indent=2))
 
     asyncio.run(browser_session(check, peer=peer))
@@ -805,7 +883,7 @@ def test_retired_output_chooser_cannot_route_a_replacement_call(tmp_path):
             await wait_until(lambda: all(record["closed"] for record in peer.connections))
             assert await page.evaluate("gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
             await page.evaluate("card.remove()")
-            await wait_until(lambda: not peer.subscriptions)
+            await close_document_after_last_view(page, peer)
             receipt["connections"] = peer.connections
             receipt["scope"] = "Native Chromium AudioContext and PCM, controlled deferred chooser; no physical output qualification"
             (tmp_path / "retired-output-chooser.json").write_text(json.dumps(receipt, indent=2))
@@ -847,21 +925,30 @@ def test_card_camera_intent_preserves_unknown_destination_video_contract(tmp_pat
                     navigator.mediaDevices.getUserMedia=async constraints=>{
                         const stream=await getUserMedia(constraints);gumStreams.push(stream);return stream;
                     };
+                    const idle={state:'idle',enabled:true,available:true,sequence:1,generation:0,
+                        device_id:'browser-device',endpoint_id:'browser:own',can_control:true,
+                        can_attach_media:false,capabilities:['audio','video'],
+                        video_camera_send_enabled:true,send_video:cameraIntent};
                     const hass={language:'en',user:{is_admin:true},config:{location_name:'Home'},states:{},
-                        connection:{subscribeMessage:async()=>()=>{}},
+                        connection:{subscribeMessage:async(listener,request)=>{
+                            if(request.type==='voip_stack/subscribe_ha_softphone_state')
+                                queueMicrotask(()=>listener({...idle}));
+                            return ()=>{};
+                        }},
                         callWS:async request=>{
+                            if(request.type==='voip_stack/ha_softphone_state')return {...idle};
+                            if(request.type==='voip_stack/list_devices')return {devices:[{...idle,softphone:true}]};
                             if(request.type!=='call_service'||request.domain!=='voip_stack'||request.service!=='call')
                                 throw new Error('Unexpected RPC '+JSON.stringify(request));
                             rpcCalls.push(request);
-                            return {response:{device_id:'browser-device',endpoint_id:'browser:own',state:'idle'}};
+                            return {response:{...idle,sequence:2}};
                         }};
                     engine.configure(hass);
                     const card=document.createElement('voip-stack-card');window.card=card;
                     card.setConfig({mode:'ha_softphone',device_id:'browser-device',name:'Browser'});
                     card.style.cssText='display:block;width:420px;height:600px';
                     card._hass=hass;card._softphoneStateLoaded=true;
-                    card._softphoneSnapshot={state:'idle',enabled:true,device_id:'browser-device',endpoint_id:'browser:own',
-                        capabilities:['audio','video'],video_camera_send_enabled:true,send_video:cameraIntent};
+                    card._softphoneSnapshot={...idle};
                     card._rosterEntries=[{id:'registered-target',name:'Registered phone',enabled:true,
                         metadata:{endpoint_id:'sip:target',device_id:'target-device',endpoint_kind:'sip_account',
                             username:'registered-target',registered:true,capabilities,
@@ -924,8 +1011,9 @@ def test_popup_minicard_after_park_preserves_browser_media_ownership(pickup):
                 self.attempts.append(dict(data))
                 self.owner = data["media_client_id"]
                 self.state["call_id"] = "retained-call-A"
+                self.state["generation"] += 1
                 await self.broadcast("in_call")
-                return web.json_response(dict(self.state))
+                return web.json_response(self.snapshot(self.owner))
             return await super().rpc(request)
 
     peer = RetainedPickupPeer()
@@ -970,7 +1058,7 @@ def test_popup_minicard_after_park_preserves_browser_media_ownership(pickup):
             if pickup == "raw_state":
                 await peer.broadcast("in_call")
                 await page.wait_for_function("__voipStackPopup.state?.state==='in_call'")
-                assert await page.evaluate("engine.softphoneCallIdFor('desk')") == ""
+                assert await page.evaluate("engine.localMediaCallIdFor('desk')") == ""
                 assert await page.evaluate("engine.callId") == ""
                 assert await page.evaluate("({contexts:contextCount,mics:gumCalls.length})") == baseline
                 assert not peer.connections
@@ -986,7 +1074,7 @@ def test_popup_minicard_after_park_preserves_browser_media_ownership(pickup):
                 await wait_until(lambda: bool(peer.connections) and peer.connections[-1]["rx_nonzero"] >= 4)
                 owner = await page.evaluate("engine.mediaClientId")
                 assert peer.attempts[-1]["media_client_id"] == owner
-                assert await page.evaluate("engine.softphoneCallIdFor('desk')") == "retained-call-A"
+                assert await page.evaluate("engine.localMediaCallIdFor('desk')") == "retained-call-A"
                 acquired = await page.evaluate("({contexts:contextCount,mics:gumCalls.length})")
                 await page.evaluate("card.remove();history.pushState({},'', '/map')")
                 assert not await page.evaluate("!!__voipStackPopup.dialog?._dialog.open")
@@ -998,7 +1086,7 @@ def test_popup_minicard_after_park_preserves_browser_media_ownership(pickup):
                 assert len(peer.connections) == 1, "Reopening the popup replaced the existing media socket"
         finally:
             await peer.broadcast("idle")
-            await page.wait_for_function("!engine.softphoneCallIdFor('desk') && !engine.callId")
+            await page.wait_for_function("!engine.localMediaCallIdFor('desk') && !engine.callId")
             await wait_until(lambda: all(value["closed"] for value in peer.connections))
             assert await page.evaluate("__voipStackPopup._mini.hidden && !__voipStackPopup.dialog?._dialog.open")
             assert await page.evaluate("__voipStackPopup._timer == null")

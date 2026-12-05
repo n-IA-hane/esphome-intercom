@@ -5,17 +5,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack import media_ports
+from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
+from custom_components.voip_stack.ha.media import media_ports
 from custom_components.voip_stack.core import rtp, sdp, video_rtcp
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
-from custom_components.voip_stack.video_media_leg import video_leg
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 from .sip_peer_sockets import bind_media_pair
 
 pytestmark = pytest.mark.ha
 
 
 async def test_new_video_role_connection_preserves_sockets_and_routes_both_directions(monkeypatch, socket_enabled):
-    runtime = SimpleNamespace(rtp_port_pool={})
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     local = [bind_media_pair() for _ in range(2)]
     remote = [bind_media_pair() for _ in range(2)]
@@ -77,11 +79,11 @@ async def test_new_video_role_connection_preserves_sockets_and_routes_both_direc
                 if actual == control:
                     break
         assert actual == control and sender[1] == streams[1].local_port + 1
-        assert len(runtime.rtp_port_pool["used"]) == 2
+        assert len(runtime.rtp_port_pool.snapshot().used_ports) == 2
     finally:
         await asyncio.gather(first.stop(), replacement.stop())
         await asyncio.gather(*(stream.close() for stream in streams))
         for pair in (*local, *remote):
             for sock in pair:
                 sock.close()
-    assert not runtime.rtp_port_pool["used"]
+    assert not runtime.rtp_port_pool.snapshot().used_ports

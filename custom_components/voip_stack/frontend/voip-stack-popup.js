@@ -2,7 +2,7 @@
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const [
   { voipStackEngine: engine },
-  { softphoneSnapshotSupersedes, terminalPeerLabel, formatCallDuration, supportsHaClient, phoneCallPresentation },
+  { terminalPeerLabel, formatCallDuration, supportsHaClient, phoneCallPresentation },
   { voipStackTranslate: translate },
 ] = await Promise.all([
   import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`),
@@ -322,13 +322,18 @@ export class VoipStackPopup extends HTMLElement {
     this.syncPreference();
     if (!this.receivingPopups) return;
     if (state.endpoint_id !== this.phone?.endpoint_id || state.device_id !== this.phone?.device_id) return;
-    if (state.kind !== "closed" && this.state && !softphoneSnapshotSupersedes(this.state, state)) return;
     this.state = state;
     const incoming = activeCall(state) && state.available !== false && phoneCallPresentation(state).incoming;
     engine.setRingtoneRequest("voip-stack-global-popup", incoming, true);
-    if (state.kind !== "closed") void engine.syncOwnedSoftphoneState(this.phone, state).catch(error => { this.error = error?.message || String(error); });
-    if (!activeCall(state)) { this.dialog?.closeDialog(false); this.minimized = false; }
-    else if (incoming && this._announcedCall !== state.call_id) { this._announcedCall = state.call_id; this.open(); }
+    const occurrence = JSON.stringify([state.endpoint_id, state.call_id, state.generation, state.dial_id]);
+    if (!activeCall(state)) {
+      this.dialog?.closeDialog(false);
+      this.minimized = false;
+      this._announcedCall = "";
+    } else if (incoming && this._announcedCall !== occurrence) {
+      this._announcedCall = occurrence;
+      this.open();
+    }
     else if (state.state === "in_call" && !this.dialog?._dialog.open) this.minimized = true;
     this.renderMini();
   }

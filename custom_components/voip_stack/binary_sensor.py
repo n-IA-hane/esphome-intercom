@@ -12,12 +12,12 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .endpoint_device import (
+from .ha.entities.endpoint_device import (
     endpoint_public_attributes,
     enum_value,
 )
-from .phone_entity import PhoneEndpointEntity
-from .endpoint_entity_manager import (
+from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     register_endpoint_entity_manager,
 )
@@ -41,7 +41,7 @@ async def async_setup_entry(
     register_endpoint_entity_manager(
         entry, "endpoint_connectivity_entity_manager", manager
     )
-    from .trunk_config import TRUNK_UPDATE_SIGNAL, trunk_subentries
+    from .ha.configuration.trunk_config import TRUNK_UPDATE_SIGNAL, trunk_subentries
 
     trunk_entities = {}
 
@@ -71,8 +71,8 @@ class TrunkReadyBinarySensor(BinarySensorEntity):
     _attr_translation_key = "trunk_ready"
 
     def __init__(self, hass, identity, name):
-        from .const import DOMAIN
-        from .trunk_config import TRUNK_DEVICE_MODEL
+        from .ha.configuration.const import DOMAIN
+        from .ha.configuration.trunk_config import TRUNK_DEVICE_MODEL
 
         self._runtime_hass = hass
         self.identity = identity
@@ -83,7 +83,7 @@ class TrunkReadyBinarySensor(BinarySensorEntity):
 
     @callback
     def refresh_state(self):
-        from .runtime_data import runtime_data, sip_trunk
+        from .ha.runtime.entry import runtime_data, sip_trunk
 
         runtime = runtime_data(self._runtime_hass)
         config = runtime.trunk_configs.get(self.identity) if runtime is not None else None

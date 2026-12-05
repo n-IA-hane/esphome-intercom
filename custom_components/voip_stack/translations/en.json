@@ -2820,6 +2820,14 @@
         "accept_video": {
           "name": "Accept video",
           "description": "Accept offered video on a browser phone. Turn off to answer with audio only, independently of the local camera preference."
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
         }
       },
       "sections": {
@@ -2852,6 +2860,18 @@
         },
         "decline_reason": {
           "name": "Automation reason"
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
+        },
+        "media_client_id": {
+          "name": "Browser document",
+          "description": "Browser document identity. When supplied, decline only this document's pending offer."
         }
       },
       "sections": {
@@ -2976,6 +2996,14 @@
         "replaces_call_id": {
           "name": "Consultation call ID",
           "description": "Use the established consultation call for an attended transfer."
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
         }
       },
       "sections": {
@@ -3006,6 +3034,14 @@
         "expected_sequence": {
           "name": "Expected sequence",
           "description": "Optional stale-automation guard copied from the call event."
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
         }
       },
       "sections": {
@@ -3021,6 +3057,14 @@
       "fields": {
         "call_id": {
           "name": "Call ID"
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
         }
       },
       "sections": {
@@ -3064,6 +3108,14 @@
         "trunk_id": {
           "name": "Outgoing SIP trunk",
           "description": "Optional configured outgoing line for this destination."
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
         }
       },
       "sections": {
@@ -3097,6 +3149,14 @@
         "ringing_timeout": {
           "name": "Default ringing time",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "expected_generation": {
+          "name": "Call generation",
+          "description": "Call generation captured when this command began. Rejects commands for an earlier call state."
+        },
+        "dial_id": {
+          "name": "Dial attempt",
+          "description": "Offer attempt captured when this command began. A late command cannot affect a replacement attempt."
         }
       },
       "sections": {
@@ -3349,8 +3409,8 @@
         }
       }
     },
-    "set_ha_softphone_settings": {
-      "name": "Configure Home Assistant phone",
+    "set_account_settings": {
+      "name": "Configure account settings",
       "description": "Set persistent account preferences. Ring membership updates the same native group records used by the group editor.",
       "fields": {
         "device_id": {

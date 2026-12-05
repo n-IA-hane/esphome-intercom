@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -35,6 +36,10 @@ def _worklet_script(script):
     loader = json.dumps(str(Path(__file__).resolve().parents[1] / "tools/ha_voip_lab/worklet_source.cjs"))
     preamble = (f"import workletSource from {loader};\n" if "import fs " in script
                 else f"const workletSource = require({loader});\n")
+    script = re.sub(r"\b(Recorder|Processor)\s*=\s*(value|implementation)\b",
+                    r"\1 = workletSource.pcmProcessorClass(\2)", script)
+    script = re.sub(r"\b(processor|loss|silence|p)\.port\.onmessage",
+                    r"\1.pcmPort.onmessage", script)
     return preamble + script.replace("fs.readFileSync(", "workletSource.readPcmWorklet(")
 
 
@@ -204,7 +209,10 @@ const recorder = new Processor({{processorOptions: {{
   format: {{sampleRate: {target_rate}, frameMs: 20, pcmFormat: "s16le", channels: 1}},
 }}}});
 const captured = [];
-recorder.port.postMessage = message => captured.push(...new Int16Array(message.buffer));
+const pcmPort = {{start() {{}}, close() {{}}, onmessage: null,
+  postMessage: message => {{if (message.type === "audio") captured.push(...new Int16Array(message.buffer));}},
+}};
+recorder.port.onmessage({{data: {{type: "attach_transport", port: pcmPort}}}});
 for (let quantum = 0; quantum < 20; quantum++) {{
   const input = new Float32Array(128);
   if (quantum === 0) input.fill(0.5);

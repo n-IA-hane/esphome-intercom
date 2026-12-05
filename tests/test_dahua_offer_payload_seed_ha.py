@@ -3,13 +3,13 @@
 from dataclasses import replace
 
 import pytest
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
 from custom_components.voip_stack.core.media.leg import TRUNK_POLICY
 from custom_components.voip_stack.core.media.offers import create_complete_offer
-from custom_components.voip_stack.core.media.payload_map import PayloadMap
+from custom_components.voip_stack.core.rtp_payload_map import PayloadMap
 from custom_components.voip_stack.core.sdp_types import RtpPcmFormat
 
 pytestmark = pytest.mark.ha

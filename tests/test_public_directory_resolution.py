@@ -1,10 +1,11 @@
 """Public dial strings share one exact and compatible directory contract."""
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
 import pytest
 
 from .voip_phase1_support import _load_intercom_module, roster, router
 
-PhoneDirectory = _load_intercom_module("phone_directory").PhoneDirectory
+PhoneDirectory = _load_intercom_module("pbx.plan.phone_directory").PhoneDirectory
 
 
 def test_public_resolution_rejects_cross_namespace_aliases():
@@ -15,7 +16,7 @@ def test_public_resolution_rejects_cross_namespace_aliases():
         with pytest.raises(roster.RosterError, match="[Aa]mbiguous"):
             directory.resolve(selector)
         decision = router.resolve_ha_router(selector, rows)
-        assert decision.action is router.RouteAction.REJECT and decision.status == 485
+        assert decision.action is router.RouteAction.REJECT and route_refusal_response(decision).status == 485
 
 
 def test_exact_public_alias_precedes_compatible_punctuation():
@@ -66,3 +67,15 @@ def test_extension_does_not_override_another_accounts_explicit_public_name():
             metadata={'endpoint_kind': 'sip_account', 'endpoint_id': '101'})]
     with pytest.raises(roster.RosterError, match="[Aa]mbiguous"):
         PhoneDirectory(rows).resolve("101")
+
+
+def test_declared_account_identity_roundtrips_without_transport_metadata():
+    account = roster.RosterEntry("alice", name="Reception", extension="204",
+        account_username="alice")
+    group = roster.RosterEntry("reception-group", name="Reception")
+    rows = roster.parse_roster_json(roster.dump_roster_json([account, group]))
+    assert rows[0] == account and not rows[0].metadata
+    assert roster.find_entry(rows, "alice") is rows[0]
+    assert roster.find_entry(rows, "204") is rows[0]
+    assert roster.find_entry(rows, "Reception") is rows[1]
+    assert PhoneDirectory(rows).resolve("alice") == account

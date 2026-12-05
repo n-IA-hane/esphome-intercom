@@ -1,22 +1,26 @@
 """Registered independent phones dial queue keys through the real HA listener."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from xml.etree import ElementTree
 
 import pytest
 
-from custom_components.voip_stack.call_queues import QueueManager, QueuePolicy
-from custom_components.voip_stack.queue_config import initial_queue_policy
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.sip_registration_policy import TRUNK_OPTIONS_FIELD
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.drivers.sip.sip_registration_policy import TRUNK_OPTIONS_FIELD
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 from .test_automation_originate_ha import lab as lab
 from .test_trunk_calls_ha import trunks as trunks
@@ -75,7 +79,7 @@ class Peer(asyncio.DatagramProtocol):
 @pytest.fixture
 async def agents(trunks):
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     names = ("queue_agent_a", "queue_agent_b")
     registrar.update_accounts([SipAccount(name, name, "queue-fixture-only") for name in names])
@@ -148,7 +152,7 @@ async def _dial_key(lab, peer, listener, target, call_id, *, from_user=None, ret
     async with asyncio.timeout(3):
         while lab.calls.sessions:
             await asyncio.sleep(.001)
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -191,7 +195,7 @@ async def test_queue_control_rejects_spoofed_registered_identity_wrong_source_an
             "trunk_server": "127.0.0.5", "trunk_allowed_ips": ["127.0.0.5/32"]})
         trunk = SipTrunkClient(config=trunk_client_config(cfg), local_ip="127.0.0.1", local_sip_port=listener[1], trunk_id="spoof-test")
         lab.runtime.trunk_configs["spoof-test"] = cfg
-        lab.calls.adopt_component("trunk:spoof-test", trunk, closer=trunk.stop)
+        _integration_services(lab.hass).adopt("trunk:spoof-test", trunk, closer=trunk.stop)
         await _dial_key(lab, intruder, listener, "queue-login+support", "trusted-trunk-spoof", credentials=False, expected=403)
         assert manager.agent_states["support"] == original
         assert not any(phone.invites for phone in lab.phones)

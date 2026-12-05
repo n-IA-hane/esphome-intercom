@@ -1,5 +1,7 @@
 """The real bridge preserves a source codec while honoring receive maxptime."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import re
@@ -10,11 +12,12 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from tests.test_sip_capabilities_ha import wait_until
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
+from tests.support.sip_policy import local_transmit_model
 
 
 pytestmark = pytest.mark.ha
@@ -82,6 +85,7 @@ async def test_bridge_keeps_each_legs_own_negotiated_audio(
                                 AudioFormat(16000, frame_ms=20), AudioFormat(16000, frame_ms=10)],
         supported_send_rtp_formats=(sdp.RtpPcmFormat(96,"L16",48000,1,10), sdp.RtpPcmFormat(97,"L16",16000,1,20)),
         supported_recv_rtp_formats=(sdp.RtpPcmFormat(96,"L16",48000,1,10,max_frame_ms=10), sdp.RtpPcmFormat(97,"L16",16000,1,10,max_frame_ms=10)))
+    model_policy = local_transmit_model(monkeypatch, caller)
     read_response = caller._read_response
 
     async def observe_response(*args, **kwargs):
@@ -118,6 +122,7 @@ async def test_bridge_keeps_each_legs_own_negotiated_audio(
         if result == "ringing":
             result = await caller.wait_for_final(timeout=3)
         assert result == "in_call"
+        assert model_policy["local_inputs"] > 0
         if destination_rate == 16000:
             # ptime is HA's receive preference, while maxptime describes
             # its actual budget. Actual 20 ms packets remain valid even when
@@ -130,7 +135,7 @@ async def test_bridge_keeps_each_legs_own_negotiated_audio(
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         relay = lab.calls.resource_for(session.call_id, "relay")
         # Each leg keeps what it negotiated for itself; nothing re-selects the caller.
-        observed["source"] = session.artifacts.caller_invite
+        observed["source"] = session.legs[caller.dialog_ids.call_id].driver.media_source().invite
         if destination_rate == 16000:
             assert observed["source"].recv_format.frame_ms == 20
             assert observed["source"].recv_format.max_frame_ms >= 20
@@ -194,9 +199,9 @@ async def test_bridge_keeps_each_legs_own_negotiated_audio(
         assert relay.left.outbound_rtp_format.frame_ms <= sdp.parse_sdp(observed["source"].remote_sdp)["maxptime"]
         await caller.terminate()
         await wait_until(lambda: not lab.calls.sessions)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         audio.close()

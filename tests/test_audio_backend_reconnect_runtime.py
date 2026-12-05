@@ -12,6 +12,7 @@ ENGINE = (
     Path(__file__).resolve().parents[1]
     / "custom_components/voip_stack/frontend/voip-stack-engine.js"
 )
+AUDIO_PLATFORM = Path(__file__).parent / "support/audio_worker_platform.mjs"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
@@ -23,6 +24,7 @@ def test_audio_reconnect_keeps_only_the_same_video_occurrence(change):
     script = r"""
 import assert from 'node:assert/strict';
 import {pathToFileURL}from'node:url';
+import {installAudioWorkerPlatform} from PLATFORM;
 const storage=()=>{const data=new Map();return{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)}};
 globalThis.sessionStorage=storage();globalThis.localStorage=storage();
 globalThis.window={location:{protocol:'https:',host:'ha.example'},addEventListener(){},setTimeout,clearTimeout,setInterval,clearInterval};
@@ -33,6 +35,7 @@ class Socket{
  close(){this.readyState=3;this.onclose?.()}send(){}
 }
 globalThis.WebSocket=Socket;
+installAudioWorkerPlatform();
 const {voipStackEngine:engine}=await import(pathToFileURL(ENGINE));
 const change=CHANGE;
 const old={endpoint:'retained',call:'parked-call',generation:7};
@@ -41,7 +44,7 @@ if(change==='account')wanted.endpoint='different-account';
 if(change==='call')wanted.call='different-call';
 if(change==='generation'||change==='generation-open')wanted.generation=8;
 if(change==='unknown-generation')wanted.generation=0;
-engine.claimSoftphoneSession(old.call,old.endpoint);engine.claimSoftphoneSession(wanted.call,wanted.endpoint);
+engine.retainLocalMedia(old.call,old.endpoint);engine.retainLocalMedia(wanted.call,wanted.endpoint);
 engine._endpointId=old.endpoint;engine._deviceId='device';engine._callId=old.call;engine._callGeneration=old.generation;
 engine._ws=change==='generation-open'?{readyState:Socket.OPEN,close(){this.readyState=3}}:null;engine._lastSessionPayload={tx_format:'48000:s16le:1:10',rx_format:'48000:s16le:1:10'};
 const video={active:true,callId:old.call,endpointId:old.endpoint,generation:11,closes:0,
@@ -60,7 +63,7 @@ if(change==='same'){
  assert.equal(video.generation,12);assert.equal(engine._videoAttachGeneration,20);
 }
 await engine.close('test_cleanup');
-""".replace("ENGINE", json.dumps(str(ENGINE))).replace("CHANGE", json.dumps(change))
+""".replace("ENGINE", json.dumps(str(ENGINE))).replace("CHANGE", json.dumps(change)).replace("PLATFORM", json.dumps(AUDIO_PLATFORM.as_uri()))
     result = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True
     )

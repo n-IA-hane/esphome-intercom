@@ -57,7 +57,8 @@ async def test_direct_trunk_migration_does_not_create_menu_warning(hass):
 
 
 async def test_new_trunk_form_exposes_destination_without_legacy_menu(hass):
-    from custom_components.voip_stack.config_flow import TrunkFormMixin, VoipStackConfigFlow
+    from custom_components.voip_stack.ha.configuration.trunk_form import TrunkFormMixin
+    from custom_components.voip_stack.config_flow import VoipStackConfigFlow
     class Form(TrunkFormMixin, VoipStackConfigFlow):
         pass
     flow = Form()

@@ -1,5 +1,7 @@
 """The real B2BUA prefers a common audio payload before answering the caller."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import re
@@ -10,13 +12,14 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.runtime_data import sip_endpoint_manager
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot as build_real_peer_snapshot
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot as build_real_peer_snapshot
 from tests.test_sip_capabilities_ha import CAPS, register_peer, wait_until
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
+from tests.support.sip_policy import local_transmit_model
 
 
 pytestmark = pytest.mark.ha
@@ -85,6 +88,7 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
         supported_recv_formats=[AudioFormat(rate, frame_ms=10) for rate in source_receive_rates],
         supported_send_rtp_formats=tuple(sdp.RtpPcmFormat(96+index,"L16",rate,1,10) for index,rate in enumerate(source_receive_rates)),
         supported_recv_rtp_formats=tuple(sdp.RtpPcmFormat(96+index,"L16",rate,1,10,max_frame_ms=10) for index,rate in enumerate(source_receive_rates)))
+    model_policy = local_transmit_model(monkeypatch, caller)
     class CallerProtocol(SipDatagramQueueProtocol):
         def __init__(self):
             super().__init__(caller.queue)
@@ -139,6 +143,7 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
         # Stale OPTIONS preferences cannot reject a valid authoritative INVITE.
         # Every discovery case must also prove both media paths and teardown.
         assert result == "in_call" and caller.dialog is not None
+        assert model_policy["local_inputs"] > 0
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         relay = lab.calls.resource_for(session.call_id, "relay")
         expected_receive = receive_rates[0]
@@ -289,11 +294,11 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
         barrier = lab.calls.request_termination(session.call_id, session.termination_intent)
         if barrier is not None:
             await barrier
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         audio.close()
 
 
@@ -301,11 +306,11 @@ async def restore_managed_caller(lab, caller, discovery):
     """Recreate a persisted managed owner, then learn its real REGISTER/OPTIONS."""
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.managed_phones import ManagedPhone, managed_records, save_managed_account
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.runtime_data import sip_registrar
-    from custom_components.voip_stack.store import config_entry, sip_accounts
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.configuration.managed_phones import ManagedPhone, managed_records, save_managed_account
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.ha.configuration.store import config_entry, sip_accounts
 
     origin = MockConfigEntry(domain="esphome", data={"host": "127.0.0.2"})
     origin.add_to_hass(lab.hass)

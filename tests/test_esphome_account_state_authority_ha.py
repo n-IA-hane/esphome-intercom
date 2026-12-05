@@ -1,5 +1,8 @@
 """Native ESP telemetry cannot own the shared account's PBX call state."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import json
 import re
@@ -14,14 +17,14 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 import pytest
 
-from custom_components.voip_stack import esphome_state_bridge
-from custom_components.voip_stack.const import CALL_EVENT
+from custom_components.voip_stack.ha.presentation import esphome_state_bridge
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.phone_config import endpoint_from_subentry, sync_registry_from_entry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry, sync_registry_from_entry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from .test_automation_originate_ha import PHONE_PASSWORD, assert_call_resources_released, lab as lab
 
 pytestmark = pytest.mark.ha
@@ -61,7 +64,7 @@ async def register_second_contact(lab):
 
 @pytest.fixture
 async def native_shared_account(lab):
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
 
     entry = config_entry(lab.hass)
     origin = MockConfigEntry(domain="esphome", title="Shared ESP hardware",
@@ -88,7 +91,7 @@ async def native_shared_account(lab):
     lab.runtime.endpoints.upsert(endpoint_from_subentry(entry, account))
     sync_registry_from_entry(lab.hass, entry)
     await register_second_contact(lab)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     contacts = registrar.registered_contacts("bedroom0")
     assert len(contacts) == 2 and len({contact.source_port for contact in contacts}) == 2
     automation = [row for row in lab.roster if row.metadata.get("virtual_endpoint") == "automation"]
@@ -174,7 +177,7 @@ async def test_foreign_native_call_cannot_block_second_registered_contact(native
     client, media = await caller(lab)
     try:
         result = await connect(lab, client)
-        evidence = {"result": result, "contacts": len(lab.calls.component("registrar").registered_contacts("bedroom0")),
+        evidence = {"result": result, "contacts": len(_integration_services(lab.hass).get("registrar").registered_contacts("bedroom0")),
             "active_call_id": lab.runtime.endpoints.require("bedroom0").active_call_id,
             "sessions": list(lab.calls.sessions), "ua_invite_counts": [len(peer.invites) for peer in lab.phones]}
         (tmp_path / "foreign-native-call.json").write_text(json.dumps(evidence, indent=2))
@@ -236,7 +239,7 @@ async def test_foreign_native_changes_do_not_publish_state_for_the_live_second_c
 @pytest.mark.parametrize("expired", [False, True], ids=["registered", "expired"])
 async def test_native_sensor_keeps_hardware_identity_without_pbx_authority_after_registration_expiry(native_shared_account, expired):
     lab = native_shared_account
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     if expired:
         for contact in registrar.registered_contacts("bedroom0"):
             contact.expires_at = 0

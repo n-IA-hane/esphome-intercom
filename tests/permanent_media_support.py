@@ -5,33 +5,59 @@ The production relay never receives socket ownership or mutable peer state.
 """
 
 import asyncio
+
+from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
+from custom_components.voip_stack.pbx.call.phases import LegKind
 import socket
 from types import SimpleNamespace
 
 from .voip_phase1_support import _load_intercom_module
 
-audio_module = _load_intercom_module("audio_media_leg")
-media_module = _load_intercom_module("media_leg")
-relay_module = _load_intercom_module("sip_rtp_bridge")
+audio_module = _load_intercom_module("drivers.sip.audio_media_leg")
+media_module = _load_intercom_module("pbx.bridge.media_leg")
+stream_module = _load_intercom_module("drivers.sip.media_stream")
+media_ports = _load_intercom_module("ha.media.media_ports")
+relay_module = _load_intercom_module("drivers.sip.sip_rtp_bridge")
 rtp = _load_intercom_module("rtp")
 
 
-def attach_runtime(hass, registry):
+def attach_runtime(hass, registry, *, compose_drivers=False):
     """Use the real entry runtime and port pool in isolated socket tests."""
     endpoints = getattr(registry, "_endpoint_registry", None)
     if endpoints is None:
-        endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
-    runtime = _load_intercom_module("runtime_data").VoipStackRuntime(
+        endpoints = _load_intercom_module("pbx.account.endpoint_registry").EndpointRegistry()
+    runtime = _load_intercom_module("ha.runtime.entry").VoipStackRuntime(
         transport_config={}, assist_config={}, trunk_config={},
         endpoints=endpoints,
         phones=None, sip=registry,
     )
-    entry = SimpleNamespace(runtime_data=runtime)
+    entry = SimpleNamespace(runtime_data=runtime, subentries={}, data={})
     hass.config_entries = SimpleNamespace(async_entries=lambda _domain: (entry,))
+    from custom_components.voip_stack.ha.sip.in_dialog import CallDigits
+    from custom_components.voip_stack.ha.presentation.dtmf_events import publish_dtmf_event
+    runtime.services.adopt("call_digits", CallDigits(hass, registry, publish_dtmf_event))
+    from unittest.mock import Mock
+    from custom_components.voip_stack.ha.web.phone_views import WebPhoneViews
+
+    views = Mock(spec_set=WebPhoneViews)
+    views.diagnostics.side_effect = lambda _endpoint_id: hass.store
+    runtime.services.adopt("web_phone_views", views)
+    if compose_drivers:
+        from custom_components.voip_stack.ha.composition.driver_composition import compose_leg_drivers
+        compose_leg_drivers(hass, runtime)
     return runtime
 
 
-def make_audio_leg(peer, port=0, *, rtp_socket=None):
+def sip_leg_ports(registry):
+    """Connect standalone SIP leg fixtures to the normal host adapters."""
+    from custom_components.voip_stack.ha.composition.driver_composition import compose_sip_leg_ports
+
+    hass = SimpleNamespace()
+    attach_runtime(hass, registry)
+    return compose_sip_leg_ports(hass)
+
+
+def make_audio_leg(peer, port=0, *, rtp_socket=None, contract=None):
     """Bind RTP/RTCP once and initialize the accepted peer contract."""
     while True:
         sockets = [rtp_socket or socket.socket(socket.AF_INET, socket.SOCK_DGRAM),
@@ -51,12 +77,13 @@ def make_audio_leg(peer, port=0, *, rtp_socket=None):
                 raise
     for sock in sockets:
         sock.setblocking(False)
-    stream = media_module.MediaStream(selected, rtp_socket=sockets[0], rtcp_socket=sockets[1])
+    stream = stream_module.MediaStream(selected, rtp_socket=sockets[0], rtcp_socket=sockets[1])
     sender = rtp.AudioRtpSenderState.create(ssrc=peer.ssrc)
     sender.sequence, sender.timestamp = peer.sequence, peer.timestamp
     sender.use_clock_rate(peer.clock_rate or peer.outbound_rtp_format.rtp_clock_rate)
-    leg = audio_module.AudioMediaLeg(relay_module.peer_audio_contract(peer,
-        call_id=f"fixture-{selected}"), stream, sender=sender)
+    if contract is None:
+        contract = relay_module.peer_audio_contract(peer, call_id=f"fixture-{selected}")
+    leg = audio_module.AudioMediaLeg(contract, stream, sender=sender)
     auxiliary = rtp.AudioRtpSenderState.create(ssrc=peer.dtmf_ssrc)
     auxiliary.sequence, auxiliary.timestamp = peer.dtmf_sequence, peer.dtmf_timestamp
     auxiliary.use_clock_rate(peer.outbound_dtmf_clock_rate)
@@ -101,7 +128,7 @@ def make_memory_relay(left, right, *, left_port=42000, right_port=42002,
     transports = transports or (MemoryDatagramTransport(), MemoryDatagramTransport())
     legs = []
     for peer, port, transport in zip((left, right), (left_port, right_port), transports, strict=True):
-        stream = media_module.MediaStream(port)
+        stream = stream_module.MediaStream(port)
         stream.rtp_transport = transport
         sender = rtp.AudioRtpSenderState.create(ssrc=peer.ssrc)
         sender.sequence, sender.timestamp = peer.sequence, peer.timestamp
@@ -120,9 +147,16 @@ def make_memory_relay(left, right, *, left_port=42000, right_port=42002,
     return relay
 
 
+class MemoryMediaStream(stream_module.MediaStream):
+    """Only binding physical sockets is replaced by the two recorded transports."""
+
+    async def _start(self):
+        self.validate_binding(require_bound=True)
+
+
 def make_memory_audio_leg(contract, port=42000):
     """Use the production codec/admission owner with recorded datagrams."""
-    stream = media_module.MediaStream(port)
+    stream = MemoryMediaStream(port)
     stream.rtp_transport = MemoryDatagramTransport()
     stream.rtcp_transport = MemoryDatagramTransport()
     leg = audio_module.AudioMediaLeg(contract, stream)
@@ -152,7 +186,7 @@ def connect_memory_video(relay):
 
 def make_reserved_relay(hass, reservation, left, right, **options):
     """Promote initially reserved sockets into two independent permanent legs."""
-    legs = [audio_module.acquire_audio_leg(hass,
+    legs = [media_ports.acquire_audio_leg(hass,
         relay_module.peer_audio_contract(peer, call_id=f"fixture-{port}"),
         port, reservation=reservation)
         for port, peer in zip(reservation.ports, (left, right), strict=True)]
@@ -167,36 +201,41 @@ async def publish_relay_strategies(hass, relay, strategies):
     The dispatcher is installed once; subsequent routing changes replace only
     consumer tokens, exactly as they do at the production core boundary.
     """
-    from custom_components.voip_stack.media_signaling import prepare_audio_strategy
+    from custom_components.voip_stack.drivers.sip.dialog_signaling import ensure_leg_signaling
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts
 
     await relay.prepare()
     for side, prepared in zip(("left", "right"), relay.prepared_attachments, strict=True):
         client, strategy = strategies[side]
-        if client is None:
-            prepared.attachment.signaling = strategy
-        else:
-            prepare_audio_strategy(hass, client, prepared, strategy)
+        if client is not None:
+            ensure_leg_signaling(call_runtime_artifacts(hass), client)
+        assert not prepared.committed
+        prepared.validate()
+        prepared.attachment.signaling = strategy
     relay.commit()
 
 
-def registered_relay(relay, dialogs, *, call_id="logical-source", clients=None):
+def registered_relay(relay, dialogs, *, call_id="logical-source", clients=None, compose_drivers=False):
     """Give an isolated relay real CallLegs and a real registry for offers."""
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 
     hass = SimpleNamespace(data={}, loop=asyncio.get_running_loop(),
         async_create_task=lambda coro, *a, **k: asyncio.create_task(coro))
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    attach_runtime(hass, registry)
+    registry = CallRegistry(allow_dark_sessions=True)
+    attach_runtime(hass, registry, compose_drivers=compose_drivers)
     session = registry.upsert(call_id, owner="sip_bridge", state="in_call")
-    clients = clients or tuple(SimpleNamespace(dialog=dialog,
-        dialog_ids=SimpleNamespace(call_id=dialog.call_id), on_connected_identity=None)
-        for dialog in dialogs)
+    if clients is None:
+        from .accepted_sip_test_inputs import accepted_sip_client
+        clients = tuple(accepted_sip_client(dialog.call_id, dialog=dialog) for dialog in dialogs)
     for side, dialog, client in zip(("left", "right"), dialogs, clients, strict=True):
-        registry.add_leg(call_id, dialog.call_id, role="caller" if side == "left" else "callee", state="in_call")
+        registry.add_leg(call_id, dialog.call_id, kind=LegKind.SIP, role="caller" if side == "left" else "callee", state="in_call")
         if client is not None:
             registry.observe_leg(call_id, dialog.call_id,
-                role="caller" if side == "left" else "callee", state="in_call", dialog=client)
-        registry.attach_leg_media(call_id, dialog.call_id, "audio", getattr(relay, side + "_media"))
+                kind=LegKind.SIP, role="caller" if side == "left" else "callee", state="in_call", bind_signaling=SipClientBinding(client))
+        audio = getattr(relay, side + "_media")
+        if compose_drivers:
+            audio.prepare_media_update(dialog).commit()
+        registry.attach_leg_media(call_id, dialog.call_id, "audio", audio)
         if relay.video_relay is not None:
             registry.attach_leg_media(call_id, dialog.call_id, "video", getattr(relay.video_relay, side + "_stream"))
     registry.attach_relay(call_id, relay)

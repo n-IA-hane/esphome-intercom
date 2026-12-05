@@ -2,7 +2,8 @@
 
 import pytest
 
-from custom_components.voip_stack.call_activity import CallActivityKind
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.pbx.call.activity import CallActivityKind
 
 from .test_committed_projection_ha import projection as projection
 
@@ -16,7 +17,7 @@ async def test_lifecycle_alias_preserves_application_and_unchanged_occurrences(h
         session = registry.upsert("public-occurrence", owner="ha_softphone", state="ringing",
             caller="Kitchen", callee="Office")
         registry.claim_endpoint(session.call_id, "office")
-        registry.observe_leg(session.call_id, "browser:office", role="ha_softphone",
+        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
             endpoint_id="office", state="ringing")
     await hass.async_block_till_done()
     phone = [event for event in events if event["scope"] == "session"]
@@ -24,7 +25,7 @@ async def test_lifecycle_alias_preserves_application_and_unchanged_occurrences(h
     events.clear()
     with registry.state_operation():
         registry.transition(session.call_id, state="in_call")
-        registry.observe_leg(session.call_id, "browser:office", role="ha_softphone",
+        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
             endpoint_id="office", state="in_call")
     await hass.async_block_till_done()
     phone = [event for event in events if event["scope"] == "session"]

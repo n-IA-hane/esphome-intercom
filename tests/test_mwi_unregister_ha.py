@@ -12,10 +12,10 @@ import pytest
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint, SipTcpServer, _read_sip_stream_message
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint, SipTcpServer, _read_sip_stream_message
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar
 
 from .test_voicemail_ha import (  # noqa: F401
     configured_tts_provider, custom_integrations, lab as lab, mailbox_lab as mailbox_lab,
@@ -82,7 +82,7 @@ class MwiSession:
         self.transport = transport
         self.registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("kitchen", "Kitchen", "test-only")],
                                       local_ip="127.0.0.1", local_sip_port=5060)
-        self.methods = SipApplicationMethods(lab.hass, self.registrar)
+        self.methods = compose_sip_application(lab.hass, self.registrar)
         self.endpoint = SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=0, local_rtp_port=41000,
             supported_formats=[AudioFormat(16000, frame_ms=20)], on_invite=lambda _: None,
             on_register=self.registrar.handle_register, on_request=self.methods.handle)
@@ -198,7 +198,7 @@ async def register_shared_flow_user(session, username):
 @pytest.mark.parametrize("order", [("kitchen", "bedroom"), ("bedroom", "kitchen")])
 @pytest.mark.parametrize("method", ["MESSAGE", "PUBLISH", "SUBSCRIBE"])
 async def test_authenticated_accounts_keep_identity_on_one_signaling_flow(mailbox_lab, transport, order, method):
-    from custom_components.voip_stack.const import EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE
+    from custom_components.voip_stack.ha.configuration.const import EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE
 
     session = MwiSession(mailbox_lab, transport)
     session.registrar.accounts["bedroom"] = SipAccount("bedroom", "Bedroom", "test-only")
@@ -369,7 +369,8 @@ async def test_unregistered_subscription_requires_original_listener_flow_and_sub
 
 @pytest.mark.parametrize("revoke", ["disable", "remove", "password", "disable_then_enable"])
 async def test_revoked_principal_cannot_read_or_resume_previous_mwi_dialog(mwi_session, revoke):
-    from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_CHANGED, get_archive
+    from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_CHANGED
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
 
     session = mwi_session
     original = session.registrar.accounts["kitchen"]
@@ -398,7 +399,7 @@ async def test_revoked_principal_cannot_read_or_resume_previous_mwi_dialog(mwi_s
 
 
 async def test_revocation_cancels_existing_pending_notify_without_sending_later_mailbox_state(mwi_session):
-    from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_CHANGED
+    from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_CHANGED
 
     session = mwi_session
     session.lab.hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": "kitchen"})

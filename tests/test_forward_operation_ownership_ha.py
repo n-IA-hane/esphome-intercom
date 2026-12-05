@@ -1,20 +1,24 @@
 """A failed forward drains only resources still owned by that attempt."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.endpoint_session import SessionHandoff, TerminationIntent
-from custom_components.voip_stack.forward_operation import ForwardOperation
-from custom_components.voip_stack.forward_plan import ForwardSource
-from custom_components.voip_stack.fsm import TerminalReason
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.route_abort import RouteAbortContext
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.call.session import SessionHandoff
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.composition.routing.forward_operation import ForwardOperation
+from custom_components.voip_stack.ha.composition.forward_runtime import ForwardSource
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.pbx.dial.route_abort import RouteAbortContext
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 pytestmark = pytest.mark.ha
 
@@ -23,7 +27,7 @@ pytestmark = pytest.mark.ha
 async def test_failed_forward_cleanup_rechecks_ownership_after_media_rollback(replacement, monkeypatch):
     endpoints = EndpointRegistry()
     endpoints.register(PhoneEndpoint("target", "Target", "sip_account", availability="available"))
-    registry = SipEndpointRuntime()
+    registry = CallRegistry()
     registry.activate()
     registry.bind_endpoint_registry(endpoints)
     clients = []
@@ -38,17 +42,17 @@ async def test_failed_forward_cleanup_rechecks_ownership_after_media_rollback(re
     def attach(session, current):
         with registry.state_operation():
             registry.claim_endpoint(session.call_id, "target", role="destination")
-            registry.attach_sip_client(session.call_id, "destination", current,
+            sip_calls.attach_sip_client(registry, session.call_id, "destination", current,
                 endpoint_id="target", role="callee", state="in_call")
             registry.set_bridge_link(session.call_id, "destination")
-        return registry.client_leg_for(current, call_id=session.call_id)
+        return sip_calls.client_leg_for(registry, current, call_id=session.call_id)
 
     session = registry.upsert("source", owner="router", state="in_call", dest_endpoint_id="target")
     original_client = client()
     original_leg = attach(session, original_client)
-    source = ForwardSource(session.call_id, None, None, None, None, False,
-        session=session, control=session.control)
-    abort = RouteAbortContext(None, registry, session.call_id,
+    source = ForwardSource(session, original_leg.driver,
+        SimpleNamespace(invite=None), session.control)
+    abort = RouteAbortContext(registry, session.call_id,
         route_control=session.control, resume_control=session.control)
     operation = ForwardOperation(SimpleNamespace(), registry, source, None, session.artifacts, abort)
     operation.client = original_client
@@ -93,7 +97,7 @@ async def test_failed_forward_cleanup_rechecks_ownership_after_media_rollback(re
             assert successor.legs.get(next_leg.leg_id) is next_leg
             assert next_leg.dialog is next_client
             assert successor.endpoint_claims == {"target": "destination"}
-            assert successor.metadata["dest_endpoint_id"] == "target"
+            assert successor.participants.dest_endpoint_id == "target"
             assert registry.bridge_link_for(successor.call_id) == "destination"
             next_client.close.assert_not_awaited()
             if replacement == "leg":

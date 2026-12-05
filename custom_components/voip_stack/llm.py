@@ -5,7 +5,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import intent
 from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext
 
-from .assist_intents import INTENT_TYPES
+from .ha.assist.assist_intents import INTENT_TYPES
 
 
 @callback
@@ -15,7 +15,7 @@ def async_get_tools(
     """Offer registered call handlers when the request identifies its satellite."""
     if api_id != LLM_API_ASSIST:
         return None
-    from .assist_call_tools import current_call_tools
+    from .ha.assist.assist_call_tools import current_call_tools
     if call_tools := current_call_tools(hass, llm_context.context):
         return LLMTools(tools=call_tools, prompt=(
             "You are speaking to a caller on a live telephone call. Use the current-call tools to inspect, "

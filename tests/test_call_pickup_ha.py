@@ -1,12 +1,33 @@
 """Directed pickup retains the caller while a different real phone answers."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import math
 import struct
 import wave
 
 import pytest
-from custom_components.voip_stack.store import config_entry
+from homeassistant.core import Context
+from homeassistant.helpers import entity_registry as er
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.pbx.call.phases import LegKind, LegPhase, SessionPhase
+from .native_document_test_inputs import (
+    answer_call, begin_call, drain_tasks, exchange_pcm,
+    ready_audio, until,
+)
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_canonical_account_calls_ha import canonical_browser as canonical_browser
@@ -15,21 +36,100 @@ from .test_browser_logical_availability_ha import logical_browser as logical_bro
 pytestmark = pytest.mark.ha
 
 
+@pytest.fixture
+async def live_documents(trunks, hass_ws_client, hass_admin_user):
+    """Use native HA terminal subscriptions for each explicit browser contact."""
+    from .test_browser_logical_availability_ha import open_browser_ws, ws_request
+
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+
+    runtime = trunks
+    registry = bind_entry_documents(runtime.hass, runtime.runtime)
+    connections = []
+
+    class Documents:
+        context = Context(user_id=hass_admin_user.id)
+
+        def __init__(self):
+            self.tasks = []
+
+        async def connect(self, phone, document_id):
+            """Associate an existing account through the real presence boundary."""
+            entry = config_entry(runtime.hass)
+            entity = er.async_get(runtime.hass).async_get_or_create(
+                "event", "voip_stack", f"pickup-{phone.endpoint_id}", config_entry=entry)
+            current = runtime.runtime.endpoints.require(phone.endpoint_id)
+            runtime.runtime.endpoints.update(phone.endpoint_id,
+                entity_ids=frozenset({*current.entity_ids, entity.entity_id}))
+            connection = await open_browser_ws(runtime, hass_ws_client)
+            connections.append((connection, phone.endpoint_id, document_id))
+            await ws_request(connection, "voip_stack/subscribe_browser_terminal",
+                endpoint_id=phone.endpoint_id, document_id=document_id, connection_epoch=1)
+            contact, = [record for record in runtime.runtime.browser_documents.documents_for(phone.endpoint_id)
+                if record.document_id == document_id]
+            assert contact.user_id == hass_admin_user.id
+            assert runtime.runtime.browser_documents.is_current(contact)
+            return contact
+
+    documents = Documents()
+    try:
+        yield documents
+    finally:
+        try:
+            await drain_tasks(documents.tasks)
+            for connection, endpoint_id, document_id in connections:
+                await connection.close()
+                await until(lambda: all(record.document_id != document_id
+                    for record in runtime.runtime.browser_documents.documents_for(endpoint_id)))
+        finally:
+            registry.close()
+
+
+@pytest.mark.parametrize("occupied", ["call", "resource", "leg"])
+async def test_sip_pickup_cannot_retire_a_preliminary_with_owned_work(hass, occupied):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.sip.plan_execution import execute_sip_pickup
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+
+    calls = CallRegistry(allow_dark_sessions=True)
+    calls.activate()
+    session = calls.create_session("picker", event_only=occupied != "call")
+    closed = []
+
+    async def close(reason):
+        closed.append(reason)
+
+    if occupied == "resource":
+        session.add_resource("prepared-picker", object(), close)
+    elif occupied == "leg":
+        calls.add_leg(session.call_id, "admitted-picker", kind=LegKind.SIP, role="caller", state="ringing")
+    from custom_components.voip_stack.pbx.plan.routing import ParkingDestination, ParkingMode, RouteAction, RouteDecision
+
+    decision = RouteDecision(RouteAction.PARKING, parking=ParkingDestination(ParkingMode.DIRECTED_PICKUP, "desk"))
+    resources, legs = tuple(session.resources), dict(session.legs)
+    result = await execute_sip_pickup(SimpleNamespace(hass=hass),
+        SimpleNamespace(call_id=session.call_id), decision, calls)
+    assert result.status == 486
+    assert calls.get_session(session.call_id) is session and session.live
+    assert tuple(session.resources) == resources and session.legs == legs
+    assert not closed and not session.termination_started.is_set()
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 30}], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"audio_codecs": {"transfer_c": "opus/48000/2"}}], indirect=True)
 @pytest.mark.parametrize("hangup_side", ["caller", "picker"])
 async def test_jpeg_sip_caller_to_ha_account_can_be_picked_up_by_audio_only_phone(
-    canonical_browser, registered_phones, tmp_path, caplog, hangup_side
+    canonical_browser, registered_phones, tmp_path, caplog, hangup_side, hass_ws_client
 ):
     """P4-like JPEG caller, Casa HA account and Fanvil-like audio-only picker."""
     import socket
 
-    from custom_components.voip_stack.const import CONF_SIP_VIDEO
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
     from custom_components.voip_stack.core import rtp, sdp
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from .test_browser_logical_availability_ha import resources
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from .test_browser_logical_availability_ha import open_browser_ws, resources, ws_request
 
     runtime = canonical_browser
     entry = config_entry(runtime.hass)
@@ -37,7 +137,7 @@ async def test_jpeg_sip_caller_to_ha_account_can_be_picked_up_by_audio_only_phon
         **entry.data, "parking": {"enabled": True, "timeout": 180}, CONF_SIP_VIDEO: True,
     })
     runtime.runtime.transport_config[CONF_SIP_VIDEO] = True
-    for endpoint in runtime.calls.component("udp_listener")._dialog_endpoints():
+    for endpoint in _integration_services(runtime.hass).get("udp_listener")._dialog_endpoints():
         endpoint.enable_video = True
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
@@ -55,6 +155,7 @@ async def test_jpeg_sip_caller_to_ha_account_can_be_picked_up_by_audio_only_phon
     caller.audio_rtp_socket = audio
     picker = registered_phones[2]
     sending = None
+    browser = await open_browser_ws(runtime, hass_ws_client)
 
     async def wait_for(predicate):
         async with asyncio.timeout(5):
@@ -62,6 +163,17 @@ async def test_jpeg_sip_caller_to_ha_account_can_be_picked_up_by_audio_only_phon
                 await asyncio.sleep(.01)
 
     try:
+        # A configured account alone is offline. Keep a real document contact
+        # alive so this scenario rings Casa before a different SIP phone picks up.
+        await ws_request(
+            browser,
+            "voip_stack/subscribe_browser_terminal",
+            endpoint_id=runtime.browser_endpoint_id,
+            document_id="jpeg-caller-pickup",
+            connection_epoch=1,
+        )
+        assert runtime.runtime.browser_documents.count(runtime.browser_endpoint_id) == 1
+        assert runtime.runtime.endpoints.require(runtime.browser_endpoint_id).availability.value == "available"
         result = await caller.invite(target="Casa", remote_host="127.0.0.1",
             remote_sip_port=runtime.runtime.transport_config["sip_port"], timeout=5)
         assert result == "ringing", (result, caplog.text)
@@ -120,6 +232,8 @@ async def test_jpeg_sip_caller_to_ha_account_can_be_picked_up_by_audio_only_phon
         await wait_for(lambda: not runtime.calls.sessions)
         assert resources(runtime)["call_scoped_quiescent"]
         await asyncio.to_thread(picker.close)
+        await browser.close()
+        await wait_for(lambda: runtime.runtime.browser_documents.count(runtime.browser_endpoint_id) == 0)
     decoded_tone = False
     for path in (tmp_path / "transfer_c").glob("*-dec.wav"):
         with wave.open(str(path), "rb") as recorded:
@@ -163,7 +277,7 @@ async def test_directed_sip_pickup_has_duplex_audio_and_one_caller(
         )
     )
     original = next(iter(runtime.calls.sessions.values()))
-    from custom_components.voip_stack.runtime_data import registration_data
+    from custom_components.voip_stack.ha.runtime.entry import registration_data
     route_filters = registration_data(runtime.hass).route_trigger_filters
     route_key = object()
     if target == "native_route":
@@ -194,7 +308,7 @@ async def test_directed_sip_pickup_has_duplex_audio_and_one_caller(
     await wait_for(lambda: relay.left_tx_packets >= 50 and relay.right_tx_packets >= 50)
     await asyncio.to_thread(registered_phones[hangup_side].hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool.get("used")
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     for peer in registered_phones:
         await asyncio.to_thread(peer.close)
     for name, tone in (("transfer_a", 650), ("transfer_c", 450)):
@@ -233,7 +347,7 @@ async def test_directed_sip_pickup_has_duplex_audio_and_one_caller(
 async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
     trunks, registered_phones, monkeypatch, winner, group
 ):
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
 
     runtime = trunks
     entry = config_entry(runtime.hass)
@@ -248,18 +362,15 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
                 await asyncio.sleep(0.01)
 
     if group:
-        from custom_components.voip_stack.roster import RosterEntry
+        from custom_components.voip_stack.pbx.plan.roster import RosterEntry
         runtime.roster.append(RosterEntry("PickupGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": ["transfer_b"]}))
     await asyncio.to_thread(caller.command, "/dial PickupGroup" if group else "/dial transfer_b")
-    await wait_for(
-        lambda: any(
-            s.state == ("ringing" if group else "remote_ringing") for s in runtime.calls.sessions.values()
-        )
-    )
+    await wait_for(lambda: any(session.phase is SessionPhase.RINGING
+        for session in runtime.calls.sessions.values()))
     session = next(iter(runtime.calls.sessions.values()))
-    if group:
-        from custom_components.voip_stack.dialog_info import snapshot
-        await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b")))
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b")))
+    previous_phase, previous_state = session.phase, session.state
     entered, release = asyncio.Event(), asyncio.Event()
     prepare = SipRtpRelay.prepare
     first = True
@@ -276,7 +387,7 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
     try:
         await asyncio.to_thread(picker.command, "/dial pickup.transfer_b")
         await asyncio.wait_for(entered.wait(), 3)
-        from custom_components.voip_stack.runtime_data import sip_endpoint_manager
+        from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
 
         endpoint = sip_endpoint_manager(runtime.hass).udp_server.endpoint
         picker_id = next(key for key in endpoint.pending_invites if key != session.call_id)
@@ -318,7 +429,8 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
         )
         assert "Call established" not in picker.read()
         if winner == "picker_cancel":
-            assert session.live and session.state == ("ringing" if group else "remote_ringing")
+            assert session.live and (session.phase, session.state) == (previous_phase, previous_state)
+            assert any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b"))
             await asyncio.to_thread(original.command, "/accept")
             await wait_for(lambda: session.state == "in_call")
         if winner != "caller_hangup":
@@ -336,181 +448,147 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
                 await wait_for(lambda: relay.left_tx_packets >= 5 and relay.right_tx_packets >= 5)
             await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_browser_picks_up_local_phone_using_original_session(trunks, monkeypatch):
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.local_softphone_runtime import (
-        async_setup_local_softphone_bridge,
-        start_local_softphone_call,
-    )
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.roster import RosterEntry
+async def test_browser_picks_up_local_phone_using_original_session(trunks, live_documents):
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     runtime = trunks
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(
         entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}}
     )
-    for name in ("local-a", "local-b", "local-c"):
-        runtime.runtime.endpoints.register(
-            PhoneEndpoint(
-                endpoint_id=name, username=name,
-                name=name,
-                device_id="device-" + name,
-                kind=EndpointKind.BROWSER,
-                availability="available",
-                capabilities=frozenset({"audio", "dtmf"}),
-            )
+    phones = []
+    documents = ["pickup-document-local-a", "pickup-document-local-b", "pickup-document-local-c"]
+    for name, document_id in zip(("local-a", "local-b", "local-c"), documents, strict=True):
+        phone = PhoneEndpoint(
+            endpoint_id=name, username=name, name=name, device_id="device-" + name,
+            kind=EndpointKind.BROWSER, capabilities=frozenset({"audio", "dtmf"}),
         )
-        runtime.roster.append(
-            RosterEntry(name, metadata={"local_ha": True, "endpoint_id": name})
-        )
+        phones.append(phone)
+        runtime.runtime.endpoints.register(phone)
+        runtime.roster.append(RosterEntry(name, metadata={"local_ha": True, "endpoint_id": name}))
+        await live_documents.connect(phone, document_id)
     runtime.runtime.directory.replace(runtime.roster)
-    monkeypatch.setattr(
-        softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1")
-    )
-    monkeypatch.setattr(
-        softphone_originate, "_resolve_target_device", AsyncMock(return_value=None)
-    )
-    bridge = async_setup_local_softphone_bridge(runtime.hass)
-    call = start_local_softphone_call(
-        runtime.hass, "local-a", "local-b", caller_owner_id="owner-a"
-    )
-    session = runtime.calls.get_session(call.call_id)
-    await runtime.hass.services.async_call(
-        "voip_stack",
-        "call",
-        {
-            "device_id": "device-local-c",
-            "destination": "pickup.local-b",
-            "media_client_id": "owner-c",
-        },
-        blocking=True,
-    )
-    assert runtime.calls.get_session(call.call_id) is session
-    assert not runtime.runtime.endpoints.get("local-b").active_call_id
-    assert runtime.runtime.endpoints.get("local-c").active_call_id == call.call_id
-    caller = bridge.acquire_media(call.call_id, "local-a", "owner-a")
-    picker = bridge.acquire_media(call.call_id, "local-c", "owner-c")
-    for source, lease, dest, other, sample in [
-        ("local-a", caller, "local-c", picker, 7000),
-        ("local-c", picker, "local-a", caller, 9000),
-    ]:
-        pcm = struct.pack("<480h", *([sample] * 480))
-        bridge.send_audio(call.call_id, source, lease.token, pcm)
-        assert bridge.receive_audio_nowait(call.call_id, dest, other.token) == pcm
-    await runtime.hass.services.async_call(
-        "voip_stack", "hangup", {"device_id": "device-local-c"}, blocking=True
-    )
-    async with asyncio.timeout(3):
-        while runtime.calls.sessions:
-            await asyncio.sleep(0.01)
-    assert not runtime.runtime.rtp_port_pool.get("used")
+    tasks = live_documents.tasks
+    try:
+        session, caller, originate = await begin_call(runtime, phones[0], phones[1].name,
+            documents[0], live_documents.context, tasks, receive_video=False)
+        await originate
+        await until(lambda: runtime.runtime.softphones.get("local-b", {}).get("state") == "ringing")
+        caller_leg = find_document_participant(session, "local-a")
+        original_identity = (caller_leg, caller_leg.driver, document_audio_port(caller_leg), caller_leg.media)
+        pickup = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "call", {
+            "device_id": phones[2].device_id, "destination": "pickup.local-b",
+            "media_client_id": documents[2], "receive_video": False,
+        }, blocking=True, context=live_documents.context))
+        tasks.append(pickup)
+        picker = await ready_audio(runtime, "local-c", documents[2], tasks,
+            call_id=session.call_id, command=pickup, ready=False)
+        assert not pickup.done(), "Pickup must publish the descriptor before waiting for actual READY"
+        picker.socket.send_ready()
+        await pickup
+        assert runtime.calls.get_session(session.call_id) is session
+        assert session.phase is SessionPhase.ESTABLISHED
+        assert not runtime.runtime.endpoints.get("local-b").active_call_id
+        assert runtime.runtime.endpoints.get("local-c").active_call_id == session.call_id
+        assert (find_document_participant(session, "local-a"), caller_leg.driver,
+            document_audio_port(caller_leg), caller_leg.media) == original_identity
+        assert not document_audio_port(caller_leg).closed
+        await exchange_pcm(caller.socket, picker.socket, 7000)
+        await exchange_pcm(picker.socket, caller.socket, 9000)
+        await runtime.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": phones[2].device_id, "call_id": session.call_id,
+            "expected_generation": session.generation,
+        }, blocking=True, context=live_documents.context)
+        await until(lambda: not runtime.calls.sessions)
+        await until(lambda: not runtime.runtime.media.owners_for("audio"))
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+    finally:
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_sip_phone_picks_up_local_browser_call(
-    trunks, registered_phones, monkeypatch
+    trunks, registered_phones, live_documents, tmp_path
 ):
     from aiohttp import WSMsgType
     from types import SimpleNamespace
-    from custom_components.voip_stack import audio_ws, audio_ws_view
-    from custom_components.voip_stack.local_softphone_runtime import (
-        async_setup_local_softphone_bridge,
-        start_local_softphone_call,
-    )
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.core.media import audio_ws
+    from custom_components.voip_stack.ha.web import audio_ws_view
+    from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     runtime = trunks
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(
         entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}}
     )
-    for name in ("local-a", "local-b"):
-        runtime.runtime.endpoints.register(
-            PhoneEndpoint(
-                endpoint_id=name, username=name,
-                name=name,
-                device_id="device-" + name,
-                kind=EndpointKind.BROWSER,
-                availability="available",
-                capabilities=frozenset({"audio", "dtmf"}),
-            )
+    phones = []
+    documents = ["pickup-document-local-a", "pickup-document-local-b"]
+    for name, document_id in zip(("local-a", "local-b"), documents, strict=True):
+        phone = PhoneEndpoint(
+            endpoint_id=name, username=name, name=name, device_id="device-" + name,
+            kind=EndpointKind.BROWSER, capabilities=frozenset({"audio", "dtmf"}),
         )
-    async_setup_local_softphone_bridge(runtime.hass)
-    call = start_local_softphone_call(
-        runtime.hass, "local-a", "local-b", caller_owner_id="owner-a"
-    )
-    await asyncio.to_thread(registered_phones[2].dial, "pickup.local-b")
-    session = runtime.calls.get_session(call.call_id)
-    assert session.state == "in_call"
-    assert not runtime.runtime.endpoints.get("local-b").active_call_id
-    media = audio_ws_view._active_softphone_media_session(runtime.hass, "local-a")
-    assert media is not None
-
-    class Browser:
-        def __init__(self):
-            self.messages = asyncio.Queue()
-            self.audio = asyncio.Queue()
-            self.ready = asyncio.Event()
-
-        def force_close(self):
-            pass
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            return await self.messages.get()
-
-        async def send_json(self, value):
-            self.ready.set()
-
-        async def send_bytes(self, value):
-            await self.audio.put(value)
-
-    browser = Browser()
-    worker = asyncio.create_task(
-        audio_ws_view._run_audio_session(
-            runtime.hass, browser, media, endpoint_id="local-a"
-        )
-    )
+        phones.append(phone)
+        runtime.runtime.endpoints.register(phone)
+        runtime.roster.append(RosterEntry(name, metadata={"local_ha": True, "endpoint_id": name}))
+        await live_documents.connect(phone, document_id)
+    runtime.runtime.directory.replace(runtime.roster)
+    tasks = live_documents.tasks
     try:
-        await asyncio.wait_for(browser.ready.wait(), 2)
-        frame = (
-            struct.pack("<h", 7000)
-            * media.send_format.audio_format.nominal_frame_samples
-        )
+        session, browser, originate = await begin_call(runtime, phones[0], phones[1].name,
+            documents[0], live_documents.context, tasks, receive_video=False)
+        await originate
+        await until(lambda: runtime.runtime.softphones.get("local-b", {}).get("state") == "ringing")
+        caller_leg = find_document_participant(session, "local-a")
+        original_identity = (caller_leg, caller_leg.driver, document_audio_port(caller_leg), caller_leg.media)
+        await asyncio.to_thread(registered_phones[2].dial, "pickup.local-b")
+        assert session.state == "in_call"
+        assert not runtime.runtime.endpoints.get("local-b").active_call_id
+        media = audio_ws_view._active_softphone_media_session(runtime.hass, "local-a",
+            document_id=documents[0], call_id=session.call_id)
+        assert media is not None and media.frame_audio is document_audio_port(caller_leg)
+        assert (find_document_participant(session, "local-a"), caller_leg.driver,
+            document_audio_port(caller_leg), caller_leg.media) == original_identity
+        capture = parse_audio_format_token(browser.socket.contracts[-1]["tx_format"])
+        frame = struct.pack("<h", 7000) * (capture.nominal_frame_bytes // 2)
         for _ in range(20):
-            await browser.messages.put(
-                SimpleNamespace(
-                    type=WSMsgType.BINARY, data=audio_ws.encode_audio_frame(frame)
-                )
-            )
-            await asyncio.sleep(0.02)
-        pcm = audio_ws.decode_audio_frame(
-            await asyncio.wait_for(browser.audio.get(), 3)
-        )
-        assert any(pcm)
-        relay = runtime.calls.resource_for(call.call_id, "relay")
-        destination_id = runtime.calls.bridge_link_for(call.call_id)
-        audio = runtime.calls.get_leg_media(call.call_id, destination_id).audio
-        assert relay.audio_leg is media.audio_leg is audio
+            browser.socket.messages.put_nowait(SimpleNamespace(
+                type=WSMsgType.BINARY, data=audio_ws.encode_audio_frame(frame)))
+            await asyncio.sleep(capture.frame_ms / 1000)
+        async with asyncio.timeout(3):
+            while not any(audio_ws.decode_audio_frame(await browser.socket.frames.get())):
+                pass
+        relay = runtime.calls.resource_for(session.call_id, "relay")
+        destination_id = runtime.calls.bridge_link_for(session.call_id)
+        audio = runtime.calls.get_leg_media(session.call_id, destination_id).audio
+        assert relay.audio_leg is audio
+        assert caller_leg.driver.current() and caller_leg.driver.leg is caller_leg
         assert audio.counters["rtp_tx"] > 0 and audio.counters["rtp_rx"] > 0
         await asyncio.to_thread(registered_phones[2].hangup)
-        async with asyncio.timeout(3):
-            while runtime.calls.sessions:
-                await asyncio.sleep(0.01)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        await until(lambda: not runtime.calls.sessions)
+        await until(lambda: not runtime.runtime.media.owners_for("audio"))
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+        await asyncio.to_thread(registered_phones[2].close)
+        decoded_capture = False
+        for path in (tmp_path / "transfer_c").glob("*-dec.wav"):
+            with wave.open(str(path), "rb") as recorded:
+                assert recorded.getsampwidth() == 2
+                samples = struct.unpack(f"<{recorded.getnframes() * recorded.getnchannels()}h",
+                    recorded.readframes(recorded.getnframes()))
+            decoded_capture |= any(all(6000 < value < 8000 for value in samples[start:start + 80])
+                for start in range(0, max(0, len(samples) - 80), 80))
+        assert decoded_capture, "The real SIP picker must decode the document's newly captured PCM"
     finally:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -519,13 +597,15 @@ async def test_sip_phone_picks_up_local_browser_call(
     ("PCMA", "direct"), ("L16", "ha_transcoding"),
 ])
 async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
-    trunks, registered_phones, monkeypatch, picker_codec, expected_route
+    trunks, registered_phones, monkeypatch, picker_codec, expected_route, live_documents
 ):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import call_projection, device_resolver, esphome_actions
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.diagnostics import pbx_media_diagnostics
+    from custom_components.voip_stack.ha.directory import device_resolver
+    from custom_components.voip_stack.ha.device import esphome_actions
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     runtime = trunks
     entry = config_entry(runtime.hass)
@@ -546,6 +626,8 @@ async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
     runtime.roster.append(RosterEntry(
         "browser-target", metadata={"local_ha": True, "endpoint_id": "browser-target"},
     ))
+    await live_documents.connect(runtime.runtime.endpoints.require("browser-target"),
+        "relay-pickup-target-document")
     for endpoint_id in ("transfer_a", "transfer_c"):
         runtime.runtime.endpoints.update(endpoint_id, device_id="device-" + endpoint_id)
     devices = [{"device_id": "device-" + endpoint_id}
@@ -557,13 +639,17 @@ async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
     monkeypatch.setattr(esphome_actions, "async_call_action", sink)
     monkeypatch.setattr(esphome_actions, "has_action", lambda *_args: True)
     projected_routes = []
-    publish = call_projection.publish_media_route
+    publish = pbx_media_diagnostics.publish_media_processing
 
-    def observe(hass, call_id, route):
-        projected_routes.append(route)
-        publish(hass, call_id, route)
+    def observe(hass, data, session):
+        route = session.metadata.get("committed_media_route")
+        if route in {"direct", "ha_transcoding"} and (
+            not projected_routes or projected_routes[-1] != route
+        ):
+            projected_routes.append(route)
+        publish(hass, data, session)
 
-    monkeypatch.setattr(call_projection, "publish_media_route", observe)
+    monkeypatch.setattr(pbx_media_diagnostics, "publish_media_processing", observe)
     caller, _other, picker = registered_phones
 
     async def wait_for(predicate):
@@ -574,7 +660,8 @@ async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
     try:
         await asyncio.to_thread(caller.command, "/dial browser-target")
         await wait_for(lambda: any(
-            session.owner == "ha_softphone" and session.state == "ringing"
+            session.phase is SessionPhase.RINGING
+            and find_document_participant(session, "browser-target") is not None
             for session in runtime.calls.sessions.values()
         ))
         session, = runtime.calls.sessions.values()
@@ -596,17 +683,17 @@ async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
     finally:
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 @pytest.mark.parametrize("pickup_path", ["sip_request", "sip_service", "browser_service"])
 async def test_sip_pickup_after_forward_to_browser_retains_original_caller(
-    trunks, registered_phones, pickup_path
+    trunks, registered_phones, pickup_path, live_documents
 ):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     runtime = trunks
     entry = config_entry(runtime.hass)
@@ -630,6 +717,9 @@ async def test_sip_pickup_after_forward_to_browser_retains_original_caller(
         )
     )
     runtime.runtime.directory.replace(runtime.roster)
+    await live_documents.connect(runtime.runtime.endpoints.require("browser-target"),
+        "forward-target-document")
+    tasks = live_documents.tasks
     caller, original, picker = registered_phones
     runtime.runtime.endpoints.update("transfer_a", device_id="pickup-source-device")
 
@@ -645,20 +735,22 @@ async def test_sip_pickup_after_forward_to_browser_retains_original_caller(
         )
     )
     session = next(iter(runtime.calls.sessions.values()))
-    await runtime.calls.forward_call(
+    await runtime.runtime.forwarding.forward(
         call_id=session.call_id, destination="browser-target", on_failure="terminate"
     )
     await wait_for(
-        lambda: session.owner == "ha_softphone" and session.state == "ringing"
+        lambda: session.phase is SessionPhase.RINGING
+        and find_document_participant(session, "browser-target") is not None
     )
     # A physical ESP caller publishes its own outgoing projection while the
     # receiving browser session retains its internal ringing state.
-    from custom_components.voip_stack.websocket_api import _fire_call_event
+    before_external_event = (session.phase, session.state)
+    from custom_components.voip_stack.ha.presentation.call_events import fire_call_event as _fire_call_event
     _fire_call_event(runtime.hass, {
         "call_id": session.call_id, "state": "remote_ringing",
         "direction": "outgoing", "endpoint_id": "transfer_a",
     }, "esp")
-    assert session.state == "ringing"
+    assert (session.phase, session.state) == before_external_event
     if pickup_path == "sip_request":
         await asyncio.to_thread(picker.dial, "pickup.browser-target")
     else:
@@ -671,12 +763,24 @@ async def test_sip_pickup_after_forward_to_browser_retains_original_caller(
             runtime.roster.append(RosterEntry(
                 "browser-picker", metadata={"local_ha": True, "endpoint_id": "browser-picker"},
             ))
+            await live_documents.connect(runtime.runtime.endpoints.require("browser-picker"),
+                "forward-picker-document")
+            pickup = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "pickup", {
+                "device_id": "picker-device", "target_device_id": "browser-device",
+                "media_client_id": "forward-picker-document",
+            }, blocking=True, return_response=True, context=live_documents.context))
+            tasks.append(pickup)
+            document = await ready_audio(runtime, "browser-picker", "forward-picker-document", tasks,
+                call_id=session.call_id, command=pickup, ready=False)
+            assert not pickup.done()
+            document.socket.send_ready()
+            result = await pickup
+            assert result["call_id"] == session.call_id
         else:
             runtime.runtime.endpoints.update("transfer_c", device_id="picker-device")
-        await runtime.hass.services.async_call("voip_stack", "pickup", {
-            "device_id": "picker-device", "target_device_id": "browser-device",
-            **({"media_client_id": "test-browser-picker"} if pickup_path == "browser_service" else {}),
-        }, blocking=True, return_response=True)
+            await runtime.hass.services.async_call("voip_stack", "pickup", {
+                "device_id": "picker-device", "target_device_id": "browser-device",
+            }, blocking=True, return_response=True)
     assert (
         runtime.calls.get_session(session.call_id) is session
         and session.state == "in_call"
@@ -695,14 +799,16 @@ async def test_sip_pickup_after_forward_to_browser_retains_original_caller(
     assert caller_state["calls"][0]["state"] == "confirmed"
     await asyncio.to_thread(caller.hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool.get("used")
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+    await drain_tasks(tasks)
+    assert not runtime.runtime.media.owners_for("audio")
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 @pytest.mark.parametrize("picker_kind", ["sip", "browser"])
 async def test_directed_pickup_of_parking_return_keeps_answered_caller(
-    trunks, registered_phones, monkeypatch, picker_kind
+    trunks, registered_phones, monkeypatch, picker_kind, live_documents
 ):
     runtime = trunks
     entry = config_entry(runtime.hass)
@@ -733,25 +839,23 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
         source_audio.stream.rtcp_transport, source_audio.stream.rtp_socket.fileno(),
         source_audio.stream.rtcp_socket.fileno())
     await wait_for(
-        lambda: session.owner == "router"
-        and any(
-            leg.endpoint_id == "transfer_b" and leg.state == "remote_ringing"
-            for leg in session.legs.values()
-        )
+        lambda: session.artifacts.dial_attempt is not None
+        and session.artifacts.dial_attempt.accepting
+        and any(leg.endpoint_id == "transfer_b" and leg.phase is LegPhase.RINGING
+            for leg in session.legs.values())
     )
     assert runtime.runtime.endpoints.get("transfer_b").active_call_id == session.call_id
     token = session.token
-    browser_task = pickup_task = None
-    browser = None
+    tasks = live_documents.tasks
+    document = None
     try:
         if picker_kind == "browser":
             from unittest.mock import AsyncMock
-            from custom_components.voip_stack import softphone_originate
-            from custom_components.voip_stack.phone_endpoint import (
+            from custom_components.voip_stack.pbx.account.phone_endpoint import (
                 PhoneEndpoint,
                 EndpointKind,
             )
-            from custom_components.voip_stack.roster import RosterEntry
+            from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
             runtime.runtime.endpoints.register(
                 PhoneEndpoint(
@@ -770,68 +874,50 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
                 )
             )
             runtime.runtime.directory.replace(runtime.roster)
-            monkeypatch.setattr(
-                softphone_originate,
-                "_ha_advertise_host",
-                AsyncMock(return_value="127.0.0.1"),
-            )
-            monkeypatch.setattr(
-                softphone_originate, "_resolve_target_device", AsyncMock(return_value=None)
-            )
-            from custom_components.voip_stack import audio_ws_view
-            from custom_components.voip_stack.dial_fork import ForkAnswerGate
-            from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner, async_release_media_owner
-            from .test_browser_paging_ha import Browser
+            await live_documents.connect(runtime.runtime.endpoints.require("browser-picker"),
+                "parking-picker-document")
+            from custom_components.voip_stack.pbx.dial.dial_attempt import DialAttempt
 
-            gate = runtime.calls.resource_for(session.call_id, "fork_answer")
-            assert isinstance(gate, ForkAnswerGate) and not gate.closed
+            gate = session.artifacts.dial_attempt
+            assert isinstance(gate, DialAttempt) and gate.accepting
             route = session.artifacts.pending_route
             returning = runtime.calls.task_for(session.call_id, "forward")
             assert returning is not None and not returning.done()
-            forward = AsyncMock(wraps=runtime.calls.forward_call)
-            monkeypatch.setattr(runtime.calls, "forward_call", forward)
+            from types import SimpleNamespace
+            forward = AsyncMock(wraps=runtime.runtime.forwarding.forward)
+            monkeypatch.setattr(runtime.runtime, "forwarding", SimpleNamespace(forward=forward))
             pickup_task = asyncio.create_task(runtime.hass.services.async_call(
                 "voip_stack", "call", {
                     "device_id": "browser-picker-device", "destination": "pickup.transfer_b",
-                    "media_client_id": "picker-owner"}, blocking=True))
-            await wait_for(lambda: runtime.calls.resource_for(session.call_id,
-                "softphone_media_endpoint:browser-picker") is not None)
-            connection = audio_ws_view._active_softphone_media_session(runtime.hass, "browser-picker")
-            assert connection is not None
-            browser = Browser()
-            owner_key = f"browser-picker|{session.call_id}"
-            owner = MediaWebSocketOwner(websocket=browser, client_id="picker-owner")
-            runtime.runtime.media.owners_for("audio")[owner_key] = owner
-            playback = runtime.calls.resource_for(session.call_id, "browser_playback")
-            playback.attach(browser)
-
-            async def run_browser():
-                try:
-                    await audio_ws_view._run_audio_session(runtime.hass, browser, connection,
-                        endpoint_id="browser-picker", playback=playback,
-                        handoff_requested=owner.handoff_requested)
-                finally:
-                    playback.detach(browser)
-                    await async_release_media_owner(runtime.runtime.media.owners_for("audio"),
-                        runtime.runtime.media.owner_lock_for("audio"), owner_key, owner)
-
-            browser_task = asyncio.create_task(run_browser())
-            await wait_for(lambda: bool(browser.contracts))
-            browser.ready()
+                    "media_client_id": "parking-picker-document"}, blocking=True,
+                context=live_documents.context))
+            tasks.append(pickup_task)
+            document = await ready_audio(runtime, "browser-picker", "parking-picker-document", tasks,
+                call_id=session.call_id, command=pickup_task, ready=False)
+            assert not pickup_task.done()
+            document.socket.send_ready()
             await asyncio.wait_for(pickup_task, 4)
             result = await asyncio.wait_for(asyncio.shield(returning), 4)
             assert result.committed_for(session)
             forward.assert_not_called()  # The account's existing fork owns pickup.
-            assert route["future"].result().endpoint_id == "browser-picker"
-            assert gate.closed and runtime.calls.resource_for(session.call_id, "fork_answer") is None
+            assert route.future.cancelled(), "The consumed route-command window must be retired"
+            assert gate.closed and not gate.accepting
+            assert session.artifacts.dial_attempt is gate
+            adoption = gate.adoption.result()
+            assert adoption.current and adoption.leg.endpoint_id == "browser-picker"
+            assert len(gate.adoptions) == 1
             assert runtime.calls.get_session(token.call_id, generation=token.generation) is session
             assert set(session.endpoint_claims) == {"transfer_a", "browser-picker"}
             assert runtime.runtime.endpoints.get("browser-picker").active_call_id == session.call_id
             assert runtime.calls.resource_for(session.call_id, "pickup") is None
             relay = runtime.calls.resource_for(session.call_id, "relay")
-            assert relay.audio_leg is source_audio
-            assert relay.audio_leg.transport is source_transport
-            await wait_for(lambda: any(any(frame) for frame in browser.frames))
+            assert relay.left_media is source_audio
+            assert relay.left_media.transport is source_transport
+            assert relay.right_media is document.media.frame_audio
+            from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame
+            async with asyncio.timeout(4):
+                while not any(decode_audio_frame(await document.socket.frames.get())):
+                    pass
         else:
             await asyncio.to_thread(picker.dial, "pickup.transfer_b")
         await wait_for(lambda: session.state == "in_call")
@@ -849,22 +935,17 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
         assert "Call established" not in original.read()
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool.get("used")
-        if browser_task is not None:
-            await asyncio.wait_for(browser_task, 4)
-            assert owner.released.is_set()
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+        if document is not None:
+            await asyncio.wait_for(document.worker, 4)
+            assert document.owner.released.is_set()
+            assert not runtime.runtime.media.owners_for("audio")
     finally:
-        if pickup_task is not None and not pickup_task.done():
-            pickup_task.cancel()
-            await asyncio.gather(pickup_task, return_exceptions=True)
         for active in tuple(runtime.calls.sessions.values()):
             if active.live:
-                from custom_components.voip_stack.endpoint_session import TerminationIntent
-                await runtime.calls.request_termination(active.call_id, TerminationIntent.from_external("test_cleanup"))
-        if browser_task is not None and not browser_task.done():
-            browser.force_close()
-            browser_task.cancel()
-            await asyncio.gather(browser_task, return_exceptions=True)
+                from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+                await runtime.calls.request_termination(active.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -882,7 +963,7 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(
     registered_phones, trunks, monkeypatch, tmp_path, source_answered, failure
 ):
     from collections import defaultdict
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
     from .test_sip_phone_transfers_ha import assert_h264_color_bars
 
     runtime = trunks
@@ -935,26 +1016,28 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(
             audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
         await asyncio.to_thread(ringing.command,
             f'/transfer sip:700@127.0.0.1:{runtime.runtime.transport_config["sip_port"]}')
-        await wait_for(lambda: session.owner == "router" and any(
-            leg.endpoint_id == "transfer_b" and leg.state == "remote_ringing"
+        await wait_for(lambda: session.artifacts.dial_attempt is not None
+            and session.artifacts.dial_attempt.accepting and any(
+            leg.endpoint_id == "transfer_b" and leg.phase is LegPhase.RINGING
             for leg in session.legs.values()))
         pending = runtime.calls.resource_for(session.call_id, "preanswered")
         assert pending is not None and pending["final_response_sent"]
         assert caller.read().count("Call established") == 1
+    previous_control = session.control
     recipient = picker
     if failure:
-        from custom_components.voip_stack.media_connections import PreparedMediaConnection
-        from custom_components.voip_stack.media_leg import MediaConnection
+        from custom_components.voip_stack.ha.media.media_connections import PreparedMediaConnection
+        from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
 
         preceding_relay = runtime.calls.resource_for(session.call_id, "relay")
         preceding_link = runtime.calls.bridge_link_for(session.call_id)
         preceding_wire, preceding_leg = next((identity, leg) for identity, leg in session.legs.items()
-            if leg.endpoint_id == "transfer_b" and leg.state == "remote_ringing")
-        preceding_client = runtime.calls.sip_client_for(preceding_wire)
+            if leg.endpoint_id == "transfer_b" and leg.phase is LegPhase.RINGING)
+        preceding_client = sip_calls.sip_client_for(runtime.calls, preceding_wire)
         preceding_forward = runtime.calls.task_for(session.call_id, "forward")
         preceding_policy = (session.owner, session.state, dict(session.metadata))
         preceding_legs = dict(session.legs)
-        preceding_ports = set(runtime.runtime.rtp_port_pool["used"])
+        preceding_ports = set(runtime.runtime.rtp_port_pool.snapshot().used_ports)
         failed, rolled_back = asyncio.Event(), asyncio.Event()
         staged = []
         actual_commit = PreparedMediaConnection.commit
@@ -991,17 +1074,22 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(
             await asyncio.to_thread(picker.command, "/dial pickup.transfer_b")
             await asyncio.wait_for(failed.wait(), 7)
             await asyncio.wait_for(rolled_back.wait(), 7)
+            # The backend has returned, but the pickup owner still joins the
+            # exact staged Leg's close before releasing its claim. Observe
+            # completion of that whole rollback, not only its media substep.
+            await wait_for(lambda: runtime.calls.resource_for(session.call_id, "pickup") is None)
             await wait_for(lambda: not runtime.runtime.endpoints.get("transfer_c").active_call_id)
         assert runtime.calls.get_session(session.call_id) is session and session.live
         assert (session.owner, session.state, dict(session.metadata)) == preceding_policy
+        assert session.control is previous_control
         assert session.legs == preceding_legs and session.legs[preceding_wire] is preceding_leg
-        assert runtime.calls.sip_client_for(preceding_wire) is preceding_client
+        assert sip_calls.sip_client_for(runtime.calls, preceding_wire) is preceding_client
         assert preceding_client.dialog is None
         assert runtime.calls.bridge_link_for(session.call_id) == preceding_link
         assert runtime.calls.task_for(session.call_id, "forward") is preceding_forward
         assert runtime.calls.resource_for(session.call_id, "relay") is preceding_relay
         assert runtime.calls.resource_for(session.call_id, "pickup") is None
-        assert runtime.runtime.rtp_port_pool["used"] == preceding_ports
+        assert runtime.runtime.rtp_port_pool.snapshot().used_ports == preceding_ports
         assert runtime.runtime.endpoints.get("transfer_b").active_call_id == session.call_id
         assert caller.read().count("Call established") == 1
         # The original ringing peer can still answer the very same return
@@ -1010,8 +1098,11 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(
         await asyncio.to_thread(ringing.command, "/accept")
     else:
         await asyncio.to_thread(picker.dial, "pickup.transfer_b")
-    await wait_for(lambda: session.state == "in_call" and session.owner == "bridge"
+    await wait_for(lambda: session.state == "in_call"
         and getattr(runtime.calls.resource_for(session.call_id, "relay"), "video_relay", None) is not None)
+    assert session.control is not previous_control and session.control.application is None
+    session.control.require_current()
+    assert session.participants.dest_endpoint_id == ("transfer_b" if failure else "transfer_c")
     relay = runtime.calls.resource_for(session.call_id, "relay")
     assert relay.video_relay is not None
     video = relay.video_relay
@@ -1027,16 +1118,19 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(
     assert caller.read().count("Call established") == 1
     await asyncio.to_thread(recipient.hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool["used"]
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 @pytest.mark.parametrize("mixed", [False, True, "browser_only"])
 @pytest.mark.parametrize("via_service", [False, True])
-async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(registered_phones, trunks, mixed, via_service):
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(
+    registered_phones, trunks, mixed, via_service, live_documents
+):
+    from custom_components.voip_stack.pbx.dial.dial_attempt import DialAttempt
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
     runtime = trunks
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
@@ -1045,6 +1139,8 @@ async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(register
         runtime.runtime.endpoints.register(PhoneEndpoint(endpoint_id="group-browser", username="group-browser", name="Group browser",
             device_id="group-browser-device", kind=EndpointKind.BROWSER, availability="available"))
         runtime.roster.append(RosterEntry("group-browser", metadata={"local_ha": True, "endpoint_id": "group-browser"}))
+        await live_documents.connect(runtime.runtime.endpoints.require("group-browser"),
+            "ring-group-target-document")
         members.append("group-browser")
     runtime.roster.append(RosterEntry("PickupGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": members}))
     caller, ringing, picker = registered_phones
@@ -1053,13 +1149,15 @@ async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(register
             while not predicate():
                 await asyncio.sleep(.01)
     await asyncio.to_thread(caller.command, "/dial PickupGroup")
-    await wait_for(lambda: any(runtime.calls.resource_for(s.call_id, "fork_answer") is not None for s in runtime.calls.sessions.values()))
+    await wait_for(lambda: any(isinstance(s.artifacts.dial_attempt, DialAttempt)
+                              and s.artifacts.dial_attempt.accepting
+                              for s in runtime.calls.sessions.values()))
     session = next(iter(runtime.calls.sessions.values()))
-    from custom_components.voip_stack.dialog_info import snapshot
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
     await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "group-browser" if mixed == "browser_only" else "transfer_b")))
     pickup_target = "group-browser" if mixed == "browser_only" else "transfer_b"
     if mixed == "browser_only":
-        assert runtime.calls.resource_for(session.call_id, "fork_answer").attempts == []
+        assert session.artifacts.dial_attempt.attempts == []
     if via_service:
         runtime.runtime.endpoints.update("transfer_c", device_id="pickup-device")
         result = await runtime.hass.services.async_call("voip_stack", "pickup", {
@@ -1078,7 +1176,7 @@ async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(register
     assert runtime.runtime.endpoints.get("transfer_b").active_call_id == ""
     await asyncio.to_thread(picker.hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool["used"]
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -1086,41 +1184,42 @@ async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(register
 @pytest.mark.parametrize("early_only", [False, True])
 @pytest.mark.parametrize("browser_source", [False, True])
 async def test_early_replaces_matches_all_tags_before_picking_up(
-    registered_phones, trunks, early_only, browser_source, monkeypatch
+    registered_phones, trunks, early_only, browser_source, live_documents
 ):
     import time
     from .test_refer_correlation import Peer
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistration
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistration
     runtime = trunks
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
     caller, _old, _unused = registered_phones
+    tasks = live_documents.tasks
     if browser_source:
-        from unittest.mock import AsyncMock
-        from custom_components.voip_stack import softphone_originate
-        from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+        from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 
         source = PhoneEndpoint(endpoint_id="browser-replaces", username="browser-replaces", name="Browser replaces",
             device_id="browser-replaces-device", kind="browser", availability="available")
         runtime.runtime.endpoints.register(source)
         runtime.runtime.directory.replace(runtime.roster)
-        monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-        monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-        await runtime.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "transfer_b",
-        }, blocking=True)
+        await live_documents.connect(source, "replaces-source-document")
+        session, _document, command = await begin_call(runtime, source, "transfer_b",
+            "replaces-source-document", live_documents.context, tasks, receive_video=False)
+        await command
     else:
         await asyncio.to_thread(caller.command, "/dial transfer_b")
     async with asyncio.timeout(4):
         while not any(s.state == "remote_ringing" for s in runtime.calls.sessions.values()):
             await asyncio.sleep(.01)
     session = next(iter(runtime.calls.sessions.values()))
-    client = runtime.calls.sip_client_for(runtime.calls.bridge_link_for(session.call_id) or session.call_id)
-    assert len(client.early_dialogs) == 1
+    destination, = [leg for leg in session.legs.values()
+        if leg.endpoint_id == "transfer_b" and leg.phase is LegPhase.RINGING]
+    client = sip_calls.sip_client_for(runtime.calls, destination.leg_id)
+    assert client is not None and len(client.early_dialogs) == 1
     remote_tag = next(iter(client.early_dialogs))
     from xml.etree import ElementTree
-    from custom_components.voip_stack.dialog_info import document, snapshot
+    from custom_components.voip_stack.drivers.sip.dialog_info import document
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 
     ns = {"d": "urn:ietf:params:xml:ns:dialog-info"}
     notification = ElementTree.fromstring(document(
@@ -1133,13 +1232,13 @@ async def test_early_replaces_matches_all_tags_before_picking_up(
     pickup_identity = watched.find("d:remote/d:identity", ns).text
     transport, peer = await runtime.hass.loop.create_datagram_endpoint(Peer, local_addr=("127.0.0.1", 0))
     port = transport.get_extra_info("sockname")[1]
-    registrar = runtime.calls.component("registrar")
+    registrar = _integration_services(runtime.hass).get("registrar")
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("pickup-test", "Pickup test", "test-only")])
     registrar.registrations["pickup-test"] = SipRegistration(username="pickup-test", contact_uri=f"sip:pickup-test@127.0.0.1:{port}",
         source_host="127.0.0.1", source_port=port, transport="UDP", expires_at=time.time() + 60)
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     runtime.runtime.endpoints.register(PhoneEndpoint(endpoint_id="pickup-test", name="Pickup test", username="pickup-test", kind="sip_account"))
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     runtime.roster.append(RosterEntry("pickup-test", sip_uri=f"sip:pickup-test@127.0.0.1:{port}",
         metadata={"endpoint_id": "pickup-test", "registered": True, "endpoint_kind": "sip_account"}))
     target = ("127.0.0.1", runtime.runtime.transport_config["sip_port"])
@@ -1177,17 +1276,18 @@ async def test_early_replaces_matches_all_tags_before_picking_up(
         async with asyncio.timeout(4):
             while runtime.calls.sessions:
                 await asyncio.sleep(.01)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         transport.close()
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": ("transfer_b", "transfer_c")}], indirect=True)
 @pytest.mark.parametrize("ending", ["cancel", "timeout"])
 async def test_group_callback_failure_keeps_original_phone_ringing(trunks, registered_phones, ending):
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.dialog_info import snapshot
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
     runtime = trunks
     caller, original, _picker = registered_phones
     runtime.roster.append(RosterEntry("PickupGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": ["transfer_b"]}))
@@ -1199,6 +1299,8 @@ async def test_group_callback_failure_keeps_original_phone_ringing(trunks, regis
     await asyncio.to_thread(caller.command, "/dial PickupGroup")
     await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b")))
     session = next(iter(runtime.calls.sessions.values()))
+    original_phase, original_state = session.phase, session.state
+    assert original_phase is SessionPhase.RINGING
     task = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "pickup", {
         "device_id": "pickup-device", "target_device_id": "transfer_b", "answer_timeout": 1,
     }, blocking=True, return_response=True))
@@ -1208,7 +1310,7 @@ async def test_group_callback_failure_keeps_original_phone_ringing(trunks, regis
             task.cancel()
         result = (await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3))[0]
         assert isinstance(result, (asyncio.CancelledError, TimeoutError))
-        assert session.live and session.state == "ringing"
+        assert session.live and (session.phase, session.state) == (original_phase, original_state)
         assert not runtime.runtime.endpoints.get("transfer_c").active_call_id
         assert any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b"))
         await asyncio.to_thread(original.command, "/accept")
@@ -1217,7 +1319,7 @@ async def test_group_callback_failure_keeps_original_phone_ringing(trunks, regis
         await wait_for(lambda: relay.left_tx_packets > 5 and relay.right_tx_packets > 5)
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -1227,14 +1329,14 @@ async def test_group_callback_failure_keeps_original_phone_ringing(trunks, regis
 @pytest.mark.parametrize("registered_phones", [{"manual": ("transfer_b", "transfer_c")}], indirect=True)
 @pytest.mark.parametrize("via_service", [False, True])
 async def test_pickup_of_forwarded_group_uses_the_same_fork_owner(trunks, registered_phones, via_service):
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.dialog_info import snapshot
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
     runtime = trunks
     caller, picker, ringing = registered_phones
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
     runtime.roster.append(RosterEntry("PickupGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": ["transfer_c"]}))
-    from custom_components.voip_stack.store import store_manual_roster_entries
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
     store_manual_roster_entries(runtime.hass, [runtime.roster[-1]])
     async def wait_for(predicate):
         async with asyncio.timeout(5):
@@ -1243,7 +1345,7 @@ async def test_pickup_of_forwarded_group_uses_the_same_fork_owner(trunks, regist
     await asyncio.to_thread(caller.command, "/dial transfer_b")
     await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b")))
     session = next(iter(runtime.calls.sessions.values()))
-    await runtime.calls.forward_call(call_id=session.call_id, destination="PickupGroup", on_failure="resume")
+    await runtime.runtime.forwarding.forward(call_id=session.call_id, destination="PickupGroup", on_failure="resume")
     await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_c")))
     await wait_for(lambda: not runtime.runtime.endpoints.get("transfer_b").active_call_id)
     if via_service:
@@ -1268,22 +1370,24 @@ async def test_pickup_of_forwarded_group_uses_the_same_fork_owner(trunks, regist
     await wait_for(lambda: relay.left_tx_packets >= 20 and relay.right_tx_packets >= 20)
     await asyncio.to_thread(picker.hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool["used"]
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": ("transfer_b", "transfer_c")}], indirect=True)
 @pytest.mark.parametrize("forwarded", [False, True])
-async def test_browser_service_can_join_an_existing_sip_group(trunks, registered_phones, forwarded):
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.dialog_info import snapshot
-    from custom_components.voip_stack.store import store_manual_roster_entries
+async def test_browser_service_can_join_an_existing_sip_group(trunks, registered_phones, forwarded, live_documents):
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
     runtime = trunks
     caller, _old, ringing = registered_phones
     browser = PhoneEndpoint(endpoint_id="pickup-browser", username="pickup-browser", device_id="pickup-browser-device", name="Pickup browser",
                             kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}))
     runtime.runtime.endpoints.register(browser)
+    await live_documents.connect(browser, "group-picker-document")
+    tasks = live_documents.tasks
     group = RosterEntry("PickupGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": ["transfer_c"]})
     runtime.roster.append(group)
     store_manual_roster_entries(runtime.hass, [group])
@@ -1296,29 +1400,44 @@ async def test_browser_service_can_join_an_existing_sip_group(trunks, registered
     session = next(iter(runtime.calls.sessions.values()))
     if forwarded:
         await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b")))
-        await runtime.calls.forward_call(call_id=session.call_id, destination="PickupGroup", on_failure="resume")
+        await runtime.runtime.forwarding.forward(call_id=session.call_id, destination="PickupGroup", on_failure="resume")
     await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_c")))
-    result = await runtime.hass.services.async_call("voip_stack", "pickup", {
+    pickup = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "pickup", {
         "device_id": browser.device_id, "target_device_id": "transfer_c", "answer_timeout": 3,
-        "media_client_id": "browser-pickup-owner",
-    }, blocking=True, return_response=True)
+        "media_client_id": "group-picker-document",
+    }, blocking=True, return_response=True, context=live_documents.context))
+    tasks.append(pickup)
+    document = await ready_audio(runtime, browser.endpoint_id, "group-picker-document", tasks,
+        call_id=session.call_id, command=pickup, ready=False)
+    assert not pickup.done()
+    document.socket.send_ready()
+    result = await pickup
     assert result["call_id"] == session.call_id
     await wait_for(lambda: "Call established" in caller.read())
     assert session.state == "in_call" and runtime.runtime.endpoints.get(browser.endpoint_id).active_call_id == session.call_id
     assert "Call established" not in ringing.read()
-    await runtime.hass.services.async_call("voip_stack", "hangup", {"device_id": browser.device_id}, blocking=True)
+    from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame
+    async with asyncio.timeout(3):
+        while not any(decode_audio_frame(await document.socket.frames.get())):
+            pass
+    await runtime.hass.services.async_call("voip_stack", "hangup", {
+        "device_id": browser.device_id, "call_id": session.call_id,
+        "expected_generation": session.generation,
+    }, blocking=True, context=live_documents.context)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool["used"]
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+    await drain_tasks(tasks)
+    assert not runtime.runtime.media.owners_for("audio")
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 async def test_cancelling_callback_waiter_cannot_close_the_selected_fork_leg(trunks, registered_phones, monkeypatch):
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.dialog_info import snapshot
-    from custom_components.voip_stack.dial_fork import ForkAnswerGate
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    from custom_components.voip_stack.pbx.dial.answer_gate import ForkAnswerGate
     runtime = trunks
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
     events = []
     detach = runtime.hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
     caller, _original, picker = registered_phones
@@ -1350,7 +1469,7 @@ async def test_cancelling_callback_waiter_cannot_close_the_selected_fork_leg(tru
         assert sum(event.get("event_type") == "picked_up" for event in events) == 1
         await asyncio.to_thread(picker.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         detach()
         task.cancel()
@@ -1360,7 +1479,7 @@ async def test_cancelling_callback_waiter_cannot_close_the_selected_fork_leg(tru
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 async def test_pickup_rollback_survives_repeated_cancellation(trunks, registered_phones, monkeypatch):
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
     runtime = trunks
     caller, original, picker = registered_phones
     entry = config_entry(runtime.hass)
@@ -1372,7 +1491,7 @@ async def test_pickup_rollback_survives_repeated_cancellation(trunks, registered
     await asyncio.to_thread(caller.command, "/dial transfer_b")
     await wait_for(lambda: any(s.state == "remote_ringing" for s in runtime.calls.sessions.values()))
     session = next(iter(runtime.calls.sessions.values()))
-    ports = set(runtime.runtime.rtp_port_pool['used'])
+    ports = set(runtime.runtime.rtp_port_pool.snapshot().used_ports)
     entered, stopping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     preparation = relay_owner = None
     original_prepare, original_stop = SipRtpRelay.prepare, SipRtpRelay.stop
@@ -1399,7 +1518,7 @@ async def test_pickup_rollback_survives_repeated_cancellation(trunks, registered
         preparation.cancel()
         release.set()
         await asyncio.wait_for(asyncio.gather(preparation, return_exceptions=True), 3)
-        assert runtime.runtime.rtp_port_pool['used'] == ports
+        assert runtime.runtime.rtp_port_pool.snapshot().used_ports == ports
         assert runtime.calls.resource_for(session.call_id, "pickup") is None
         assert not runtime.runtime.endpoints.get('transfer_c').active_call_id
         assert session.live
@@ -1409,17 +1528,17 @@ async def test_pickup_rollback_survives_repeated_cancellation(trunks, registered
         await wait_for(lambda: relay.left_tx_packets > 10 and relay.right_tx_packets > 10)
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool['used']
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
-async def test_declined_browser_pickup_preserves_real_group_and_next_call(trunks, registered_phones):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.phone_state import phone_states
-    from custom_components.voip_stack.roster import RosterEntry
+async def test_declined_browser_pickup_preserves_real_group_and_next_call(trunks, registered_phones, live_documents):
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from homeassistant.exceptions import ServiceValidationError
 
     runtime = trunks
@@ -1431,8 +1550,10 @@ async def test_declined_browser_pickup_preserves_real_group_and_next_call(trunks
         runtime.runtime.endpoints.register(endpoint)
         runtime.roster.append(RosterEntry(name, metadata={"local_ha": True, "endpoint_id": name}))
         browsers.append(endpoint)
+        await live_documents.connect(endpoint, name + "-pickup-document")
     runtime.roster.append(RosterEntry("BrowserGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": [e.name for e in browsers]}))
     a, b = browsers
+    tasks = live_documents.tasks
 
     async def wait_for(predicate):
         async with asyncio.timeout(5):
@@ -1445,45 +1566,57 @@ async def test_declined_browser_pickup_preserves_real_group_and_next_call(trunks
     route = session.artifacts.pending_route
     await runtime.hass.services.async_call("voip_stack", "decline", {
         "device_id": a.device_id, "call_id": session.call_id,
-    }, blocking=True)
+    }, blocking=True, context=live_documents.context)
     await wait_for(lambda: phone_states(runtime.hass)[a.endpoint_id]["state"] == "idle")
-    members = route["ring_group_endpoint_ids"]
+    declined, = [leg for leg in session.legs.values()
+        if leg.endpoint_id == a.endpoint_id and leg.phase is LegPhase.CLOSED]
+    members = route.ring_group_endpoint_ids
     for _ in range(3):
         with pytest.raises(ServiceValidationError):
             await runtime.hass.services.async_call("voip_stack", "pickup", {
                 "device_id": a.device_id, "target_device_id": b.device_id,
-                "call_id": session.call_id, "media_client_id": "test-a", "answer_timeout": 1,
-            }, blocking=True, return_response=True)
+                "call_id": session.call_id, "media_client_id": "group-a-pickup-document", "answer_timeout": 1,
+            }, blocking=True, return_response=True, context=live_documents.context)
         assert phone_states(runtime.hass)[a.endpoint_id]["state"] == "idle"
         assert phone_states(runtime.hass)[b.endpoint_id]["state"] == "ringing"
-        assert route["ring_group_endpoint_ids"] == members
+        assert route.ring_group_endpoint_ids == members
         assert a.endpoint_id not in session.endpoint_claims
-        assert not route["future"].done()
-    await runtime.hass.services.async_call("voip_stack", "answer", {
-        "device_id": b.device_id, "call_id": session.call_id, "media_client_id": "test-b",
-    }, blocking=True)
+        assert session.legs.get(declined.leg_id) is declined
+        assert declined.phase is LegPhase.CLOSED
+        assert not route.future.done()
+    await answer_call(runtime, session, b, "group-b-pickup-document",
+        live_documents.context, tasks, accept_video=False)
     await wait_for(lambda: session.state == "in_call" and "Call established" in caller.read())
-    await runtime.hass.services.async_call("voip_stack", "hangup", {"device_id": b.device_id}, blocking=True)
+    await runtime.hass.services.async_call("voip_stack", "hangup", {
+        "device_id": b.device_id, "call_id": session.call_id,
+        "expected_generation": session.generation,
+    }, blocking=True, context=live_documents.context)
     await wait_for(lambda: not runtime.calls.sessions)
     await asyncio.to_thread(caller.command, "/dial " + a.name)
     await wait_for(lambda: phone_states(runtime.hass)[a.endpoint_id]["state"] == "ringing")
-    await runtime.hass.services.async_call("voip_stack", "answer", {
-        "device_id": a.device_id, "media_client_id": "test-a",
-    }, blocking=True)
+    successor, = runtime.calls.sessions.values()
+    assert successor is not session
+    await answer_call(runtime, successor, a, "group-a-pickup-document",
+        live_documents.context, tasks, accept_video=False)
     await wait_for(lambda: caller.read().count("Call established") == 2)
-    await runtime.hass.services.async_call("voip_stack", "hangup", {"device_id": a.device_id}, blocking=True)
+    await runtime.hass.services.async_call("voip_stack", "hangup", {
+        "device_id": a.device_id, "call_id": successor.call_id,
+        "expected_generation": successor.generation,
+    }, blocking=True, context=live_documents.context)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool.get("used")
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+    await drain_tasks(tasks)
+    assert not runtime.runtime.media.owners_for("audio")
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_commit(
-    trunks, registered_phones, monkeypatch
+    trunks, registered_phones, monkeypatch, live_documents
 ):
-    from custom_components.voip_stack.dial_fork import ForkAnswerGate
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.dial.answer_gate import ForkAnswerGate
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     runtime = trunks
     entry = config_entry(runtime.hass)
@@ -1502,11 +1635,15 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
     browser = PhoneEndpoint(endpoint_id="route-browser", username="route-browser", name="Route browser", device_id="route-browser-device",
                             kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}))
     runtime.runtime.endpoints.register(browser)
+    await live_documents.connect(browser, "route-control-document")
     runtime.roster.append(RosterEntry(browser.username, name=browser.name, metadata={"local_ha": True, "endpoint_id": browser.endpoint_id}))
     runtime.roster.append(RosterEntry("RouteGroup", metadata={"step_timeout": 15, "group_type": "ring", "members": ["bedroom0", browser.name]}))
-    from custom_components.voip_stack.store import store_manual_roster_entries
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
     store_manual_roster_entries(runtime.hass, runtime.roster)
     events = []
+    records = []
+    detach_records = runtime.calls.subscribe_committed(records.append)
+    accepted_position = None
     commands = []
     tickets = []
     original_submit = ForkAnswerGate.submit
@@ -1520,14 +1657,45 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
         def selected(done):
             if done.cancelled() or not done.result():
                 return
-            # HA starts jobs eagerly by default. This callback only issues the
-            # public command and the peer's real UDP answer; it does not delay
-            # the controller or replace prepare_sip_pickup/validate/rollback.
-            commands.append(runtime.hass.async_create_task(runtime.hass.services.async_call(
+            decision = route.future
+
+            def answer_after_decision(resolved):
+                nonlocal accepted_position
+                if route_requested.done():
+                    return
+                if resolved.cancelled():
+                    route_requested.set_exception(AssertionError("The ringing route was cancelled"))
+                    return
+                try:
+                    choice = resolved.result()
+                except Exception as error:
+                    route_requested.set_exception(error)
+                    return
+                if choice.action != "forward":
+                    route_requested.set_exception(AssertionError(f"Unexpected route decision {choice.action}"))
+                    return
+                accepted_position = len(records)
+                events.append("forward_accepted")
+                ordinary.answer()
+                events.append("ordinary_answer_sent")
+                route_requested.set_result(True)
+
+            def service_returned(command):
+                if route_requested.done() or decision.done():
+                    return
+                if command.cancelled():
+                    route_requested.cancel()
+                else:
+                    error = command.exception()
+                    route_requested.set_exception(error or AssertionError("Forward returned without a route decision"))
+
+            decision.add_done_callback(answer_after_decision)
+            command = runtime.hass.async_create_task(runtime.hass.services.async_call(
                 "voip_stack", "forward", {"device_id": browser.device_id,
-                    "call_id": session.call_id, "destination": "bedroom1"}, blocking=True)))
-            route_requested.set_result(route["future"].done())
-            ordinary.answer()
+                    "call_id": session.call_id, "destination": "bedroom1"},
+                blocking=True, context=live_documents.context))
+            commands.append(command)
+            command.add_done_callback(service_returned)
         ticket.selected.add_done_callback(selected)
         return ticket
 
@@ -1541,48 +1709,51 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
         await asyncio.wait_for(ordinary.invited.wait(), 5)
         session = next(iter(runtime.calls.sessions.values()))
         route = session.artifacts.pending_route
-        await wait_for(lambda: runtime.calls.resource_for(session.call_id, "fork_answer") is not None)
+        await wait_for(lambda: session.artifacts.dial_attempt is not None
+            and session.artifacts.dial_attempt.accepting)
+        original_dial = session.artifacts.dial_attempt
         # The peer's INVITE event only confirms that it sent 180. Wait until
         # the PBX has consumed that progress and published this leg as ringing;
         # otherwise the pickup can legitimately fail before testing arbitration.
         await wait_for(lambda: any(
-            leg.endpoint_id == "bedroom0" and leg.state == "remote_ringing"
+            leg.endpoint_id == "bedroom0" and leg.phase is LegPhase.RINGING
             for leg in session.legs.values()
         ))
-        controls = [t for t in asyncio.all_tasks() if t.get_name() == "voip-dial-fork-control-browser:route-control"]
-        branches = [t for t in asyncio.all_tasks() if t.get_name() == "voip-dial-fork-branches"]
-        assert len(controls) == len(branches) == 1
-        controls[0].add_done_callback(lambda _: events.append("route_read"))
-        branches[0].add_done_callback(lambda t: events.append("ordinary_answered" if not t.cancelled() and t.result().winner else "ordinary_closed"))
         await asyncio.to_thread(picker.command, "/dial pickup.bedroom0")
         assert await asyncio.wait_for(route_requested, 5), "real forward must be accepted while confirmation is pending"
         await wait_for(lambda: commands[0].done() or session.state == "in_call")
-        assert session.metadata.get("dest_endpoint_id") != "bedroom0", (
+        assert session.participants.dest_endpoint_id != "bedroom0", (
             "the old SIP answer must not commit after an accepted forward"
         )
         await asyncio.wait_for(commands[0], 6)
         await wait_for(lambda: alternate.invited.is_set() and session.state == "in_call")
-        assert session.metadata["dest_endpoint_id"] == "bedroom1"
+        assert session.participants.dest_endpoint_id == "bedroom1"
         assert not tickets[0].accepted
         assert runtime.calls.resource_for(session.call_id, "pickup") is None
-        assert runtime.calls.resource_for(session.call_id, "fork_answer") is None
-        assert events.index("route_read") < events.index("ordinary_answered")
+        assert original_dial.closed and not original_dial.accepting
+        assert session.artifacts.dial_attempt is not original_dial
+        assert events.index("forward_accepted") < events.index("ordinary_answer_sent")
+        assert accepted_position is not None
+        established = [record.snapshot for record in records[accepted_position:]
+            if record.call_id == session.call_id and record.snapshot.phase is SessionPhase.ESTABLISHED]
+        assert established
+        assert all(dict(snapshot.topology)["dest_endpoint_id"] == "bedroom1"
+            for snapshot in established), "No committed Call may adopt the superseded answer"
         assert ordinary.bye.is_set() and len(alternate.invites) == 1
         assert caller.read().count("Call established") == 1
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
         # Immediate next call uses the same caller and destination normally.
         await asyncio.to_thread(caller.command, "/dial bedroom1")
         await wait_for(lambda: len(alternate.invites) == 2 and caller.read().count("Call established") == 2)
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool.get("used")
-        assert not any(
-            task.get_name().startswith(("voip-dial-fork", "voip-fork-confirm"))
-            for task in asyncio.all_tasks() if not task.done()
-        )
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
+        await wait_for(lambda: not session.tasks and not session.cleanup_tasks)
+        assert original_dial.closed and not original_dial.operation.current
     finally:
+        detach_records()
         for command in commands:
             if not command.done():
                 command.cancel()
@@ -1598,27 +1769,43 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
     ("selected-call", 7, "other-picker", False, False),
     ("selected-call", 7, "picker", True, False),
 ])
-def test_browser_pickup_authorization_requires_exact_call_token_and_phone(call_id, generation, endpoint_id, terminal, expected):
-    from types import SimpleNamespace
-    from custom_components.voip_stack.call_pickup import PickupClaim
-    from custom_components.voip_stack.endpoint_session import CallToken, EndpointCallSession, SessionPhase
-    from custom_components.voip_stack.pickup_destination import BrowserPickupDestination
-    session = EndpointCallSession(call_id, generation,
+async def test_browser_pickup_authorization_requires_exact_call_token_and_phone(
+    trunks, live_documents, call_id, generation, endpoint_id, terminal, expected
+):
+    from homeassistant.core import ServiceCall
+    from custom_components.voip_stack.pbx.dial.pickup_admission import PickupAdmission
+    from custom_components.voip_stack.pbx.call.session import CallToken, CallSession
+    from custom_components.voip_stack.ha.services.pickup_receiver import pickup_receiver
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+
+    picker = PhoneEndpoint(endpoint_id="picker", name="Picker", username="picker",
+        kind="browser", device_id="picker-device")
+    trunks.runtime.endpoints.register(picker)
+    document_id = "pickup-authorization-document"
+    await live_documents.connect(picker, document_id)
+    call = ServiceCall(trunks.hass, "voip_stack", "pickup", {"media_client_id": document_id},
+        context=live_documents.context)
+    session = CallSession(call_id, generation,
         phase=SessionPhase.TERMINATING if terminal else SessionPhase.RINGING)
-    claim = PickupClaim("picker", token=CallToken("selected-call", 7))
-    BrowserPickupDestination(None, SimpleNamespace(endpoint_id="picker")).authorize_claim(claim)
+    receiver = pickup_receiver(call, picker)
+    claim = PickupAdmission(
+        "picker", token=CallToken("selected-call", 7),
+        browser_endpoint_id=receiver.endpoint_id,
+        browser_choice=receiver.document_choice,
+        browser_user_id=receiver.document_user_id,
+    )
+    assert claim.browser_user_id == live_documents.context.user_id
+    assert claim.browser_choice.media_client_id == document_id
     assert claim.authorizes_browser_answer(session, endpoint_id) is expected
 
 
 @pytest.mark.parametrize("endpoint_id", ["picker", ""])
 def test_sip_pickup_claim_grants_no_browser_answer_authority(endpoint_id):
-    from types import SimpleNamespace
-    from custom_components.voip_stack.call_pickup import PickupClaim
-    from custom_components.voip_stack.endpoint_session import EndpointCallSession, SessionPhase
-    from custom_components.voip_stack.pickup_destination import PickupDestination
+    from custom_components.voip_stack.pbx.dial.pickup_admission import PickupAdmission
+    from custom_components.voip_stack.pbx.call.session import CallSession
+    from custom_components.voip_stack.pbx.call.phases import SessionPhase
 
-    session = EndpointCallSession("native-pickup", 9, phase=SessionPhase.RINGING)
-    claim = PickupClaim("picker", token=session.token)
-    PickupDestination(None, SimpleNamespace(endpoint_id="picker")).authorize_claim(claim)
+    session = CallSession("native-pickup", 9, phase=SessionPhase.RINGING)
+    claim = PickupAdmission("picker", token=session.token)
     assert not claim.authorizes_browser_answer(session, endpoint_id)
     assert not claim.authorizes_browser_answer(None, endpoint_id)

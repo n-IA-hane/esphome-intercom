@@ -36,7 +36,7 @@ def _load(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = PKG_DIR / ("core" if is_core else "") / Path(*name.split(".")).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -47,8 +47,8 @@ def _load(name: str):
 
 audio_format = _load("audio_format")
 rtp = _load("rtp")
-dtmf = _load("dtmf")
-sip_rtp_bridge = _load("sip_rtp_bridge")
+dtmf = _load("core.dtmf")
+sip_rtp_bridge = _load("drivers.sip.sip_rtp_bridge")
 
 
 class AudioRtpSenderStateTest(unittest.TestCase):
@@ -81,25 +81,27 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_first_info_digit_uses_separate_inter_digit_timeout(
         self,
     ) -> None:
-        queue: asyncio.Queue[str] = asyncio.Queue()
-        result = asyncio.create_task(
-            dtmf.collect_info_digits(
-                queue,
-                routes={"1666": "P4", "667": "S3"},
-                timeout=0.03,
-                first_digit_timeout=0.3,
-            )
-        )
+        from .support.module_loader import load_voip_stack_module
+        runtime = load_voip_stack_module('pbx.runtime.registry')
+        keypad = load_voip_stack_module('pbx.call.dtmf')
+        registry = runtime.CallRegistry(allow_dark_sessions=True)
+        session = registry.upsert("input", state="ringing")
+        application = types.SimpleNamespace(session=session)
+        session.control.bind_application(application)
+        acquisition = session.dtmf_input.acquire(application, source=keypad.DtmfSource.CALLER)
+        result = asyncio.create_task(acquisition.collect(keypad.DigitPolicy(
+            maximum=32, first_digit_timeout=.3, inter_digit_timeout=.03, complete_on_pause=True)))
 
         # Model the caller listening to an IVR prompt. This is deliberately
         # later than the inter-digit timeout and would fail with the former
         # single deadline started at INVITE time.
         await asyncio.sleep(0.15)
         for digit in "1666":
-            queue.put_nowait(digit)
+            session.dtmf_input.feed(digit, source=keypad.DtmfSource.CALLER, application=application)
             await asyncio.sleep(0.005)
 
-        self.assertEqual(await result, ("1666", "P4"))
+        self.assertEqual(await result, keypad.DigitCollection("1666", keypad.DigitCompletion.PAUSE))
+        acquisition.close()
 
     def _relay(
         self,

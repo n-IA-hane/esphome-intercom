@@ -2,7 +2,7 @@
 
 import socket
 
-from custom_components.voip_stack.media_ports import bind_sip_video_sockets
+from custom_components.voip_stack.core.media.sockets import bind_sip_video_sockets
 
 
 def bind_media_pair():

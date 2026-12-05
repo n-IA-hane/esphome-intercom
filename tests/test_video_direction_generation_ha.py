@@ -1,6 +1,8 @@
 """Real UDP and FFmpeg retain one active direction across an SDP direction change."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
+
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 import asyncio
 from dataclasses import replace
@@ -9,7 +11,7 @@ import socket
 import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 from tests.test_automation_originate_ha import lab as lab
 
 pytestmark = [pytest.mark.ha, pytest.mark.slow]
@@ -32,7 +34,7 @@ async def test_direction_change_retains_real_decoder_pid_fd_and_rtp(lab, outcome
     relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(left_pair[0].getsockname()[1], rtp_socket=left_pair[0], rtcp_socket=left_pair[1]),
         right_stream=MediaStream(right_pair[0].getsockname()[1], rtp_socket=right_pair[0], rtcp_socket=right_pair[1]),
           )
-    relay.configure_transcoding(lab.hass, "direction-real")
+    relay.configure_transcoding(RelayCodecs(lab.hass), "direction-real")
     sender = None
     process = await asyncio.create_subprocess_exec("ffmpeg", "-hide_banner", "-loglevel", "error",
         "-f", "lavfi", "-i", "color=c=blue:size=320x240:rate=10", "-frames:v", "1", "-an",

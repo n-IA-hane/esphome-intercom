@@ -12,7 +12,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_partial_receive_transcoder_setup_releases_port_and_codec(socket_enabled, cancel):
-    from custom_components.voip_stack.video_ws_io import async_open_receive_transcoder
+    from custom_components.voip_stack.drivers.ws.video_ws_io import async_open_receive_transcoder
 
     acquired = asyncio.Event()
     instances = []
@@ -48,13 +48,13 @@ async def test_partial_receive_transcoder_setup_releases_port_and_codec(socket_e
 
 
 async def test_failed_initial_leg_acquisition_closes_both_owned_sockets(socket_enabled, monkeypatch):
-    from custom_components.voip_stack.video_ws_io import async_open_video_receiver
+    from custom_components.voip_stack.drivers.ws.video_ws_io import async_open_video_receiver
 
     rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rtcp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rtp.bind(("127.0.0.1", 0))
     rtcp.bind(("127.0.0.1", 0))
-    from custom_components.voip_stack.media_leg import MediaStream
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
     port = rtp.getsockname()[1]
     stream = MediaStream(port, rtp_socket=rtp, rtcp_socket=rtcp)
     session = SimpleNamespace(media_stream=stream, media_attachment=None, local_rtp_port=port)
@@ -80,7 +80,7 @@ async def test_failed_initial_leg_acquisition_closes_both_owned_sockets(socket_e
 
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_failed_consumer_closes_only_worker_io_before_codec_cleanup(monkeypatch, cancel):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
 
     class TransportBoundary:
         closed = False
@@ -127,7 +127,7 @@ async def test_failed_consumer_closes_only_worker_io_before_codec_cleanup(monkey
         signaling_host="192.0.2.1", rtp_socket=None, rtcp_socket=rtcp, local_rtp_port=41000,
         browser_receive_format=object(), requires_receive_transcoding=True,
         call_id="cleanup-order", recv_video_format=object())
-    from custom_components.voip_stack.media_leg import MediaStream
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
     stream = MediaStream(session.local_rtp_port)
     stream.rtp_transport, stream.rtcp_transport = rtp, rtcp
     stream.start = AsyncMock()

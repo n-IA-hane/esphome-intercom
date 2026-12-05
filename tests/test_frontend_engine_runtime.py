@@ -27,6 +27,8 @@ SESSION_MODEL = ENGINE.with_name("voip-stack-session-model.js")
 CARD_MODEL = ENGINE.with_name("voip-stack-card-model.js")
 MEDIA_DEVICES = ENGINE.with_name("voip-stack-media-devices.js")
 AUDIO_SESSION = ENGINE.with_name("voip-stack-audio-session.js")
+AUDIO_TRANSPORT = ENGINE.with_name("voip-stack-audio-transport.js")
+AUDIO_PLATFORM = ROOT / "tests/support/audio_worker_platform.mjs"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
@@ -34,6 +36,7 @@ def test_audio_wire_and_public_stats_preserve_mute_direction_and_backpressure(tm
     script = r'''
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
+import {installAudioWorkerPlatform,createAudioTransport,emitCapture,flushAudioWorker} from PLATFORM;
 const storage=()=>{const values=new Map();return {getItem:key=>values.get(key)||null,
   setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key)};};
 globalThis.sessionStorage=storage();globalThis.localStorage=storage();
@@ -60,49 +63,54 @@ class Worklet {
 globalThis.AudioWorkletNode=Worklet;globalThis.WebSocket={OPEN:1,CONNECTING:0};
 globalThis.window={location:{protocol:'https:',host:'ha.example'},AudioContext,
   addEventListener(){},setTimeout,clearTimeout,setInterval,clearInterval};
+installAudioWorkerPlatform();
 const {voipStackEngine:engine}=await import(pathToFileURL(ENGINE));
-engine.claimSoftphoneSession('wire-call','desk');engine._callId='wire-call';engine._endpointId='desk';
-await engine._setupAudio({audio_mode:'full_duplex'},
-  {tx_format:'48000:s16le:1:20',rx_format:'48000:s16le:1:20',audio_direction:'sendrecv'});
+engine.rememberSoftphoneState({endpoint_id:'desk',call_id:'wire-call',state:'in_call',
+  can_attach_media:true,media_owner:'self'});
+engine.retainLocalMedia('wire-call','desk');engine._callId='wire-call';engine._endpointId='desk';
 const wire=[];const socket={readyState:1,bufferedAmount:0,
-  send:frame=>wire.push(Uint8Array.from(frame)),close(){this.readyState=3;}};
-engine._ws=socket;
+  send:frame=>{if(typeof frame!=='string')wire.push(Uint8Array.from(frame));},close(){this.readyState=3;}};
+const payload={tx_format:'48000:s16le:1:20',rx_format:'48000:s16le:1:20',audio_direction:'sendrecv'};
+engine._ws=await createAudioTransport(socket,payload,stats=>{engine._stats={...engine._stats,...stats};});
+await engine._setupAudio({audio_mode:'full_duplex'},payload);
+const publish=async()=>{await flushAudioWorker();engine._ws._worker.driver.emitStats();await flushAudioWorker();};
+const sendAudio=async buffer=>{emitCapture(engine._audioSession.captureNode,buffer);await publish();};
 const samples=Int16Array.from({length:960},(_,index)=>index%2?-1200:1200);
 const expected=Uint8Array.from(new Uint8Array(samples.buffer));
-engine._sendAudio(samples.buffer);
+await sendAudio(samples.buffer);
 assert.equal(wire[0].byteLength,1921);assert.equal(wire[0][0],1);
 assert.deepEqual(wire[0].subarray(1),expected);
 assert.equal(engine.stats.sent,1);assert.equal(engine.stats.tx_dropped,0);
 assert.equal(engine.setMicrophoneMuted(true,{call_id:'wire-call',endpoint_id:'desk'}),true);
-assert.equal(tracks[0].enabled,false);engine._sendAudio(samples.buffer);
+assert.equal(tracks[0].enabled,false);await sendAudio(samples.buffer);
 assert.ok(wire[1].subarray(1).every(value=>value===0));
 assert.deepEqual(new Uint8Array(samples.buffer),expected,'Muting must not modify the capture buffer');
-socket.bufferedAmount=1_000_000_000;engine._sendAudio(samples.buffer);
+socket.bufferedAmount=1_000_000_000;await sendAudio(samples.buffer);
 assert.equal(wire.length,2);assert.equal(engine.stats.sent,2);assert.equal(engine.stats.tx_dropped,1);
-socket.bufferedAmount=0;engine._sendAudio(samples.buffer);
+socket.bufferedAmount=0;await sendAudio(samples.buffer);
 assert.equal(wire.length,3);assert.ok(wire[2].subarray(1).every(value=>value===0));
-engine.setMicrophoneMuted(false,{call_id:'wire-call',endpoint_id:'desk'});engine._sendAudio(samples.buffer);
+engine.setMicrophoneMuted(false,{call_id:'wire-call',endpoint_id:'desk'});await sendAudio(samples.buffer);
 assert.equal(tracks[0].enabled,true);assert.deepEqual(wire[3].subarray(1),expected);
-engine._applyAudioDirection('recvonly');engine._sendAudio(samples.buffer);
+engine._applyAudioDirection('recvonly');await sendAudio(samples.buffer);
 assert.equal(wire.length,4);assert.equal(engine.stats.sent,4);assert.equal(engine.stats.tx_dropped,1);
 const playback=worklets.find(value=>value.name==='voip-stack-playback-processor');
-const received=Uint8Array.from(wire[0]).buffer;engine._handleMessage({data:received});
+const received=Uint8Array.from(wire[0]).buffer;socket.onmessage({data:received});await publish();
 assert.equal(engine.stats.received,1);assert.equal(playback.messages.length,1);
-assert.equal(playback.messages[0].byteOffset,1);assert.equal(playback.messages[0].buffer,received);
+assert.equal(playback.messages[0].byteOffset,1);assert.deepEqual(new Uint8Array(playback.messages[0].buffer),wire[0]);
 playback.port.onmessage({data:{type:'stats',buffered_frames:3,underruns:2,frames_drop:1}});
 assert.equal(engine.stats.sent,4);assert.equal(engine.stats.received,1);assert.equal(engine.stats.tx_dropped,1);
 assert.equal(engine.stats.buffered_frames,3);assert.equal(engine.stats.underruns,2);
-engine._applyAudioDirection('sendonly');engine._handleMessage({data:Uint8Array.from(wire[0]).buffer});
+engine._applyAudioDirection('sendonly');await flushAudioWorker();socket.onmessage({data:Uint8Array.from(wire[0]).buffer});await publish();
 assert.equal(playback.messages.length,1);assert.equal(engine.stats.received,1);
-engine._sendAudio(samples.buffer);assert.equal(wire.length,5);assert.equal(engine.stats.sent,5);
+await sendAudio(samples.buffer);assert.equal(wire.length,5);assert.equal(engine.stats.sent,5);
 const snapshot=engine.stats;snapshot.sent=999;assert.equal(engine.stats.sent,5);
-engine.releaseSoftphoneSession('wire-call','desk');await engine.close('test-complete');
+engine.releaseLocalMedia('wire-call','desk');await engine.close('test-complete');
 assert.ok(contexts.every(value=>value.state==='closed'));assert.ok(tracks.every(value=>value.stops===1));
 assert.equal(socket.readyState,3);assert.equal(engine.mediaCleanupPending,false);
 console.log(JSON.stringify({stats:engine.stats,wire:wire.map(frame=>({bytes:frame.byteLength,
   marker:frame[0],nonzero:frame.subarray(1).some(value=>value!==0)})),
   closedContexts:contexts.length,stoppedTracks:tracks.length,socketClosed:socket.readyState===3}));
-'''
+'''.replace("PLATFORM",json.dumps(AUDIO_PLATFORM.as_uri()))
     completed = subprocess.run(
         ["node", "--input-type=module", "-e", f"const ENGINE={json.dumps(str(ENGINE))};\n" + script],
         cwd=ROOT, capture_output=True, text=True, timeout=15,
@@ -183,8 +191,12 @@ import assert from "assert/strict";
 import {{ pathToFileURL }} from "url";
 
 const mediaModel = await import(pathToFileURL({json.dumps(str(MEDIA_MODEL))}));
+const {{installAudioWorkerPlatform,createAudioTransport,flushAudioWorker,socketForTransport}}=
+  await import({json.dumps(AUDIO_PLATFORM.as_uri())});
 const sessionModel = await import(pathToFileURL({json.dumps(str(SESSION_MODEL))}));
 const cardModel = await import(pathToFileURL({json.dumps(str(CARD_MODEL))}));
+const snapshotModule = await import(pathToFileURL({json.dumps(str(ENGINE.with_name("voip-stack-phone-snapshots.js")))}));
+const contactsModule = await import(pathToFileURL({json.dumps(str(ENGINE.with_name("voip-stack-document-contacts.js")))}));
 
 let source = fs.readFileSync({json.dumps(str(ENGINE))}, "utf8");
 source = source.replace(
@@ -205,6 +217,18 @@ source = source.replace(
 ).replace(
   /import\(`\.\/voip-stack-audio-session\.js[^`]+`\)/,
   "Promise.resolve(globalThis.__audioSession)",
+).replace(
+  /import\(`\.\/voip-stack-audio-transport\.js[^`]+`\)/,
+  "Promise.resolve(globalThis.__audioTransport)",
+).replace(
+  /import\(`\.\/voip-stack-phone-snapshots\.js[^`]+`\)/,
+  "Promise.resolve(globalThis.__snapshotModule)",
+).replace(
+  /import\(`\.\/voip-stack-document-contacts\.js[^`]+`\)/,
+  "Promise.resolve(globalThis.__contactsModule)",
+).replace(
+  /import\(`\.\/voip-stack-phone-commands\.js[^`]+`\)/,
+  "Promise.resolve(globalThis.__commandModule)",
 ).replace("class VoipStackEngine", "export class VoipStackEngine");
 
 const storage = new Map();
@@ -213,6 +237,8 @@ const context = vm.createContext({{
   __mediaModel: mediaModel,
   __sessionModel: sessionModel,
   __cardModel: cardModel,
+  __snapshotModule: snapshotModule,
+  __contactsModule: contactsModule,
   __deviceModel: {{
     exactDeviceConstraint(base, deviceId) {{
       return deviceId ? {{ ...base, deviceId: {{ exact: deviceId }} }} : base;
@@ -281,6 +307,20 @@ const audioModule = new vm.SourceTextModule(audioSource, {{ context }});
 await audioModule.link(() => {{ throw new Error("unexpected audio import"); }});
 await audioModule.evaluate();
 context.__audioSession = audioModule.namespace;
+installAudioWorkerPlatform(context);
+const transportSource=fs.readFileSync({json.dumps(str(AUDIO_TRANSPORT))},"utf8");
+const transportModule=new vm.SourceTextModule(transportSource,{{context,
+  initializeImportMeta(meta){{meta.url=pathToFileURL({json.dumps(str(AUDIO_TRANSPORT))}).href;}},
+}});
+await transportModule.link(()=>{{throw new Error("unexpected transport import");}});
+await transportModule.evaluate();context.__audioTransport=transportModule.namespace;
+const commandSource = fs.readFileSync({json.dumps(str(ENGINE.with_name("voip-stack-phone-commands.js")))}, "utf8")
+  .replace(/import\(`\.\/voip-stack-card-model\.js[^`]+`\)/, "Promise.resolve(globalThis.__cardModel)")
+  .replace(/import\(`\.\/voip-stack-audio-session\.js[^`]+`\)/, "Promise.resolve(globalThis.__audioSession)");
+const commandModule = new vm.SourceTextModule(commandSource, {{ context }});
+await commandModule.link(() => {{ throw new Error("unexpected command import"); }});
+await commandModule.evaluate();
+context.__commandModule = commandModule.namespace;
 const module = new vm.SourceTextModule(source, {{ context }});
 await module.link(() => {{ throw new Error("unexpected import"); }});
 await module.evaluate();
@@ -289,7 +329,7 @@ const Engine = module.namespace.VoipStackEngine;
 // Terminal control recovers only transport failures and preserves exact-call scope.
 for (const mode of ["retry", "already-ended", "new-call", "offline", "denied"]) {{
   const control = new Engine();
-  control.claimSoftphoneSession("control-A", "control-endpoint");
+  control.retainLocalMedia("control-A", "control-endpoint");
   control._callId = "control-A";
   control._endpointId = "control-endpoint";
   control._state = "IN_CALL";
@@ -303,7 +343,7 @@ for (const mode of ["retry", "already-ended", "new-call", "offline", "denied"]) 
       assert.equal(force, true); reconnects++;
       if (mode === "offline") throw new Error("network unavailable");
       if (mode === "new-call") {{
-        control.claimSoftphoneSession("control-B", "control-endpoint");
+        control.retainLocalMedia("control-B", "control-endpoint");
         control._callId = "control-B";
       }}
       queueMicrotask(() => listeners.get("ready")?.());
@@ -320,7 +360,8 @@ for (const mode of ["retry", "already-ended", "new-call", "offline", "denied"]) 
       if (sends === 1) throw Object.assign(new Error("stalled"), {{ code: "voip_control_timeout" }});
     }},
     async callWS() {{
-      return {{ call_id: mode === "new-call" ? "control-B" : "control-A",
+      return {{ endpoint_id: "control-endpoint", device_id: "control-device",
+        call_id: mode === "new-call" ? "control-B" : "control-A",
         state: mode === "already-ended" ? "idle" : "in_call" }};
     }},
   }};
@@ -333,10 +374,15 @@ for (const mode of ["retry", "already-ended", "new-call", "offline", "denied"]) 
   assert.equal(sends, mode === "retry" ? 2 : 1);
   assert.equal(reconnects, mode === "denied" ? 0 : 1);
   assert.equal(trackStops, mode === "denied" || mode === "new-call" ? 0 : 1);
-  assert.equal(control._terminalControlRequests.size, 0);
+  assert.equal(control._phoneCommands.terminating("control-endpoint", "control-A"), false);
   assert.equal(listeners.size, 0);
-  if (mode === "new-call") assert.equal(control.softphoneCallIdFor("control-endpoint"), "control-B");
-  else assert.equal(control.ownsSoftphoneSession("control-A", "control-endpoint"), mode === "denied");
+  if (mode === "new-call") assert.equal(control.localMediaCallIdFor("control-endpoint"), "control-B");
+  else assert.equal(control.hasLocalMedia("control-A", "control-endpoint"), mode === "denied");
+  // Those assertions retain valid denied/successor media. End this fixture's
+  // own lifetime before another account uses the shared sessionStorage host.
+  await control.close("control-fixture-complete");
+  control.releaseLocalMedia("", "control-endpoint");
+  assert.equal(trackStops, 1);
 }}
 
 // Browser media capability is checked before SIP Answer or Call. Missing
@@ -347,14 +393,14 @@ const popupOwner = {{ isConnected: true }};
 assert.equal(presentation.claimSoftphoneController(cardOwner, "device:default"), true);
 assert.equal(presentation.claimSoftphoneController(popupOwner, "device:default"), false);
 assert.equal(presentation.activateSoftphoneController(popupOwner, "device:default", "default"), true);
-presentation.claimSoftphoneSession("popup-call", "default");
+presentation.retainLocalMedia("popup-call", "default");
 assert.equal(presentation.claimSoftphoneController(cardOwner, "device:default"), false);
 assert.equal(presentation.activateSoftphoneController(cardOwner, "device:default", "default"), false);
-presentation.releaseSoftphoneSession("popup-call", "default");
+presentation.releaseLocalMedia("popup-call", "default");
 assert.equal(presentation.activateSoftphoneController(cardOwner, "device:default", "default"), true);
-presentation.claimSoftphoneSession("card-call", "default");
+presentation.retainLocalMedia("card-call", "default");
 assert.equal(presentation.activateSoftphoneController(popupOwner, "device:default", "default"), false);
-presentation.releaseSoftphoneSession("card-call", "default");
+presentation.releaseLocalMedia("card-call", "default");
 
 const audioPreflight = new Engine();
 await assert.rejects(
@@ -408,7 +454,7 @@ class PreparedContext {{
 context.window.AudioContext = PreparedContext;
 context.AudioWorkletNode = PreparedReadinessNode;
 const intentToken = {{}};
-audioPreflight._ownedSoftphoneCalls.clear();
+audioPreflight._localMediaResources.clear();
 assert.equal(audioPreflight.tryAcquireMediaIntent("kitchen", intentToken),true);
 let prepared = false;
 const preparing = audioPreflight.prepareAudioCall().then(()=>{{prepared=true;}});
@@ -426,10 +472,10 @@ assert.equal(audioPreflight._audioSession.prepared.ready, true);
 assert.deepEqual(preparationOrder,["input","output"]);
 await audioPreflight.close("switch", true, true);
 assert.equal(audioPreflight._audioSession.prepared.ready, true, "Opening media must preserve prepared devices");
-audioPreflight.claimSoftphoneSession("new-call", "kitchen");
+audioPreflight.retainLocalMedia("new-call", "kitchen");
 audioPreflight.releaseMediaIntent(intentToken);
 assert.equal(audioTrackStops, 0, "Keep audio ready while the destination rings");
-audioPreflight.releaseSoftphoneSession("new-call", "kitchen");
+audioPreflight.releaseLocalMedia("new-call", "kitchen");
 for(let i=0;i<30;i++) await Promise.resolve();
 assert.equal(audioTrackStops, 1, "Release prepared capture when an unanswered call ends");
 assert.equal(contextCloses, 1);
@@ -479,18 +525,20 @@ PreparedContext.prototype.getOutputTimestamp=outputTimestamp;
 // genuinely active call on another logical phone must continue to block the
 // single browser media pipeline.
 const staleClaim = new Engine();
-staleClaim.claimSoftphoneSession("ended-test-call", "test");
+staleClaim.retainLocalMedia("ended-test-call", "test");
 let claimedSnapshot = {{
   endpoint_id: "test",
   call_id: "ended-test-call",
   state: "in_call",
+  can_attach_media: true,
+  media_owner: "self",
 }};
 staleClaim._hass = {{
   callWS: async () => claimedSnapshot,
 }};
-await staleClaim.reconcileOwnedSoftphoneSessions();
+await staleClaim.reconcileLocalMedia();
 assert.equal(
-  staleClaim.hasOwnedSoftphoneSessionForOtherEndpoint("default"),
+  staleClaim.hasLocalMediaForOtherEndpoint("default"),
   true,
 );
 claimedSnapshot = {{
@@ -498,17 +546,18 @@ claimedSnapshot = {{
   call_id: "ended-test-call",
   state: "idle",
 }};
-await staleClaim.reconcileOwnedSoftphoneSessions();
-assert.equal(staleClaim.softphoneCallIdFor("test"), "");
+await staleClaim.reconcileLocalMedia();
+assert.equal(staleClaim.localMediaCallIdFor("test"), "");
 assert.equal(
-  staleClaim.hasOwnedSoftphoneSessionForOtherEndpoint("default"),
+  staleClaim.hasLocalMediaForOtherEndpoint("default"),
   false,
 );
-assert.equal(storage.has("voip_stack_owned_softphone_calls"), false);
+assert.equal(session.has("voip_stack_media_resume_hints_v1"), false);
 
-// A terminal event clears the same stale hint even when the Test card was
-// removed before its endpoint-scoped state subscription saw the terminal.
-staleClaim.claimSoftphoneSession("cancelled-test-call", "test");
+// A terminal event requests current server facts even with no mounted card.
+// The raw event itself cannot clear a local resource reservation.
+staleClaim.retainLocalMedia("cancelled-test-call", "test");
+claimedSnapshot = {{endpoint_id: "test", call_id: "cancelled-test-call", state: "cancelled"}};
 staleClaim._onBusEvent({{
   data: {{
     type: "ended",
@@ -518,11 +567,14 @@ staleClaim._onBusEvent({{
     scope: "session",
   }},
 }});
-assert.equal(staleClaim.softphoneCallIdFor("test"), "");
+assert.equal(staleClaim.localMediaCallIdFor("test"), "cancelled-test-call");
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(staleClaim.localMediaCallIdFor("test"), "");
 
 // The shared activity feed exists only for consumers or an owned conversation.
 const lazyEngine = new Engine();
-lazyEngine._ownedSoftphoneCalls.clear();
+lazyEngine._localMediaResources.clear();
+lazyEngine._mediaResumeHints.clear();
 let busRequests = 0, busStops = 0;
 const lazyConnection = {{subscribeMessage: async () => {{
   busRequests++;
@@ -544,18 +596,31 @@ stopPending();
 await new Promise(resolve => setImmediate(resolve));
 assert.equal(busStops, 2);
 
-// Activity replay is independent of call termination and does not revive old slots.
+// Activity replay shares the ordered monitor and never terminates local media.
 const activityEngine = new Engine();
-activityEngine.claimSoftphoneSession("active-call", "test");
-activityEngine._onBusEvent({{event_type: "voip_stack.activity", data: {{parked: ["701"], phones: []}}}});
+activityEngine.retainLocalMedia("active-call", "test");
+let activityDelivery;
+activityEngine.configure({{connection: {{async subscribeMessage(callback, request) {{
+  if (request.type === "voip_stack/subscribe_phone_states") activityDelivery = callback;
+  return () => {{}};
+}}}}}});
+const retainActivity = activityEngine.subscribePhoneStates(() => {{}});
+await new Promise(resolve => setImmediate(resolve));
+activityDelivery({{kind: "snapshot", revision: 1, phones: [],
+  activity: {{parked: ["701"], phones: []}}}});
 const activityEvents = [];
-const stopActivity = activityEngine.subscribeCallEvents(event => activityEvents.push(event));
-assert.equal(activityEvents.at(-1).data.parked[0], "701");
-activityEngine._onBusEvent({{event_type: "voip_stack.activity", data: {{parked: [], phones: []}}}});
-assert.equal(activityEvents.at(-1).data.parked.length, 0);
-assert.equal(activityEngine.softphoneCallIdFor("test"), "active-call");
+const stopActivity = activityEngine.subscribePhoneStates((_event, projection) => activityEvents.push(projection));
+assert.equal(activityEvents.at(-1).activity.parked[0], "701");
+activityDelivery({{kind: "delta", revision: 2, phones: [], removed: [],
+  activity: {{parked: [], phones: []}}}});
+assert.equal(activityEvents.at(-1).activity.parked.length, 0);
+activityEngine._onBusEvent({{event_type: "voip_stack.activity", data: {{parked: ["old-slot"], phones: []}}}});
+assert.equal(activityEvents.at(-1), activityEngine.phoneStateSnapshot());
+assert.equal(activityEvents.at(-1).activity.parked.length, 0);
+assert.equal(activityEngine.localMediaCallIdFor("test"), "active-call");
 stopActivity();
-activityEngine.releaseSoftphoneSession("active-call", "test");
+retainActivity();
+activityEngine.releaseLocalMedia("active-call", "test");
 
 // The authenticated media socket owns the active call's camera authorization.
 // Repeated phone preference snapshots cannot override a per-call answer choice;
@@ -662,6 +727,11 @@ assert.deepEqual(defaultStates, []);
       addEventListener(name,callback){{listeners.set(name,callback);}},
       removeEventListener(name){{listeners.delete(name);}},
       subscribeMessage: (callback,request) => {{
+        if(request.type==='voip_stack/subscribe_browser_terminal'){{
+          queueMicrotask(()=>callback({{endpoint_id:request.device_id==='other-device'?'browser:other':'browser:casa',renew_after:60}}));
+          return Promise.resolve(()=>{{}});
+        }}
+        if(request.type!=='voip_stack/subscribe_ha_softphone_state')return Promise.resolve(()=>{{}});
         connection.requests++;connection.activeSubscriptions++;
         connection.softphoneCallback=callback;
         const snapshot=request.device_id==='other-device'
@@ -704,16 +774,22 @@ assert.deepEqual(defaultStates, []);
   assert.equal(seen[1].length,seenCount,'retired callback cannot reach a new account');
   assert.equal(otherSeen.length,1);assert.equal(otherSeen[0].device_id,"other-device");
   releaseOther();connections[0].release();
+  assert.equal(connections[1].connection.activeSubscriptions,2,
+    'The document keeps both selected account streams after views unmount');
+  for(const observer of observers){{
+    observer._documentContacts.dispose();
+    observer._releaseUnusedSoftphoneScopes();
+  }}
   assert.equal(connections[1].connection.activeSubscriptions,0);
 }}
 
 // Browser media claims and UI controllers are endpoint-local. Two logical
 // phones can therefore coexist without one endpoint releasing the other.
-isolated.claimSoftphoneSession("call-default", "default");
-isolated.claimSoftphoneSession("call-kitchen", "kitchen");
-isolated.releaseSoftphoneSession("call-default", "default");
-assert.equal(isolated.ownsSoftphoneSession("call-default", "default"), false);
-assert.equal(isolated.ownsSoftphoneSession("call-kitchen", "kitchen"), true);
+isolated.retainLocalMedia("call-default", "default");
+isolated.retainLocalMedia("call-kitchen", "kitchen");
+isolated.releaseLocalMedia("call-default", "default");
+assert.equal(isolated.hasLocalMedia("call-default", "default"), false);
+assert.equal(isolated.hasLocalMedia("call-kitchen", "kitchen"), true);
 const controllerDefault = {{ isConnected: true }};
 const controllerKitchen = {{ isConnected: true }};
 assert.equal(isolated.claimSoftphoneController(controllerDefault, "default"), true);
@@ -770,18 +846,18 @@ assert.equal(stableMetadata._callId, "stable-call");
 // logical phone replaces a stale, unattached claim instead of becoming a
 // permanent spectator.
 const recovered = new Engine();
-assert.equal(recovered.ownsSoftphoneSession("fresh-call", "kitchen"), false);
-assert.equal(recovered.tryRecoverSoftphoneSession("fresh-call", "kitchen"), false,
+assert.equal(recovered.hasLocalMedia("fresh-call", "kitchen"), false);
+assert.equal(recovered.tryRetainAuthorizedMedia("fresh-call", "kitchen"), false,
   "An account observer cannot manufacture a media claim");
 recovered.rememberSoftphoneState({{endpoint_id:"kitchen",call_id:"fresh-call",state:"in_call",
   media_owner:"self",can_attach_media:true}});
-assert.equal(recovered.tryRecoverSoftphoneSession("fresh-call", "kitchen"), true);
-assert.equal(recovered.ownsSoftphoneSession("fresh-call", "kitchen"), true);
+assert.equal(recovered.tryRetainAuthorizedMedia("fresh-call", "kitchen"), true);
+assert.equal(recovered.hasLocalMedia("fresh-call", "kitchen"), true);
 recovered.rememberSoftphoneState({{endpoint_id:"kitchen",call_id:"replacement-call",state:"in_call",
   media_owner:"self",can_attach_media:true}});
-assert.equal(recovered.tryRecoverSoftphoneSession("replacement-call", "kitchen"), true);
-assert.equal(recovered.ownsSoftphoneSession("fresh-call", "kitchen"), false);
-assert.equal(recovered.ownsSoftphoneSession("replacement-call", "kitchen"), true);
+assert.equal(recovered.tryRetainAuthorizedMedia("replacement-call", "kitchen"), true);
+assert.equal(recovered.hasLocalMedia("fresh-call", "kitchen"), false);
+assert.equal(recovered.hasLocalMedia("replacement-call", "kitchen"), true);
 
 // A permanently removed endpoint is surfaced once as unavailable and is not
 // retried forever by the global subscription timer.
@@ -810,7 +886,9 @@ assert.equal(missingRecord.invalid, true);
 assert.equal(missingSubscribeAttempts, 1);
 assert.equal(missingRetrySchedules, 0);
 assert.equal(missingStates.at(-1).state, "unavailable");
-assert.equal(missingStates.at(-1).terminal_reason, "unknown_endpoint");
+assert.equal(missingStates.at(-1).subscription_error, "unknown_endpoint");
+assert.equal(missingStates.at(-1).kind, "closed");
+assert.equal(missingStates.at(-1).terminal_reason, undefined, "An unknown account revokes the view, not a Call");
 
 // Revoking a view retracts cached caller data and never hangs up another owner.
 const revoked = new Engine();
@@ -831,18 +909,26 @@ callbacks.get("private")({{ endpoint_id: "private", device_id: "private-device",
 callbacks.get("other")({{ endpoint_id: "other", state: "in_call", call_id: "unrelated-call" }});
 let completePrivateRead;
 revoked._hass = {{ callWS: () => new Promise(resolve => {{ completePrivateRead = resolve; }}) }};
-const pendingPrivateRead = revoked._dashboardSnapshot({{kind:"sip_account",endpoint_id:"private",device_id:"private-device"}});
+const pendingPrivateRead = revoked.readPhoneState({{kind:"sip_account",endpoint_id:"private",device_id:"private-device"}});
 const privateReadOutcome = pendingPrivateRead.then(() => "accepted", () => "superseded");
-revoked._syncUnmountedSoftphoneState = () => assert.fail("revocation is not a call outcome");
+let revokedSocketCloses = 0;
+revoked.retainLocalMedia("secret-call", "private", 99);
+revoked._callId = "secret-call"; revoked._endpointId = "private"; revoked._callGeneration = 99;
+revoked._state = "ACTIVE";
+revoked._ws = {{readyState: context.WebSocket.OPEN, close() {{revokedSocketCloses++;}}}};
+revoked._hass.callService = () => assert.fail("Revocation does not authorize a PBX terminal command");
 callbacks.get("private")({{ kind: "closed", reason: "permissions_revoked", endpoint_id: "private" }});
 completePrivateRead({{endpoint_id:"private",device_id:"private-device",state:"ringing",call_id:"secret-call",caller:"secret-number"}});
 assert.equal(await privateReadOutcome, "superseded");
+await revoked._waitForMediaCleanup();
+assert.equal(revokedSocketCloses, 1, "Read revocation retires only this document's physical socket");
+assert.equal(revoked.localMediaCallIdFor("private"), "");
 assert.equal(detached, 1);
 assert.equal(revokedStates.at(-1).state, "unavailable");
 assert.equal(revokedStates.at(-1).can_control, false);
 assert.equal(revokedStates.at(-1).call_id, undefined);
 assert.equal(revokedStates.at(-1).caller, undefined);
-assert.equal(revoked._lastSoftphoneStates.get("endpoint:private").caller, undefined);
+assert.equal(revoked._snapshotStore.endpoint("private").caller, undefined);
 assert.equal(keepStates.at(-1).call_id, "unrelated-call");
 callbacks.get("private")({{ endpoint_id: "private", state: "ringing", call_id: "late" }});
 assert.equal(revokedStates.at(-1).call_id, undefined);
@@ -966,7 +1052,10 @@ assert.equal(blockedAttempts, 2);
 const ownership = new Engine();
 const services = [];
 const ownershipErrors = [];
-ownership._hass = {{ callService: async (...args) => services.push(args) }};
+let ownershipCall = "call-A";
+ownership._hass = {{ callService: async (...args) => services.push(args),
+  callWS: async () => ({{endpoint_id: "default", call_id: ownershipCall, state: "in_call",
+    media_owner: "self", can_attach_media: true}}) }};
 ownership._connect = async () => {{ throw new Error("HTTP 409 owner conflict"); }};
 let releaseOwnershipClose, enteredOwnershipClose;
 const ownershipCloseEntered = new Promise(resolve => {{ enteredOwnershipClose = resolve; }});
@@ -976,7 +1065,7 @@ ownership.close = () => {{
 }};
 ownership._setState = () => {{}};
 ownership.addEventListener("error", (event) => ownershipErrors.push(event.detail));
-ownership.claimSoftphoneSession("call-A", "default");
+ownership.retainLocalMedia("call-A", "default");
 let ownershipSetupFinished = false;
 const ownershipSetup = ownership._setupAudioOrAbort(
         "phone-device",
@@ -992,7 +1081,7 @@ releaseOwnershipClose();
 assert.equal(await ownershipSetup, false);
 ownership.close = async () => {{}};
 assert.deepEqual(services, []);
-assert.equal(ownership.ownsSoftphoneSession("call-A", "default"), false);
+assert.equal(ownership.hasLocalMedia("call-A", "default"), false);
 assert.equal(ownership._state, "IDLE");
 assert.match(ownershipErrors.at(-1), /another tab|could not be attached/i);
 
@@ -1004,6 +1093,7 @@ const spectatorErrors = [];
 let spectatorOwner = "other";
 spectator._hass = {{
   callWS: async () => ({{
+    endpoint_id: "test",
     state: "in_call",
     call_id: "spectator-call",
     media_owner: spectatorOwner,
@@ -1022,7 +1112,7 @@ spectator._connect = async () => {{
 spectator._setupAudio = async () => {{}};
 spectator._reconcileAudioMedia = async () => {{}};
 spectator.addEventListener("error", (event) => spectatorErrors.push(event.detail));
-spectator.claimSoftphoneSession("spectator-call", "test");
+spectator.retainLocalMedia("spectator-call", "test");
 assert.equal(
   await spectator._setupAudioOrAbort(
     "test-device",
@@ -1035,7 +1125,7 @@ assert.equal(
 );
 assert.equal(spectatorConnects, 0);
 assert.deepEqual(spectatorErrors, []);
-assert.equal(spectator.ownsSoftphoneSession("spectator-call", "test"), false);
+assert.equal(spectator.hasLocalMedia("spectator-call", "test"), false);
 
 // A global Send Camera preference does not turn a passive shared-phone view
 // into a camera owner. Exercise the full resume path before the video boundary.
@@ -1068,6 +1158,7 @@ const terminalRace = new Engine();
 const terminalErrors = [];
 terminalRace._hass = {{
   callWS: async () => ({{
+    endpoint_id: "default",
     state: "idle",
     call_id: "terminal-call",
     media_owner: "available",
@@ -1076,7 +1167,7 @@ terminalRace._hass = {{
 terminalRace._connect = async () => {{ throw new Error("socket closed during BYE"); }};
 terminalRace.close = async () => {{}};
 terminalRace.addEventListener("error", (event) => terminalErrors.push(event.detail));
-terminalRace.claimSoftphoneSession("terminal-call", "default");
+terminalRace.retainLocalMedia("terminal-call", "default");
 assert.equal(
       await terminalRace._setupAudioOrAbort(
         "phone-device",
@@ -1088,13 +1179,15 @@ assert.equal(
   false,
 );
 assert.deepEqual(terminalErrors, []);
-assert.equal(terminalRace.ownsSoftphoneSession("terminal-call", "default"), false);
+assert.equal(terminalRace.hasLocalMedia("terminal-call", "default"), false);
 
 // A reload can race the old document's socket teardown. An engine that owns
 // the exact call retries the bounded media claim; a mirror that never claimed
 // the call (the case above) remains fail-fast.
 const reconnect = new Engine();
-reconnect.claimSoftphoneSession("reload-call", "kitchen");
+reconnect._hass = {{callWS: async () => ({{endpoint_id: "kitchen", call_id: "reload-call", state: "in_call",
+  media_owner: "available", can_attach_media: true}})}};
+reconnect.retainLocalMedia("reload-call", "kitchen");
 let reconnectAttempts = 0;
 reconnect._connect = async () => {{
   reconnectAttempts++;
@@ -1123,6 +1216,7 @@ assert.equal(reconnectAttempts, 3);
 
 // Once the WebSocket is open, an actual local audio setup failure makes this
 // browser leg unusable and intentionally terminates that exact call.
+ownershipCall = "call-B";
 ownership._connect = async (deviceId, callId, endpointId) => {{
   ownership._deviceId = deviceId;
   ownership._endpointId = endpointId;
@@ -1328,7 +1422,7 @@ const canonicalReply = await canonical.startHaSoftphone(
 );
 assert.equal(canonicalReply.call_id, "canonical-call");
 assert.equal(canonicalReply.state, "in_call");
-assert.equal(canonical.ownsSoftphoneSession("canonical-call", "kitchen"), true);
+assert.equal(canonical.hasLocalMedia("canonical-call", "kitchen"), true);
 assert.equal(resumed.length, 1);
 assert.equal(resumed[0][2].call_id, "canonical-call");
 
@@ -1338,7 +1432,7 @@ const staleReply = await superseded.startHaSoftphone(
   {{ shouldAbort: () => true }},
 );
 assert.equal(staleReply.superseded, true);
-assert.equal(superseded.ownsSoftphoneSession("orphan-B", "kitchen"), false);
+assert.equal(superseded.hasLocalMedia("orphan-B", "kitchen"), false);
 assert.equal(supersededRequests[0].type, "call_service");
 assert.equal(supersededRequests[0].domain, "voip_stack");
 assert.equal(supersededRequests[0].service, "call");
@@ -1408,16 +1502,33 @@ class RuntimeWorkletNode {{
 }}
 context.window.AudioContext = RuntimeAudioContext;
 context.AudioWorkletNode = RuntimeWorkletNode;
+installAudioWorkerPlatform(context);
+installAudioWorkerPlatform();
+async function unitTransport(engine,payload) {{
+  const socket={{readyState:1,bufferedAmount:0,send(){{}},close(){{this.readyState=3;}}}};
+  const transport=await createAudioTransport(socket,payload);
+  engine._ws=transport;engine._lastSessionPayload=payload;
+  return transport;
+}}
+async function unitContract(engine,update) {{
+  const transport=engine._ws;let pending;
+  transport.onmessage=event=>{{pending=engine._reconcileAudioMedia(JSON.parse(event.data));}};
+  socketForTransport(transport).onmessage({{data:JSON.stringify(update)}});
+  await flushAudioWorker();await pending;
+}}
 // Parking can replace the audio path while retaining the same logical Call-ID.
 // A late completion from the retired setup must not hang up its replacement.
 const parked = new Engine();
 const parkedServices = [];
 const parkedErrors = [];
-parked._hass = {{callService: async (...args) => parkedServices.push(args)}};
-parked._mediaAttachState = async () => ({{state:"in_call",call_id:"parked-call"}});
+parked._hass = {{callService: async (...args) => parkedServices.push(args),
+  callWS: async () => ({{endpoint_id:"phone",state:"in_call",call_id:"parked-call",
+    can_attach_media:true,media_owner:"self"}})}};
 parked._sessionAttachKey = "phone|parked-call";
 parked._connect = async (deviceId, callId, endpointId) => {{
   parked._deviceId=deviceId;parked._callId=callId;parked._endpointId=endpointId;
+  await unitTransport(parked,parkedPcm);
+  return parkedPcm;
 }};
 parked.addEventListener("error", event => parkedErrors.push(event.detail));
 let releaseRetiredSetup, setupEntered, retiredContext;
@@ -1469,6 +1580,7 @@ const preparedRequests = microphoneRequests;
 assert.equal(preparedContext.loadedModules.length, 2, "Processors must load before dialing");
 preparedContext.audioWorklet.addModule = async () => {{throw new Error("Late worklet download after dialing");}};
 preparedSession._callId = "prepared-duplex";
+await unitTransport(preparedSession,{{tx_format:"16000:s16le:1:20",rx_format:"16000:s16le:1:20"}});
 await preparedSession._setupAudio({{audio_mode: "full_duplex"}}, {{
   call_id: "prepared-duplex", tx_format: "16000:s16le:1:20",
   rx_format: "16000:s16le:1:20", audio_direction: "sendrecv",
@@ -1490,23 +1602,25 @@ const pcm = {{
   audio_direction: "recvonly",
 }};
 audio._lastSessionPayload = pcm;
+await unitTransport(audio,pcm);
 await audio._setupAudio({{ audio_mode: "full_duplex" }}, pcm);
 assert.equal(microphoneRequests, 0);
 assert.equal(audio._audioSession.captureNode, null);
 assert.equal(audio._audioSession.playbackNode?.name, "voip-stack-playback-processor");
 
-await audio._reconcileAudioMedia({{ ...pcm, audio_direction: "sendrecv" }});
+await unitContract(audio,{{ ...pcm, audio_direction: "sendrecv" }});
 assert.equal(microphoneRequests, 1);
 assert.equal(audio._audioSession.captureNode?.name, "voip-stack-processor");
 assert.equal(audio._audioSession.playbackNode?.name, "voip-stack-playback-processor");
 
-await audio._reconcileAudioMedia({{ ...pcm, audio_direction: "inactive" }});
+await unitContract(audio,{{ ...pcm, audio_direction: "inactive" }});
 assert.equal(audio._audioSession.captureNode, null);
 assert.equal(audio._audioSession.playbackNode, null);
 assert.equal(stoppedTracks, 1);
 
 const sendOnly = new Engine();
 sendOnly._callId = "send-only";
+await unitTransport(sendOnly,{{...pcm,call_id:"send-only",audio_direction:"sendonly"}});
 await sendOnly._setupAudio(
   {{ audio_mode: "full_duplex" }},
   {{ ...pcm, call_id: "send-only", audio_direction: "sendonly" }},
@@ -1651,6 +1765,7 @@ const websocketPcm = {{call_id:"pcm-successor",audio_direction:"sendrecv",
   tx_format:"48000:s16le:1:20",rx_format:"48000:s16le:1:20",
   selected_tx_format:"48000:s16le:1:20",selected_rx_format:"48000:s16le:1:20"}};
 pcmSuccessor._lastSessionPayload = websocketPcm;
+await unitTransport(pcmSuccessor,websocketPcm);
 await pcmSuccessor._setupAudio({{audio_mode:"full_duplex"}}, websocketPcm);
 await pcmSuccessor.reconcileSession({{call_id:"pcm-successor",state:"in_call",
   audio_direction:"sendrecv",selected_tx_format:"16000:s16le:1:20",
@@ -1676,12 +1791,13 @@ const asymmetricSession = {{
   rx_format: "16000:s16le:1:20", selected_rx_format: "16000:s16le:1:20",
 }};
 asymmetric._lastSessionPayload = asymmetricSession;
+await unitTransport(asymmetric,asymmetricSession);
 await asymmetric._setupAudio({{audio_mode: "full_duplex"}}, asymmetricSession);
 assert.equal(asymmetric._audioSession.captureNode.options.processorOptions.format.sampleRate, 8000);
 assert.equal(asymmetric._audioSession.captureNode.options.processorOptions.format.channels, 1);
 assert.equal(asymmetric._audioSession.captureNode.options.processorOptions.format.frameMs, 20);
 assert.equal(asymmetric._audioSession.playbackNode.options.processorOptions.format.sampleRate, 16000);
-await asymmetric._reconcileAudioMedia({{
+await unitContract(asymmetric,{{
   rx_format: "48000:s16le:2:20", selected_rx_format: "48000:s16le:2:20",
 }});
 assert.equal(asymmetric._audioSession.txFormat.sampleRate, 8000);
@@ -1696,22 +1812,33 @@ await asymmetric.close("test-complete");
 const cleanupSessionBackup = new Map(session);
 const dashboardCleanup = new Engine();
 const cleanupOwner = {{device_id:"cleanup-device",endpoint_id:"cleanup",softphone:true}};
-dashboardCleanup.claimSoftphoneSession("new-dialog","cleanup");
-const dashboardReleases=[];
-dashboardCleanup._releaseTerminalMedia=async(callId,endpointId)=>dashboardReleases.push([callId,endpointId]);
+dashboardCleanup.rememberSoftphoneState({{...cleanupOwner,state:"in_call",call_id:"new-dialog",
+  can_attach_media:true,media_owner:"self",sequence:1,revision:1}});
+dashboardCleanup.retainLocalMedia("new-dialog","cleanup");
+let dashboardSocketCloses=0;
+dashboardCleanup._endpointId="cleanup";dashboardCleanup._callId="new-dialog";
+dashboardCleanup._state="ACTIVE";
+dashboardCleanup._ws={{readyState:context.WebSocket.OPEN,close(){{dashboardSocketCloses++;}}}};
 for(const snapshot of [
  {{endpoint_id:"cleanup",state:"idle",call_id:""}},
  {{endpoint_id:"cleanup",state:"ended",call_id:"old-dialog"}},
  {{endpoint_id:"other",state:"ended",call_id:"new-dialog"}},
  {{endpoint_id:"cleanup",state:"unexpected",call_id:"new-dialog"}},
 ]) await dashboardCleanup.dashboardSyncOwner(cleanupOwner,snapshot);
-assert.equal(dashboardReleases.length,0);
+assert.equal(dashboardSocketCloses,0);
 await dashboardCleanup.dashboardSyncOwner(cleanupOwner,{{endpoint_id:"cleanup",state:"ended",call_id:"new-dialog"}});
-assert.deepEqual(dashboardReleases,[["new-dialog","cleanup"]]);
-dashboardCleanup.releaseSoftphoneSession("new-dialog","cleanup");
+assert.equal(dashboardSocketCloses,0,"A view's unadmitted terminal payload cannot retire media");
+dashboardCleanup._onSoftphoneState({{...cleanupOwner,state:"ended",call_id:"new-dialog",
+  can_attach_media:false,sequence:2,revision:2,terminal_reason:"remote_hangup"}});
+await dashboardCleanup._waitForMediaCleanup();
+assert.equal(dashboardSocketCloses,1);
+assert.equal(dashboardCleanup.localMediaCallIdFor("cleanup"),"");
+assert.equal(dashboardCleanup.softphoneStateFor(cleanupOwner).terminal_reason,"remote_hangup");
+dashboardCleanup.releaseLocalMedia("new-dialog","cleanup");
 session.clear();for(const [key,value] of cleanupSessionBackup)session.set(key,value);
 
 // An operator view is passive and shares one subscription between cards.
+session.clear(); // This observer document has no recovery hints from the media fixtures above.
 const dashboard = new Engine();
 const observers = [];
 let monitorUnsubscribed = 0;
@@ -1744,10 +1871,12 @@ assert.equal(monitorBusRequests,1);
 observers[0].listener({{kind:"delta",revision:1,phones:[{{endpoint_id:"desk",state:"ringing"}}],removed:[]}});
 observers[0].listener({{kind:"delta",revision:0,phones:[{{endpoint_id:"desk",state:"idle"}}],removed:[]}});
 assert.equal(secondMonitorEvents.at(-1).phones[0].state,"ringing");
-// A server reconnect starts a new revision stream, even on the same HA socket object.
+// Full snapshots obey the current stream's order just like deltas.
 observers[0].listener({{kind:"snapshot",revision:0,phones:[{{endpoint_id:"desk",state:"in_call"}}]}});
+assert.equal(dashboard._phoneStates.get("desk").state,"ringing");
+observers[0].listener({{kind:"snapshot",revision:2,phones:[{{endpoint_id:"desk",state:"in_call"}}]}});
 assert.equal(dashboard._phoneStates.get("desk").state,"in_call");
-observers[0].listener({{kind:"delta",revision:1,phones:[],removed:["desk"]}});
+observers[0].listener({{kind:"delta",revision:3,phones:[],removed:["desk"]}});
 assert.equal(dashboard._phoneStates.size,0);
 assert.equal(dashboard.phoneStateFor("desk","desk-device"),null);
 releaseMonitor();
@@ -1775,7 +1904,7 @@ releaseReconnecting();
 
 // Runtime unload does not close HA's socket. One shared, nonsensitive HA
 // lifecycle listener must recover all cards with a new revision stream.
-const {{DashboardPhoneStore,dashboardCanCall,ownerDeviceInfo}} = await import(
+const {{dashboardCanCall,ownerDeviceInfo}} = await import(
   pathToFileURL({json.dumps(str(ROOT / 'custom_components/voip_stack/frontend/voip-stack-dashboard-model.js'))})
 );
 const runtimeDashboard=new Engine();
@@ -1793,10 +1922,10 @@ const runtimeConnection={{
   }},
 }};
 runtimeDashboard.configure({{connection:runtimeConnection}});
-const firstStore=new DashboardPhoneStore(), secondStore=new DashboardPhoneStore();
+let firstStore=runtimeDashboard.phoneStateSnapshot(), secondStore=runtimeDashboard.phoneStateSnapshot();
 const selectedDevice="desk-device";
-const releaseRuntimeOne=runtimeDashboard.subscribePhoneStates(event=>firstStore.apply(event));
-const releaseRuntimeTwo=runtimeDashboard.subscribePhoneStates(event=>secondStore.apply(event));
+const releaseRuntimeOne=runtimeDashboard.subscribePhoneStates((_event,projection)=>{{firstStore=projection;}});
+const releaseRuntimeTwo=runtimeDashboard.subscribePhoneStates((_event,projection)=>{{secondStore=projection;}});
 await new Promise(resolve=>setImmediate(resolve));
 assert.equal(runtimeObservers.length,1);
 assert.equal(lifecycleObservers.length,1);
@@ -1818,6 +1947,7 @@ assert.equal(runtimeObservers.length,2);
 runtimeObservers[1].listener({{kind:"snapshot",revision:1,phones:[freshPhone]}});
 assert.equal(firstStore.ready,true);
 assert.equal(secondStore.revision,1);
+assert.equal(firstStore,secondStore,"Both views read the same accepted runtime projection");
 const owner=ownerDeviceInfo([freshPhone],firstStore.phones,selectedDevice);
 assert.equal(owner.device_id,selectedDevice);
 assert.equal(dashboardCanCall(owner,{{kind:"contact",name:"Support",state:"unknown"}},firstStore.ready),true);
@@ -1881,12 +2011,16 @@ let viewUnsubscribe=0;
 ownedView._busConnection={{subscribeMessage:async()=>()=>{{viewUnsubscribe++;}}}};
 const releaseView=ownedView.subscribeSoftphoneState(()=>{{}},{{endpoint_id:"desk"}});
 await new Promise(resolve => setImmediate(resolve));
-ownedView.claimSoftphoneSession("view-call","desk");
+ownedView.retainLocalMedia("view-call","desk");
 releaseView();
 assert.equal(viewUnsubscribe,0);
-assert.equal(ownedView.softphoneCallIdFor("desk"),"view-call");
-ownedView.releaseSoftphoneSession("view-call","desk");
-assert.equal(viewUnsubscribe,1);
+assert.equal(ownedView.localMediaCallIdFor("desk"),"view-call");
+ownedView.releaseLocalMedia("view-call","desk");
+assert.equal(viewUnsubscribe,0,'Ending media does not withdraw the live document');
+assert.equal(ownedView._softphoneScopeSubscriptions.size,1);
+ownedView._documentContacts.dispose();
+ownedView._releaseUnusedSoftphoneScopes();
+assert.equal(viewUnsubscribe,2,'Document disposal releases presence and its state stream');
 assert.equal(ownedView._softphoneScopeSubscriptions.size,0);
 
 // Permission preflight may take time: never answer the next caller by accident.
@@ -1896,10 +2030,11 @@ let guardedState={{endpoint_id:"desk",call_id:"incoming-A",state:"ringing"}};
 let guardedCommands=0;
 guarded._hass={{callWS:async()=>guardedState,callService:async()=>{{guardedCommands++;}}}};
 guarded.prepareAudioCall=async()=>{{guardedState={{endpoint_id:"desk",call_id:"incoming-B",state:"ringing"}};}};
-await assert.rejects(guarded.dashboardAnswer(guardedOwner,{{call_id:"incoming-A"}}),/no longer ringing/);
+await assert.rejects(guarded.dashboardAnswer(guardedOwner,{{call_id:"incoming-A"}}),
+  error => error.constructor.name === "AudioSetupSupersededError");
 assert.equal(guardedCommands,0);
-assert.equal(guarded.softphoneCallIdFor("desk"),"");
-assert.equal(guarded._dashboardOperations.size,0);
+assert.equal(guarded.localMediaCallIdFor("desk"),"");
+assert.equal(guarded._phoneCommands.pendingCount,0);
 assert.equal(guarded._mediaIntent,null);
 
 // A pending application and an outbound provisional response are not offers
@@ -1921,9 +2056,10 @@ let immediateResumes=0;
 immediate._hass={{callWS:async()=>({{endpoint_id:"fast",device_id:"fast-device",state:"idle"}})}};
 immediate.prepareAudioCall=async()=>{{}};
 immediate.resumeSession=async()=>{{immediateResumes++;}};
-immediate.startHaSoftphone=async()=>{{
-  immediate.claimSoftphoneSession("fast-call","fast");
-  immediate._onSoftphoneState({{endpoint_id:"fast",device_id:"fast-device",state:"in_call",call_id:"fast-call"}});
+immediate._phoneCommands.startPrepared=async()=>{{
+  immediate.retainLocalMedia("fast-call","fast");
+  immediate._onSoftphoneState({{endpoint_id:"fast",device_id:"fast-device",state:"in_call",call_id:"fast-call",
+    can_attach_media:true,media_owner:"self"}});
   return {{state:"calling",call_id:"fast-call"}};
 }};
 await immediate.dashboardStartCall(immediateOwner,{{extension:"101"}});
@@ -2005,23 +2141,22 @@ for (const [patch,target,wantSend,wantReceive] of [
   await outgoing.dashboardStartCall(owner,target);
   assert.equal(sent[0].send_video,wantSend);
   assert.equal(sent[0].receive_video,wantReceive);
-  assert.equal(permissions,Number(wantSend));
+  assert.equal(permissions,0,"Outgoing commands never wait for optional camera capture");
 }}
-// Decisions use the newest selected-account snapshot, including changes while
-// permission is pending. They never infer camera state from owner metadata.
+// Decisions use the newest selected-account snapshot after required audio
+// preparation. Camera denial remains local to optional video acquisition.
 for (const changed of ["before-audio","camera-revoked","preference-off","permission-denied","busy"]) {{
   const outgoing=new Engine();const sent=[];let permissions=0;
   const owner={{device_id:"fresh-device",endpoint_id:"fresh",softphone:true,send_video:true}};
   let snapshot={{...owner,state:"idle",send_video:changed==="before-audio"?false:true,
     video_camera_send_enabled:true,capabilities:["audio","video"]}};
-  outgoing.prepareAudioCall=async()=>{{if(changed==="before-audio")snapshot={{...snapshot,send_video:true}};}};
-  outgoing.prepareVideoCameraPermission=async()=>{{
-    permissions++;
+  outgoing.prepareAudioCall=async()=>{{
+    if(changed==="before-audio")snapshot={{...snapshot,send_video:true}};
     if(changed==="camera-revoked")snapshot={{...snapshot,video_camera_send_enabled:false}};
     if(changed==="preference-off")snapshot={{...snapshot,send_video:false}};
     if(changed==="busy")snapshot={{...snapshot,state:"in_call",call_id:"newer-call"}};
-    return changed!=="permission-denied";
   }};
+  outgoing.prepareVideoCameraPermission=async()=>{{permissions++;return changed!=="permission-denied";}};
   outgoing._hass={{callWS:async request=>{{
     if(request.type==="call_service"){{sent.push(request.service_data);return {{...snapshot,state:"idle"}};}}
     return snapshot;
@@ -2031,11 +2166,11 @@ for (const changed of ["before-audio","camera-revoked","preference-off","permiss
     assert.equal(sent.length,0);
   }}else{{
     await outgoing.dashboardStartCall(owner,{{extension:"104"}});
-    assert.equal(sent[0].send_video,changed==="before-audio");
+    assert.equal(sent[0].send_video,["before-audio","permission-denied"].includes(changed));
     assert.equal(sent[0].receive_video,true);
   }}
-  assert.equal(permissions,1);
-  assert.equal(outgoing._dashboardOperations.size,0);
+  assert.equal(permissions,0);
+  assert.equal(outgoing._phoneCommands.pendingCount,0);
   assert.equal(outgoing._mediaIntent,null);
 }}
 
@@ -2046,10 +2181,10 @@ session.clear();for(const [key,value] of outboundSessionBackup)session.set(key,v
 const unmounted = new Engine();
 let unmountedResumes = 0;
 const releaseUnmounted = unmounted.subscribeSoftphoneState(() => {{}}, {{device_id:"unmounted-device"}});
-unmounted._lastSoftphoneStates.set("endpoint:unmounted-desk", {{
+unmounted._snapshotStore.remember({{
   endpoint_id:"unmounted-desk",device_id:"unmounted-device",state:"calling",call_id:"unmounted-call",
 }});
-unmounted.claimSoftphoneSession("unmounted-call","unmounted-desk");
+unmounted.retainLocalMedia("unmounted-call","unmounted-desk");
 unmounted.resumeSession = async (owner, deviceId, state) => {{
   assert.equal(owner.endpoint_id,"unmounted-desk");
   assert.equal(deviceId,"unmounted-device");
@@ -2061,24 +2196,27 @@ assert.equal(unmounted._softphoneSubscribers.size,0);
 assert.equal(unmounted._softphoneScopeSubscriptions.size,1);
 unmounted._onSoftphoneState({{
   endpoint_id:"unmounted-desk",device_id:"unmounted-device",state:"in_call",call_id:"unmounted-call",
+  can_attach_media:true,media_owner:"self",
 }}, {{device_id:"unmounted-device"}});
 await new Promise(resolve => setTimeout(resolve,0));
 assert.equal(unmountedResumes,1,"An answer after dashboard unmount must attach media exactly once");
 
-// A live phone card remains first to supply its microphone filtering choice.
+// The document applies the saved microphone choice with or without a view.
 const preferred = new Engine();
-preferred.claimSoftphoneSession("preferred-call","preferred-desk");
+preferred.retainLocalMedia("preferred-call","preferred-desk");
 const preferredAttachments=[];
 preferred.resumeSession=async(owner)=>{{preferredAttachments.push(owner.microphone_anti_alias);}};
 const releasePreferred=preferred.subscribeSoftphoneState((snapshot)=>{{
-  void preferred.resumeSession({{microphone_anti_alias:false}},"preferred-device",snapshot);
+  assert.equal(snapshot.endpoint_id,"preferred-desk");
 }},{{device_id:"preferred-device"}});
 storage.set("voip_microphone_anti_alias_preferred-device","false");
-preferred._onSoftphoneState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call"}});
+preferred._onSoftphoneState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call",
+  can_attach_media:true,media_owner:"self"}});
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.deepEqual(preferredAttachments,[false]);
 releasePreferred();
-preferred._onSoftphoneState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call"}});
+preferred._onSoftphoneState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call",
+  can_attach_media:true,media_owner:"self"}});
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.deepEqual(preferredAttachments,[false,false],"An unmounted phone keeps its saved filtering preference");
 """
@@ -2233,40 +2371,46 @@ engine._hass={callWS:async request=>{calls++;assert.equal(request.media_client_i
 engine.resumeSession=async (...args)=>resumed.push(args);
 assert.equal(await engine._adoptSoftphoneReplacement(state),false);
 assert.equal(calls,0,'A spectator has no predecessor claim and cannot request adoption');
-assert.equal(engine.tryRecoverSoftphoneSession('new-dialog','casa'),false,
+assert.equal(engine.tryRetainAuthorizedMedia('new-dialog','casa'),false,
   'Generic recovery must not give an observer a replacement claim');
-engine._lastSoftphoneStates.clear();
-engine.claimSoftphoneSession('old-consultation','casa');
+engine._snapshotStore.clear();
+engine.rememberSoftphoneState(state);
+engine.retainLocalMedia('old-consultation','casa');
 assert.equal(await engine._adoptSoftphoneReplacement({...state,media_handoff:{...proof,endpoint_id:'foreign'}}),false);
 assert.equal(calls,0);
 authorized={...state,media_owner:'other'};
 assert.equal(await engine._adoptSoftphoneReplacement(state),false);
-assert.equal(engine.softphoneCallIdFor('casa'),'old-consultation');
+assert.equal(engine.localMediaCallIdFor('casa'),'old-consultation');
 authorized={...state,call_id:'unrelated',media_owner:'self'};
 assert.equal(await engine._adoptSoftphoneReplacement(state),false);
+// The unrelated authoritative query replaces the observed account state;
+// a later server offer must restore this handoff before it can be adopted.
+engine.rememberSoftphoneState(state);
 authorized={...state,media_owner:'self'};
 assert.equal(await engine._adoptSoftphoneReplacement(state),true);
-assert.equal(engine.softphoneCallIdFor('casa'),'new-dialog');
+assert.equal(engine.localMediaCallIdFor('casa'),'new-dialog');
 assert.equal(resumed.length,1);assert.equal(resumed[0][2].call_id,'new-dialog');
 assert.equal(await engine._adoptSoftphoneReplacement(state),false,'A replay cannot adopt twice');
-engine.releaseSoftphoneSession('new-dialog','casa');
-// A mounted card can recover the successor while the engine awaits its
-// backend guard. It must not strand the authorized replacement without media.
+engine.releaseLocalMedia('new-dialog','casa');
+// The local hint follows committed call correlation immediately. A mounted
+// card still cannot attach media before its exact document grant is confirmed.
 const mounted=()=>{};
 engine._softphoneSubscribers.add(mounted);
 engine._softphoneSubscriberSelectors.set(mounted,{endpoint_id:'casa'});
 engine.rememberSoftphoneState(state);
-engine.claimSoftphoneSession('old-consultation','casa');
+engine.retainLocalMedia('old-consultation','casa');
 let completeGuard;
 engine._hass.callWS=()=>new Promise(resolve=>{completeGuard=resolve;});
 const adopting=engine._adoptSoftphoneReplacement(state);
 assert.equal(typeof completeGuard,'function');
-assert.equal(engine.tryRecoverSoftphoneSession('new-dialog','casa'),true);
+assert.equal(engine.localMediaCallIdFor('casa'),'new-dialog');
+assert.equal(resumed.length,1,'A recovery hint alone cannot request replacement media');
+assert.equal(engine._ws,null);
 completeGuard({...state,media_owner:'self'});
 assert.equal(await adopting,true);
 assert.equal(resumed.length,2);
 assert.equal(resumed[1][2].call_id,'new-dialog');
-engine.releaseSoftphoneSession('new-dialog','casa');
+engine.releaseLocalMedia('new-dialog','casa');
 '''.replace("ENGINE", json.dumps(str(ENGINE)))
     completed = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
                                check=False, capture_output=True, text=True)

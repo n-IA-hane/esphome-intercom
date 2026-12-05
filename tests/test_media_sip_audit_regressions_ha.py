@@ -1,5 +1,7 @@
 """Production API regressions for the November 22 media and SIP audit."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 from contextlib import asynccontextmanager
 import struct
@@ -11,8 +13,9 @@ import pytest
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
-from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
+from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult, SipUdpEndpoint
 
 pytestmark = [pytest.mark.ha, pytest.mark.integration]
 
@@ -27,7 +30,7 @@ def description(formats, *, port=40000, ptime=20):
 
 
 def apply_answer(offer, answer):
-    return sdp.negotiate_answer_directional(answer,
+    return media_inputs.negotiate_answer_directional(answer,
         [AudioFormat(48000, frame_ms=10), AudioFormat(8000, frame_ms=20)],
         [AudioFormat(16000, frame_ms=20), AudioFormat(8000, frame_ms=20)],
         local_offer_sdp=offer, local_capabilities=HA_AUDIO_CAPABILITIES)
@@ -83,12 +86,14 @@ async def local_media():
     contract = LocalAudioContract("audit-media", "192.0.2.2", 40000, fmt, fmt,
                                   local_audio_direction="recvonly")
     from .permanent_media_support import make_memory_audio_leg
-    from custom_components.voip_stack.local_call_media import LOCAL_PCM_FORMAT
+    from custom_components.voip_stack.ha.media.local_call_media import LOCAL_PCM_FORMAT
     # The transport boundary is recorded; admission/decoding and the real
     # application PCM attachment are production owners.
     leg = make_memory_audio_leg(contract)
-    media = LocalCallMedia(None, invite=contract, local_rtp_port=leg.local_port,
-                          audio_leg=leg, reservation=None, on_complete=None)
+    media = bind_local_call_media(
+        None, invite=contract, port=leg, reservation=None,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=None,
+    )
     media._attachment = leg.prepare_consumer(media, on_pcm=media._receive_pcm,
         pcm_format=LOCAL_PCM_FORMAT, on_discontinuity=media._drain_rx).commit()
     try:

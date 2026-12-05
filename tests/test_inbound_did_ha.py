@@ -1,5 +1,10 @@
 """Native HA routing consumes original DID identity from real SIP datagrams."""
 
+from custom_components.voip_stack.ha.presentation import call_occurrence
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import logging
@@ -11,20 +16,21 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components import voip_stack
-from custom_components.voip_stack import services, trigger
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_runtime import _classify_trunk_invite
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.inbound_identity import apply_inbound_identity
-from custom_components.voip_stack.inbound_identity_form import did_form_fields, validate_did_form
-from custom_components.voip_stack.inbound_routing.automation import request_route_override
-from custom_components.voip_stack.router import RouteAction, RouteDecision
-from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.drivers.sip.sip_ingress import classify_trunk_invite
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.inbound_identity import apply_inbound_identity
+from custom_components.voip_stack.ha.configuration.inbound_identity_form import did_form_fields, validate_did_form
+from custom_components.voip_stack.ha.automation.inbound import request_route_override
+from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult, SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 from .test_automation_originate_ha import lab as lab
 
@@ -34,8 +40,8 @@ pytestmark = pytest.mark.ha
 async def test_native_line_device_selector_keeps_trunk_identity_after_rename(lab):
     from homeassistant.config_entries import ConfigSubentry
     from homeassistant.helpers import device_registry as dr
-    from custom_components.voip_stack.store import config_entry
-    from custom_components.voip_stack.trunk_config import sync_trunk_devices
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.configuration.trunk_config import sync_trunk_devices
 
     entry = config_entry(lab.hass)
     line = ConfigSubentry(subentry_type="trunk", title="Public line", unique_id="trunk:provider-a",
@@ -120,7 +126,7 @@ async def test_native_100_did_dictionary_and_explicit_exceptions_from_real_wire(
     detach = await native.async_attach_runner(runner)
 
     def identify(request, initial):
-        classified = _classify_trunk_invite(initial, enabled=True, trunk=None, trunks={"provider-a": client})
+        classified = classify_trunk_invite(initial, enabled=True, trunk=None, trunks={"provider-a": client})
         return apply_inbound_identity(classified, config, request)
 
     async def incoming(invite):
@@ -160,7 +166,7 @@ async def test_native_100_did_dictionary_and_explicit_exceptions_from_real_wire(
             assert session.callee == expected
             # A subsequent route or forwarded leg cannot overwrite original ingress.
             registry.set_pending_invite(call_id, replace(invite, called_number="changed", caller_name="changed"))
-            fields = registry.event_fields(call_id, "connecting")
+            fields = call_occurrence.event_fields(registry, call_id, "connecting")
             assert fields["called_number"] == did and fields["caller_name"] == "Fixture caller"
             while True:
                 raw, _ = await asyncio.wait_for(hass.loop.sock_recvfrom(source, 8192), 3)
@@ -170,8 +176,8 @@ async def test_native_100_did_dictionary_and_explicit_exceptions_from_real_wire(
             headers = [(key, response.header(key)) for key in ("Via", "From", "To", "Call-ID")]
             headers.append(("CSeq", "1 ACK"))
             await hass.loop.sock_sendto(source, sip.build_request("ACK", "sip:account-contact@127.0.0.1", headers), address)
-            await registry.request_termination(call_id, TerminationIntent.from_external("test_done"))
-            retired = registry.event_fields(call_id, "idle")
+            await registry.request_termination(call_id, legacy_intent_from(TerminationIntent, "test_done"))
+            retired = call_occurrence.event_fields(registry, call_id, "idle")
             assert retired["called_number"] == did and retired["inbound_trunk_id"] == "provider-a"
         await asyncio.gather(*tasks)
         async with asyncio.timeout(3):
@@ -208,10 +214,10 @@ async def test_original_missing_did_and_caller_name_are_not_invented_by_forwardi
     lab.calls.upsert("missing", state="connecting", owner="router")
     lab.calls.set_pending_invite("missing", invite)
     lab.calls.set_pending_invite("missing", replace(invite, called_number="invented", caller_name="Forwarded peer"))
-    fields = lab.calls.event_fields("missing", "connecting")
+    fields = call_occurrence.event_fields(lab.calls, "missing", "connecting")
     assert fields["called_number"] == fields["called_number_raw"] == fields["caller_name"] == ""
-    await lab.calls.request_termination("missing", TerminationIntent.from_external("test_done"))
-    assert lab.calls.event_fields("missing", "idle")["called_number"] == ""
+    await lab.calls.request_termination("missing", legacy_intent_from(TerminationIntent, "test_done"))
+    assert call_occurrence.event_fields(lab.calls, "missing", "idle")["called_number"] == ""
 
 
 @pytest.mark.parametrize("action", ["route", "select_inbound_destination", "forward"])
@@ -221,7 +227,7 @@ async def test_named_core_automation_is_attributed_to_its_public_routing_action(
     from homeassistant.setup import async_setup_component
 
     hass = lab.hass
-    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.route_decisions")
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.ha.automation.route_decisions")
     await services.async_register_services(hass, {
         "route": voip_stack._handle_sip_route_service,
         "select_inbound_destination": voip_stack._handle_select_inbound_destination_service,
@@ -244,7 +250,7 @@ async def test_named_core_automation_is_attributed_to_its_public_routing_action(
     selected_routes = asyncio.Queue()
 
     def identify(request, initial):
-        classified = _classify_trunk_invite(initial, enabled=True, trunk=None, trunks={"provider-a": provider})
+        classified = classify_trunk_invite(initial, enabled=True, trunk=None, trunks={"provider-a": provider})
         return apply_inbound_identity(classified, config, request)
 
     async def incoming(invite):
@@ -277,7 +283,7 @@ async def test_named_core_automation_is_attributed_to_its_public_routing_action(
             [*headers, ("CSeq", "1 ACK")]), transport.get_extra_info("sockname"))
         await hass.async_block_till_done()
         choices = [record.getMessage() for record in caplog.records
-                   if record.name == "custom_components.voip_stack.route_decisions"
+                   if record.name == "custom_components.voip_stack.ha.automation.route_decisions"
                    and "Routing action accepted" in record.getMessage()]
         assert len(choices) == 1
         assert 'Routing action accepted from Automation "Office incoming DID"' in choices[0]
@@ -288,4 +294,4 @@ async def test_named_core_automation_is_attributed_to_its_public_routing_action(
         source.close()
         transport.close()
         await owner.wait_closed()
-        await lab.calls.request_termination("named-routing", TerminationIntent.from_external("test_done"))
+        await lab.calls.request_termination("named-routing", legacy_intent_from(TerminationIntent, "test_done"))

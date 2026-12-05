@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
 from importlib import import_module
 
 from .permanent_media_support import make_memory_relay, close_relay
@@ -41,7 +43,7 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(client.supported_send_formats, [])
         self.assertEqual(client.supported_recv_formats, [])
         with self.assertRaises(sdp.SdpError):
-            sdp.build_offer_directional(
+            media_inputs.build_offer_directional(
                 client.local_ip,
                 client.local_ip,
                 client.local_rtp_port,
@@ -50,7 +52,7 @@ class SipProfileTest(unittest.TestCase):
             )
 
     def test_build_and_parse_invite_with_l16_sdp(self) -> None:
-        body = sdp.build_offer(
+        body = media_inputs.build_offer(
             "192.168.1.20",
             "192.168.1.20",
             40000,
@@ -78,7 +80,7 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(parsed.body, body)
 
     def test_standard_offer_does_not_include_trunk_codecs_by_default(self) -> None:
-        body = sdp.build_offer_directional(
+        body = media_inputs.build_offer_directional(
             "192.168.1.20",
             "192.168.1.20",
             40000,
@@ -97,7 +99,7 @@ class SipProfileTest(unittest.TestCase):
 
     def test_trunk_offer_includes_available_common_codec_fallbacks(self) -> None:
         with optional_codec_backends({"OPUS","G722"}):
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 "192.168.1.20",
                 "192.168.1.20",
                 40000,
@@ -110,7 +112,7 @@ class SipProfileTest(unittest.TestCase):
         self.assertIn("m=audio 40000 RTP/AVP 96 97 98 9 8 0", body)
         CodecPolicy=import_module(codec_capabilities.__package__+".codec_policy").CodecPolicy
         with optional_codec_backends({"OPUS","G722"}):
-            ordered=sdp.build_offer_directional("192.168.1.20","192.168.1.20",40000,
+            ordered=media_inputs.build_offer_directional("192.168.1.20","192.168.1.20",40000,
                 list(audio_format.HA_TRUNK_AUDIO_FORMATS),list(audio_format.HA_TRUNK_AUDIO_FORMATS),
                 include_common_codecs=True,
                 codec_policy=CodecPolicy(audio=("OPUS","G722","PCMA","PCMU","L16","L24","PCM")))
@@ -128,7 +130,7 @@ class SipProfileTest(unittest.TestCase):
     def test_trunk_offer_does_not_advertise_unavailable_optional_codecs(self) -> None:
         # S1: the real probe sees failing native encoder/decoder adapters.
         with optional_codec_backends(set()):
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 "192.168.1.20",
                 "192.168.1.20",
                 40000,
@@ -161,7 +163,7 @@ class SipProfileTest(unittest.TestCase):
             "a=ptime:20\r\n"
             "a=sendrecv\r\n"
         )
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             offer,
             [audio_format.AudioFormat(16000, "s16le", 1, 20)],
             [audio_format.AudioFormat(16000, "s16le", 1, 20)],
@@ -240,6 +242,7 @@ class SipProfileTest(unittest.TestCase):
 
         fake_av = types.SimpleNamespace(
             CodecContext=CodecContext,
+            AudioCodecContext=Context,
             AudioFrame=AudioFrame,
             Packet=lambda payload: payload,
         )
@@ -298,7 +301,7 @@ class SipProfileTest(unittest.TestCase):
         l16 = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
         g722 = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20)
         with (
-            patch.object(import_module("custom_components.voip_stack.audio_media_leg"),
+            patch.object(import_module("custom_components.voip_stack.drivers.sip.audio_media_leg"),
                          "RtpPayloadEncoder", PassthroughCodec),
         ):
             transport = Transport()
@@ -359,7 +362,7 @@ class SipProfileTest(unittest.TestCase):
             "a=ptime:20\r\n"
             "a=sendrecv\r\n"
         )
-        selected = sdp.negotiate_answer_directional(
+        selected = media_inputs.negotiate_answer_directional(
             answer,
             list(audio_format.HA_TRUNK_AUDIO_FORMATS),
             list(audio_format.HA_TRUNK_AUDIO_FORMATS),
@@ -382,7 +385,7 @@ class SipProfileTest(unittest.TestCase):
             "a=sendrecv\r\n"
         )
         pcm = [audio_format.AudioFormat(48000, "s16le", 1, 10)]
-        selected = sdp.negotiate_directional(offer, pcm, pcm)
+        selected = media_inputs.negotiate_directional(offer, pcm, pcm)
         self.assertIsNotNone(selected)
         assert selected is not None
         self.assertEqual(selected.send.wire_token(), "pt=96:OPUS/48000/2/10ms")
@@ -790,23 +793,26 @@ class SipProfileTest(unittest.TestCase):
 
     def test_sip_transport_classifies_terminal_response_reasons(self) -> None:
         sip_transport = _load_sip_transport_with_homeassistant_stubs()
-        self.assertEqual(sip_transport.sip_terminal_status("busy"), ("decline", 0, "busy"))
-        self.assertEqual(sip_transport.sip_terminal_status("declined"), ("decline", 0, "declined"))
-        self.assertEqual(sip_transport.sip_terminal_status("cancelled"), ("decline", 0, "cancelled"))
-        self.assertEqual(
-            sip_transport.sip_terminal_status("media_incompatible"),
-            ("error", 488, "media_incompatible"),
-        )
-        self.assertEqual(
-            sip_transport.sip_terminal_status("auth_required_unsupported"),
-            ("error", 401, "auth_required_unsupported"),
-        )
-        self.assertEqual(
-            sip_transport.sip_terminal_status("proxy_auth_required_unsupported"),
-            ("error", 407, "proxy_auth_required_unsupported"),
-        )
-        self.assertEqual(sip_transport.sip_terminal_status("timeout"), ("error", 408, "timeout"))
-        self.assertEqual(sip_transport.sip_terminal_status("sip_500"), ("error", 500, "remote_failure"))
+        terminal = import_module(f"{sip_transport.__package__}.termination")
+        for reason, wire, cause, state in (
+            ("busy", 486, "busy", "busy"),
+            ("declined", 603, "declined", "declined"),
+            ("cancelled", 487, "cancelled", "cancelled"),
+            ("media_incompatible", 488, "media_incompatible", "media_incompatible"),
+            ("auth_required_unsupported", 401, "auth_required_unsupported", "auth_required_unsupported"),
+            ("proxy_auth_required_unsupported", 407, "proxy_auth_required_unsupported", "auth_required_unsupported"),
+            ("timeout", 408, "timeout", "transport_unreachable"),
+            ("sip_500", 500, "remote_failure", "transport_unreachable"),
+        ):
+            with self.subTest(reason=reason):
+                observed = terminal.parse_sip_terminal(reason, status=wire, phrase="Remote response")
+                self.assertEqual((observed.intent.reason, observed.intent.state), (cause, state))
+                self.assertEqual((observed.observation.status, observed.observation.phrase),
+                                 (wire, "Remote response"))
+                # A local cause does not invent a response from the peer.
+                unobserved = terminal.parse_sip_terminal(reason)
+                self.assertEqual(unobserved.intent.reason, cause)
+                self.assertEqual(unobserved.observation.status, 500 if reason == "sip_500" else 0)
         self.assertEqual(sip_transport.sip_public_state("sip_500"), "transport_unreachable")
         self.assertEqual(sip_transport.sip_public_state("route_requested"), "route_requested")
         self.assertEqual(sip_transport.sip_public_state("forwarded"), "idle")

@@ -2,8 +2,8 @@
 
 import pytest
 
-from custom_components.voip_stack.core.media.codecs import CODECS
-from custom_components.voip_stack.core.media.packet_time import (
+from custom_components.voip_stack.core.rtp_codecs import CODECS
+from custom_components.voip_stack.core.packet_time import (
     PacketTimes,
     ReceiverBounds,
     TransmitChoice,
@@ -132,7 +132,7 @@ def test_t4_a_feasible_minimum_is_met_before_it_is_declared_unattainable():
 
 
 def test_a_feasible_request_does_not_search_the_whole_domain(monkeypatch):
-    from custom_components.voip_stack.core.media import packet_time
+    from custom_components.voip_stack.core import packet_time
 
     calls = []
     original = packet_time.payload_octets

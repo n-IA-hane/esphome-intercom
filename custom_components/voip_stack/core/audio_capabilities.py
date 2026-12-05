@@ -8,15 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import math
-from typing import TYPE_CHECKING
 
 from .audio_format import AudioFormat, PcmFormat, UDP_SAFE_PAYLOAD_BYTES
 from .codec_capabilities import codec_available
-from .media.codecs import CODECS, OCTETS_PER_SAMPLE
-from .media.packet_time import payload_octets
-
-if TYPE_CHECKING:
-    from .sdp import RtpPcmFormat
+from .rtp_codecs import CODECS, OCTETS_PER_SAMPLE
+from .packet_time import payload_octets
+from .sdp_types import RtpPcmFormat
 
 MAX_RECEIVE_AUDIO_BYTES = 12 * 1024
 OPUS_ENCODER_FRAME_MS = (2.5, 5, 10, 20, 40, 60)
@@ -209,8 +206,6 @@ def local_rtp_audio_candidates(
     Payload numbers here are placeholders. The complete offer's PayloadMap
     assigns them after all audio, event and historical mappings are known.
     """
-    from .sdp import RtpPcmFormat
-
     candidates = []
     for hint in hints:
         candidates.append(hint)

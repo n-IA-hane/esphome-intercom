@@ -7,7 +7,7 @@ import pytest
 
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.codec_policy import AUDIO_CODECS
-from custom_components.voip_stack.core.media.codecs import (
+from custom_components.voip_stack.core.rtp_codecs import (
     CODECS,
     OCTETS_PER_SAMPLE,
     PREFERRED_PAYLOADS,
@@ -56,7 +56,7 @@ def test_no_module_keeps_its_own_copy_of_the_sample_width_table():
     """A second table would let two modules disagree about the size of a packet."""
     copies = []
     for path in ROOT.rglob("*.py"):
-        if path.name == "codecs.py" and path.parent.name == "media":
+        if path == ROOT / "core" / "rtp_codecs.py":
             continue
         text = path.read_text()
         if re.search(r'"PCMA":\s*1\b', text) or re.search(r'"L16":\s*2\b', text):

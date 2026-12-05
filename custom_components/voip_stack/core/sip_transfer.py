@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+
+from .task_cleanup import async_wait_for_cleanup
+from .task_runtime import create_deferred_task
 import math
 from dataclasses import dataclass, replace
 from collections.abc import Callable
@@ -303,18 +306,13 @@ def request_target_dialog(request: sip.SipMessage) -> SipTargetDialog | None:
     return SipTargetDialog(call_id, params["local-tag"], params["remote-tag"])
 
 
-def refer_event_headers(cseq: int, *, terminal: bool) -> tuple[tuple[str, str], ...]:
-    return (("Event", f"refer;id={cseq}"),
-            ("Subscription-State", "terminated;reason=noresource" if terminal else
-             f"active;expires={sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES}"))
-
-
 async def run_refer_action(action, notifier: ReferNotifier, *, timeout: float | None = None) -> int:
     """Let the owned route supply its deadline independently of progress reporting."""
     deadline = asyncio.get_running_loop().time() + timeout if timeout is not None else None
-    notifier.bind_operation(deadline)
-    progress = asyncio.create_task(notifier.report(100, False), name="voip-refer-progress")
+    progress = None
     try:
+        notifier.bind_operation(deadline)
+        progress = create_deferred_task(notifier.report(100, False), name="voip-refer-progress")
         try:
             async with asyncio.timeout_at(deadline):
                 status = int(await action())
@@ -335,9 +333,13 @@ async def run_refer_action(action, notifier: ReferNotifier, *, timeout: float | 
             pass
         return status
     finally:
-        if not progress.done():
-            progress.cancel()
-        await asyncio.gather(progress, return_exceptions=True)
+        try:
+            if progress is not None:
+                if not progress.done():
+                    progress.cancel()
+                await async_wait_for_cleanup(asyncio.gather(progress, return_exceptions=True))
+        finally:
+            await notifier.close()
 
 
 class ReferNotifier:
@@ -394,7 +396,7 @@ class ReferNotifier:
             return
         self.pending = (terminal, reason)
         if self.task is None:
-            self.task = asyncio.create_task(
+            self.task = create_deferred_task(
                 self._drain(), name="voip-refer-notify-refresh"
             )
 
@@ -507,4 +509,4 @@ class ReferNotifier:
         task = self.task
         if task is not None:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await async_wait_for_cleanup(asyncio.gather(task, return_exceptions=True))

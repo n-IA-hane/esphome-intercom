@@ -12,10 +12,11 @@ def test_retired_transfer_allows_call_and_cannot_unlock_new_transfer(card_page, 
     from playwright.sync_api import expect
 
     page = card_page
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
       card._hass.language='en';card._softphoneStateLoaded=true;
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call',endpoint_id:'desk',
-        call_id:'reused-call-id',generation:11,sequence:1,can_control:true};
+      await queryCardState({...card._softphoneSnapshot,state:'in_call',endpoint_id:'desk',
+        call_id:'reused-call-id',generation:11,sequence:1,can_control:true,
+        can_attach_media:false,media_owner:'other'});
       card._softphoneTargets=()=>[{id:'other',username:'other',endpoint_kind:'sip_account',
         device_id:'other-device',name:'Other'}];
       window.pendingTransfers=[];
@@ -27,16 +28,16 @@ def test_retired_transfer_allows_call_and_cannot_unlock_new_transfer(card_page, 
     page.get_by_role("button", name="Transfer call", exact=True).click()
     page.get_by_role("button", name="Transfer", exact=True).click()
     assert page.evaluate("pendingTransfers.length") == 1
-    page.evaluate("""() => {
-      card._applySoftphoneSnapshot({...card._softphoneSnapshot,state:'idle',sequence:2});
-      card._render();
+    page.evaluate("""async () => {
+      await queryCardState({...card._softphoneSnapshot,state:'idle',sequence:2,
+        terminal_reason:'remote_hangup'});
     }""")
     expect(page.get_by_role("button", name="Call", exact=True)).to_be_enabled()
 
     # A new generation may reuse an identity while the old response is late.
-    page.evaluate("""() => {
-      card._applySoftphoneSnapshot({...card._softphoneSnapshot,state:'in_call',
-        generation:12,sequence:1});card._render();
+    page.evaluate("""async () => {
+      await queryCardState({...card._softphoneSnapshot,state:'in_call',
+        generation:12,sequence:1,terminal_reason:''});
     }""")
     page.get_by_role("button", name="Transfer call", exact=True).click()
     page.get_by_role("button", name="Transfer", exact=True).click()
@@ -58,10 +59,11 @@ def test_transfer_result_distinguishes_cancellation_from_failure(card_page, stat
     from playwright.sync_api import expect
 
     page = card_page
-    page.evaluate("""result => {
+    page.evaluate("""async result => {
       card._hass.language='en';card._softphoneStateLoaded=true;
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call',endpoint_id:'desk',
-        call_id:'active-transfer',generation:11,sequence:1,can_control:true};
+      await queryCardState({...card._softphoneSnapshot,state:'in_call',endpoint_id:'desk',
+        call_id:'active-transfer',generation:11,sequence:1,can_control:true,
+        can_attach_media:false,media_owner:'other'});
       card._softphoneTargets=()=>[{id:'other',username:'other',endpoint_kind:'sip_account',
         device_id:'other-device',name:'Other'}];
       card._hass.callWS=async()=>({response:result});

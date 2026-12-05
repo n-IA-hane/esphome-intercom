@@ -35,7 +35,7 @@ class TrunkMediaAddressTest(unittest.IsolatedAsyncioTestCase):
 
         transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(Peer, local_addr=("127.0.0.1", 0))
         port = transport.get_extra_info("sockname")[1]
-        bind = _load_intercom_module("trunk_signaling").reuse_registered_trunk_flow
+        bind = _load_intercom_module("drivers.sip.trunk_signaling").reuse_registered_trunk_flow
         try:
             for external in ("198.51.100.22", ""):
                 client = sip_client.SipCallClient(local_ip="127.0.0.1", local_name="Browser", local_sip_port=0, local_rtp_port=41000,

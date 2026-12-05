@@ -9,7 +9,7 @@ from .permanent_media_support import make_relay, close_relay
 
 from .voip_phase1_support import _load_intercom_module, rtp, sdp, sip_rtp_bridge
 
-Receiver = _load_intercom_module("rtp_audio_receiver").RtpAudioReceiver
+Receiver = _load_intercom_module("core.media.rtp_audio_receiver").RtpAudioReceiver
 
 
 def formats():

@@ -7,8 +7,8 @@ import asyncio
 
 import pytest
 
-from custom_components.voip_stack.endpoint_lifecycle import create_runtime_task
-from custom_components.voip_stack.session_cleanup import async_wait_for_cleanup
+from custom_components.voip_stack.ha.runtime.tasks import create_runtime_task
+from custom_components.voip_stack.core.task_cleanup import async_wait_for_cleanup
 from .test_automation_originate_ha import lab as lab
 
 pytestmark = pytest.mark.ha

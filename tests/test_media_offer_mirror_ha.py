@@ -8,9 +8,9 @@ import sys
 
 import pytest
 
-from custom_components.voip_stack.core.sdp_composer import _write_offer_plan
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_invite_exchange import InviteExchange
+from custom_components.voip_stack.core.media.negotiator import render_offer
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_invite_exchange import InviteExchange
 from tests.media_corpus_support import CORPUS
 from tests.test_media_offer_plan_ha import declared_offer
 
@@ -25,7 +25,7 @@ EXPECTED = {
 
 
 def written_offer(device):
-    return _write_offer_plan(
+    return render_offer(
         declared_offer(device), "192.0.2.1", "192.0.2.1", 40000,
         audio_direction="sendrecv", audio_rtcp=False, video_port=0, video_formats=(),
         video_direction="inactive", codec_policy=None)

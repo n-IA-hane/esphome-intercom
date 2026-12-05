@@ -18,7 +18,10 @@ async def test_repair_and_migration_share_the_policy_limit(hass, monkeypatch, ki
     guidance must name it, and a correction at that exact bound must load.
     This fails if either validation or the user-facing explanation drifts.
     """
-    from custom_components.voip_stack import mailbox_config, parking_config, queue_policy, ringing_policy
+    from custom_components.voip_stack.ha.configuration import mailbox_config
+    from custom_components.voip_stack.ha.configuration import parking_config
+    from custom_components.voip_stack.pbx.plan import ringing_policy
+    from custom_components.voip_stack.apps.queue import policy as queue_policy
 
     maximum = 281
     invalid_value = maximum + 1

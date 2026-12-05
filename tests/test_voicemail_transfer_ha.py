@@ -8,9 +8,10 @@ import pytest
 from homeassistant.components import tts
 from homeassistant.core import callback
 
-from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_RECEIVED, get_archive
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.websocket_api import CALL_EVENT
+from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_RECEIVED
+from custom_components.voip_stack.ha.media.mailbox import get_archive
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 from .test_voicemail_ha import configured_tts_provider as configured_tts_provider
@@ -87,7 +88,8 @@ async def test_established_call_transfer_to_mailbox_saves_caller_voice_and_reuse
             while not lab.calls.sessions or not all(item.state == "in_call" for item in lab.calls.sessions.values()):
                 await asyncio.sleep(.01)
         ordinary = next(iter(lab.calls.sessions.values()))
-        assert ordinary.owner == "bridge" and ordinary.state == "in_call"
+        assert ordinary.control.application is None and ordinary.state == "in_call"
+        assert lab.calls.resource_for(ordinary.call_id, "voicemail") is None
         relay = lab.calls.resource_for(ordinary.call_id, "relay")
         async with asyncio.timeout(3):
             while relay.left_tx_packets < 10 or relay.right_tx_packets < 10:

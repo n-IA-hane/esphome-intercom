@@ -1,6 +1,9 @@
 """First RTP survives existing public automation, conference and pickup owners."""
 
-from tests.terminal_test_inputs import legacy_intent_for
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
 
 import asyncio
 from dataclasses import asdict
@@ -16,9 +19,9 @@ from homeassistant.core import Context
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from .test_automation_originate_ha import lab as lab, dial
 from .test_trunk_calls_ha import trunks as trunks, sip_test_account
 from .support.rtp_samples import receive_l16_samples
@@ -27,7 +30,7 @@ pytestmark = pytest.mark.ha
 
 
 def observe_reserved_sockets(monkeypatch):
-    from custom_components.voip_stack.media_ports import RtpPortReservation
+    from custom_components.voip_stack.core.media.ports import RtpPortReservation
     sockets = {}
     original = RtpPortReservation.bind_audio_sockets
 
@@ -53,7 +56,7 @@ async def wait_for(predicate):
 
 async def terminate_calls(lab):
     for session in tuple(lab.calls.sessions.values()):
-        barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+        barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         if barrier is not None:
             await barrier
 
@@ -75,8 +78,8 @@ async def make_caller(lab, name="Independent caller"):
 
 @pytest.mark.parametrize("arrival", ["invite", "ack"])
 async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab, monkeypatch, arrival):
-    from custom_components.voip_stack import media_leg
-    from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+    from custom_components.voip_stack.drivers.sip import media_stream
+    from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 
     ordinary_phone(lab)
     sockets = observe_reserved_sockets(monkeypatch)
@@ -93,14 +96,14 @@ async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab
         return result
 
     monkeypatch.setattr(RtpAudioReceiver, "decode_packet", decode_packet)
-    original_packet = media_leg._MediaProtocol.datagram_received
+    original_packet = media_stream._MediaProtocol.datagram_received
 
     def packet(protocol, raw, address):
         if raw == captured.get("raw"):
             consumed.append(raw)
         original_packet(protocol, raw, address)
 
-    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", packet)
+    monkeypatch.setattr(media_stream._MediaProtocol, "datagram_received", packet)
     original = phone.datagram_received
 
     def receive(raw, address):
@@ -137,7 +140,7 @@ async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab
         assert media.audio_leg.attachment.converter.src.nominal_frame_bytes == captured["receive_bytes"]
         await lab.calls.terminate_call_wait(result["call_id"], intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         assert captured["socket"].fileno() < 0
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not lab.calls.endpoint_claims_snapshot()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("0.0.0.0", captured["port"]))
@@ -147,8 +150,8 @@ async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_exists(trunks, monkeypatch):
-    from custom_components.voip_stack import conference
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.composition import conference
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     lab = trunks
     ordinary_phone(lab)
@@ -166,7 +169,12 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
             pt = int(re.search(rb"a=rtpmap:(\d+) L16/16000", request.body)[1])
             offered = sdp.parse_sdp(request.body)
             assert offered["ptime"] > 0 and offered["maxptime"] >= 20
-            captured.update(port=port, socket=sockets[port], fd=sockets[port].fileno(), call_id=request.header("Call-ID"))
+            captured.update(
+                port=port,
+                socket=sockets[port],
+                fd=sockets[port].fileno(),
+                wire_call_id=request.header("Call-ID"),
+            )
             captured["raw"] = rtp.build_packet(rtp.RtpPacket(pt, 4002, 320, 0x271828, payload))
             phone.rtp_socket.sendto(captured["raw"], ("127.0.0.1", port))
             assert captured["socket"].recv(4096, socket.MSG_PEEK) == captured["raw"]
@@ -176,8 +184,17 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
     original_pcm = conference.ConferenceRoom._receive_pcm
 
     def receive_pcm(room, leg, pcm):
-        if leg.call_id == captured.get("call_id"):
+        participants = [
+            participant
+            for participant in leg.session.legs.values()
+            if participant.sip_call_id == captured.get("wire_call_id")
+        ]
+        if participants:
+            assert len(participants) == 1
             assert room.legs.get(leg.call_id) is leg and leg.role == "auto_invited"
+            assert lab.calls.get_session(leg.call_id) is leg.session
+            assert leg.call_id != captured["wire_call_id"]
+            captured["member"] = leg
             consumed.append(pcm)
         original_pcm(room, leg, pcm)
 
@@ -185,11 +202,22 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
     caller, media = await make_caller(lab)
     manager = conference.conference_manager(lab.hass, local_ip="127.0.0.1")
     try:
-        result = await caller.invite(target="ReservedConference", remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        deadline = asyncio.get_running_loop().time() + 3
+        progress = await caller.invite(
+            target="ReservedConference",
+            remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"],
+            timeout=3,
+        )
+        assert progress == "ringing"
+        result = await caller.wait_for_final(
+            timeout=max(0, deadline - asyncio.get_running_loop().time())
+        )
         assert result == "in_call"
         await wait_for(lambda: bool(consumed))
         room = manager.rooms["ReservedConference"]
-        leg = room.legs[captured["call_id"]]
+        leg = captured["member"]
+        assert room.legs[leg.call_id] is leg
         assert leg.media.transport.get_extra_info("socket").fileno() == captured["fd"]
         assert leg.rx_packets == 1
         assert consumed == [struct.pack("<320h", *([3456] * 320))]
@@ -201,7 +229,7 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
         await manager.close()
         await terminate_calls(lab)
         media.close()
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not lab.calls.endpoint_claims_snapshot()
         if "socket" in captured:
             assert captured["socket"].fileno() < 0
@@ -209,16 +237,16 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_packets(trunks, monkeypatch, tmp_path, record_property):
-    from custom_components.voip_stack import media_leg
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.sip_registrar import account_from_mapping
-    from custom_components.voip_stack.store import config_entry
-    from custom_components.voip_stack.sip_trunk import SipTrunkClient, SipTrunkConfig
-    from custom_components.voip_stack.trunk_signaling import reuse_registered_trunk_flow
+    from custom_components.voip_stack.drivers.sip import media_stream
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.drivers.sip.sip_registrar import account_from_mapping
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient, SipTrunkConfig
+    from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
 
     lab = trunks
-    from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs = {}
     lab.runtime.trunk_config = {}
@@ -226,7 +254,7 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
     ordinary_phone(lab)
     lab.phones[0].auto_answer = False
     sockets = observe_reserved_sockets(monkeypatch)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     entry = config_entry(lab.hass)
     configured = _add_phone_subentry(lab.hass, entry, data={
@@ -296,20 +324,20 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
     async def create(*args, **kwargs):
         result = await original_create(*args, **kwargs)
         transport, protocol = result
-        if isinstance(protocol, media_leg._MediaProtocol) and not protocol.control:
+        if isinstance(protocol, media_stream._MediaProtocol) and not protocol.control:
             captured.setdefault("streams", {})[protocol.stream.local_port] = (
                 kwargs["sock"], transport.get_extra_info("socket").fileno())
         return result
 
     monkeypatch.setattr(lab.hass.loop, "create_datagram_endpoint", create)
-    original_packet = media_leg._MediaProtocol.datagram_received
+    original_packet = media_stream._MediaProtocol.datagram_received
 
     def packet(protocol, raw, address):
         if raw in (captured.get("source_raw"), captured.get("picker_raw")):
             consumed.append(raw)
         original_packet(protocol, raw, address)
 
-    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", packet)
+    monkeypatch.setattr(media_stream._MediaProtocol, "datagram_received", packet)
     try:
         await registration.start()
         assert await registration.wait_for_registration(timeout=3)
@@ -338,7 +366,7 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
         await asyncio.wait_for(lab.phones[0].invited.wait(), 3)
         assert captured["source_socket"].recv(4096, socket.MSG_PEEK) == captured["source_raw"]
         source_id = caller.dialog_ids.call_id
-        from custom_components.voip_stack.routing_selection import DestinationSelection
+        from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
         session = lab.calls.get_session(source_id)
         selected = DestinationSelection.collected("bedroom0")
         original_offer = next(leg for leg in session.legs.values()
@@ -435,7 +463,7 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
         await registration.stop()
         source_media.close()
         picker_media.close()
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not lab.calls.endpoint_claims_snapshot()
         for name in ("source_socket", "picker_socket"):
             if name in captured:

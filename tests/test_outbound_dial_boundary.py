@@ -14,7 +14,7 @@ def test_sip_attempt_execution_stays_in_shared_driver():
         # Wire transaction ownership belongs to the protocol implementation;
         # application attempt ownership belongs to this one driver. No feature
         # whitelist: new files, media commit and lifecycle paths are included.
-        if relative.as_posix() in {"outbound_dial.py", "sip_client_invite.py"}:
+        if relative.as_posix() in {"drivers/sip/outbound_dial.py", "drivers/sip/sip_client_invite.py"}:
             continue
         tree = ast.parse(source.read_text())
         for node in ast.walk(tree):

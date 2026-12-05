@@ -11,8 +11,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from custom_components.voip_stack.core.sdp import RtpPcmFormat
-from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia, LOCAL_PCM_FORMAT
-from custom_components.voip_stack.media_ports import RtpPortReservation
+from custom_components.voip_stack.ha.media.local_call_media import LOCAL_PCM_FORMAT
+from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_audio
+from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
+from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
 from .test_automation_originate_ha import lab as lab
 
 pytestmark = pytest.mark.ha
@@ -21,12 +24,15 @@ pytestmark = pytest.mark.ha
 async def test_stop_releases_blocked_pcm_producer_and_drain_without_closing_sip_leg(lab):
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     fmt = RtpPcmFormat(96, "L16", 16000, 1, 20)
     contract = LocalAudioContract("stopped-pcm-output", "127.0.0.1", peer.getsockname()[1], fmt, fmt)
     lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="app", callee="peer")
-    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=AsyncMock())
+    audio_leg = acquire_leg_audio(lab.hass, contract, reservation.ports[0], reservation=reservation)
+    media = bind_local_call_media(
+        lab.hass, invite=contract, port=audio_leg, reservation=reservation,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=AsyncMock(),
+    )
     started = asyncio.Event()
     finished = asyncio.Event()
 
@@ -71,7 +77,7 @@ async def test_stop_releases_blocked_pcm_producer_and_drain_without_closing_sip_
         assert not stream.closed and stream.lease is lease
         assert (stream.rtp_socket.fileno(), stream.rtcp_socket.fileno()) == descriptors
         stream.validate_binding(require_bound=True)
-        assert stream.local_port in lab.runtime.rtp_port_pool["used"]
+        assert stream.local_port in lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await media.stop()
         for task in (producer, drainer):
@@ -80,4 +86,4 @@ async def test_stop_releases_blocked_pcm_producer_and_drain_without_closing_sip_
         await asyncio.gather(*(task for task in (producer, drainer) if task is not None), return_exceptions=True)
         await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         peer.close()
-        assert not lab.runtime.rtp_port_pool["used"]
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports

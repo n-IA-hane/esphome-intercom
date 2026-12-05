@@ -1,5 +1,7 @@
 """CC-7 isolates malformed SDP attributes from independent usable codecs."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import pytest
 
 from .voip_phase1_support import audio_format, sdp
@@ -46,7 +48,7 @@ def test_duplicate_receiver_bounds_keep_the_strictest_independent_of_order(rever
     assert (parsed["minptime"], parsed["maxptime"]) == (20, 10)
     # The unachievable hard maximum cannot be relaxed by the later duplicate.
     local = [audio_format.AudioFormat(8000, frame_ms=20)]
-    assert sdp.negotiate_directional(offer, local, local) is None
+    assert media_inputs.negotiate_directional(offer, local, local) is None
 
 
 @pytest.mark.parametrize("payload", [8, 96])
@@ -68,7 +70,7 @@ def test_invalid_only_mapping_cannot_resurrect_static_payload_defaults():
     offer = description(["a=rtpmap:8 PCMA/bad"], payloads="8")
     assert sdp.offered_pcm_formats(offer) == []
     local = [audio_format.AudioFormat(8000, frame_ms=20)]
-    assert sdp.negotiate_directional(offer, local, local) is None
+    assert media_inputs.negotiate_directional(offer, local, local) is None
 
 
 def test_rtpmap_without_a_payload_identity_cannot_invalidate_other_payloads():

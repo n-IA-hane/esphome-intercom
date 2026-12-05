@@ -13,7 +13,7 @@ from homeassistant.config_entries import ConfigEntryStore
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import flush_store
 
-from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
+from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
 from .test_managed_phones_ha import phone_lab as phone_lab, custom_integration_path as custom_integration_path
 from .test_physical_phone_dhcp_ha import MAC, native_cache
 from .test_physical_phone_pnp_ha import Peer, assert_no_notify, pnp_listener as pnp_listener, pnp_request
@@ -48,7 +48,7 @@ async def test_admin_retry_survives_reload_and_first_valid_http_download_closes_
     monkeypatch.setattr(network, "async_get_source_ip", AsyncMock(return_value="127.0.0.1"))
     # Join the existing local test PBX socket, avoiding a bind on the host's standard port.
     pbx = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
-    monkeypatch.setattr("custom_components.voip_stack.physical_phone_discovery.PNP_PORT", pbx[1])
+    monkeypatch.setattr("custom_components.voip_stack.ha.device.physical_phone_discovery.PNP_PORT", pbx[1])
     origin = f"http://127.0.0.1:{unused_tcp_port}"
     assert await async_setup_component(lab.hass, "http", {"http": {"server_host": ["127.0.0.1"], "server_port": unused_tcp_port}})
     await lab.hass.http.start()

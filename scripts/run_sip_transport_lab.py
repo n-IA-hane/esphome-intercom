@@ -26,7 +26,7 @@ from custom_components.voip_stack.core import sip  # noqa: E402
 from custom_components.voip_stack.core.sip_resolution import (  # noqa: E402
     SipServerResolver,
 )
-from custom_components.voip_stack.sip_client import SipCallClient  # noqa: E402
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient  # noqa: E402
 
 
 def _sip_message(connection: socket.socket) -> bytes:

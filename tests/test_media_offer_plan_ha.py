@@ -8,7 +8,7 @@ import pytest
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS
 from custom_components.voip_stack.core.media import negotiator
-from custom_components.voip_stack.core.media.capability import PeerEvidence
+from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
 from tests.media_corpus_support import CORPUS
 
 pytestmark = pytest.mark.ha

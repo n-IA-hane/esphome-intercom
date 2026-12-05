@@ -10,9 +10,9 @@ import pytest
 from homeassistant.helpers.selector import SelectSelector
 from homeassistant.helpers.service import async_get_all_descriptions
 
-from custom_components.voip_stack.phone_directory import PhoneDirectory
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.services import async_update_phone_service_selectors
+from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.ha.presentation.action_descriptions import async_update_phone_service_selectors
 from .test_managed_phones_ha import (
     custom_integration_path as custom_integration_path,
     phone_lab as phone_lab,
@@ -46,11 +46,24 @@ async def descriptions(lab):
     return (await async_get_all_descriptions(lab.hass))['voip_stack']
 
 
-async def test_action_selectors_save_public_strings_and_allow_manual_number(phone_lab):
+async def test_action_selectors_save_public_strings_and_allow_manual_number(phone_lab, monkeypatch):
+    from custom_components.voip_stack.ha.configuration import entry as native_entry
+
     lab = phone_lab
     await register_actions(lab.hass)
     lab.runtime.directory = PhoneDirectory(configured_rows())
-    actions = await descriptions(lab)
+    reads = []
+    config_entry = native_entry.config_entry
+
+    def counted(hass):
+        entry = config_entry(hass)
+        reads.append(entry)
+        return entry
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native_entry, "config_entry", counted)
+        actions = await descriptions(lab)
+    assert reads == [lab.entry]
     source = actions['call']['fields']['device_id']['selector']
     destination = actions['call']['fields']['destination']['selector']['select']
     assert 'device' in source
@@ -95,7 +108,9 @@ async def test_directory_changes_refresh_current_service_choices(phone_lab):
 
 
 async def test_selected_addresses_keep_duplicate_labels_distinct_and_use_known_routes(phone_lab):
-    from custom_components.voip_stack.router import resolve_ha_router, RouteAction, RouteReason
+    from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteReason
 
     lab = phone_lab
     await register_actions(lab.hass)
@@ -133,13 +148,16 @@ async def test_selected_addresses_keep_duplicate_labels_distinct_and_use_known_r
         assert route.entry is row
         assert route.action is not RouteAction.REJECT
         assert route.reason is not RouteReason.DIRECT_URI
-    assert resolve_ha_router('Kitchen', rows).status == 485
+    ambiguous = resolve_ha_router('Kitchen', rows)
+    assert ambiguous.reason is RouteReason.AMBIGUOUS_DESTINATION
+    refusal = route_refusal_response(ambiguous)
+    assert refusal is not None and refusal.status == 485
     for value in ['Kitchen', 'alice', '*42#', 'sip:MiXeD%20User@pbx.example;transport=tcp']:
         assert SelectSelector(selector)(value) == value
 
 
 async def test_normal_phonebook_refresh_publishes_native_action_choices(managed):
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
 
     lab = managed
     await register_actions(lab.hass)
@@ -162,7 +180,8 @@ PHONE_ACTION_FIELDS = [
     ('hangup', ('device_id',)), ('set_external_call_access', ('device_id',)),
     ('set_dnd', ('device_id',)), ('set_auto_answer', ('device_id',)),
     ('set_send_video', ('device_id',)), ('set_phone_settings', ('device_id',)),
-    ('set_ha_softphone_settings', ('device_id',)), ('play_media', ('device_id',)),
+    ('set_account_settings', ('device_id',)),
+    ('play_media', ('device_id',)),
     ('tts_say', ('advanced', 'device_id')), ('wait_unanswered', ('advanced', 'device_id')),
     ('wait_for_dtmf', ('advanced', 'device_id')),
     ('set_voicemail_settings', ('device_id',)), ('get_voicemail', ('mailbox',)),
@@ -184,9 +203,7 @@ def phone_field(actions, service, path):
 @pytest.mark.parametrize('service,path', PHONE_ACTION_FIELDS)
 async def test_native_phone_action_selectors_filter_account_models(phone_lab, service, path):
     from homeassistant.helpers.selector import DeviceSelector
-    from custom_components.voip_stack.endpoint_device import (
-        SIP_ACCOUNT_DEVICE_MODEL,
-    )
+    from custom_components.voip_stack.ha.configuration.device_selection import SIP_ACCOUNT_DEVICE_MODEL
     lab = phone_lab
     async def handler(call):
         return None
@@ -206,9 +223,9 @@ async def test_account_models_cover_managed_esp_sip_and_browser_without_claiming
     from homeassistant.exceptions import ServiceValidationError
     from homeassistant.helpers import device_registry as dr
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
-    from custom_components.voip_stack.phone_control import PhoneOperation
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.runtime.phone_commands import PhoneOperation
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     from .test_managed_phones_ha import account_service_device
 
     lab = managed

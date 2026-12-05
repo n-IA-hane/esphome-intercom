@@ -28,6 +28,9 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
             name = Path(urlsplit(self.path).path).name
             if name in source_bytes:
                 body, content_type = source_bytes[name], "text/javascript"
+            elif name == "audio_worker_platform.mjs":
+                body = (ROOT / "tests/support/audio_worker_platform.mjs").read_bytes()
+                content_type = "text/javascript"
             elif self.path == "/":
                 body, content_type = b"<html><body></body></html>", "text/html"
             else:
@@ -59,8 +62,8 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
                 page.evaluate("""async video => {
-                  // Only HA I/O and its icon boundary are controlled. No
-                  // microphone, call, websocket or injected audio-level event.
+                  // UI unit: HA I/O and worker platform are controlled. The
+                  // production media driver and native playback graph remain.
                   Object.defineProperty(navigator, 'mediaDevices', {value: {
                     enumerateDevices: async () => [], addEventListener() {},
                     getUserMedia: async () => { throw Error('Unexpected microphone request'); }
@@ -70,11 +73,18 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
                       '<style>:host{display:inline-flex;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)}</style><svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 14v-3c5-5 13-5 18 0v3h-5v-3c-3-1-5-1-8 0v3z"/></svg>'; }
                   });
                   await import('/voip-stack-card.js');
+                  const platform = await import('/audio_worker_platform.mjs');
+                  platform.installAudioWorkerPlatform(globalThis, {nativePorts:true});
                   const e = window.engine = __voipStackEngine;
                   e._state = 'ACTIVE'; e._callId = 'pcm-call';
                   e._endpointId = 'desk'; e._deviceId = 'desk-device';
                   // Native graph runs silently, without opening a speaker.
                   e._audioSession._createAudioContext = () => new AudioContext({sinkId:{type:'none'}});
+                  const payload = {tx_format:'16000:s16le:1:10', rx_format:'16000:s16le:1:10',
+                    audio_mode:'full_duplex', audio_direction:'recvonly'};
+                  const socket = window.mediaSocket = {bufferedAmount:0, send(){}, close(){}};
+                  e._ws = await platform.createAudioTransport(socket, payload,
+                    stats => {e._stats = {...e._stats, ...stats};});
                   await e._setupAudio({audio_mode:'full_duplex'}, {
                     tx_format:'16000:s16le:1:10', rx_format:'16000:s16le:1:10', audio_direction:'recvonly'
                   });
@@ -107,7 +117,7 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
                       const data=new ArrayBuffer(321), view=new DataView(data); view.setUint8(0,1);
                       for(let i=0;i<160;i++)view.setInt16(1+2*i,
                         Math.round(amplitude*32767*Math.sin(phase++*2*Math.PI*440/16000)),true);
-                      e._handleMessage({data});
+                      platform.deliverSocket(socket, data);
                     };
                     for(let i=0;i<8;i++)write();
                     window.feeder=setInterval(write,10);
@@ -139,7 +149,7 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
                 silent = page.evaluate("geometry()")
                 events = page.evaluate("audioEvents")
                 stats = page.evaluate("engine.stats")
-                page.evaluate("async()=>{clearInterval(feeder);card.remove();await engine._cleanupAudio('test-end');}")
+                page.evaluate("async()=>{clearInterval(feeder);card.remove();await engine._cleanupAudio('test-end');await engine._ws?.close();}")
                 assert page.evaluate("engine._audioSession._levelFrame === 0 && engine._audioSession.playbackAnalyser === null")
                 receipt = {"browser": browser.version, "video": video, "quiet": quiet,
                            "speech": speech, "loud": loud, "reduced": reduced,
@@ -563,6 +573,18 @@ def test_esp_mirror_keeps_call_status_without_duplicate_activity(
             page.evaluate("""async ({width, endpointKnown}) => {
                 document.body.style.cssText='margin:20px;background:#161d1a;color:#ddd;font-family:Arial';
                 await import('/voip-stack-card.js');
+                const {voipStackEngine:engine}=await import('/voip-stack-engine.js');
+                let deliverActivity;
+                engine.configure({connection:{async subscribeMessage(callback,request){
+                    if(request.type==='voip_stack/subscribe_phone_states')deliverActivity=callback;
+                    return ()=>{};
+                }}});
+                engine.subscribePhoneStates(()=>{});
+                await Promise.resolve();
+                let activityRevision=0;
+                window.publishActivity=value=>deliverActivity({kind:'snapshot',revision:++activityRevision,
+                    phones:value.phones.map(row=>({...row,calls:(row.call_ids||[]).map(id=>({id,generation:1,state:'early'}))})),
+                    activity:structuredClone(value)});
                 const card=document.createElement('voip-stack-card');window.card=card;
                 card.style.cssText=`display:block;width:${width}px;--ha-card-background:#25352d;--primary-text-color:#eee;--secondary-text-color:#bbb;--primary-color:#75b596`;
                 card.config={mode:'esp_mirror',device_id:'ws3-device',name:'Waveshare S3'};
@@ -581,9 +603,10 @@ def test_esp_mirror_keeps_call_status_without_duplicate_activity(
                     {endpoint_id:'kitchen',device_id:'kitchen-device',name:'Kitchen',state:'ringing',call_ids:['shared-call']},
                     {endpoint_id:'office',device_id:'office-device',name:'Office',state:'ringing',call_ids:['unrelated-call']},
                 ]};
-                card._onCallEvent({event_type:'voip_stack.activity',data:activity});
+                publishActivity(activity);
                 document.body.append(card);
-                window.setState=state=>{card._hass.states['sensor.ws3_state']={state};card._render();};
+                window.setState=state=>{card._hass.states['sensor.ws3_state']={state};
+                    publishActivity(activity);card._render();};
                 window.rows=()=>[...card._els.phoneActivity.children].map(e=>e.textContent);
             }""", {"width": width, "endpointKnown": endpoint_known})
             page.wait_for_function("card._els.card.style.getPropertyValue('--voip-button-size') !== ''")
@@ -633,6 +656,15 @@ def test_activity_lists_leave_call_buttons_unchanged(width, ringing, tmp_path):
             page.evaluate('''async ({width,ringing})=>{
                 const host=document.createElement('div');host.style.cssText=`width:${width}px;height:440px`;
                 document.body.append(host);await import('/voip-stack-card.js');
+                const {voipStackEngine:engine}=await import('/voip-stack-engine.js');
+                let deliverActivity;
+                engine.configure({connection:{async subscribeMessage(callback,request){
+                    if(request.type==='voip_stack/subscribe_phone_states')deliverActivity=callback;
+                    return ()=>{};
+                }}});
+                engine.subscribePhoneStates(()=>{});
+                await Promise.resolve();
+                let activityRevision=0;
                 const p=customElements.get('voip-stack-card').prototype;
                 const owner={shadowRoot:host.attachShadow({mode:'open'}),_attachEventHandlers(){},
                     _getSoftphoneEndpointId(){return 'mine'},_getConfigDeviceId(){return 'my-device'},_t:v=>v,
@@ -647,7 +679,11 @@ def test_activity_lists_leave_call_buttons_unchanged(width, ringing, tmp_path):
                 const e=elements;e.statusText.textContent='Ready';e.callBtn.hidden=ringing;e.answerBtn.hidden=!ringing;e.declineBtn.hidden=!ringing;
                 e.hangupBtn.hidden=true;e.placeholderBtn.hidden=true;e.keypadPanel.hidden=true;e.keypadInput.hidden=true;
                 for(const button of owner.shadowRoot.querySelectorAll('button'))button.style.animation='none';
-                window.renderActivity=value=>{owner._phoneActivity=value;p._renderPhoneActivity.call(owner,false)};
+                window.renderActivity=value=>{
+                    window.latestActivity=value;
+                    deliverActivity({kind:'snapshot',revision:++activityRevision,phones:[],activity:structuredClone(value)});
+                    p._renderPhoneActivity.call(owner,false);
+                };
                 window.controls=()=>Object.fromEntries(['callBtn','answerBtn','declineBtn','keypadBtn','settingsBtn']
                     .filter(k=>!e[k].hidden).map(k=>[k,e[k].getBoundingClientRect().toJSON()]));
                 renderActivity({parked:[],phones:[]});
@@ -725,14 +761,14 @@ def test_activity_lists_leave_call_buttons_unchanged(width, ringing, tmp_path):
                         target_device_id:'kitchen-device',caller:incoming?'Kitchen':'This phone',
                         callee:incoming?'This phone':'Kitchen'};
                     elements.statusText.textContent='Kitchen is ringing...';
-                    renderActivity(owner._phoneActivity);
+                    renderActivity(latestActivity);
                 }""", call_state)
                 if call_state == "remote_ringing":
                     page.screenshot(path=str(tmp_path / "activity-remote-ringing.png"), full_page=True)
                 assert 'Kitchen' not in page.evaluate("elements.phoneActivity.textContent"), call_state
                 assert 'Office phone' in page.evaluate("elements.phoneActivity.textContent")
             page.evaluate("""()=>{owner._softphoneSnapshot={state:'idle'};
-                renderActivity(owner._phoneActivity);}""")
+                renderActivity(latestActivity);}""")
             assert 'Kitchen' in page.evaluate("elements.phoneActivity.textContent")
             page.evaluate("renderActivity({parked:[],phones:[]})")
             assert page.evaluate("elements.parkingNotice.hidden && elements.phoneActivity.hidden")

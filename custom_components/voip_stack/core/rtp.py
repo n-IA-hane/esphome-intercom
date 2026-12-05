@@ -9,7 +9,7 @@ import secrets
 import struct
 from typing import Protocol
 
-from .media.codecs import CODECS, OCTETS_PER_SAMPLE
+from .rtp_codecs import CODECS, OCTETS_PER_SAMPLE
 
 
 RTP_VERSION = 2
@@ -30,10 +30,14 @@ class RtpError(ValueError):
 
 
 class _AudioRtpFormat(Protocol):
-    encoding: str
-    sample_rate: int
-    channels: int
-    frame_ms: int
+    @property
+    def encoding(self) -> str: ...
+    @property
+    def sample_rate(self) -> int: ...
+    @property
+    def channels(self) -> int: ...
+    @property
+    def frame_ms(self) -> float: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +71,14 @@ class AudioRtpSenderState:
         )
 
 
-def use_audio_clock(source, clock_rate: int) -> bool:
+class _AudioSourceClock(Protocol):
+    clock_rate: int
+    ssrc: int
+    sequence: int
+    timestamp: int
+
+
+def use_audio_clock(source: _AudioSourceClock, clock_rate: int) -> bool:
     """Use a new SSRC when switching RTP clocks, as recommended by RFC 7160.
 
     Audio sources here do not emit RTCP. Each call owns its sequence/timestamp
@@ -101,6 +112,7 @@ def audio_payload_size_limit(fmt: _AudioRtpFormat) -> int:
     frame_ms = max(frame_ms, max_frame_ms)
 
     spec = CODECS.get(encoding)
+    codec_limit: float
     if encoding == "CN":
         from .comfort_noise import MAX_CN_PAYLOAD_BYTES
 
@@ -146,6 +158,8 @@ def validate_audio_payload_size(payload: bytes, fmt: _AudioRtpFormat) -> None:
             raise RtpError(f"Opus packet duration {duration:g} ms exceeds maxptime {maximum:g} ms")
     spec = CODECS.get(fmt.encoding)
     if spec is not None and spec.pyav_decoder == "g726le":
+        if spec.bits_per_sample is None:
+            raise RtpError("G.726 requires a declared codeword width")
         quantum_bytes = spec.sample_quantum * spec.bits_per_sample // 8
         if not payload or len(payload) % quantum_bytes:
             raise RtpError("RTP audio payload ends inside a codeword/octet quantum")
@@ -175,7 +189,7 @@ def opus_packet_duration_ms(payload: bytes) -> float:
                 (2.5, 5, 10, 20)[config & 3])
     offset, end = 1, len(payload)
 
-    def length():
+    def length() -> int:
         nonlocal offset
         if offset >= end:
             raise RtpError("truncated Opus frame length")
@@ -234,7 +248,7 @@ def opus_packet_duration_ms(payload: bytes) -> float:
     return duration
 
 
-def audio_payload_duration_ms(payload, fmt) -> float:
+def audio_payload_duration_ms(payload: bytes, fmt: _AudioRtpFormat) -> float:
     """Media duration from validated encoded data, independent of preferred ptime."""
     if fmt.encoding == "OPUS":
         return opus_packet_duration_ms(payload)
@@ -324,7 +338,7 @@ class RtpReceiveState:
         return True
 
     @property
-    def probation_ssrc(self):
+    def probation_ssrc(self) -> int | None:
         return self._candidate[0] if self._candidate is not None else None
 
 

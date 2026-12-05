@@ -8,12 +8,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLICATION_MODULES = (
-    "call_forwarder.py",
-    "forward_operation.py",
-    "forward_group.py",
-    "ring_group_orchestrator.py",
-    "softphone_answer.py",
-    "inbound_routing/bridge.py",
+    "ha/composition/routing/call_forwarder.py",
+    "ha/composition/routing/forward_operation.py",
+    "ha/composition/routing/forward_group.py",
+    "ha/services/softphone_answer.py",
+    "ha/sip/plan_execution.py",
+    "pbx/bridge/connection.py",
+    "pbx/application.py",
+    "pbx/transfer.py",
 )
 
 

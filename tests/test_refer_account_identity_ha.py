@@ -1,5 +1,8 @@
 """REFER auth follows the committed leg principal on a shared registered flow."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -23,15 +26,15 @@ from .voip_phase1_support import (
     sip_transfer,
 )
 from .test_refer_correlation import Peer
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
 import pytest
 
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.endpoint_session import TerminationIntent
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 
 pytestmark = pytest.mark.ha
 PASSWORDS = {"Alice": "loopback-only-A", "Bob": "loopback-only-B"}
@@ -144,7 +147,7 @@ async def exercise(order, *, revoke=False, logical_leg=False, end_before_final=F
                 username=username,
             )
         )
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     calls.activate()
     calls.bind_endpoint_registry(endpoints)
     runtime = VoipStackRuntime(
@@ -161,7 +164,7 @@ async def exercise(order, *, revoke=False, logical_leg=False, end_before_final=F
             async_entries=lambda _: [SimpleNamespace(runtime_data=runtime)]
         ),
     )
-    application = SipApplicationMethods(hass, registrar)
+    application = compose_sip_application(hass, registrar)
     actions = []
     release = asyncio.Event()
     terminated = asyncio.Event()
@@ -180,7 +183,7 @@ async def exercise(order, *, revoke=False, logical_leg=False, end_before_final=F
         calls.add_leg(
             invite.call_id,
             "logical-source" if logical_leg else invite.call_id,
-            role="caller",
+            kind=LegKind.SIP, role="caller",
             state="in_call",
             sip_call_id=invite.call_id,
             endpoint_id="Alice",
@@ -202,7 +205,7 @@ async def exercise(order, *, revoke=False, logical_leg=False, end_before_final=F
         return 603 if end_before_final else 200
 
     async def ended(call_id, _reason):
-        await calls.get_session(call_id).terminate(TerminationIntent.from_external("remote_hangup"))
+        await calls.get_session(call_id).terminate(legacy_intent_from(TerminationIntent, "remote_hangup"))
         terminated.set()
 
     endpoint = sip_listener.SipUdpEndpoint(
@@ -485,7 +488,7 @@ def test_revoked_binding_cannot_authenticate_final_notify_as_remaining_account(
     assert result["remaining_Bob_binding"]
 
 
-async def state_scene():
+async def state_scene(*, ingress=""):
     """Actual typed owners, with explicit registered-flow fixture state."""
     endpoints = EndpointRegistry()
     for username in PASSWORDS:
@@ -497,7 +500,7 @@ async def state_scene():
                 username=username,
             )
         )
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     runtime = VoipStackRuntime(
         transport_config={},
         assist_config={},
@@ -533,16 +536,17 @@ async def state_scene():
         state="in_call",
         source_endpoint_id="Alice",
         inbound_trunk_id="T",
+        ingress=ingress,
     )
     leg = calls.add_leg(
         "wire-owned",
         "logical-source",
-        role="caller",
+        kind=LegKind.SIP, role="caller",
         state="in_call",
         sip_call_id="wire-owned",
         endpoint_id="Alice",
     )
-    app = SipApplicationMethods(hass, registrar)
+    app = compose_sip_application(hass, registrar)
     return SimpleNamespace(
         app=app,
         registrar=registrar,
@@ -594,7 +598,7 @@ def test_dialog_credentials_fail_closed_without_borrowing_another_principal(inva
                 scene.calls.add_leg(
                     "wire-owned",
                     "another-leg",
-                    role="callee",
+                    kind=LegKind.SIP, role="callee",
                     state="in_call",
                     sip_call_id="wire-owned",
                     endpoint_id="Bob",
@@ -645,7 +649,7 @@ def test_trunk_credentials_require_the_matching_owned_leg(
                 ),
             )
             scene.runtime.trunk_configs = {"T": {}}
-            scene.calls.attach_component("trunk:T", trunk)
+            scene.runtime.services.attach("trunk:T", trunk)
             credentials = scene.app.dialog_credentials(
                 "wire-owned", scene.address, "UDP"
             )
@@ -763,19 +767,18 @@ def test_refer_terminal_digest_survives_bye_but_not_binding_revocation(order, re
 
 def test_verified_trunk_ingress_ignores_a_local_directory_name_collision():
     async def run():
-        scene = await state_scene()
+        scene = await state_scene(ingress="trunk")
         try:
-            scene.session.update_metadata(ingress="trunk")
             trunk = SimpleNamespace(ready=True, config=SimpleNamespace(
                 username="trunk-user", password="loopback-trunk-only", auth_username="proxy-user"))
             scene.runtime.trunk_configs = {"T": {}}
-            scene.calls.attach_component("trunk:T", trunk)
+            scene.runtime.services.attach("trunk:T", trunk)
             # The identically named directory endpoint remains on the caller leg.
             # Its account is registered elsewhere, just as on the audited route.
             scene.address = ("127.0.0.2", 5060)
             bound = scene.app.bind_dialog_credentials("wire-owned", scene.address, "UDP")
             assert bound().username == "trunk-user"
-            await scene.session.terminate(TerminationIntent.from_external("remote_hangup"))
+            await scene.session.terminate(legacy_intent_from(TerminationIntent, "remote_hangup"))
             assert bound().username == "trunk-user"
             trunk.ready = False
             assert bound() is None

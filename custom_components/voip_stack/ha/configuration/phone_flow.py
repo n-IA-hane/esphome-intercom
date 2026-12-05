@@ -1,0 +1,516 @@
+"""HA form and account validation for a native phone subentry."""
+
+from collections.abc import Mapping
+from typing import Any
+import voluptuous as vol
+from homeassistant.config_entries import ConfigSubentryFlow
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    SelectSelector,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from ...pbx.plan.directory import GroupKind
+from .config_validation import entry_route_mappings as _entry_route_mappings
+from .codec_policy_form import codec_form_fields, normalize_codec_form
+from ...core.codec_capabilities import preload_codec_capabilities
+from homeassistant.data_entry_flow import Required as visible_required
+from .config_validation import route_namespace_conflicts, mailbox_route_aliases
+from .phone_config import (
+    CONF_PHONE_AUTO_ANSWER,
+    CONF_PHONE_CONFERENCE_GROUP,
+    CONF_PHONE_CONFERENCE_RING,
+    CONF_PHONE_DND,
+    CONF_PHONE_ENABLED,
+    CONF_PHONE_ENDPOINT_ID,
+    CONF_PHONE_EXTENSION,
+    CONF_PHONE_KIND,
+    CONF_PHONE_NAME,
+    CONF_PHONE_OFFLINE_FORWARD_TARGET,
+    CONF_PHONE_OFFLINE_POLICY,
+    CONF_PHONE_PASSWORD,
+    CONF_PHONE_RING_GROUP,
+    CONF_PHONE_QUEUES,
+    CONF_PHONE_SEND_VIDEO,
+    CONF_PHONE_USERNAME,
+    CONF_PHONE_VIDEO_ENABLED,
+    CONF_PHONE_POLICY,
+    persisted_phone_policy,
+    draft_phone_subentry,
+    phone_endpoint_id,
+    phone_subentry_data,
+    phone_subentry_storage_data,
+    validate_phone_subentry_data,
+)
+from ...pbx.account.phone_endpoint import EndpointKind, OfflinePolicy
+from ...drivers.sip.sip_registrar import generate_password, normalize_username
+from .form_fields import _group_route_values
+
+
+class PhoneSubentryFlowHandler(ConfigSubentryFlow):
+    """Add or reconfigure one logical SIP account."""
+
+    _kind: EndpointKind | None = None
+    _reconfigure = False
+    _suggested_password = ""
+    _account_draft = None
+    _physical_binding_options = None
+
+    @property
+    def account_draft(self):
+        """Expose the same preallocated record to a containing physical flow."""
+        return self._account_draft
+
+    def _current_data(self) -> Mapping[str, Any]:
+        if not self._reconfigure:
+            return {}
+        from .group_records import project_phone_memberships
+        row = self._get_reconfigure_subentry()
+        return project_phone_memberships(self._get_entry(), phone_endpoint_id(row), phone_subentry_data(row))
+
+    def _common_schema(self) -> vol.Schema:
+        from .group_flow import destination_options
+        from .group_config import group_records
+        from ...pbx.account.membership import membership_names, normalize_phone_queues
+        from ...pbx.account.phone_policy import DestinationKind
+
+        current = self._current_data()
+        entry = self._get_entry()
+        destinations = destination_options(self.hass, entry)
+        group_choices = {kind: [{'value': row['name'], 'label': row['name']}
+                               for row in group_records(entry, kind).values()] for kind in ('ring', 'queue')}
+        runtime = getattr(entry, 'runtime_data', None)
+        directory = getattr(runtime, 'directory', None)
+        conferences = {row.name for row in directory.snapshot() if row.group is not None and row.group.kind is GroupKind.CONFERENCE} if directory is not None else set()
+        conference_choices = [{'value': name, 'label': name} for name in sorted(conferences)]
+        policy = persisted_phone_policy(current)
+
+        def action(destination):
+            return 'none' if destination is None else 'forward' if destination.kind is DestinationKind.CONTACT else destination.kind.value
+
+        def target(destination):
+            return destination.target if destination is not None else ''
+
+        def destination_selector():
+            return SelectSelector({'options': destinations, 'custom_value': True, 'mode': 'dropdown'})
+
+        fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_PHONE_NAME,
+                default=str(current.get(CONF_PHONE_NAME) or ""),
+            ): TextSelector(),
+            vol.Optional(
+                CONF_PHONE_EXTENSION,
+                default=str(current.get(CONF_PHONE_EXTENSION) or ""),
+            ): TextSelector(),
+            vol.Required(
+                CONF_PHONE_ENABLED,
+                default=bool(current.get(CONF_PHONE_ENABLED, True)),
+            ): BooleanSelector(),
+            vol.Required(
+                CONF_PHONE_DND,
+                default=bool(current.get(CONF_PHONE_DND, False)),
+            ): BooleanSelector(),
+            vol.Optional(
+                CONF_PHONE_RING_GROUP,
+                default=list(membership_names('ring_group', current.get(CONF_PHONE_RING_GROUP))),
+            ): SelectSelector({'options': group_choices['ring'], 'multiple': True, 'custom_value': True, 'mode': 'dropdown'}),
+            vol.Optional(CONF_PHONE_QUEUES, default=list(normalize_phone_queues(current.get(CONF_PHONE_QUEUES)))):
+                SelectSelector({'options': group_choices['queue'], 'multiple': True, 'custom_value': True, 'mode': 'dropdown'}),
+            vol.Optional(
+                CONF_PHONE_CONFERENCE_GROUP,
+                default=list(membership_names('ring_group', current.get(CONF_PHONE_CONFERENCE_GROUP))),
+            ): SelectSelector({'options': conference_choices, 'multiple': True, 'custom_value': True, 'mode': 'dropdown'}),
+            vol.Required(
+                CONF_PHONE_CONFERENCE_RING,
+                default=bool(current.get(CONF_PHONE_CONFERENCE_RING, False)),
+            ): BooleanSelector(),
+            vol.Required(
+                CONF_PHONE_VIDEO_ENABLED,
+                default=bool(current.get(CONF_PHONE_VIDEO_ENABLED, True)),
+            ): BooleanSelector(),
+        }
+        for field, slot in (('forward', 'always'), ('busy', 'busy'), ('unavailable', 'unavailable')):
+            destination = getattr(policy, slot)
+            fields[vol.Optional(field + '_action', default=action(destination))] = SelectSelector({
+                'options': ['none', 'forward', 'voicemail', 'hangup'], 'translation_key': 'phone_forward_action'})
+            fields[vol.Optional(field + '_to', default=target(destination))] = destination_selector()
+        fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
+        fields[visible_required('ringing_timeout',
+                default=policy.ringing_timeout if policy.ringing_timeout is not None else entry.data.get('default_ringing_timeout', 0),
+                visible={'field': 'inherit_ringing_timeout', 'value': False})] = NumberSelector({
+            'min': 0, 'max': 3600, 'step': 0.1, 'unit_of_measurement': 's', 'mode': 'box'})
+        fields[vol.Optional('no_answer_action', default=action(policy.no_answer))] = SelectSelector({
+            'options': ['none', 'forward', 'voicemail', 'hangup'], 'translation_key': 'phone_forward_action'})
+        fields[vol.Optional('no_answer_to', default=target(policy.no_answer))] = destination_selector()
+        if not self._suggested_password:
+            self._suggested_password = str(
+                current.get(CONF_PHONE_PASSWORD) or generate_password()
+            )
+        fields.update(
+            {
+                vol.Optional(
+                    CONF_PHONE_USERNAME,
+                    default=str(current.get(CONF_PHONE_USERNAME) or ""),
+                ): TextSelector(),
+                vol.Required(
+                    CONF_PHONE_PASSWORD,
+                    default=self._suggested_password,
+                ): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+            }
+        )
+        fields.update({
+            vol.Optional("outbound_caller_id", default=policy.outbound_caller_id): TextSelector(),
+            vol.Optional("outbound_caller_name", default=policy.outbound_caller_name): TextSelector(),
+            vol.Required(CONF_PHONE_AUTO_ANSWER, default=bool(current.get(CONF_PHONE_AUTO_ANSWER, False))): BooleanSelector(),
+            visible_required(CONF_PHONE_SEND_VIDEO, default=bool(current.get(CONF_PHONE_SEND_VIDEO, False)),
+                visible={"field": CONF_PHONE_VIDEO_ENABLED, "value": True}): BooleanSelector(),
+        })
+        fields.update(codec_form_fields(current, inherit=True, parent=self._get_entry().data))
+        from .physical_phone import (
+            account_physical_bindings, account_physical_bindings_form_rows,
+            account_physical_bindings_selector,
+        )
+        current_bindings = account_physical_bindings(
+            self._get_entry(), str(current.get(CONF_PHONE_ENDPOINT_ID) or ""))
+        fields[vol.Optional("physical_bindings", default=account_physical_bindings_form_rows(
+            current_bindings))] = account_physical_bindings_selector(
+                self._get_entry(), options=self._physical_binding_options)
+        fields[vol.Optional("voicemail_enabled", default=bool(current.get("voicemail", {}).get("enabled")))] = BooleanSelector()
+        return vol.Schema(fields)
+
+    def _validate_aliases(
+        self,
+        *,
+        name: str,
+        extension: str,
+        username: str,
+        ring_group: str,
+        conference_group: str,
+        voicemail: Mapping[str, Any],
+    ) -> bool:
+        current_id = (
+            self._get_reconfigure_subentry().subentry_id
+            if self._reconfigure
+            else ""
+        )
+        entry = self._get_entry()
+        return not route_namespace_conflicts(
+            candidate_routes=(extension,) if username else (name, extension),
+            candidate_username=username,
+            candidate_mailbox_routes=mailbox_route_aliases({
+                **self._current_data(), "name": name, "extension": extension, "username": username,
+                "voicemail": voicemail,
+            }),
+            candidate_groups=_group_route_values(
+                ring_group,
+                conference_group,
+            ),
+            existing=_entry_route_mappings(
+                entry,
+                entry.data,
+                exclude_subentry_id=current_id,
+            ),
+        )
+
+    def _normalized_common(
+        self,
+        user_input: Mapping[str, Any],
+        *,
+        kind: EndpointKind,
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        errors: dict[str, str] = {}
+        from ...pbx.account.membership import membership_names, normalize_phone_queues
+        from ...pbx.account.phone_policy import PhonePolicy
+        from .account_references import canonical_ha_destination
+        from .account_references import resolve_public_phone
+        current = self._current_data()
+        values = {**current, **user_input}
+        def group_value(field: str) -> str:
+            try:
+                return ", ".join(membership_names("ring_group", values.get(field)))
+            except ValueError:
+                errors[field] = "phone_groups_invalid"
+                return ""
+
+        ring_group = group_value(CONF_PHONE_RING_GROUP)
+        try:
+            queues = list(normalize_phone_queues(values.get(CONF_PHONE_QUEUES)))
+        except ValueError:
+            errors[CONF_PHONE_QUEUES] = "phone_groups_invalid"
+            queues = []
+        conference_group = group_value(CONF_PHONE_CONFERENCE_GROUP)
+        membership_values = {CONF_PHONE_RING_GROUP: ring_group, CONF_PHONE_QUEUES: queues,
+                             CONF_PHONE_CONFERENCE_GROUP: conference_group}
+        unavailable = persisted_phone_policy(current).unavailable
+        previous_offline_target = unavailable.target if unavailable is not None else ""
+        offline_target = str(user_input.get(CONF_PHONE_OFFLINE_FORWARD_TARGET, previous_offline_target) or "").strip()
+        voicemail = dict(current.get("voicemail", {}))
+        if "voicemail_enabled" in user_input:
+            voicemail["enabled"] = bool(user_input["voicemail_enabled"])
+        if voicemail:
+            from .mailbox_config import initial_mailbox_settings
+            voicemail = initial_mailbox_settings(voicemail)
+        name = str(values.get(CONF_PHONE_NAME) or "").strip()
+        extension = str(values.get(CONF_PHONE_EXTENSION) or "").strip()
+        username = ""
+        password = ""
+        if kind is EndpointKind.SIP_ACCOUNT:
+            username = str(values.get(CONF_PHONE_USERNAME) or "").strip()
+            if not username:
+                username = name
+            try:
+                username = normalize_username(username)
+            except ValueError:
+                errors[CONF_PHONE_USERNAME] = "phone_username_invalid"
+            password = str(values.get(CONF_PHONE_PASSWORD) or "")
+            if not password:
+                errors[CONF_PHONE_PASSWORD] = "phone_password_required"
+        if not name:
+            errors[CONF_PHONE_NAME] = "phone_name_required"
+        if (
+            kind is EndpointKind.SIP_ACCOUNT
+            and str(user_input.get(CONF_PHONE_OFFLINE_POLICY))
+            == OfflinePolicy.FORWARD.value
+            and not offline_target
+        ):
+            errors[CONF_PHONE_OFFLINE_FORWARD_TARGET] = "phone_forward_target_required"
+        if not self._validate_aliases(
+            name=name,
+            extension=extension,
+            username=username,
+            ring_group=ring_group,
+            conference_group=conference_group,
+            voicemail=voicemail,
+        ):
+            errors["base"] = "phone_alias_conflict"
+        endpoint_id = str(current.get(CONF_PHONE_ENDPOINT_ID) or "")
+        if not self._reconfigure and not errors:
+            self._account_draft = draft_phone_subentry(
+                {CONF_PHONE_KIND: kind.value, CONF_PHONE_NAME: name, CONF_PHONE_USERNAME: username}, previous=self._account_draft, title=name)
+            endpoint_id = phone_endpoint_id(self._account_draft)
+        data = {
+            **current,
+            **({"voicemail": voicemail} if voicemail else {}),
+            CONF_PHONE_ENDPOINT_ID: endpoint_id,
+            CONF_PHONE_KIND: kind.value,
+            CONF_PHONE_NAME: name,
+            CONF_PHONE_EXTENSION: extension,
+            CONF_PHONE_USERNAME: username,
+            'username_source': 'user',
+            CONF_PHONE_PASSWORD: password,
+            CONF_PHONE_ENABLED: bool(values.get(CONF_PHONE_ENABLED, True)),
+            CONF_PHONE_DND: bool(values.get(CONF_PHONE_DND, False)),
+            **membership_values,
+            CONF_PHONE_CONFERENCE_RING: bool(
+                values.get(CONF_PHONE_CONFERENCE_RING, False) and (
+                    membership_values[CONF_PHONE_CONFERENCE_GROUP]
+                    or (current.get(CONF_PHONE_CONFERENCE_RING) and not membership_names('ring_group', current.get(CONF_PHONE_CONFERENCE_GROUP)))
+                )
+            ),
+            CONF_PHONE_VIDEO_ENABLED: bool(
+                values.get(CONF_PHONE_VIDEO_ENABLED, True)
+            ),
+        }
+        # Reconfiguring a name/account must preserve separately edited policies.
+        policy_data = persisted_phone_policy(current).as_data()
+        for field in ("outbound_caller_id", "outbound_caller_name"):
+            if field in user_input:
+                policy_data[field] = user_input[field]
+        if kind is EndpointKind.SIP_ACCOUNT:
+            if CONF_PHONE_OFFLINE_POLICY in user_input:
+                if user_input[CONF_PHONE_OFFLINE_POLICY] == OfflinePolicy.FORWARD.value:
+                    policy_data["unavailable"] = {
+                        "kind": "contact",
+                        "target": offline_target,
+                    }
+                else:
+                    policy_data.pop("unavailable", None)
+            runtime = getattr(self._get_entry(), 'runtime_data', None)
+
+            def selected_target(value, field):
+                selected = canonical_ha_destination(self.hass, str(value or '').strip())
+                from homeassistant.exceptions import ServiceValidationError
+                try:
+                    endpoint = resolve_public_phone(runtime.endpoints, selected, directory=runtime.directory) if runtime is not None and selected else None
+                except ServiceValidationError:
+                    errors[field] = 'phone_alias_conflict'
+                    return ''
+                return endpoint.endpoint_id if endpoint is not None else selected
+
+            def destination(field, selected_action):
+                if selected_action == 'none':
+                    return None
+                if selected_action == 'hangup':
+                    return {'kind': 'hangup'}
+                selected = selected_target(user_input.get(field + '_to', ''), field + '_to')
+                if not selected:
+                    errors.setdefault(field + '_to', 'phone_forward_target_required')
+                    return None
+                if selected_action == 'forward' and selected.casefold() in {username.casefold(), endpoint_id.casefold()}:
+                    errors[field + '_to'] = 'phone_forward_loop'
+                if selected_action == 'voicemail':
+                    from .mailbox_config import mailbox_settings
+                    enabled = bool(voicemail.get('enabled')) if selected.casefold() in {username.casefold(), endpoint_id.casefold()} else (
+                        bool(mailbox_settings(self.hass, selected).get('enabled')) if runtime is not None else False)
+                    if not enabled:
+                        errors[field + '_to'] = 'phone_mailbox_required'
+                return {'kind': 'voicemail' if selected_action == 'voicemail' else 'contact', 'target': selected}
+
+            for field, slot in (('forward', 'always'), ('busy', 'busy'), ('unavailable', 'unavailable')):
+                if field + '_action' in user_input or field + '_to' in user_input:
+                    selected = destination(field, user_input.get(field + '_action', 'forward'))
+                    if selected is None:
+                        policy_data.pop(slot, None)
+                    else:
+                        policy_data[slot] = selected
+            if user_input.get('inherit_ringing_timeout') is True:
+                policy_data.pop('ringing_timeout', None)
+            elif 'ringing_timeout' in user_input:
+                from ...pbx.plan.ringing_policy import validate_ringing_timeout
+                try:
+                    policy_data['ringing_timeout'] = validate_ringing_timeout(user_input['ringing_timeout'])
+                except ValueError:
+                    errors['ringing_timeout'] = 'phone_policy_invalid'
+            if 'no_answer_action' in user_input or 'no_answer_to' in user_input:
+                selected = destination('no_answer', user_input.get('no_answer_action', 'none'))
+                if selected is None:
+                    policy_data.pop('no_answer', None)
+                else:
+                    policy_data['no_answer'] = selected
+            try:
+                PhonePolicy.from_data(policy_data)
+            except (ValueError, TypeError):
+                errors['base'] = 'phone_policy_invalid'
+            data.pop(CONF_PHONE_OFFLINE_POLICY, None)
+            data.pop(CONF_PHONE_OFFLINE_FORWARD_TARGET, None)
+        data.update({CONF_PHONE_AUTO_ANSWER: bool(values.get(CONF_PHONE_AUTO_ANSWER, False)),
+                     CONF_PHONE_SEND_VIDEO: bool(values.get(CONF_PHONE_SEND_VIDEO, False))})
+        data[CONF_PHONE_POLICY] = policy_data
+        codec_errors, _inherited = normalize_codec_form(data, user_input, current, inherit=True)
+        errors.update(codec_errors)
+        if not self._reconfigure and not errors:
+            self._account_draft = draft_phone_subentry(data, previous=self._account_draft, title=name)
+        return data, errors
+
+    async def _finish(self, data: dict[str, Any], *, remove_mailbox: bool = False, physical_bindings=None):
+        from ...pbx.account.membership import GROUP_MEMBERSHIP_VERSION
+        from .group_updates import apply_membership_updates
+
+        def apply_memberships(identity):
+            if self._get_entry().data.get(GROUP_MEMBERSHIP_VERSION) == 1:
+                fields = {field: data[field] for field in ("ring_group", "queues") if field in data}
+                if fields:
+                    apply_membership_updates(self.hass, self._get_entry(), {identity: fields})
+                data.pop("ring_group", None)
+                data.pop("queues", None)
+
+        from .physical_phone_validation import async_prepare_account_bindings
+        from .physical_phone import (
+            account_physical_bindings_from_form, apply_account_bindings,
+        )
+        from homeassistant.exceptions import ServiceValidationError
+        prepared = ()
+        if physical_bindings is not None:
+            try:
+                prepared = await async_prepare_account_bindings(self.hass, self._get_entry(),
+                    data[CONF_PHONE_ENDPOINT_ID], account_physical_bindings_from_form(physical_bindings), account_data=data)
+            except (ValueError, ServiceValidationError) as error:
+                return self.async_show_form(step_id="sip_account", data_schema=self._common_schema(),
+                    errors={"base": str(error)})
+        try:
+            validate_phone_subentry_data(self._get_entry(), data)
+        except ValueError as error:
+            return self.async_show_form(step_id="sip_account", data_schema=self._common_schema(),
+                                        errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
+        if self._reconfigure:
+            if remove_mailbox and self._current_data().get("voicemail", {}).get("enabled"):
+                from ..runtime.entry import require_runtime_data
+
+                try:
+                    remove = require_runtime_data(self.hass).remove_mailbox
+                    if remove is None:
+                        raise ServiceValidationError("Mailbox removal is unavailable")
+                    await remove(data[CONF_PHONE_ENDPOINT_ID])
+                except ServiceValidationError:
+                    return self.async_show_form(
+                        step_id="sip_account",
+                        data_schema=self._common_schema(),
+                        errors={"base": "mailbox_removal_failed"},
+                    )
+                data["voicemail"] = {}
+            # Mailbox cleanup may yield. Recheck the current namespace at the
+            # final synchronous boundary rather than committing an old draft.
+            try:
+                validate_phone_subentry_data(self._get_entry(), data)
+            except ValueError as error:
+                return self.async_show_form(step_id="sip_account", data_schema=self._common_schema(),
+                                            errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
+            current = self._get_reconfigure_subentry()
+            if data.get(CONF_PHONE_USERNAME) and data[CONF_PHONE_USERNAME] != phone_endpoint_id(current):
+                from .sip_account_identity import async_migrate_account_identities
+
+                try:
+                    await async_migrate_account_identities(self.hass, self._get_entry(),
+                        account_updates={current.subentry_id: data}, physical_bindings=prepared)
+                except ValueError:
+                    return self.async_show_form(step_id="sip_account", data_schema=self._common_schema(),
+                                                errors={"base": "phone_alias_conflict"})
+                self.hass.config_entries.async_schedule_reload(self._get_entry().entry_id)
+                return self.async_abort(reason="reconfigure_successful")
+            apply_memberships(data[CONF_PHONE_ENDPOINT_ID])
+            result = self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=phone_subentry_storage_data(self._get_reconfigure_subentry(), data),
+                title=str(data[CONF_PHONE_NAME]),
+            )
+            apply_account_bindings(self.hass, self._get_entry(), prepared)
+            return result
+        apply_memberships(data[CONF_PHONE_ENDPOINT_ID])
+        apply_account_bindings(self.hass, self._get_entry(), prepared)
+        # The native manager creates the subentry and owns flow completion.
+        # Physical bindings refer to the canonical username, never a draft ID.
+        draft = draft_phone_subentry(data, previous=self._account_draft, title=str(data[CONF_PHONE_NAME]))
+        if data.get(CONF_PHONE_ENABLED, True):
+            from .registration_policy import async_enable_registrar_for_new_account
+            async_enable_registrar_for_new_account(self.hass, self._get_entry())
+        return self.async_create_entry(title=draft.title, data=draft.data, unique_id=draft.unique_id)
+
+    async def async_step_user(self, user_input=None):
+        """Every managed phone is one ordinary SIP account."""
+        self._kind = EndpointKind.SIP_ACCOUNT
+        return await self.async_step_sip_account(user_input)
+
+    async def async_step_sip_account(self, user_input=None):
+        """Configure one standard SIP registrar account."""
+        await self.hass.async_add_executor_job(preload_codec_capabilities)
+        from .physical_phone import async_account_physical_binding_options
+        self._physical_binding_options = await async_account_physical_binding_options(
+            self.hass, self._get_entry(), str(self._current_data().get(CONF_PHONE_ENDPOINT_ID) or ""))
+        if user_input is not None:
+            data, errors = self._normalized_common(
+                user_input, kind=EndpointKind.SIP_ACCOUNT
+            )
+            if not errors:
+                return await self._finish(data, remove_mailbox=user_input.get("voicemail_enabled") is False,
+                    physical_bindings=user_input.get("physical_bindings"))
+            return self.async_show_form(
+                step_id="sip_account",
+                data_schema=self._common_schema(),
+                errors=errors,
+            )
+        return self.async_show_form(
+            step_id="sip_account",
+            data_schema=self._common_schema(),
+        )
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Keep endpoint identity and kind stable while editing settings."""
+        self._reconfigure = True
+        self._kind = EndpointKind.SIP_ACCOUNT
+        return await self.async_step_sip_account(user_input)

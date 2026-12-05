@@ -1,5 +1,9 @@
 """Production video WS runner, independent UDP sender and FFmpeg oracle."""
 
+from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -15,11 +19,11 @@ pytestmark = pytest.mark.ha
 async def test_sps_pps_sent_in_websocket_gap_survive_to_next_reader(
     monkeypatch, socket_enabled, tmp_path
 ):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import rtp, sdp, video_rtp
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.runtime_data import BrowserMediaRuntime
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     encoded = subprocess.check_output(
         [
@@ -71,19 +75,20 @@ async def test_sps_pps_sent_in_websocket_gap_survive_to_next_reader(
         video_rtp_socket=original,
         video_rtcp_socket=control,
     )
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     registry.upsert("gap-call", state="in_call", owner="ha_softphone")
-    registry.attach_sip_client("gap-call", "gap-call", client, state="in_call")
+    sip_calls.attach_sip_client(registry, "gap-call", "gap-call", client, state="in_call")
     media = BrowserMediaRuntime()
     store = {"call_id": "gap-call"}
     ended = asyncio.Event()
-    from custom_components.voip_stack import media_ports
-    runtime = SimpleNamespace(media=media, sip=registry, rtp_port_pool={})
+    from custom_components.voip_stack.ha.media import media_ports
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(media=media, sip=registry, rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(view, "require_runtime_data", lambda _: runtime)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     monkeypatch.setattr(view, "call_projection", lambda _: registry)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
+    phone_views = SimpleNamespace(diagnostics=lambda _endpoint_id: store, publish=lambda *, endpoint_id: None)
+    monkeypatch.setattr(view, "phone_views", lambda _hass: phone_views)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
     monkeypatch.setattr(
         view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None)
@@ -241,23 +246,25 @@ async def test_sps_pps_sent_in_websocket_gap_survive_to_next_reader(
 
 @pytest.mark.parametrize("owner_kind", ["client", "media", "client_with_incomplete_media"])
 async def test_video_websocket_uses_the_canonical_stream(monkeypatch, socket_enabled, owner_kind):
-    from custom_components.voip_stack import video_ws_view as view, media_ports
+    from custom_components.voip_stack.ha.web import video_ws_view as view
+    from custom_components.voip_stack.ha.media import media_ports
     from custom_components.voip_stack.core import sdp
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from .sip_peer_sockets import bind_media_pair
 
     original, control = bind_media_pair()
     client = SipCallClient(local_ip="127.0.0.1", local_name="owned", call_id="owned-dialog",
         local_sip_port=5060, local_rtp_port=0, video_rtp_socket=original, video_rtcp_socket=control)
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     registry.upsert("owned-dialog", state="in_call", owner="ha_softphone")
-    registry.attach_sip_client("owned-dialog", "owned-dialog", client, state="in_call")
+    sip_calls.attach_sip_client(registry, "owned-dialog", "owned-dialog", client, state="in_call")
     descriptor = {"video_rtp_socket": original, "video_rtcp_socket": control,
         "local_video_rtp_port": original.getsockname()[1]}
     if owner_kind != "client":
         registry.attach_media("owned-dialog", descriptor if owner_kind == "media" else {})
-    runtime = SimpleNamespace(sip=registry, rtp_port_pool={})
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(sip=registry, rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     monkeypatch.setattr(view, "call_projection", lambda _: registry)
     monkeypatch.setattr(socket.socket, "dup", lambda _: pytest.fail("A permanent stream must not duplicate descriptors"))
@@ -285,7 +292,7 @@ async def test_video_websocket_uses_the_canonical_stream(monkeypatch, socket_ena
             peer.close()
         await stream.close()
         assert original.fileno() == control.fileno() == -1
-        assert not runtime.rtp_port_pool["used"]
+        assert not runtime.rtp_port_pool.snapshot().used_ports
     finally:
         if session.media_stream is not None:
             await session.media_stream.close()
@@ -295,7 +302,8 @@ async def test_video_websocket_uses_the_canonical_stream(monkeypatch, socket_ena
 
 
 async def test_video_stale_consumer_preparation_does_not_close_the_winner(socket_enabled):
-    from custom_components.voip_stack.media_leg import MediaStream, StaleMediaConnection
+    from custom_components.voip_stack.pbx.bridge.media_leg import StaleMediaConnection
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
     from .sip_peer_sockets import bind_media_pair
     original, control = bind_media_pair()
     stream = MediaStream(original.getsockname()[1], rtp_socket=original, rtcp_socket=control)
@@ -310,136 +318,139 @@ async def test_video_stale_consumer_preparation_does_not_close_the_winner(socket
         await stream.close()
 
 
-async def test_live_video_ws_retargets_both_directions_without_moving_either_leg(monkeypatch, socket_enabled):
+async def test_live_document_video_retargets_both_directions_without_moving_either_leg(hass, socket_enabled):
+    """An unchanged document lease follows accepted consumers on permanent RTP legs."""
     from io import BytesIO
+    import struct
     from PIL import Image
-    from aiohttp import WSMsgType
-    from custom_components.voip_stack import video_ws_view as view, media_ports
     from custom_components.voip_stack.core import rtp, sdp, video_rtp
-    from custom_components.voip_stack.media_leg import MediaConnection, MediaStream
-    from custom_components.voip_stack.video_browser_connection import VideoBrowserConnection
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.runtime_data import BrowserMediaRuntime
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.core.transactions import MutationJournal
+    from functools import partial
+    from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
+    from custom_components.voip_stack.drivers.ws.video_jpeg_normalizer import BrowserJpegNormalizer
+    from custom_components.voip_stack.drivers.ws.frame_sip_video import FrameSipVideoConnection
+    from custom_components.voip_stack.drivers.ws.frame_video_port import FrameVideoPort
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+    from custom_components.voip_stack.pbx.call.session import CallSession
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import VideoRtpPeer
+    from custom_components.voip_stack.drivers.ws.runtime import MediaWebSocketOwner
     from .sip_peer_sockets import bind_media_pair
 
     pairs = [bind_media_pair() for _ in range(4)]
     source_pair, target_pair, remote_source, remote_target = pairs
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    registry.upsert("video-retarget", state="in_call", owner="ha_softphone")
-    client = SipCallClient(local_ip="127.0.0.1", local_name="retarget", call_id="video-retarget",
-        local_sip_port=5060, local_rtp_port=0, video_rtp_socket=source_pair[0], video_rtcp_socket=source_pair[1])
-    registry.attach_sip_client("video-retarget", "video-retarget", client, state="in_call")
-    runtime = SimpleNamespace(sip=registry, media=BrowserMediaRuntime(), rtp_port_pool={})
-    store = {"call_id": "video-retarget"}
-    ended = asyncio.Event()
-    monkeypatch.setattr(view, "require_runtime_data", lambda _: runtime)
-    monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
-    monkeypatch.setattr(view, "call_projection", lambda _: registry)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *_, **_kwargs: (ended, lambda: None))
-
-    class WebSocket:
-        def __init__(self):
-            self.ready = asyncio.Event()
-            self.messages, self.frames, self.controls = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
-        async def send_json(self, payload):
-            self.controls.put_nowait(payload)
-            self.ready.set()
-        async def send_bytes(self, frame):
-            self.frames.put_nowait(frame)
-        async def close(self, **_kwargs):
-            self.messages.put_nowait(None)
-        def __aiter__(self):
-            return self
-        async def __anext__(self):
-            message = await self.messages.get()
-            if message is None:
-                raise StopAsyncIteration
-            return message
-
-    fmt = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG")
-    session = view._VideoMediaSession(call_id="video-retarget", local_rtp_port=source_pair[0].getsockname()[1],
-        remote_rtp_host="127.0.0.1", remote_rtp_port=remote_source[0].getsockname()[1],
-        remote_rtcp_host="127.0.0.1", remote_rtcp_port=remote_source[1].getsockname()[1],
-        remote_rtcp_mux=False, video_format=fmt, local_direction="sendrecv", camera_send_enabled=True,
-        rtp_socket=source_pair[0], rtcp_socket=source_pair[1])
-    view._bind_video_stream(object(), session)
-    source_stream = session.media_stream
-    target_stream = MediaStream(target_pair[0].getsockname()[1], rtp_socket=target_pair[0], rtcp_socket=target_pair[1])
-    contract = SimpleNamespace(video_format=fmt, send_video_format=fmt, recv_video_format=fmt,
-        remote_video_rtp_host="127.0.0.1", remote_video_rtp_port=remote_target[0].getsockname()[1],
-        remote_video_rtcp_host="127.0.0.1", remote_video_rtcp_port=remote_target[1].getsockname()[1],
-        remote_video_rtcp_mux=False, remote_video_payload_types=(26,), remote_video_connection_held=False)
-    websocket = WebSocket()
-    task = asyncio.create_task(view._run_video_session(object(), websocket, session, endpoint_id="phone"))
-    connection = None
-    loop = asyncio.get_running_loop()
+    streams = tuple(MediaStream(pair[0].getsockname()[1], rtp_socket=pair[0], rtcp_socket=pair[1])
+        for pair in (source_pair, target_pair))
+    frames, session = FrameVideoPort(), CallSession("video-retarget", 1)
+    fmt = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", direction="sendrecv")
+    peers = tuple(VideoRtpPeer("127.0.0.1", pair[0].getsockname()[1], pair[1].getsockname()[1],
+        fmt, local_video_format=fmt) for pair in (remote_source, remote_target))
+    owner = MediaWebSocketOwner(client_id="retained-document", user_id="owner")
+    lease = frames.acquire_document(owner, is_current=lambda: session.live)
+    components = []
+    header = struct.Struct("!BBI")
     picture = BytesIO()
     Image.new("RGB", (16, 16), (230, 15, 20)).save(picture, "JPEG", quality=80, subsampling=2)
     jpeg = picture.getvalue()
+    expected = Image.open(BytesIO(jpeg)).convert("RGB").tobytes()
 
-    async def camera(timestamp, remote):
-        websocket.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
-            data=view._VIDEO_HEADER.pack(1, 1, timestamp) + jpeg))
-        decoder = video_rtp.JpegDepacketizer()
+    def assert_picture(data):
+        # PIL independently decodes the recovered image, so valid RTP alone
+        # cannot satisfy the media assertion.
+        recovered = Image.open(BytesIO(data)).convert("RGB")
+        assert recovered.size == (16, 16)
+        assert recovered.tobytes() == expected
+
+    async def connect(index, *, commit=True):
+        connection = FrameSipVideoConnection(session, frames, streams[index], peers[index],
+            make_jpeg_normalizer=partial(BrowserJpegNormalizer, RelayCodecs(hass)), is_current=lambda: session.live, document_direction="sendrecv")
+        components.append(connection)
+        await connection.prepare()
+        if commit:
+            connection.commit()
+            await asyncio.wait_for(connection.started.wait(), 2)
+            assert connection.connected
+        return connection
+
+    async def camera(timestamp, index):
+        remote = (remote_source, remote_target)[index]
+        assert lease.send(header.pack(1, 1, timestamp) + jpeg)
+        decoder, packets = video_rtp.JpegDepacketizer(), []
         async with asyncio.timeout(2):
             while True:
-                raw, sender = await loop.sock_recvfrom(remote[0], 65535)
-                if len(raw) >= 12 and raw[1] & 127 == 26:
-                    result = decoder.push(rtp.parse_packet(raw))
-                    if result is not None:
-                        assert Image.open(BytesIO(result.data)).size == (16, 16)
-                        return sender
+                raw, sender = await hass.loop.sock_recvfrom(remote[0], 65535)
+                packet = rtp.parse_packet(raw)
+                if packet.payload_type != 26 or not packet.payload:
+                    continue
+                packets.append(packet)
+                result = decoder.push(packet)
+                if result is not None:
+                    assert_picture(result.data)
+                    assert sender[1] == streams[index].local_port
+                    assert {packet.ssrc for packet in packets} == {streams[index].state["video_sender"].ssrc}
+                    return packets
 
-    async def picture_to_browser(remote, local_port, sequence):
+    async def picture_to_browser(index, sequence):
+        remote = (remote_source, remote_target)[index]
         for packet in video_rtp.packetize_jpeg(jpeg, payload_type=26, sequence=sequence,
-                timestamp=sequence * 9000, ssrc=777):
-            await loop.sock_sendto(remote[0], rtp.build_packet(packet), ("127.0.0.1", local_port))
-        actual = await asyncio.wait_for(websocket.frames.get(), 2)
-        assert Image.open(BytesIO(actual[view._VIDEO_HEADER.size:])).size == (16, 16)
+                timestamp=sequence * 9000, ssrc=777 + index):
+            await hass.loop.sock_sendto(remote[0], rtp.build_packet(packet),
+                ("127.0.0.1", streams[index].local_port))
+        actual = await asyncio.wait_for(lease.receive(), 2)
+        assert header.unpack_from(actual) == (1, 1, sequence * 9000)
+        assert_picture(actual[header.size:])
 
     try:
-        await asyncio.wait_for(websocket.ready.wait(), 2)
-        assert (await camera(9000, remote_source))[1] == source_stream.local_port
-        await picture_to_browser(remote_source, source_stream.local_port, 10)
-        old_transport = source_stream.rtp_transport
-        connection = VideoBrowserConnection(session, target_stream, contract, direction="sendrecv", camera_send=True)
-        await connection.prepare()
-        assert session.media_stream is source_stream
-        transaction = MediaConnection(*connection.prepared_attachments)
-        transaction.commit(flush=False)
-        connection.activate()
-        transaction.flush()
-        async with asyncio.timeout(2):
-            while (await websocket.controls.get()).get("type") != "media_update":
-                pass
-        assert session.media_stream is target_stream
-        assert source_stream.rtp_transport is old_transport
-        assert source_stream.rtp_socket is source_pair[0] and target_stream.rtp_socket is target_pair[0]
-        assert (await camera(18000, remote_target))[1] == target_stream.local_port
-        await picture_to_browser(remote_target, target_stream.local_port, 20)
-        assert source_stream.attachment.owner is connection.hold
-        transaction.rollback()
-        connection.rollback_activation()
-        await connection.stop()
-        assert session.media_stream is source_stream and session.media_current
-        async with asyncio.timeout(2):
-            while (await websocket.controls.get()).get("type") != "media_update":
-                pass
-        assert (await camera(27000, remote_source))[1] == source_stream.local_port
+        original = await connect(0)
+        original_sender = streams[0].state["video_sender"]
+        await camera(9000, 0)
+        await picture_to_browser(0, 10)
+        candidate = await connect(1, commit=False)
+        identities = tuple((stream.rtp_socket, stream.rtcp_socket, stream.rtp_transport, stream.rtcp_transport)
+            for stream in streams)
+        previous = (frames.attachment, streams[0].attachment, frames.media_generation,
+            streams[0].media_generation, original.leg.peer)
+        # A failed common publication rolls back before the new worker runs;
+        # the previous accepted connection remains the live consumer.
+        with pytest.raises(RuntimeError, match="injected publication failure"):
+            with MutationJournal():
+                candidate.commit()
+                assert candidate.connected
+                raise RuntimeError("injected publication failure")
+        await candidate.stop()
+        assert original.connected and not candidate.connected
+        assert (frames.attachment, streams[0].attachment, frames.media_generation,
+            streams[0].media_generation, original.leg.peer) == previous
+        assert frames.document is lease and lease.current and lease.owner is owner
+        await camera(18000, 0)
+        await picture_to_browser(0, 20)
+
+        accepted = await connect(1)
+        await original.stop()
+        assert accepted.connected and frames.document is lease and lease.current
+        assert tuple((stream.rtp_socket, stream.rtcp_socket, stream.rtp_transport, stream.rtcp_transport)
+            for stream in streams) == identities
+        await camera(27000, 1)
+        await picture_to_browser(1, 30)
+
+        returned = await connect(0)
+        await accepted.stop()
+        assert returned.connected and frames.document is lease and lease.current
+        assert streams[0].state["video_sender"] is original_sender
+        assert tuple((stream.rtp_socket, stream.rtcp_socket, stream.rtp_transport, stream.rtcp_transport)
+            for stream in streams) == identities
+        await camera(36000, 0)
+        await picture_to_browser(0, 40)
     finally:
-        websocket.messages.put_nowait(None)
-        await asyncio.wait_for(task, 2)
-        if connection is not None:
-            await connection.stop()
-        await client.close()
-        await target_stream.close()
+        for component in reversed(components):
+            await component.stop()
+        await frames.close()
+        for stream in streams:
+            await stream.close()
         for pair in pairs:
             for sock in pair:
                 sock.close()
+        await asyncio.sleep(0)
+        assert not session.tasks, "All video consumers are Call-supervised and drained"
 
 
 @pytest.mark.parametrize(
@@ -458,17 +469,17 @@ async def test_live_video_ws_retargets_both_directions_without_moving_either_leg
 )
 async def test_handshake_rechecks_call_claim_and_current_media(monkeypatch, change):
     from aiohttp import web
-    from custom_components.voip_stack import video_ws_view as view
-    from custom_components.voip_stack.endpoint_session import SessionPhase
-    from custom_components.voip_stack.media_ws_session import (
+    from custom_components.voip_stack.ha.web import video_ws_view as view
+    from custom_components.voip_stack.pbx.call.phases import SessionPhase
+    from custom_components.voip_stack.ha.web.media_ws_session import (
         ClaimedMediaWebSocket,
         MediaWebSocketSession,
     )
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.runtime_data import BrowserMediaRuntime
-    from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
+    from custom_components.voip_stack.drivers.ws.runtime import MediaWebSocketOwner
 
-    runtime = SipEndpointRuntime(allow_dark_sessions=True)
+    runtime = CallRegistry(allow_dark_sessions=True)
     call = runtime.create_session("owned")
     current_runtime = [runtime]
     media = BrowserMediaRuntime()
@@ -487,13 +498,17 @@ async def test_handshake_rechecks_call_claim_and_current_media(monkeypatch, chan
         if change == "terminated":
             call.phase = SessionPhase.TERMINATED
         elif change == "generation":
-            call.generation += 1
+            from custom_components.voip_stack.pbx.call.causes import TerminalReason
+            from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+            await call.terminate(TerminationIntent(TerminalReason.LOCAL_HANGUP))
+            successor = runtime.create_session("owned")
+            assert successor.generation != call.generation
         elif change == "call_replaced":
             runtime.calls["owned"] = SimpleNamespace(
                 live=True, generation=call.generation
             )
         elif change == "runtime_replaced":
-            current_runtime[0] = SipEndpointRuntime(allow_dark_sessions=True)
+            current_runtime[0] = CallRegistry(allow_dark_sessions=True)
         elif change == "owner_replaced":
             owners[key] = MediaWebSocketOwner()
         elif change == "owner_revoked":
@@ -513,12 +528,11 @@ async def test_handshake_rechecks_call_claim_and_current_media(monkeypatch, chan
     def resolve():
         if not snapshots:
             raise web.HTTPConflict()
-        return None, snapshots[0]
+        return snapshots[0]
 
     prepared = SimpleNamespace(
-        context=SimpleNamespace(hass=object(), endpoint_id="phone", local_bridge=None),
+        context=SimpleNamespace(hass=object(), endpoint_id="phone"),
         registry=runtime,
-        local_call=None,
         resolve_current=resolve,
     )
 

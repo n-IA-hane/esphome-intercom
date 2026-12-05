@@ -14,7 +14,7 @@ from homeassistant.components.frontend import (
 )
 from homeassistant.core import HomeAssistant
 
-from ..const import URL_BASE, INTEGRATION_VERSION
+from ..ha.configuration.const import URL_BASE, INTEGRATION_VERSION
 
 _LOGGER = logging.getLogger(__name__)
 

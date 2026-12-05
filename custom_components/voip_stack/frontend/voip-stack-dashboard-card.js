@@ -3,9 +3,9 @@ const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get(
 const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
-const { softphoneSnapshotSupersedes, phoneCallPresentation } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { phoneCallPresentation } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const {
-  DashboardPhoneStore, normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo,
+  normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo,
   dashboardSections, phonePresentation, dashboardCanCall,
   dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
 } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -17,7 +17,6 @@ class VoipStackDashboardCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._config = {};
-    this._store = new DashboardPhoneStore();
     this._entityIds = new VoipEntityIds();
     this._devices = [];
     this._devicesRevision = 0;
@@ -30,8 +29,6 @@ class VoipStackDashboardCard extends HTMLElement {
     this._error = "";
     this._ownerSnapshot = null;
     this._ownerSelector = "";
-    this._syncKey = "";
-    this._syncPending = false;
     this._phonePresentation = {video:false,settings:false,keypad:false,transfer:false,controls:false,keypadAvailable:false,optionsAvailable:false};
     this._videoFocusCallId = "";
     this._connectionReady = () => {
@@ -40,7 +37,7 @@ class VoipStackDashboardCard extends HTMLElement {
       this._bind();
     };
     this._engineListener = () => {
-      this._syncOwner(); this._render();
+      this._render();
       const owner = this._owner();
       if (owner?.softphone && voipStackEngine.videoVisible && voipStackEngine.endpointId === owner.endpoint_id &&
           this._videoFocusCallId !== voipStackEngine.callId) {
@@ -54,6 +51,8 @@ class VoipStackDashboardCard extends HTMLElement {
   }
 
   _t(text) { return dashboardTranslate(this._hass?.language, text, (value) => voipStackTranslate(this._hass, value)); }
+
+  get _store() { return voipStackEngine.phoneStateSnapshot(); }
 
   setConfig(config) {
     const value = normaliseDashboardConfig(config);
@@ -108,7 +107,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._releaseOwner();
     voipStackEngine.removeEventListener("state", this._engineListener);
     this._els?.dialog.close();
-    // The shared page-level engine keeps an owned call and its media alive.
+    // The document runtime retains its resources independently of this view.
   }
 
   _bind() {
@@ -120,7 +119,7 @@ class VoipStackDashboardCard extends HTMLElement {
       this._connection?.removeEventListener?.("ready", this._connectionReady);
       this._connection = connection;
       connection.addEventListener?.("ready", this._connectionReady);
-      this._store.reset(); this._devices = this._entityIds.devices;
+      this._devices = this._entityIds.devices;
       this._unsubPhones?.(); this._unsubPhones = null;
       this._releaseOwner(); this._ownerSnapshot = null;
     }
@@ -128,12 +127,11 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this._unsubPhones) {
       this._unsubPhones = voipStackEngine.subscribePhoneStates((event) => {
         if (!this.isConnected) return;
-        if (this._store.apply(event)) {
-          // A fresh subscription can replace phones while reusing a revision.
-          // Invalidate before owner binding, which can replay state and render.
-          if (event.kind === "snapshot") this._renderKey = "";
-          this._bindOwner(); this._render();
-        }
+        // The engine alone accepts monitor revisions and membership. This
+        // callback invalidates rendering after that shared projection changes.
+        if (event.kind === "snapshot") this._renderKey = "";
+        this._bindOwner();
+        this._render();
       });
     }
     this._entityIds.update(this._hass, () => this._catalogChanged());
@@ -153,7 +151,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._rosterRaw = raw; this._roster = parseDashboardRoster(raw);
   }
 
-  _owner() { return ownerDeviceInfo(this._devices, this._store.phones, this._config.device_id, this._ownerSnapshot); }
+  _owner() { return ownerDeviceInfo(this._devices, this._store.phones, this._config.device_id); }
 
   _bindOwner() {
     const owner = this._owner();
@@ -166,24 +164,20 @@ class VoipStackDashboardCard extends HTMLElement {
     this._ownerEndpointId = owner.endpoint_id;
     const binding = this._ownerBinding = {};
     const epoch = this._epoch;
-    this._ownerPushEpoch = 0;
+    const accountSelector = {endpoint_id: owner.endpoint_id, device_id: selector};
     const deliver = (state) => {
       if (!this.isConnected || epoch !== this._epoch || this._ownerBinding !== binding) return;
       if (state?.device_id && state.device_id !== selector) return;
       if (owner.endpoint_id && state?.endpoint_id && owner.endpoint_id !== state.endpoint_id) return;
-      if (this._ownerSnapshot && !softphoneSnapshotSupersedes(this._ownerSnapshot, state)) return;
       this._ownerSnapshot = state;
-      this._syncOwner(); this._render();
+      this._render();
     };
     this._unsubOwner = voipStackEngine.subscribeSoftphoneState((state) => {
       if (this._ownerBinding !== binding) return;
-      this._ownerPushEpoch++;
       deliver(state);
-    }, { device_id: selector });
-    const readEpoch = this._ownerPushEpoch;
-    this._hass.callWS({ type: "voip_stack/ha_softphone_state", device_id: selector,
-      media_client_id: voipStackEngine.mediaClientId }).then((state) => {
-      if (this._ownerPushEpoch === readEpoch) deliver(state);
+    }, accountSelector);
+    voipStackEngine.readSoftphoneState(accountSelector).then((state) => {
+      deliver(state);
     }).catch((error) => {
       if (epoch === this._epoch && this._ownerBinding === binding) {
         this._error = error?.message || String(error); this._render();
@@ -193,36 +187,8 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _releaseOwner() {
     this._ownerBinding = null;
-    this._unsubOwner?.(); this._unsubOwner = null; this._ownerSelector = ""; this._syncKey = "";
+    this._unsubOwner?.(); this._unsubOwner = null; this._ownerSelector = "";
     this._ownerEndpointId = undefined;
-  }
-
-  _syncOwner() {
-    const owner = this._owner(); const state = this._ownerSnapshot;
-    const binding = this._ownerBinding;
-    if (!this.isConnected || !owner?.softphone || !state || !binding || this._syncPending) return;
-    const key = JSON.stringify([state, voipStackEngine.active, voipStackEngine.callId, voipStackEngine.endpointId]);
-    if (key === this._syncKey) return;
-    const epoch = this._epoch;
-    const operation = { binding, epoch, state };
-    this._syncKey = key; this._syncPending = operation;
-    const current = () => this.isConnected && epoch === this._epoch &&
-      this._ownerBinding === binding && this._ownerSnapshot === state;
-    let failed = false;
-    Promise.resolve().then(() => {
-      if (current()) return voipStackEngine.dashboardSyncOwner(owner, state);
-    }).catch((error) => {
-      failed = true;
-      if (current()) { this._error = error?.message || String(error); this._render(); }
-    }).finally(() => {
-      if (this._syncPending !== operation) return;
-      this._syncPending = false;
-      // A replacement binding or authoritative snapshot may arrive during
-      // pending media work. Drain it without retrying a current failure forever.
-      if (!failed || this._ownerBinding !== binding || this._ownerSnapshot !== state || epoch !== this._epoch) {
-        this._syncOwner();
-      }
-    });
   }
 
   _measure() {
@@ -256,7 +222,7 @@ class VoipStackDashboardCard extends HTMLElement {
       : this._t("Select the calling phone in the card editor.");
     e.ownerName.hidden = !e.ownerName.textContent;
     const notice = this._error || this._store.error || (!this._store.ready ? this._t("Waiting for phone state") : "");
-    e.notice.textContent = notice; e.notice.hidden = !notice;
+    e.notice.textContent = this._t(notice); e.notice.hidden = !notice;
     e.notice.classList.toggle("error", !!(this._error || this._store.error));
     const sections = dashboardSections(this._store.phones, this._roster, this._config.device_id);
     this._ensurePhoneView();
@@ -352,16 +318,17 @@ class VoipStackDashboardCard extends HTMLElement {
     e.ownerCall.hidden = !call;
     if (!call) return;
     if (this._pending?.action === "call" && !this._pending.callId) this._pending.callId = call.id;
-    const incoming = phoneCallPresentation(this._callSnapshot(owner, call)).incoming;
+    const snapshot = this._callSnapshot(owner, call);
+    const incoming = phoneCallPresentation(snapshot).incoming;
     e.ownerCall.className = `owner-call ${incoming ? "ringing" : "busy"}`;
     e.callIcon.setAttribute("icon", incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
     e.callLabel.textContent = this._t(incoming ? "Incoming call" : call.held ? "On hold" : value.label);
     e.callPeer.textContent = call.peer_name || owner.name || "";
     const peer = this._store.phones.get(call.peer_endpoint_id);
-    const caller = this._ownerSnapshot?.caller || "";
+    const caller = snapshot.caller || "";
     e.callNumber.textContent = peer?.extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
     e.callNumber.hidden = !e.callNumber.textContent;
-    const offeredVideo = !!owner?.softphone && !!this._ownerSnapshot?.video_offered;
+    const offeredVideo = !!owner?.softphone && !!snapshot.video_offered;
     e.answerVideo.hidden = !incoming || !offeredVideo;
     e.answer.querySelector("span").textContent = this._t(offeredVideo ? "Answer audio only" : "Answer");
     e.answer.hidden = !incoming; e.decline.hidden = !incoming; e.hangup.hidden = incoming;
@@ -434,8 +401,11 @@ class VoipStackDashboardCard extends HTMLElement {
   }
 
   _callSnapshot(owner, call) {
-    const sameCall = this._ownerSnapshot?.call_id === call.id;
-    return { ...(sameCall ? this._ownerSnapshot : {}), endpoint_id: owner.endpoint_id, device_id: owner.device_id,
+    const document = this._ownerSnapshot;
+    const sameOccurrence = document?.endpoint_id === owner.endpoint_id &&
+      document.call_id === call.id && Number.isSafeInteger(call.generation) &&
+      call.generation > 0 && document.generation === call.generation;
+    return { ...(sameOccurrence ? document : {}), endpoint_id: owner.endpoint_id, device_id: owner.device_id,
       call_id: call.id, generation: call.generation,
       state: call.state === "early" ? "ringing" : call.state === "confirmed" ? call.held ? "held" : "in_call" : owner.state,
       peer_name: call.peer_name, direction: call.direction };
@@ -470,8 +440,8 @@ class VoipStackDashboardCard extends HTMLElement {
       if (epoch === this._epoch && this._pending === operation) this._error = error?.message || String(error);
     } finally {
       if (epoch === this._epoch && this._pending === operation) {
-        this._pending = ""; this._syncKey = "";
-        this._syncOwner(); this._render();
+        this._pending = "";
+        this._render();
       }
     }
   }
@@ -502,8 +472,9 @@ class VoipStackDashboardCard extends HTMLElement {
         button.append(dashboardIcon(icon), dashboardElement("span", "", this._t(label))); button.onclick = handler; actions.append(button);
       };
       if (phone.owner) {
-        if (phoneCallPresentation(this._callSnapshot(owner, call)).incoming) {
-          const offeredVideo = owner?.softphone && this._ownerSnapshot?.call_id === call.id && this._ownerSnapshot?.video_offered;
+        const snapshot = this._callSnapshot(owner, call);
+        if (phoneCallPresentation(snapshot).incoming) {
+          const offeredVideo = owner?.softphone && snapshot.video_offered;
           if (offeredVideo) addAction("Answer with video", "mdi:video", () => this._ownerCommand("answer_video", call));
           addAction(offeredVideo ? "Answer audio only" : "Answer", "mdi:phone", () => this._ownerCommand("answer", call));
           addAction("Decline", "mdi:phone-hangup", () => this._ownerCommand("decline", call));

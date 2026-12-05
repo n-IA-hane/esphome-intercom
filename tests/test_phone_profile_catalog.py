@@ -18,18 +18,18 @@ import zipfile
 
 import pytest
 
-from .test_groups import _load_module
 
-phone_profile = _load_module("phone_profile")
-catalog_module = _load_module("phone_profile_catalog")
+from custom_components.voip_stack.ha.device import phone_profile
+from custom_components.voip_stack.ha.configuration import profile_keys
+from custom_components.voip_stack.ha.runtime import phone_profile_catalog as catalog_module
 
 
 @pytest.mark.parametrize("vendor", ["fanvil/x3u-pro", "snom/360"])
 def test_speed_dial_covers_the_normal_directory_routes(real_assets, vendor):
     """A directory destination must keep its identity through real phone output."""
-    directory_module = _load_module("phone_directory")
-    roster_module = _load_module("roster")
-    router = _load_module("router")
+    from custom_components.voip_stack.pbx.plan import phone_directory as directory_module
+    from custom_components.voip_stack.pbx.plan import roster as roster_module
+    from custom_components.voip_stack.pbx.plan import router
     from custom_components.voip_stack.core.sip import parse_sip_uri
     rows = [
         roster_module.RosterEntry("Family ring", name="Family ring", extension="621", ha_bridge=True,
@@ -51,13 +51,13 @@ def test_speed_dial_covers_the_normal_directory_routes(real_assets, vendor):
                         router.RouteAction.PAGING, router.RouteAction.ASSIST, router.RouteAction.AUTOMATION]
     _, profile, templates = decoded(real_assets, vendor)
     context = context_for(real_assets, profile)
-    choices = phone_profile.programmable_dial_targets(runtime)
+    choices = profile_keys.programmable_dial_targets(runtime)
     for row, action in zip(rows, expected_actions, strict=True):
         reference = row.metadata["endpoint_id"]
         assert choices[reference] == row.display_name
         phone = {"lines": [{"slot": "1", "endpoint_id": "sip:desk"}], "keys": [
             {"slot": "1", "line": "1", "function": "speed_dial", "target": reference}]}
-        context["keys"] = phone_profile.resolve_phone_keys(runtime, phone, profile, sip_lines=context["lines"])
+        context["keys"] = profile_keys.resolve_phone_keys(runtime, phone, profile, sip_lines=context["lines"])
         key, = context["keys"]
         assert not key["event_package"] and not key["subscription_target"]
         rendered, _ = phone_profile.render_phone_bundle(profile, templates, context)
@@ -70,13 +70,13 @@ def test_speed_dial_covers_the_normal_directory_routes(real_assets, vendor):
         assert decision.entry.metadata["endpoint_id"] == reference
         phone["keys"][0]["function"] = "blf"
         with pytest.raises(ValueError, match="invalid_phone_key_target"):
-            phone_profile.resolve_phone_keys(runtime, phone, profile, sip_lines=context["lines"])
+            profile_keys.resolve_phone_keys(runtime, phone, profile, sip_lines=context["lines"])
 
 
 @pytest.mark.parametrize("snapshot_enabled", [True, False])
 def test_speed_dial_catalog_keeps_offline_phones_and_omits_disabled_phones(snapshot_enabled):
-    directory_module = _load_module("phone_directory")
-    roster_module = _load_module("roster")
+    from custom_components.voip_stack.pbx.plan import phone_directory as directory_module
+    from custom_components.voip_stack.pbx.plan import roster as roster_module
     endpoints = [SimpleNamespace(endpoint_id="sip:offline", name="Offline", availability="offline"),
                  SimpleNamespace(endpoint_id="sip:disabled", name="Disabled", availability="unavailable")]
     directory = directory_module.PhoneDirectory([
@@ -85,14 +85,14 @@ def test_speed_dial_catalog_keeps_offline_phones_and_omits_disabled_phones(snaps
             metadata={"endpoint_id": "sip:disabled", "endpoint_kind": "sip_account"}),
     ])
     runtime = SimpleNamespace(endpoints=SimpleNamespace(endpoints=endpoints), directory=directory)
-    assert phone_profile.programmable_dial_targets(runtime) == {"sip:offline": "Offline"}
+    assert profile_keys.programmable_dial_targets(runtime) == {"sip:offline": "Offline"}
 
 
 @pytest.mark.parametrize("collision", ["numeric_name", "duplicate_extension"])
 def test_speed_dial_uses_an_alias_that_reaches_the_selected_group(real_assets, collision):
-    directory_module = _load_module("phone_directory")
-    roster_module = _load_module("roster")
-    router = _load_module("router")
+    from custom_components.voip_stack.pbx.plan import phone_directory as directory_module
+    from custom_components.voip_stack.pbx.plan import roster as roster_module
+    from custom_components.voip_stack.pbx.plan import router
     group = roster_module.RosterEntry("Support", name="Support", extension="7101", ha_bridge=True,
         metadata={"endpoint_id": "group:ring:support", "group_type": "ring", "endpoint_kind": "group"})
     other = roster_module.RosterEntry("Other", name="7101" if collision == "numeric_name" else "Other",
@@ -106,7 +106,7 @@ def test_speed_dial_uses_an_alias_that_reaches_the_selected_group(real_assets, c
     context = context_for(real_assets, profile)
     phone = {"lines": [{"slot": "1", "endpoint_id": "sip:desk"}], "keys": [
         {"slot": "1", "line": "1", "function": "speed_dial", "target": group.metadata["endpoint_id"]}]}
-    context["keys"] = phone_profile.resolve_phone_keys(runtime, phone, profile)
+    context["keys"] = profile_keys.resolve_phone_keys(runtime, phone, profile)
     key, = context["keys"]
     assert key["dial_target"] == "Support"
     files, _ = phone_profile.render_phone_bundle(profile, templates, context)
@@ -281,7 +281,7 @@ def test_snom_blf_renders_automatic_label_within_slot_byte_limit(real_assets, na
     context = context_for(real_assets, profile)
 
     def render():
-        context["keys"] = phone_profile.resolve_phone_keys(runtime, phone, profile)
+        context["keys"] = profile_keys.resolve_phone_keys(runtime, phone, profile)
         data, _ = phone_profile.render_phone_bundle(profile, templates, context)
         xml, = data.values()
         key = ElementTree.fromstring(xml).find(".//fkey[@idx='0']")
@@ -306,7 +306,7 @@ def test_real_core_resolved_non_dialog_keys_match_asset_reference(real_assets, f
     phone = {"lines": [{"slot": "1", "endpoint_id": "sip:fixture"}], "keys": [
         {"slot": "1", "function": function, "line": "1", "target": target, "label": "SIP1"}]}
     context = context_for(real_assets, profile)
-    context["keys"] = phone_profile.resolve_phone_keys(runtime, phone, profile)
+    context["keys"] = profile_keys.resolve_phone_keys(runtime, phone, profile)
     assert context["keys"][0]["event_package"] == ""
     assert context["keys"][0]["subscription_target"] == ""
     assert phone_profile.render_phone_bundle(profile, templates, context)[0] == reference.render(profile, templates, context)
@@ -327,7 +327,7 @@ def test_snom_360_escaped_key_uses_its_line_uri(real_assets, server, authority):
     context["lines"][0].update(server=server, port=5090)
 
     def render():
-        context["keys"] = phone_profile.resolve_phone_keys(runtime, phone, profile, sip_lines=context["lines"])
+        context["keys"] = profile_keys.resolve_phone_keys(runtime, phone, profile, sip_lines=context["lines"])
         files, _ = phone_profile.render_phone_bundle(profile, templates, context)
         key = ElementTree.fromstring(next(iter(files.values()))).find(".//fkey[@idx='0']")
         return key.text.strip()
@@ -380,7 +380,7 @@ def test_dialog_key_functions_keep_their_subscription(real_assets, function, tar
         endpoints=SimpleNamespace(resolve=lambda value: peer if value == "peer" else None))
     phone = {"lines": [{"slot": "1", "endpoint_id": "sip:fixture"}], "keys": [
         {"slot": "1", "function": function, "line": "1", "target": target, "label": "Key"}]}
-    (key,) = phone_profile.resolve_phone_keys(runtime, phone, profile)
+    (key,) = profile_keys.resolve_phone_keys(runtime, phone, profile)
     assert key["event_package"] == "dialog" and key["subscription_target"] == key["dial_target"]
 
 

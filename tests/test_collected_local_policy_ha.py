@@ -1,5 +1,10 @@
 """Collected local selection retains the owner's configured forwarding policies."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 
@@ -9,11 +14,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack import automation_call, trigger
-from custom_components.voip_stack.const import DOMAIN
+from custom_components.voip_stack.ha.automation import automation_call
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.ha.configuration.const import DOMAIN
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipDatagramQueueProtocol
 
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
@@ -57,6 +63,13 @@ async def _select_local_destination(lab, digits, expected_number):
         assert session is not None and session.owner == "automation"
         token = session.token
         application = automation_call.automation_call(lab.hass, session.call_id)
+        control = session.control
+        source_driver = application.source_driver
+        source_leg = source_driver.leg
+        source_audio = source_driver.media_source().audio_leg
+        source_stream = source_audio.stream
+        source_lease = source_stream.lease
+        origin, permissions = session.routing_origin, session.routing_permissions
         async with asyncio.timeout(3):
             while application.operation is None or application.operation.get_name() != "automation-wait_for_dtmf":
                 await asyncio.sleep(0)
@@ -71,7 +84,18 @@ async def _select_local_destination(lab, digits, expected_number):
         assert len(lab.phones[0].invites) == 1
         assert sip.parse_sip_uri(lab.phones[0].invites[0].uri).user == expected_number
         assert not lab.phones[1].invites
-        assert session.token == token and session.live and session.owner == "bridge"
+        assert session.token == token and session.live
+        assert session.control is not control and session.control.application is None
+        assert session.legs[source_leg.leg_id] is source_leg
+        assert source_leg.driver is source_driver and source_driver.current()
+        assert source_driver.media_source().audio_leg is source_audio
+        assert source_audio.stream is source_stream
+        assert source_stream.lease is source_lease
+        assert not source_audio.closed and not source_lease.released
+        relay = lab.calls.resource_for(session.call_id, "relay")
+        assert source_audio in (relay.left_media, relay.right_media)
+        assert session.routing_origin == origin
+        assert session.routing_permissions == permissions
         await caller.terminate()
         await asyncio.wait_for(session.terminated.wait(), 3)
         assert_call_resources_released(lab)
@@ -82,16 +106,16 @@ async def _select_local_destination(lab, digits, expected_number):
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         await caller.close()
 
 
 async def test_collected_local_extension_keeps_saved_unconditional_forward(trunks):
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     lab = trunks
     number = "12025550123"
@@ -108,7 +132,7 @@ async def test_collected_local_extension_keeps_saved_unconditional_forward(trunk
     # forwarding policy. The two UDP peers in this fixture represent providers.
     automation = [row for row in lab.roster if row.metadata.get("virtual_endpoint") == "automation"]
     lab.roster[:] = [*compose_directory_entries(lab.hass, [],
-        lab.calls.component("registrar").registered_roster_entries()), *automation]
+        _integration_services(lab.hass).get("registrar").registered_roster_entries()), *automation]
     lab.runtime.directory.replace(lab.roster)
     await _select_local_destination(lab, "111", number)
 

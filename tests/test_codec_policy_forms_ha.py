@@ -6,11 +6,11 @@ import pytest
 from homeassistant.helpers.selector import ObjectSelector
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.config import normalized_trunk_config
-from custom_components.voip_stack.config_flow import (
-    PhoneSubentryFlowHandler, TrunkFormMixin, VoipStackConfigFlow, _disabled_trunk_data,
-)
-from custom_components.voip_stack.phone_endpoint import EndpointKind
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.phone_flow import PhoneSubentryFlowHandler
+from custom_components.voip_stack.ha.configuration.trunk_form import TrunkFormMixin, _disabled_trunk_data
+from custom_components.voip_stack.config_flow import VoipStackConfigFlow
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
 
 pytestmark = pytest.mark.ha
 
@@ -90,7 +90,7 @@ def test_normalized_trunk_preserves_inheritance_and_disabled_rows():
 
 def test_trunk_client_resolves_global_policy_without_persisting_the_result():
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
-    from custom_components.voip_stack.trunk_runtime import trunk_client_config
+    from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
     parent = CodecPolicy.from_config({"audio_codecs": ["PCMU", "PCMA"], "video_codecs": []}, prefix="")
     raw = normalized_trunk_config({"trunk_options_interval": 30, })

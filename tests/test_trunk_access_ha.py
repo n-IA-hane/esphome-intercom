@@ -35,10 +35,10 @@ def _custom_integrations(enable_custom_integrations):
 @pytest.fixture
 async def phones(hass):
     """Load real service registration without opening SIP or media sockets."""
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     # Isolate the service boundary with the declared frontend owner ready.
     # Its actual dependency ordering is covered by test_popup_frontend_ha.
@@ -49,8 +49,8 @@ async def phones(hass):
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
 
     entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({"sip_port": 5099}))
     entry.add_to_hass(hass)
@@ -83,8 +83,8 @@ async def _set(hass, kind, allowed, *, context=None):
 
 @pytest.mark.parametrize("kind", ["browser", "sip_account", "esphome"])
 async def test_default_allow_disable_and_enable_are_persisted(hass, phones, kind):
-    from custom_components.voip_stack.config import entry_transport_config
-    from custom_components.voip_stack.trunk_policy import external_call_denied
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
 
     entry, _registry = phones
     endpoint_id = f"phone-{kind}"
@@ -108,8 +108,8 @@ async def test_default_allow_disable_and_enable_are_persisted(hass, phones, kind
 
 
 async def test_rename_preserves_restriction_without_reloading_active_runtime(hass, phones, monkeypatch):
-    from custom_components.voip_stack.config_entry_runtime import entry_runtime_signature
-    from custom_components.voip_stack.trunk_policy import external_call_denied
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_runtime_signature
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
 
     entry, registry = phones
     reload = AsyncMock()
@@ -156,7 +156,7 @@ async def test_unknown_phone_is_rejected_without_modifying_configuration(hass, p
 
 
 async def test_reenabling_one_phone_preserves_other_phones_restrictions(hass, phones):
-    from custom_components.voip_stack.trunk_policy import external_call_denied
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
 
     entry, _registry = phones
     await _set(hass, "browser", False)
@@ -184,7 +184,7 @@ async def test_reconfigure_preserves_latest_permission_changed_during_wizard(
 ):
     from homeassistant.config_entries import SOURCE_RECONFIGURE
     from homeassistant.data_entry_flow import FlowResultType
-    from custom_components.voip_stack.const import CONF_SIP_VIDEO
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
 
     entry, _registry = phones
     monkeypatch.setattr(hass.config_entries, "async_reload", AsyncMock(return_value=True))

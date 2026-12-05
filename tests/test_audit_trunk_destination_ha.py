@@ -4,10 +4,10 @@ import pytest
 from homeassistant.core import Context
 
 from custom_components.voip_stack.core.sip import parse_sip_uri
-from custom_components.voip_stack.endpoint_dialing import EndpointDialer, OutboundLegPolicy
-from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
-from custom_components.voip_stack.outbound_attempts import async_close_outbound_leg
-from custom_components.voip_stack.sip_runtime import enable_reused_tcp_connection, uri_transport
+from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer, OutboundLegPolicy
+from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+from custom_components.voip_stack.drivers.sip.outbound_attempts import async_close_outbound_leg
+from custom_components.voip_stack.ha.sip.signaling import enable_reused_tcp_connection, uri_transport
 from .test_trunk_calls_ha import trunks as trunks, lab as lab, dial
 
 pytestmark = pytest.mark.ha

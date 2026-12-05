@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 
-from custom_components.voip_stack.forward_plan import TransferResult, await_forward_result
+from custom_components.voip_stack.pbx.plan.outcomes import await_forward_result
+from custom_components.voip_stack.pbx.call.route_receipt import TransferResult
 
 pytestmark = pytest.mark.ha
 

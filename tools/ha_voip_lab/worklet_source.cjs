@@ -11,3 +11,25 @@ exports.readPcmWorklet = function readPcmWorklet(filename) {
   return source.replace(/^import \{ pcmFrameSamples \} from "\.\/voip-stack-media-model\.js";\n/m,
     helper[0].replace("export ", "") + "\n");
 };
+
+// Model the browser's transferred PCM port, independently of the node's
+// control/statistics port. Production worklets never send PCM through main.
+exports.pcmProcessorClass = function pcmProcessorClass(Implementation) {
+  return class extends Implementation {
+    constructor(...args) {
+      super(...args);
+      if (!this._format) return;
+      this.pcmPort = {
+        onmessage: null,
+        start() {},
+        close() {},
+        postMessage: (message) => {
+          if (message.type === "audio") {
+            this.messages.push({ ...message, buffer: message.buffer.slice(0) });
+          }
+        },
+      };
+      this.port.onmessage({ data: { type: "attach_transport", port: this.pcmPort } });
+    }
+  };
+};

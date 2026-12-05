@@ -37,6 +37,10 @@ library package name alone. Unsupported descriptions receive an explicit refusal
 
 An SDP `sendrecv` description must contain formats that can genuinely be sent and
 received. Transmit and receive preferences can differ within the negotiated set.
+For a new leg, transmission uses the receiver's first feasible mapping in its
+offer or answer. Saved codec order filters enabled codecs and orders local offers;
+it does not force a transmitter to override the receiver's preference. Explicit
+compatibility ordering and established mappings retain their separate contracts.
 An answer can retain several acceptable primary mappings when needed for that
 contract. The receiving side accepts the mappings it declared; it does not assume
 that every packet uses the first mapping. See [RFC 3264 sections 5.1, 6.1 and 7](https://www.rfc-editor.org/rfc/rfc3264.html#section-6.1).

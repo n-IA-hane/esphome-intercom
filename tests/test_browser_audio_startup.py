@@ -47,16 +47,22 @@ def test_prepared_browser_renders_initial_samples_after_slow_worklet_load():
                 page.goto(f"http://127.0.0.1:{server.server_port}/README.md")
                 result = page.evaluate("""async (version) => {
                   const {voipStackEngine: engine} = await import(`/custom_components/voip_stack/frontend/voip-stack-engine.js?v=${encodeURIComponent(version)}`);
+                  const {installAudioWorkerPlatform,createAudioTransport,deliverSocket}=
+                    await import('/tests/support/audio_worker_platform.mjs');
+                  installAudioWorkerPlatform(globalThis,{nativePorts:true});
                   const started = performance.now();
                   await engine.prepareAudioCall();
                   const preparationMs = performance.now() - started;
                   const context = engine._audioSession.prepared.audioContext;
                   const stream = engine._audioSession.prepared.mediaStream;
                   engine._callId = 'startup-audit';
-                  await engine._setupAudio({audio_mode:'full_duplex'}, {
+                  const payload={
                     call_id:'startup-audit', audio_direction:'sendrecv',
                     tx_format:'48000:s16le:1:20', rx_format:'48000:s16le:1:20'
-                  });
+                  };
+                  const socket={send(){},close(){}};
+                  engine._ws=await createAudioTransport(socket,payload);
+                  await engine._setupAudio({audio_mode:'full_duplex'},payload);
                   const reused = engine._audioSession.audioContext === context && engine._audioSession.mediaStream === stream;
                   const frames = [];
                   const tap = context.createScriptProcessor(256, 1, 1);
@@ -79,7 +85,7 @@ def test_prepared_browser_renders_initial_samples_after_slow_worklet_load():
                       data.setInt16(1+i*2, sample, true);
                       expected.push(sample);
                     }
-                    engine._handleMessage({data:buffer});
+                    deliverSocket(socket,buffer);
                   }
                   let timer;
                   try {

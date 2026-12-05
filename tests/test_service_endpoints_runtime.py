@@ -34,26 +34,12 @@ class ServiceValidationError(ValueError):
         self.translation_placeholders = translation_placeholders
 
 
-def _load_endpoint_contract():
-    """Use the pure production endpoint model and its HA transport adapter."""
-    package_name = "_service_endpoint_kind_contract"
-    package = types.ModuleType(package_name)
-    package.__path__ = [str(PKG_DIR)]
-    sys.modules[package_name] = package
-    name = f"{package_name}.phone_endpoint"
-    spec = importlib.util.spec_from_file_location(name, PKG_DIR / "phone_endpoint.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+from tests.support.module_loader import load_voip_stack_module
 
-
-_ENDPOINT_CONTRACT = _load_endpoint_contract()
+_ENDPOINT_CONTRACT = load_voip_stack_module("pbx.account.phone_endpoint")
 EndpointKind = _ENDPOINT_CONTRACT.EndpointKind
 PhoneEndpoint = _ENDPOINT_CONTRACT.PhoneEndpoint
-
-
-EndpointRegistry = importlib.import_module(f"{_ENDPOINT_CONTRACT.__package__}.endpoint_registry").EndpointRegistry
+EndpointRegistry = load_voip_stack_module("pbx.account.endpoint_registry").EndpointRegistry
 
 
 class _Registry(EndpointRegistry):
@@ -91,20 +77,10 @@ def _load_service_endpoints(
     exceptions = types.ModuleType("homeassistant.exceptions")
     exceptions.ServiceValidationError = ServiceValidationError
     exceptions.ConfigEntryError = type("ConfigEntryError", (Exception,), {})
-    authorization = types.ModuleType(f"{PKG_NAME}.authorization")
+    authorization = types.ModuleType(f"{PKG_NAME}.ha.web.authorization")
     authorization.async_require_service_endpoint_control = require_endpoint
     authorization.async_require_service_entity_control = require_entities
-    const = types.ModuleType(f"{PKG_NAME}.const")
-    const.DOMAIN = "voip_stack"
-    const.CONF_SIP_ACCOUNTS = "sip_accounts"
-    const.HA_PEER_FALLBACK_NAME = "Home Assistant"
-    const.HA_SOFTPHONE_DEVICE_ID = "ha-softphone"
-    phone_endpoint = types.ModuleType(f"{PKG_NAME}.phone_endpoint")
-    phone_endpoint.DEFAULT_ENDPOINT_ID = "default"
-    phone_endpoint.EndpointKind = EndpointKind
-    phone_endpoint.PhoneEndpoint = PhoneEndpoint
-    phone_endpoint.ha_client_endpoint = _ENDPOINT_CONTRACT.ha_client_endpoint
-    runtime_data = types.ModuleType(f"{PKG_NAME}.runtime_data")
+    runtime_data = types.ModuleType(f"{PKG_NAME}.ha.runtime.entry")
     runtime_data.sip_registrar = lambda _hass: None
     runtime_data.endpoint_directory = lambda hass: hass.data.get(
         "voip_stack", {}
@@ -112,7 +88,7 @@ def _load_service_endpoints(
     runtime_data.preferred_browser_phone = lambda hass: runtime_data.endpoint_directory(
         hass
     ).get("default")
-    service_errors = types.ModuleType(f"{PKG_NAME}.service_errors")
+    service_errors = types.ModuleType(f"{PKG_NAME}.ha.runtime.errors")
     def _service_error(message, key, **placeholders):
         translated = {name: str(value) for name, value in placeholders.items()}
         return ServiceValidationError(
@@ -124,10 +100,10 @@ def _load_service_endpoints(
 
     service_errors.service_error = _service_error
 
-    module_name = f"{PKG_NAME}.service_endpoints"
+    module_name = f"{PKG_NAME}.ha.services.service_endpoints"
     spec = importlib.util.spec_from_file_location(
         module_name,
-        PKG_DIR / "service_endpoints.py",
+        PKG_DIR / "ha/services/service_endpoints.py",
     )
     if spec is None or spec.loader is None:
         raise RuntimeError("cannot load service_endpoints.py")
@@ -138,13 +114,11 @@ def _load_service_endpoints(
         "homeassistant.config_entries": config_entries,
         "homeassistant.exceptions": exceptions,
         authorization.__name__: authorization,
-        const.__name__: const,
-        phone_endpoint.__name__: phone_endpoint,
         runtime_data.__name__: runtime_data,
         service_errors.__name__: service_errors,
     }
-    store_name = f"{PKG_NAME}.store"
-    store_spec = importlib.util.spec_from_file_location(store_name, PKG_DIR / "store.py")
+    store_name = f"{PKG_NAME}.ha.configuration.store"
+    store_spec = importlib.util.spec_from_file_location(store_name, PKG_DIR / "ha/configuration/store.py")
     if store_spec is None or store_spec.loader is None:
         raise RuntimeError("cannot load store.py")
     store = importlib.util.module_from_spec(store_spec)
@@ -165,7 +139,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         # Keep the production identity visible to mutation dispatch without
         # leaking this unit's HA storage adapter into later native tests.
-        store_binding = patch.dict(sys.modules, {f"{PKG_NAME}.store": store})
+        store_binding = patch.dict(sys.modules, {f"{PKG_NAME}.ha.configuration.store": store})
         store_binding.start()
         self.addCleanup(store_binding.stop)
         self.hass = types.SimpleNamespace(
@@ -402,7 +376,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.hass.config.location_name = ""
         self.assertEqual(
             self.module.browser_endpoint_name(self.hass, "default"),
-            "Home Assistant",
+            "voip-stack",
         )
 
     async def test_unresolved_esp_device_uses_exact_ephemeral_permissions(self) -> None:

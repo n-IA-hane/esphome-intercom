@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
 import importlib.util
 from pathlib import Path
 import sys
@@ -32,7 +34,7 @@ def _load(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = PKG_DIR / ("core" if is_core else "") / Path(*name.split(".")).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -44,8 +46,8 @@ def _load(name: str):
 audio_format = _load("audio_format")
 sdp = _load("sdp")
 sip = _load("sip")
-sip_listener = _load("sip_listener")
-media_offer_answer = _load("media_offer_answer")
+sip_listener = _load("drivers.sip.sip_listener")
+media_offer_answer = _load("core.media.media_offer_answer")
 validate_direct_video_reoffer = media_offer_answer.validate_direct_video_reoffer
 validate_bridged_video_reoffer = media_offer_answer.validate_bridged_video_reoffer
 
@@ -173,7 +175,7 @@ class WildixVideoReinviteReplayTest(unittest.IsolatedAsyncioTestCase):
         )
 
         def offer(direction: str) -> bytes:
-            return sdp.build_offer_directional(
+            return media_inputs.build_offer_directional(
                 remote_ip,
                 remote_ip,
                 53860,

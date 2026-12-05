@@ -8,7 +8,7 @@ from .voip_phase1_support import (
     _load_intercom_module, audio_format, sip, sip_client, sip_trunk,
 )
 
-trunk_signaling = _load_intercom_module("trunk_signaling")
+trunk_signaling = _load_intercom_module("drivers.sip.trunk_signaling")
 
 
 @pytest.mark.asyncio

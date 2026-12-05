@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
 from .voip_phase1_support import (
     roster,
     router,
@@ -60,7 +61,7 @@ class RouterContractTest(unittest.TestCase):
                 self.assertEqual(decision.sip_uri, target if target.startswith(("sip:", "sips:")) else f"sip:{target}")
         self.assertEqual(router.resolve_ha_router("*42", lookalikes, trunk_ready=True).action, router.RouteAction.TRUNK)
         disabled = roster.RosterEntry("*42", enabled=False)
-        self.assertEqual(router.resolve_ha_router("*42", [*lookalikes, disabled], trunk_ready=True).status, 403)
+        self.assertEqual(route_refusal_response(router.resolve_ha_router("*42", [*lookalikes, disabled], trunk_ready=True)).status, 403)
 
     def test_secure_sip_uri_stays_on_the_direct_tls_route(self) -> None:
         target = "sips:door@pbx.example:5061"
@@ -328,7 +329,7 @@ class RouterContractTest(unittest.TestCase):
         number = "+12025550100"
         unavailable = router.resolve_ha_router(number, [], trunk_ready=False)
         self.assertEqual(unavailable.action, router.RouteAction.REJECT)
-        self.assertEqual(unavailable.status, 503)
+        self.assertEqual(route_refusal_response(unavailable).status, 503)
         self.assertEqual(
             unavailable.reason,
             router.RouteReason.TRUNK_UNAVAILABLE,
@@ -359,7 +360,7 @@ class RouterContractTest(unittest.TestCase):
         )
         self.assertEqual(unavailable.action, router.RouteAction.REJECT)
         self.assertEqual(unavailable.target, "**621")
-        self.assertEqual(unavailable.status, 503)
+        self.assertEqual(route_refusal_response(unavailable).status, 503)
         self.assertEqual(
             unavailable.reason,
             router.RouteReason.TRUNK_UNAVAILABLE,
@@ -434,7 +435,7 @@ class RouterContractTest(unittest.TestCase):
         decision = router.route_inbound_trunk(ctx, [], trunk_ready=False)
         self.assertEqual(decision.action, router.RouteAction.REJECT)
         self.assertEqual(decision.reason, router.RouteReason.ROUTE_NOT_FOUND)
-        self.assertEqual(decision.status, 404)
+        self.assertEqual(route_refusal_response(decision).status, 404)
 
     def test_trunk_inbound_hint_resolves_phonebook_extension_alias(self) -> None:
         entries = roster.parse_roster_json(

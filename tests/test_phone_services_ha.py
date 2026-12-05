@@ -1,5 +1,8 @@
 """Standard LDAP composition through public HA setup and private native RPC."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from unittest.mock import AsyncMock
 
 import pytest
@@ -26,8 +29,8 @@ def directory_actions(native):
 
 
 async def test_public_entry_setup_starts_ldap_and_privately_configures_native(phone_lab, monkeypatch, socket_enabled):
-    from custom_components import voip_stack
-    from custom_components.voip_stack import mailbox
+    from custom_components.voip_stack.ha.composition import integration as voip_stack
+    from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
     lab = phone_lab
     directory_actions(lab.native.runtime_data)
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
@@ -35,13 +38,13 @@ async def test_public_entry_setup_starts_ldap_and_privately_configures_native(ph
     for name in ("_async_setup_shared", "_async_apply_assist_intents", "_async_start_sip_trunk",
                  "_initialize_directory"):
         monkeypatch.setattr(voip_stack, name, AsyncMock())
-    monkeypatch.setattr(mailbox, "async_setup_mailboxes", AsyncMock())
+    monkeypatch.setattr(mailbox_observers, "async_setup_mailboxes", AsyncMock())
     monkeypatch.setattr(lab.hass.config_entries, "async_forward_entry_setups", AsyncMock())
 
     async def sip(_hass):
-        from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-        owner = SipEndpointRuntime(allow_dark_sessions=True)
-        owner.attach_component("registrar", lab.registrar)
+        from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+        owner = CallRegistry(allow_dark_sessions=True)
+        _integration_services(lab.hass).attach("registrar", lab.registrar)
         owner.activate()
         lab.entry.runtime_data.sip = owner
         return True

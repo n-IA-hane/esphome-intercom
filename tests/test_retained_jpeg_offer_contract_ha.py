@@ -1,17 +1,30 @@
 """Retained JPEG receiver limits survive public HA parking and compensation."""
 
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
+from .browser_document_test_inputs import connect_browser
 from dataclasses import asdict, replace
 import asyncio as asyncio
 import json
 import pytest
 from tests import test_owned_video_hold_sequence_ha as held
+from tests import retained_video_peer
+from .native_video_test_inputs import native_relation, current_video
 from tests.test_queue_call_ha import queue_lab as queue_lab
 from tests.test_trunk_calls_ha import trunks as trunks
 from tests.test_parked_browser_video_retarget_ha import pickup, verify_resumed_browser_media
-from custom_components.voip_stack import video_ws_view
+from custom_components.voip_stack.ha.web import video_ws_view
 from custom_components.voip_stack.core import sdp
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
 pytestmark = pytest.mark.ha
 lab = held.lab
@@ -41,7 +54,7 @@ def independent_240px_peer(monkeypatch, request):
             )
 
         monkeypatch.setattr(sdp, "plan_browser_video_offer", bounded_local_offer)
-    original = held.HeldEndpointPeer
+    original = retained_video_peer.VideoPeer
 
     class Strict240Peer(original):
         def __init__(self, *args, **kwargs):
@@ -102,7 +115,7 @@ def independent_240px_peer(monkeypatch, request):
             finally:
                 self.phone.respond = respond
 
-    monkeypatch.setattr(held, "HeldEndpointPeer", Strict240Peer)
+    monkeypatch.setattr(retained_video_peer, "VideoPeer", Strict240Peer)
 
 
 def format_contract(fmt):
@@ -123,7 +136,13 @@ async def test_public_park_and_browser701_keep_retained240px_receiver_contract(
         capabilities=frozenset({"audio", "dtmf", "video"}),
     )
     state.lab.runtime.endpoints.register(picker)
-    state.lab.runtime.softphone_presence[picker.endpoint_id] = 1
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    entity = er.async_get(state.lab.hass).async_get_or_create("event", "voip_stack", picker.endpoint_id,
+        config_entry=config_entry(state.lab.hass), suggested_object_id=picker.username)
+    state.lab.runtime.endpoints.update(picker.endpoint_id, entity_ids=(entity.entity_id,))
+    connect_browser(state.lab.runtime, picker.endpoint_id, document_id="new-browser-owner",
+        user_id=state.context.user_id)
     state.lab.roster.append(
         RosterEntry(
             picker.username,
@@ -132,12 +151,10 @@ async def test_public_park_and_browser701_keep_retained240px_receiver_contract(
         )
     )
     state.lab.runtime.directory.replace(state.lab.roster)
-    initial_video = video_ws_view._active_video_session(
-        state.lab.hass, state.endpoint.endpoint_id
-    )
+    initial_video = native_relation(state).component.codec
     initial = {
         "dialog_send": format_contract(state.client.dialog.send_video_format),
-        "browser_hello": video_ws_view._video_negotiation_payload(initial_video),
+        "browser_hello": state.video_boundary.json[0],
     }
     assert initial_video.send_video_format.image_attributes is not None
     assert (
@@ -161,14 +178,11 @@ async def test_public_park_and_browser701_keep_retained240px_receiver_contract(
         "application_remote_sdp": str(getattr(application.invite, "remote_sdp", "")),
     }
     await pickup(state, picker)
-    await held.wait_until(
-        lambda: (
-            video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
-            is not None
-        )
-    )
-    video = video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
-    hello = video_ws_view._video_negotiation_payload(video)
+    await held.wait_until(lambda: current_video(state) is not None)
+    from .test_retained_browser_video_handoff_ha import attach_recipient_video
+    await attach_recipient_video(state, picker, current_video(state))
+    video = native_relation(state).component.codec
+    hello = state.video_boundary.json[0]
     evidence = {
         "initial": initial,
         "after_park": after_park,
@@ -204,7 +218,7 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
 ):
     state = source_call
     await held.verify_browser_media(state)
-    from custom_components.voip_stack.bridge_media_updates import (
+    from custom_components.voip_stack.ha.media.source_offer import (
         compensate_source_media, prepare_source_video_update,
     )
 
@@ -227,7 +241,7 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
     )
     await publish_prepared_source(state, first)
     assert "a=imageattr:" not in state.client.dialog.local_sdp_body
-    state.owned._refresh_dialog()
+    state.source = await state.driver.acquire_source()
     first_removed = next(
         i
         for i, row in enumerate(state.peer.contracts)
@@ -235,8 +249,8 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
     )
     before_rollback = len(state.peer.contracts)
     assert await compensate_source_media(state.lab.hass, state.call_id, first,
-        owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client) is not None
-    state.owned._refresh_dialog()
+        owner_guard=lambda: state.source_leg.driver.current() and state.source_leg.dialog is state.client) is not None
+    state.source = await state.driver.acquire_source()
     second = await prepare_source_video_update(
         state.lab.hass,
         state.call_id,
@@ -247,8 +261,8 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
     )
     await publish_prepared_source(state, second)
     assert await compensate_source_media(state.lab.hass, state.call_id, second,
-        owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client) is not None
-    state.owned._refresh_dialog()
+        owner_guard=lambda: state.source_leg.driver.current() and state.source_leg.dialog is state.client) is not None
+    state.source = await state.driver.acquire_source()
     evidence = {
         "offers": state.peer.contracts,
         "before_rollback": before_rollback,
@@ -276,16 +290,16 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limits(
-    queue_lab, trunks, tmp_path
+    queue_lab, trunks, tmp_path, hass_admin_user
 ):
     import socket
     import asyncio
-    from custom_components.voip_stack import audio_ws_view
-    from custom_components.voip_stack.const import (
+    from custom_components.voip_stack.ha.web import audio_ws_view
+    from custom_components.voip_stack.ha.configuration.const import (
         CONF_SIP_VIDEO,
         CONF_VIDEO_CAMERA_SEND,
     )
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     state = queue_lab
     entry = config_entry(state.hass)
@@ -301,7 +315,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
     state.runtime.transport_config.update(
         {CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True}
     )
-    from custom_components.voip_stack import endpoint_runtime
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
 
     await endpoint_runtime.async_stop_sip_endpoint(state.hass)
     assert await endpoint_runtime.async_start_sip_endpoint(state.hass)
@@ -324,16 +338,18 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
         availability="available",
         capabilities=frozenset({"audio", "dtmf", "video"}),
     )
-    for endpoint in (controller, picker):
+    from homeassistant.core import Context
+    from homeassistant.helpers import entity_registry as er
+    context = Context(user_id=hass_admin_user.id)
+    for endpoint, document_id in ((controller, "uas-controller-owner"), (picker, "new-browser-owner")):
         state.runtime.endpoints.register(endpoint)
-        state.runtime.softphone_presence[endpoint.endpoint_id] = 1
-        state.roster.append(
-            RosterEntry(
-                endpoint.username,
-                name=endpoint.name,
-                metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id},
-            )
-        )
+        entity = er.async_get(state.hass).async_get_or_create("event", "voip_stack", endpoint.endpoint_id,
+            config_entry=entry, suggested_object_id=endpoint.username)
+        state.runtime.endpoints.update(endpoint.endpoint_id, entity_ids=(entity.entity_id,))
+        connect_browser(state.runtime, endpoint.endpoint_id, document_id=document_id,
+            user_id=hass_admin_user.id)
+        state.roster.append(RosterEntry(endpoint.username, name=endpoint.name,
+            metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id}))
     state.runtime.directory.replace(state.roster)
     tasks = []
     caller = None
@@ -348,7 +364,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
             image_attributes=sdp.parse_imageattr(RECEIVER)[1],
         )
         from tests.test_trunk_calls_ha import sip_test_account
-        from custom_components.voip_stack.sip_client import SipCallClient
+        from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
         from custom_components.voip_stack.core.audio_format import AudioFormat
 
         source = PhoneEndpoint(
@@ -379,7 +395,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
             video_direction="recvonly",
             generic_video_relay=True,
         )
-        from custom_components.voip_stack.sip_client import PreparedDialogMediaUpdate
+        from custom_components.voip_stack.drivers.sip.sip_client import PreparedDialogMediaUpdate
 
         peer_updates = []
 
@@ -424,37 +440,27 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
             == "ringing"
         )
         call_id = caller.dialog_ids.call_id
-        await state.hass.services.async_call(
-            "voip_stack",
-            "answer",
-            {
-                "device_id": controller.device_id,
-                "call_id": call_id,
-                "media_client_id": "uas-controller-owner",
-                "send_video": True,
-            },
-            blocking=True,
-        )
+        from types import SimpleNamespace
+        from .test_retained_browser_video_handoff_ha import attach_recipient_audio, attach_recipient_video
+        from custom_components.voip_stack.pbx.bridge.participation import select_participant
+        picked = SimpleNamespace(lab=state, call_id=call_id, tasks=tasks, context=context)
+        answer = asyncio.create_task(state.hass.services.async_call("voip_stack", "answer", {
+            "device_id": controller.device_id, "call_id": call_id,
+            "media_client_id": "uas-controller-owner", "send_video": True,
+            "accept_video": True}, blocking=True, context=context))
+        tasks.append(answer)
+        picked.audio, picked.boundary = await attach_recipient_audio(picked, controller,
+            client_id="uas-controller-owner", command=answer)
+        await answer
         assert await caller.wait_for_final(timeout=3) == "in_call"
         tasks.append(asyncio.create_task(caller.wait_for_dialog_termination()))
-        audio = audio_ws_view._active_softphone_media_session(
-            state.hass, controller.endpoint_id
-        )
-        boundary = held.BrowserBoundary()
-        tasks.append(
-            asyncio.create_task(
-                audio_ws_view._run_audio_session(
-                    state.hass, boundary, audio, endpoint_id=controller.endpoint_id
-                )
-            )
-        )
-        await asyncio.wait_for(boundary.ready.wait(), 2)
-        await held.wait_until(lambda: audio.audio_leg.stream.rtp_transport is not None)
-        initial = video_ws_view._active_video_session(
-            state.hass, controller.endpoint_id
-        )
-        assert initial is not None and initial.can_send
-        initial_hello = video_ws_view._video_negotiation_payload(initial)
+        session = state.calls.get_session(call_id)
+        picked.source_leg = select_participant(session, peer_of=find_document_participant(session, controller.endpoint_id).leg_id)
+        await held.wait_until(lambda: current_video(picked) is not None)
+        initial = current_video(picked)
+        assert initial is not None and initial.port.document_can_send
+        await attach_recipient_video(picked, controller, initial)
+        initial_hello = picked.video_boundary.json[0]
         parked = await asyncio.wait_for(
             state.hass.services.async_call(
                 "voip_stack",
@@ -466,17 +472,11 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
             5,
         )
         assert parked["call_id"] == call_id and parked["slot"] == "701"
-        from types import SimpleNamespace
-        picked = SimpleNamespace(lab=state, call_id=call_id, tasks=tasks)
         await pickup(picked, picker)
-        await held.wait_until(
-            lambda: (
-                video_ws_view._active_video_session(state.hass, picker.endpoint_id)
-                is not None
-            )
-        )
-        video = video_ws_view._active_video_session(state.hass, picker.endpoint_id)
-        hello = video_ws_view._video_negotiation_payload(video)
+        await held.wait_until(lambda: current_video(picked) is not None)
+        video = native_relation(picked).component.codec
+        await attach_recipient_video(picked, picker, current_video(picked))
+        hello = picked.video_boundary.json[0]
         (tmp_path / "uas-imageattr-boundaries.json").write_text(
             json.dumps(
                 {
@@ -500,40 +500,33 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
         from aiohttp import WSMsgType
         from types import SimpleNamespace
         import struct
-        from custom_components.voip_stack.audio_ws import (
+        from custom_components.voip_stack.core.media.audio_ws import (
             encode_audio_frame,
             decode_audio_frame,
         )
         from custom_components.voip_stack.core import rtp
 
-        audio = audio_ws_view._active_softphone_media_session(
-            state.hass, picker.endpoint_id
-        )
+        audio = picked.audio
         picked_boundary = picked.boundary
         rate, _pcm, channels, ptime = picked_boundary.json[0]["tx_format"].split(":")
         samples = round(int(rate) * float(ptime) / 1000) * int(channels)
         peer_format = caller.dialog.send_format
-        for index in range(8):
-            picked_boundary.messages.put_nowait(
-                SimpleNamespace(
-                    type=WSMsgType.BINARY,
-                    data=encode_audio_frame(struct.pack("<h", -2345) * samples),
-                )
-            )
+        async def browser_microphone():
+            for _ in range(12):
+                picked_boundary.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                    data=encode_audio_frame(struct.pack("<h", -2345) * samples)))
+                await asyncio.sleep(float(ptime) / 1000)
+
+        async def independent_audio():
             source_samples = peer_format.audio_format.nominal_frame_samples
-            packet = rtp.RtpPacket(
-                peer_format.payload_type,
-                1000 + index,
-                index * source_samples,
-                0x11223344,
-                struct.pack("!h", 1234) * source_samples,
-            )
-            await state.hass.loop.sock_sendto(
-                audio_socket,
-                rtp.build_packet(packet),
-                (caller.dialog.remote_rtp_host, caller.dialog.remote_rtp_port),
-            )
-            await asyncio.sleep(0.02)
+            for index in range(8):
+                packet = rtp.RtpPacket(peer_format.payload_type, 1000 + index,
+                    index * source_samples, 0x11223344, struct.pack("!h", 1234) * source_samples)
+                await state.hass.loop.sock_sendto(audio_socket, rtp.build_packet(packet),
+                    (caller.dialog.remote_rtp_host, caller.dialog.remote_rtp_port))
+                await asyncio.sleep(peer_format.frame_ms / 1000)
+
+        await asyncio.gather(browser_microphone(), independent_audio())
         async with asyncio.timeout(2):
             while True:
                 pcm = decode_audio_frame(await picked_boundary.audio.get())
@@ -551,7 +544,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
     finally:
         for session in tuple(state.calls.sessions.values()):
             await state.calls.request_termination(
-                session.call_id, held.TerminationIntent.from_external("uas_test_cleanup")
+                session.call_id, legacy_intent_from(held.TerminationIntent, "uas_test_cleanup")
             )
         for task in tasks:
             if not task.done():
@@ -566,7 +559,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
 
 
 def test_offer_adapter_preserves_non_jpeg_and_other_jpeg_contract_fields():
-    from custom_components.voip_stack.bridge_media_updates import (
+    from custom_components.voip_stack.drivers.sip.bridge_contract import (
         _source_video_offer_kwargs,
     )
     from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -584,7 +577,7 @@ def test_offer_adapter_preserves_non_jpeg_and_other_jpeg_contract_fields():
         payload_type=103, encoding="H264", fmtp="packetization-mode=1"
     )
     vp8 = sdp.RtpVideoFormat(payload_type=104, encoding="VP8")
-    body = sdp.build_offer_directional(
+    body = media_inputs.build_offer_directional(
         "127.0.0.1",
         "127.0.0.1",
         40000,
@@ -612,7 +605,7 @@ def test_offer_adapter_preserves_non_jpeg_and_other_jpeg_contract_fields():
 
 async def test_compensation_returns_a_new_staged_full_answer_without_publishing_it():
     from types import SimpleNamespace
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
 
     previous = SimpleNamespace(call_id="wire", local_sdp_body="previous")
     candidate = SimpleNamespace(call_id="wire", local_sdp_body="accepted")
@@ -638,14 +631,14 @@ async def test_compensation_returns_a_new_staged_full_answer_without_publishing_
 
 
 async def publish_prepared_source(state, prepared):
-    from custom_components.voip_stack.media_leg_updates import prepare_accepted_leg_update
+    from custom_components.voip_stack.drivers.sip.media_leg_updates import prepare_accepted_leg_update
     assert prepared is not None
     old = state.client.dialog
-    update = await prepare_accepted_leg_update(state.lab.hass, state.call_id,
+    update = await prepare_accepted_leg_update(state.lab.calls, state.call_id,
         old, prepared.candidate, before_commit=prepared.commit,
-        validate_owner=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client)
+        validate_owner=lambda: state.source_leg.driver.current() and state.source_leg.dialog is state.client)
     await update.commit()
-    state.owned._refresh_dialog()
+    state.source = await state.driver.acquire_source()
     return state.client.dialog
 
 
@@ -662,10 +655,10 @@ def permanent_identity(state):
 async def test_accepted_resume_legacy_withdrawal_compensates_the_held_contract(
     source_call, tmp_path, unrelated_framerate_change,
 ):
-    from custom_components.voip_stack.bridge_media_updates import (
+    from custom_components.voip_stack.ha.media.source_offer import (
         compensate_source_media, prepare_source_video_update,
     )
-    from custom_components.voip_stack.video_media_leg import video_leg
+    from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
     state = source_call
     identity = permanent_identity(state)
     await state.lab.hass.services.async_call("voip_stack", "park",
@@ -683,7 +676,7 @@ async def test_accepted_resume_legacy_withdrawal_compensates_the_held_contract(
         # common media preparation. A previous Python snapshot is never edited.
         state.peer.answer_framerate = 13
     restored = await compensate_source_media(state.lab.hass, state.call_id, prepared,
-        owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client)
+        owner_guard=lambda: state.source_leg.driver.current() and state.source_leg.dialog is state.client)
     assert restored is not None and state.client.dialog is restored
     assert restored is not previous and restored.local_video_direction == previous.local_video_direction
     assert "a=imageattr:" not in restored.local_sdp_body
@@ -711,10 +704,9 @@ async def test_accepted_resume_legacy_withdrawal_compensates_the_held_contract(
 async def test_repeated_hold_rollback_preserves_current_legacy_receiver_contract(
     source_call, tmp_path, unrelated_framerate_change,
 ):
-    from custom_components.voip_stack.bridge_media_updates import (
+    from custom_components.voip_stack.ha.media.source_offer import (
         compensate_source_media, prepare_source_video_update,
     )
-    from custom_components.voip_stack.media_connections import prepare_source_application
     state = source_call
     await held.verify_browser_media(state)
     identity = permanent_identity(state)
@@ -723,12 +715,12 @@ async def test_repeated_hold_rollback_preserves_current_legacy_receiver_contract
     counts = []
     for cycle in range(2):
         before = len(state.peer.contracts)
-        plan = await prepare_source_application(state.owned, lambda _reason: None,
-            validate_source=lambda: state.owned.validate(media_idle=False))
+        plan = await state.driver.prepare_application(lambda _reason: None)
         try:
             assert owner.audio.attachment is original_audio and owner.video.attachment is original_video
             plan.commit()
             assert plan.media.video_hold.current and plan.media.video_hold.stream is owner.video
+            await held.wait_until(lambda: plan.media.counters["tx_silence"] >= 4)
         finally:
             await plan.rollback()
         assert len(state.peer.contracts) == before
@@ -748,9 +740,9 @@ async def test_repeated_hold_rollback_preserves_current_legacy_receiver_contract
             if unrelated_framerate_change:
                 state.peer.answer_framerate = 13
             restored = await compensate_source_media(state.lab.hass, state.call_id, prepared,
-                owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client)
+                owner_guard=lambda: state.source_leg.driver.current() and state.source_leg.dialog is state.client)
             assert restored is not None
-            state.owned._refresh_dialog()
+            state.source = await state.driver.acquire_source()
             assert "a=imageattr:" not in restored.local_sdp_body
             assert restored.send_video_format.max_framerate == (13 if unrelated_framerate_change else None)
             assert restored.recv_video_format.max_framerate is None

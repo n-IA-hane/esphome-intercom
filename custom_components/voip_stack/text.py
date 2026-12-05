@@ -10,8 +10,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .phone_entity import PhoneEndpointEntity
-from .endpoint_entity_manager import (
+from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     register_endpoint_entity_manager,
 )
@@ -72,9 +72,9 @@ class PhoneEndpointSettingText(PhoneEndpointEntity, TextEntity):
             self.async_write_ha_state()
 
     async def async_set_value(self, value: str) -> None:
-        from .browser_phone_runtime import async_set_ha_softphone_settings
+        from .ha.presentation.browser_phone_runtime import async_set_account_settings
 
-        await async_set_ha_softphone_settings(
+        await async_set_account_settings(
             self.hass,
             endpoint_id=self.endpoint.endpoint_id,
             **{self.entity_description.key: value},

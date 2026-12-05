@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack.automation_routing import has_native_route_window, route_window_snapshot
-from custom_components.voip_stack.runtime_data import registration_data
+from custom_components.voip_stack.ha.automation.automation_routing import has_native_route_window, route_window_snapshot
+from custom_components.voip_stack.ha.runtime.entry import registration_data
 
 pytestmark = pytest.mark.ha
 

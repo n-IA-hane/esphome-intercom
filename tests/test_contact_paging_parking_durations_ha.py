@@ -10,18 +10,28 @@ from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
-from custom_components.voip_stack import paging, parking, phonebook_services
-from custom_components.voip_stack.contact_config import (
+from custom_components.voip_stack.ha.services import phonebook_services
+from custom_components.voip_stack.ha.composition import paging as paging_plan
+from custom_components.voip_stack.ha.services import paging
+from custom_components.voip_stack.ha.composition import parking
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.ha.configuration.contact_config import (
     contact_dicts,
     materialize_contact_timeout,
-    replace_contacts,
 )
-from custom_components.voip_stack.duration_config import initialize_duration_config
-from custom_components.voip_stack.paging_config import normalize_paging_group
-from custom_components.voip_stack.parking_config import normalize_parking_config, parking_addresses, parking_settings
-from custom_components.voip_stack.parking_lot import ParkingLot
-from custom_components.voip_stack.roster import RosterError, parse_roster_json
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group
+from custom_components.voip_stack.ha.configuration.parking_config import (
+    normalize_parking_config,
+    parking_settings,
+)
+from custom_components.voip_stack.pbx.plan.directory import DirectoryService, ServiceDestination
+from custom_components.voip_stack.pbx.plan.parking_address import parking_addresses
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, RosterError, parse_roster_json
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+from tests.support.parking_inputs import parking_application_request
 
 from .test_contact_profile_ha import custom_integrations as custom_integrations, entry as entry
 
@@ -165,59 +175,65 @@ async def test_paging_form_materializes_its_own_limit_and_keeps_the_saved_choice
 
 
 async def test_announcement_resolves_current_owner_or_explicit_value_before_start(hass, duration_entry, monkeypatch):
+    from custom_components.voip_stack.ha.composition.paging_runtime import async_setup_paging
+
     started = []
     monkeypatch.setattr(paging, "async_require_service_admin", AsyncMock())
-    manager = SimpleNamespace(start=lambda _call, data: (
+    runtime = duration_entry.runtime_data = VoipStackRuntime({}, {}, {}, EndpointRegistry(), None)
+    manager = await async_setup_paging(hass, duration_entry)
+    assert runtime.paging is manager
+    monkeypatch.setattr(manager, "start", lambda data: (
         started.append(data) or SimpleNamespace(report=lambda: {"state": "queued"})))
-    monkeypatch.setattr(paging, "_manager", lambda _hass: manager)
-    data = {"targets": ["desk"], "media": "media-source://test", "wait": False}
-    call = ServiceCall(hass, "voip_stack", "announce", data, context=Context())
-    await paging.async_announce(call)
-    assert started[-1]["timeout"] == 83 and "timeout" not in call.data
-    hass.config_entries.async_update_entry(duration_entry, data={**duration_entry.data,
-        "service_timeouts": {**duration_entry.data["service_timeouts"], "announcement_timeout": 97}})
-    await paging.async_announce(call)
-    assert started[-1]["timeout"] == 97
-    await paging.async_announce(ServiceCall(hass, "voip_stack", "announce", {**data, "timeout": 11}, context=Context()))
-    assert started[-1]["timeout"] == 11
-    hass.config_entries.async_update_entry(duration_entry, data={**duration_entry.data, "service_timeouts": {}})
-    with pytest.raises(ServiceValidationError, match="Missing configured"):
+    try:
+        data = {"targets": ["desk"], "media": "media-source://test", "wait": False}
+        call = ServiceCall(hass, "voip_stack", "announce", data, context=Context())
         await paging.async_announce(call)
-    assert len(started) == 3
+        assert started[-1]["timeout"] == 83 and "timeout" not in call.data
+        hass.config_entries.async_update_entry(duration_entry, data={**duration_entry.data,
+            "service_timeouts": {**duration_entry.data["service_timeouts"], "announcement_timeout": 97}})
+        await paging.async_announce(call)
+        assert started[-1]["timeout"] == 97
+        await paging.async_announce(ServiceCall(hass, "voip_stack", "announce", {**data, "timeout": 11}, context=Context()))
+        assert started[-1]["timeout"] == 11
+        hass.config_entries.async_update_entry(duration_entry, data={**duration_entry.data, "service_timeouts": {}})
+        with pytest.raises(ServiceValidationError, match="Missing configured"):
+            await paging.async_announce(call)
+        assert len(started) == 3
+    finally:
+        await runtime.services.shutdown(None)
 
 
 async def test_saved_live_paging_cannot_inherit_an_absent_timeout(hass, duration_entry, monkeypatch):
     registry = SimpleNamespace(transition=Mock())
-    monkeypatch.setattr(paging, "call_registry", lambda _hass: registry)
-    monkeypatch.setattr(paging, "verified_paging_source", lambda *_args, **_kwargs: object())
-    monkeypatch.setattr(paging, "_manager", lambda _hass: SimpleNamespace(entry=duration_entry))
-    monkeypatch.setattr(paging, "paging_group_configs", lambda _entry: {"group": {"name": "Saved group"}})
-    contact = SimpleNamespace(metadata={"paging_group_id": "group"})
+    monkeypatch.setattr(paging_plan, "call_registry", lambda _hass: registry)
+    monkeypatch.setattr(paging_plan, "verified_paging_source", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(paging_plan, "paging_runtime", lambda _hass: SimpleNamespace(entry=duration_entry))
+    monkeypatch.setattr(paging_plan, "paging_group_configs", lambda _entry: {"group": {"name": "Saved group"}})
+    contact = RosterEntry("paging:group", service=ServiceDestination(DirectoryService.PAGING, "group"))
     with pytest.raises(ServiceValidationError):
-        paging.start_paging_application(hass, object(), object(), contact, "127.0.0.1")
+        paging_plan.start_paging_application(hass, object(), object(), contact, "127.0.0.1")
     registry.transition.assert_not_called()
 
 
-async def test_parking_arms_the_persisted_residence_and_missing_policy_disables_it(hass, duration_entry, monkeypatch):
-    owner = SipEndpointRuntime()
+async def test_parking_arms_the_persisted_residence_and_missing_policy_disables_it(hass, duration_entry):
+    owner = CallRegistry(allow_dark_sessions=True)
     owner.activate()
-    session = owner.upsert("duration-check", state="in_call", owner="parking")
-    lot = ParkingLot(("701",))
-    parked = lot.reserve(session)
-    settings = normalize_parking_config(duration_entry.data["parking"])
-    application = parking.ParkingCall(hass, session, None, parking._parking_contact(parked.slot),
-        "127.0.0.1", settings=settings, lot=lot, parked=parked)
-    session.control.bind_application(application)
-    owner.own_resource(session.call_id, f"parking:{session.call_id}", application, lambda _reason: None)
-    monkeypatch.setattr(parking, "call_registry", lambda _hass: owner)
-    monkeypatch.setattr(parking.ParkingCall, "answer", AsyncMock())
+    runtime = VoipStackRuntime({}, {}, {}, EndpointRegistry(), None, sip=owner)
+    duration_entry.runtime_data = runtime
+    parking.compose_parking(hass, runtime)
+    request, driver = parking_application_request(hass, owner, call_id="duration-check")
     start = asyncio.get_running_loop().time()
     try:
-        await parking.ParkingCall.run(application)
+        result = await parking.enter_parking_application(hass, request, "")
+        application = result.application
+        await asyncio.gather(*tuple(request.session.tasks))
+        parked = application.parked
+        assert application.settings.timeout == 217 and application.media_ready
         assert start + 217 <= parked.deadline <= asyncio.get_running_loop().time() + 217
         assert parked.timer is not None and not parked.timer.done()
+        assert driver.port is application.media.audio_leg and not driver.port.closed
     finally:
-        await lot.close()
-        await owner.shutdown()
+        await runtime.services.shutdown(owner)
+    assert driver.port.closes == 1
     hass.config_entries.async_update_entry(duration_entry, data={**duration_entry.data, "parking": {}})
     assert parking_settings(hass) == {"enabled": False, "unavailable_reason": "invalid_configuration"}

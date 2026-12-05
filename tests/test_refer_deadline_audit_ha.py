@@ -11,8 +11,9 @@ import pytest
 from custom_components.voip_stack.core import sip, sip_transfer
 from custom_components.voip_stack.core.sip_dialog import DialogKey, SubscriptionDialog
 from custom_components.voip_stack.core.sip_transaction import SIP_TIMER_F
-from custom_components.voip_stack.sip_application import SipApplicationMethods, SipEventSubscription
-from custom_components.voip_stack.sip_registrar import SipRegistrar
+from custom_components.voip_stack.drivers.sip.event_methods import SipEventSubscription
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistrar
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
@@ -87,11 +88,11 @@ async def test_ninety_second_operation_gets_lease_before_first_notify_and_one_fi
 
 
 async def test_refer_refresh_updates_registry_owner_in_monotonic_domain(hass, monkeypatch):
-    from custom_components.voip_stack import sip_application
+    from custom_components.voip_stack.drivers.sip import event_methods
 
     wire = NotifyWire()
     registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[], local_ip="127.0.0.1", local_sip_port=5060)
-    application = SipApplicationMethods(hass, registrar)
+    application = compose_sip_application(hass, registrar)
     notifier = sip_transfer.ReferNotifier(wire.dialog, 7, wire.send)
     async def follow_up(_request, _address, result):
         return await wire.send(result.follow_up.headers, result.follow_up.body)
@@ -108,7 +109,7 @@ async def test_refer_refresh_updates_registry_owner_in_monotonic_domain(hass, mo
         assert 44 < row.expires_at - asyncio.get_running_loop().time() <= 45
         # Wall-clock movement cannot expire the REFER usage or unrelated event.
         with monkeypatch.context() as context:
-            context.setattr(sip_application.time, "time", lambda: 10**12)
+            context.setattr(event_methods.time, "time", lambda: 10**12)
             application._notify_subscribers("irrelevant", event="presence")
             assert application.subscriptions[row.key] is row
             assert row.expires_at == notifier.expires_at

@@ -7,7 +7,7 @@ import math
 import re
 
 from .imageattr import merge_image_attributes, parse_imageattr
-from .media.codecs import STATIC_RTPMAP as STATIC_RTPMAP
+from .rtp_codecs import STATIC_RTPMAP as STATIC_RTPMAP
 from .sdp_document import SdpDocument
 from .sdp_types import SdpError
 

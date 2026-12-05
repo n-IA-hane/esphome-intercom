@@ -7,7 +7,7 @@ import pytest
 from tests.support.module_loader import load_voip_stack_module
 
 
-policy = load_voip_stack_module("phone_policy")
+policy = load_voip_stack_module("pbx.account.phone_policy")
 
 
 def test_unconfigured_phone_has_no_timeout_or_routing_work():

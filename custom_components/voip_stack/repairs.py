@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from .ha.configuration.device_identifiers import device_identifier_values
+from .ha.runtime.entry import integration_services as _integration_services
+
+
 from builtins import BaseExceptionGroup
 from collections.abc import Mapping
 from copy import deepcopy
-from inspect import signature
 import logging
 import math
 from pathlib import Path
@@ -20,24 +23,25 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (BooleanSelector, DeviceSelector, SelectSelector, SelectSelectorConfig,
     NumberSelector, NumberSelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType)
 
-from .const import DOMAIN
-from .runtime_data import runtime_data
+from .ha.configuration.const import DOMAIN
+from .ha.configuration.account_issues import (
+    async_sync_phone_identity_issue,
+    async_sync_account_route_issue,
+    async_sync_account_migration_issue,
+    async_report_account_migration_failure,
+)
+from .ha.runtime.archive_quarantine import async_sync_archive_record_issues
+from .ha.diagnostics.storage_issues import async_sync_ldap_record_issue
+from .ha.configuration.trunk_config import async_sync_trunk_migration_source_issue
 
 
 _LOGGER = logging.getLogger(__name__)
-MEDIA_CAPTURE_ISSUE_ID = "media_capture_enabled"
-ESPHOME_ACTION_ISSUE_PREFIX = "esphome_actions_"
-ESPHOME_ENDPOINT_COLLISION_ISSUE_PREFIX = "esphome_endpoint_collision_"
-_PHONE_ACTIONS = {
-    "start_call_on_line": (("dest", 3), ("line", 3), ("send_video", 0), ("receive_video", 0)),
-    "answer_call": (), "decline_call": (("reason", 3),), "hangup_call": (),
-}
 
 
 def _legacy_call_state_retirement_pair(hass, entry):
     """Identify only the obsolete singleton and its proven native replacement."""
     from homeassistant.helpers import device_registry as dr, entity_registry as er
-    from .phone_config import phone_endpoint_id
+    from .ha.configuration.phone_config import phone_endpoint_id
 
     if entry.state is not ConfigEntryState.MIGRATION_ERROR or entry.disabled_by:
         return None
@@ -68,8 +72,8 @@ def _legacy_call_state_retirement_pair(hass, entry):
             or device.config_entry_id != entry.entry_id
             or device.config_subentry_id != row.subentry_id):
         return None
-    native_keys = {value.removeprefix("phone_endpoint:") for domain, value in device.identifiers
-                   if domain == DOMAIN and value.startswith("phone_endpoint:")}
+    native_keys = {value.removeprefix("phone_endpoint:") for value in device_identifier_values(device, DOMAIN)
+                   if value.startswith("phone_endpoint:")}
     if not native_keys or not native_keys <= references:
         return None
     return legacy, current, device, deepcopy(row.as_dict())
@@ -175,13 +179,13 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
             if row.unique_id:
                 data["endpoint_id"] = row.unique_id.removeprefix("phone:")
             try:
-                from .sip_account_identity import async_migrate_account_identities
+                from .ha.configuration.sip_account_identity import async_migrate_account_identities
                 if entry.version < 7 or entry.minor_version < 4:
                     # The original migration owner must preflight missing
                     # logins and references before changing account keys.
                     if row.unique_id:
                         data.pop('endpoint_id', None)
-                    from .sip_account_identity import MIGRATION_PREVIOUS_USERNAME
+                    from .ha.configuration.sip_account_identity import MIGRATION_PREVIOUS_USERNAME
                     if row.data.get('username') and row.data['username'] != values['username']:
                         data.setdefault(MIGRATION_PREVIOUS_USERNAME, row.data['username'])
                     self.hass.config_entries.async_update_subentry(entry, row, data=data, title=values['name'])
@@ -190,7 +194,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
                 if retrying_migration:
                     await self.hass.config_entries.async_retry_migration(self.entry_id)
             except (HomeAssistantError, ValueError, TypeError) as error:
-                from .phone_config import PhoneIdentityConflict, PhoneRouteConflict
+                from .ha.configuration.account_records import PhoneIdentityConflict, PhoneRouteConflict
                 if isinstance(error, (PhoneIdentityConflict, PhoneRouteConflict)):
                     async_report_account_migration_failure(self.hass, entry, error)
                 errors["base"] = "migration_retry_failed"
@@ -211,8 +215,8 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
 
     async def _async_edit_legacy_account(self, entry, user_input):
         """Edit supported pre-subentry data through its existing config entry owner."""
-        from .phone_config import browser_phone_data
-        from .sip_registrar import generate_password, normalize_username
+        from .ha.configuration.phone_config import browser_phone_data
+        from .drivers.sip.sip_registrar import generate_password, normalize_username
         from homeassistant.config_entries import ConfigSubentry
 
         index, original_username = self._legacy[self.subentry_id]
@@ -278,7 +282,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
             if retrying_migration:
                 await self.hass.config_entries.async_retry_migration(self.entry_id)
             else:
-                from .sip_account_identity import async_migrate_account_identities
+                from .ha.configuration.sip_account_identity import async_migrate_account_identities
                 await async_migrate_account_identities(self.hass, entry)
         except (HomeAssistantError, OSError, ValueError, TypeError, RuntimeError):
             pass
@@ -302,18 +306,6 @@ class AccountMigrationRetryRepairFlow(AccountMigrationRepairFlow):
         return await self.async_step_confirm(user_input)
 
 
-def async_sync_trunk_migration_source_issue(hass, entry, *, blocked=False):
-    """Expose overlapping migration sources through their existing native owner."""
-    issue_id = "trunk_migration_source_conflict_" + entry.entry_id
-    if not blocked:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id,
-        is_fixable=True, is_persistent=True, severity=ir.IssueSeverity.ERROR,
-        translation_key="trunk_migration_source_conflict",
-        translation_placeholders={"entry": entry.title}, data={"entry_id": entry.entry_id})
-
-
 class TrunkMigrationSourceRepairFlow(RepairsFlow):
     """Retain both static definitions while explicitly disabling one source owner."""
 
@@ -322,7 +314,7 @@ class TrunkMigrationSourceRepairFlow(RepairsFlow):
         self._snapshot = None
 
     async def async_step_init(self, user_input=None):
-        from .trunk_config import legacy_trunk_source_conflicts
+        from .ha.configuration.trunk_config import legacy_trunk_source_conflicts
 
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
         if entry is None:
@@ -396,12 +388,12 @@ def _repair_number(value, *, integer=False):
 
 def _repair_field_constraints(kind, field):
     """Read the canonical validators' bounds without initializing a policy."""
-    from .duration_policy import SERVICE_TIMEOUT_LIMITS
-    from .mailbox_config import MAILBOX_MAX_SECONDS_LIMITS
-    from .parking_config import PARKING_DURATION_LIMITS
-    from .queue_policy import QUEUE_DURATION_LIMITS
-    from .ringing_policy import RINGING_TIMEOUT_LIMITS, RING_STEP_TIMEOUT_MINIMUM
-    from .sip_registration_policy import (
+    from .pbx.plan.durations import SERVICE_TIMEOUT_LIMITS
+    from .ha.configuration.mailbox_config import MAILBOX_MAX_SECONDS_LIMITS
+    from .ha.configuration.parking_config import PARKING_DURATION_LIMITS
+    from .apps.queue.policy import QUEUE_DURATION_LIMITS
+    from .pbx.plan.ringing_policy import RINGING_TIMEOUT_LIMITS, RING_STEP_TIMEOUT_MINIMUM
+    from .drivers.sip.sip_registration_policy import (
         AUDIO_RTCP_INTERVAL_FIELD, AUDIO_RTCP_MIN_INTERVAL,
         LOCAL_REDIRECT_HOPS_FIELD, LOCAL_REDIRECT_MAX_HOPS,
         REGISTRAR_POLICY_FIELDS, TRUNK_OPTIONS_FIELD,
@@ -483,7 +475,7 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
         return self._message(key, field=self._field_name(field), minimum=minimum, maximum=maximum)
 
     def _explain_values(self, owner, values):
-        from .duration_repair import _at_path
+        from .ha.configuration.duration_repair import _at_path
 
         problems = []
         numbers = {}
@@ -518,7 +510,7 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
         return "\n".join("- " + message for message in problems)
 
     async def async_step_init(self, user_input=None):
-        from .duration_repair import duration_repair_owners
+        from .ha.configuration.duration_repair import duration_repair_owners
 
         await self._async_load_messages()
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
@@ -540,7 +532,7 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
             "saved": self._message("saved_owner", owner=self._saved) if self._saved else ""})
 
     async def async_step_edit_durations(self, user_input=None):
-        from .duration_repair import _at_path, duration_repair_owners, duration_repair_update
+        from .ha.configuration.duration_repair import _at_path, duration_repair_owners, duration_repair_update
 
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
         if entry is None:
@@ -593,7 +585,7 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
 
     def _diagnostic(self, entry):
         """Explain a structural blocker without exposing exception text or data."""
-        from .duration_config import duration_migration_plan
+        from .ha.configuration.duration_config import duration_migration_plan
 
         try:
             duration_migration_plan(entry)
@@ -603,7 +595,7 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
         return self._message("ready_to_retry")
 
     async def async_step_confirm(self, user_input=None):
-        from .duration_repair import duration_repair_owners
+        from .ha.configuration.duration_repair import duration_repair_owners
 
         await self._async_load_messages()
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
@@ -618,13 +610,13 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
             if entry.state is ConfigEntryState.MIGRATION_ERROR:
                 await self.hass.config_entries.async_retry_migration(self.entry_id)
             else:
-                from . import async_migrate_entry
+                from .ha.configuration.migrations import async_migrate_entry
 
                 await async_migrate_entry(self.hass, entry)
         except (HomeAssistantError, OSError, ValueError, TypeError, RuntimeError, OverflowError):
             _LOGGER.debug("PBX migration retry failed entry=%s", self.entry_id, exc_info=True)
         else:
-            from .duration_config import duration_migration_plan
+            from .ha.configuration.duration_config import duration_migration_plan
             try:
                 data, updates = duration_migration_plan(entry)
             except (ValueError, TypeError, KeyError, OSError, RuntimeError, OverflowError):
@@ -669,8 +661,8 @@ class ManagedRecordRepairFlow(RepairsFlow):
         return await self.async_step_account()
 
     async def async_step_account(self, user_input=None):
-        from .esphome_native import device_info, normalize_mac, runtime_for_entry
-        from .sip_registrar import normalize_username
+        from .ha.runtime.esphome_inventory import device_info, normalize_mac, runtime_for_entry
+        from .drivers.sip.sip_registrar import normalize_username
         from homeassistant.helpers import device_registry as dr
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
         records = entry.data.get('esphome_phone_memberships' if self.membership_reference else 'managed_esphome_phones', {}) if entry is not None else {}
@@ -679,7 +671,7 @@ class ManagedRecordRepairFlow(RepairsFlow):
             return self.async_create_entry(data={})
         raw = records[record_key]
         saved = dict(raw) if isinstance(raw, dict) else {}
-        from .phone_queue_membership import membership_names, normalize_phone_queues
+        from .pbx.account.membership import membership_names, normalize_phone_queues
         try:
             queues = list(normalize_phone_queues(saved.get('queues')))
         except ValueError:
@@ -712,8 +704,8 @@ class ManagedRecordRepairFlow(RepairsFlow):
                         or not any(kind == dr.CONNECTION_NETWORK_MAC and normalize_mac(value) == mac
                                    for kind, value in device.connections)):
                     raise ValueError('Choose the original native hardware owner')
-                from .device_resolver import slugify_route_id
-                from .sip_registrar import generate_password
+                from .ha.runtime.esphome_inventory import slugify_route_id
+                from .drivers.sip.sip_registrar import generate_password
                 password = user_input.get('password') or saved.get('password')
                 if self.membership_reference and not password:
                     password = generate_password()
@@ -732,7 +724,7 @@ class ManagedRecordRepairFlow(RepairsFlow):
                     'conference_group': ', '.join(membership_names('ring_group', values['conference_group'])),
                     'conference_ring': bool(values['conference_ring']), 'membership_pending': {}, 'membership_observed': {},
                     'api_host': str(origin.data.get('host') or '')}
-                from .managed_phones import ManagedPhone
+                from .ha.configuration.managed_phones import ManagedPhone
                 ManagedPhone(**{key: value for key, value in corrected.items() if key in ManagedPhone.__dataclass_fields__})
                 if self.membership_reference:
                     memberships = dict(entry.data['esphome_phone_memberships'])
@@ -748,7 +740,7 @@ class ManagedRecordRepairFlow(RepairsFlow):
                 if entry.state is ConfigEntryState.MIGRATION_ERROR:
                     await self.hass.config_entries.async_retry_migration(entry.entry_id)
                 else:
-                    from .sip_account_identity import async_migrate_account_identities
+                    from .ha.configuration.sip_account_identity import async_migrate_account_identities
                     await async_migrate_account_identities(self.hass, entry)
                     if entry.state is ConfigEntryState.LOADED:
                         self.hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -771,40 +763,6 @@ class ManagedRecordRepairFlow(RepairsFlow):
         }))
 
 
-def async_sync_managed_record_issues(hass, entry, invalid):
-    """Retain each damaged payload and expose its existing native object for repair."""
-    prefix = 'managed_record_' + entry.entry_id + '_'
-    registry = ir.async_get(hass)
-    from homeassistant.helpers import device_registry as dr
-    for domain, issue_id in tuple(registry.issues):
-        if domain == DOMAIN and issue_id.startswith(prefix) and issue_id[len(prefix):] not in invalid:
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
-    for hardware in invalid:
-        device = dr.async_get(hass).async_get(hardware)
-        ir.async_create_issue(hass, DOMAIN, prefix + hardware, config_entry_id=entry.entry_id,
-            is_fixable=True, is_persistent=False,
-            severity=ir.IssueSeverity.ERROR, translation_key='managed_record_invalid',
-            translation_placeholders={'phone': (device.name_by_user or device.name or 'Saved phone account')
-                if device is not None else 'Saved phone account'},
-            data={'entry_id': entry.entry_id, 'hardware': hardware,
-                  **({'membership_reference': invalid[hardware]['membership_reference']}
-                     if isinstance(invalid[hardware], dict) and 'membership_reference' in invalid[hardware] else {})})
-
-
-def async_sync_esphome_account_setup_issue(hass, entry, device_id, *, pending):
-    """Preserve a migrated account while its firmware cannot register it yet."""
-    issue_id = 'esphome_account_setup_' + entry.entry_id + '_' + device_id
-    if not pending:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    from homeassistant.helpers import device_registry as dr
-    device = dr.async_get(hass).async_get(device_id)
-    ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id, is_fixable=False, is_persistent=False,
-        severity=ir.IssueSeverity.ERROR, translation_key='esphome_account_setup_required',
-        translation_placeholders={'phone': device.name if device is not None and device.name else 'ESPHome phone'},
-        learn_more_url='/config/devices/device/' + device_id)
-
-
 class ArchiveRecordRepairFlow(RepairsFlow):
     """Retry one restored recording with an explicitly selected native account."""
 
@@ -825,8 +783,8 @@ class ArchiveRecordRepairFlow(RepairsFlow):
         errors = {}
         if user_input is not None:
             from .core.media_archive import ArchiveError, MediaArchive
-            from .mailbox import archive_path
-            from .sip_account_identity import ha_account_username
+            from .ha.runtime.storage_paths import archive_path
+            from .ha.configuration.account_references import ha_account_username
             try:
                 username = ha_account_username(self.hass, user_input['account'])
                 path = archive_path(self.hass)
@@ -834,7 +792,7 @@ class ArchiveRecordRepairFlow(RepairsFlow):
                     raise ValueError('Select an existing account and configured media archive')
                 runtime = getattr(entry, 'runtime_data', None)
                 owner = getattr(runtime, 'sip', None)
-                archive = owner.component('media_archive') if owner is not None else None
+                archive = _integration_services(self.hass).get('media_archive') if owner is not None else None
                 archive = archive or MediaArchive(path, self.hass.async_add_executor_job)
                 identity = self.filename.removesuffix('.json').removesuffix('.pending')
                 scan = await archive.prepare_account_rebind({}, load_from_storage=True, record_ids={identity})
@@ -857,55 +815,6 @@ class ArchiveRecordRepairFlow(RepairsFlow):
             }))
 
 
-async def async_sync_archive_record_issues(hass, entry, faults):
-    """Report retained archive files without changing their payload or ownership."""
-    prefix = 'archive_record_' + entry.entry_id + '_'
-    registry = ir.async_get(hass)
-    from .mailbox import archive_path
-    root = archive_path(hass)
-    filenames = {issue_id[len(prefix):] for domain, issue_id in registry.issues
-                 if domain == DOMAIN and issue_id.startswith(prefix)} | set(faults)
-    if root is not None and filenames:
-        # A repaired but still present record needs explicit confirmation. Only
-        # an actual missing file closes its stale issue and quarantine entry.
-        def missing_files():
-            try:
-                if not root.is_dir():
-                    return set()
-            except OSError:
-                return set()
-            missing = set()
-            for filename in filenames:
-                if Path(filename).name != filename:
-                    continue
-                try:
-                    (root / filename).lstat()
-                except FileNotFoundError:
-                    missing.add(filename)
-                except OSError:
-                    continue
-            try:
-                return missing if root.is_dir() else set()
-            except OSError:
-                return set()
-        missing = await hass.async_add_executor_job(missing_files)
-        for filename in missing:
-            ir.async_delete_issue(hass, DOMAIN, prefix + filename)
-        faults = {filename: reason for filename, reason in faults.items() if filename not in missing}
-    for filename in faults:
-        ir.async_create_issue(hass, DOMAIN, prefix + filename, config_entry_id=entry.entry_id,
-            is_fixable=True, is_persistent=True,
-            severity=ir.IssueSeverity.ERROR, translation_key='archive_record_invalid',
-            translation_placeholders={'filename': filename}, data={'entry_id': entry.entry_id, 'filename': filename})
-    retained = {issue_id[len(prefix):].removesuffix('.json').removesuffix('.pending')
-                for domain, issue_id in registry.issues if domain == DOMAIN and issue_id.startswith(prefix)}
-    runtime = getattr(entry, 'runtime_data', None)
-    owner = getattr(runtime, 'sip', None)
-    archive = owner.component('media_archive') if owner is not None else None
-    if archive is not None:
-        archive.quarantine_records(retained)
-
-
 class LdapRecordRepairFlow(ConfirmRepairFlow):
     """Keep invalid configured directory rows visible until their source is corrected."""
 
@@ -925,277 +834,3 @@ class LdapRecordRepairFlow(ConfirmRepairFlow):
         if user_input is not None:
             result['errors'] = {'base': 'directory_record_invalid'}
         return result
-
-
-def async_sync_ldap_record_issue(hass, entry, faults):
-    """Publish one actionable configuration fault per directory generation."""
-    issue_id = 'ldap_record_invalid_' + entry.entry_id
-    if not faults:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    names = ', '.join(str(name)[:160] for name in list(faults.values())[:5])
-    ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id, is_fixable=True, is_persistent=False,
-        severity=ir.IssueSeverity.ERROR, translation_key='directory_record_invalid',
-        translation_placeholders={'objects': names, 'count': str(len(faults))},
-        learn_more_url='/config/integrations/integration/' + DOMAIN,
-        data={'entry_id': entry.entry_id})
-
-
-def async_sync_esphome_account_name_issue(hass, device_id, *, name="", error=None) -> None:
-    """Clear the enrollment issue once this ESP can supply its SIP username."""
-    issue_id = f"esphome_account_name_{device_id}"
-    if error is None:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    placeholders = {"phone": str(name)}
-    if error.value is not None:
-        placeholders["username"] = error.value
-    ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=False, is_persistent=False,
-        severity=ir.IssueSeverity.WARNING, translation_key=error.issue, translation_placeholders=placeholders,
-        learn_more_url=f"/config/devices/device/{device_id}")
-
-
-def async_sync_esphome_endpoint_collision_issue(hass, device_id, *, name="", error=None) -> None:
-    """Expose one rejected native identity without rewriting either owner."""
-    issue_id = f"{ESPHOME_ENDPOINT_COLLISION_ISSUE_PREFIX}{device_id}"
-    if error is None:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=False,
-        is_persistent=False, severity=ir.IssueSeverity.WARNING,
-        translation_key="esphome_endpoint_collision",
-        translation_placeholders={"phone": str(name), "field": error.field, "value": error.value},
-        learn_more_url=f"/config/devices/device/{device_id}")
-
-
-def async_sync_phone_identity_issue(hass, entry, error=None) -> None:
-    """Expose an inconsistent identity without guessing or rewriting either ID."""
-    issue_id = "phone_identity_conflict_" + entry.entry_id
-    if error is None:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ownership = {"config_entry_id": entry.entry_id}
-    subentry_id = str(getattr(error, "subentry_id", "") or "")
-    if subentry_id in entry.subentries and "config_subentry_id" in signature(ir.async_create_issue).parameters:
-        ownership["config_subentry_id"] = subentry_id
-    ir.async_create_issue(hass, DOMAIN, issue_id, **ownership, is_fixable=True,
-        is_persistent=False, severity=ir.IssueSeverity.ERROR,
-        translation_key="phone_identity_conflict", translation_placeholders={
-            "phone": str(getattr(error, "phone", entry.title)),
-            "canonical": str(getattr(error, "canonical", "")),
-            "legacy": str(getattr(error, "legacy", "")),
-        }, data={"entry_id": entry.entry_id})
-
-
-def async_sync_account_route_issue(hass, entry, error=None) -> None:
-    """Identify the routing conflict that blocks the account upgrade."""
-    issue_id = "account_route_conflict_" + entry.entry_id
-    if error is None:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id,
-        is_fixable=True, is_persistent=False, severity=ir.IssueSeverity.ERROR,
-        translation_key="account_route_conflict",
-        translation_placeholders={"phone": error.phone, "route": error.route},
-        data={"entry_id": entry.entry_id})
-
-
-def _migration_error_origin(error) -> str:
-    """Name code locations, never exception values which may contain credentials."""
-    pending, origins = [error], []
-    while pending and len(origins) < 4:
-        current = pending.pop(0)
-        if isinstance(current, BaseExceptionGroup):
-            pending[0:0] = current.exceptions[:4]
-            continue
-        trace = current.__traceback__
-        if trace is None:
-            origins.append(type(current).__name__)
-            continue
-        while trace.tb_next is not None:
-            trace = trace.tb_next
-        code = trace.tb_frame.f_code
-        origins.append(f"{type(current).__name__} at {Path(code.co_filename).name}:{trace.tb_lineno} ({code.co_name})")
-    return "; ".join(origins)
-
-
-def async_sync_account_migration_issue(hass, entry, error=None) -> None:
-    """Keep storage/programming failures separate from proven identity conflicts."""
-    issue_id = "account_migration_failed_" + entry.entry_id
-    if error is None:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id,
-        is_fixable=True, is_persistent=False, severity=ir.IssueSeverity.ERROR,
-        translation_key="account_migration_failed", translation_placeholders={
-            "error_type": type(error).__name__, "source": _migration_error_origin(error),
-        }, data={"entry_id": entry.entry_id})
-
-
-def async_report_account_migration_failure(hass, entry, error) -> None:
-    """Publish the matching repair and bounded, non-secret diagnostic fields."""
-    from .phone_config import PhoneIdentityConflict, PhoneRouteConflict
-
-    identity = isinstance(error, PhoneIdentityConflict)
-    route = isinstance(error, PhoneRouteConflict)
-    async_sync_phone_identity_issue(hass, entry, error if identity else None)
-    async_sync_account_route_issue(hass, entry, error if route else None)
-    async_sync_account_migration_issue(hass, entry, None if identity or route else error)
-    if identity:
-        _LOGGER.error("Cannot migrate SIP account identities entry=%s: phone=%r native=%r previous=%r subentry=%r",
-            entry.entry_id, error.phone, error.canonical, error.legacy, error.subentry_id)
-    elif route:
-        _LOGGER.error("Cannot migrate SIP account routes entry=%s: account=%r route=%r",
-            entry.entry_id, error.phone, error.route)
-    else:
-        _LOGGER.error("Cannot migrate SIP accounts entry=%s: %s; no identity conflict was established",
-            entry.entry_id, _migration_error_origin(error))
-
-
-def async_sync_runtime_issues(hass: HomeAssistant) -> None:
-    """Expose private media capture while enabled and clear stale warnings."""
-
-    async_sync_pbx_configuration_issues(hass)
-    runtime = runtime_data(hass)
-    if runtime is not None and runtime.media_capture:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            MEDIA_CAPTURE_ISSUE_ID,
-            is_fixable=False,
-            is_persistent=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=MEDIA_CAPTURE_ISSUE_ID,
-        )
-        return
-    ir.async_delete_issue(hass, DOMAIN, MEDIA_CAPTURE_ISSUE_ID)
-
-
-def async_sync_esphome_action_issue(hass: HomeAssistant, device: dict) -> None:
-    """Report an incomplete ESP phone control surface without changing it."""
-
-    device_id = str(device.get("device_id") or "").strip()
-    if not device_id:
-        return
-    issue_id = f"{ESPHOME_ACTION_ISSUE_PREFIX}{device_id}"
-    from homeassistant.helpers import device_registry as dr
-    from .esphome_native import device_info, normalize_mac, runtime_for_entry, verified_action_names
-    hardware = dr.async_get(hass).async_get(device_id)
-    if hardware is None:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    origin = hass.config_entries.async_get_entry(str(hardware.config_entry_id or ""))
-    native = runtime_for_entry(origin)
-    info = device_info(native)
-    if info is None or origin is None:
-        return
-    try:
-        mac = normalize_mac(info.mac_address)
-        owns_hardware = any(kind == dr.CONNECTION_NETWORK_MAC and normalize_mac(value) == mac
-                            for kind, value in hardware.connections)
-    except ValueError:
-        return
-    if not owns_hardware or verified_action_names(origin, mac) is None:
-        return
-    services = {service.name: service for service in native.services.values()}
-    missing = tuple(name for name, expected in _PHONE_ACTIONS.items()
-        if name not in services or tuple((arg.name, int(arg.type)) for arg in services[name].args) != expected)
-    if not missing:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        issue_id,
-        is_fixable=False,
-        is_persistent=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="esphome_actions_incomplete",
-        translation_placeholders={
-            "phone": str(device.get("name") or "ESPHome phone"),
-            "actions": ", ".join(missing),
-        },
-    )
-
-
-def async_sync_trunk_default_issue(hass, configs, default_id) -> None:
-    """Make a missing global line choice actionable without provider failover."""
-    if configs and default_id not in configs:
-        ir.async_create_issue(hass, DOMAIN, 'default_trunk_missing', is_fixable=False,
-            is_persistent=False, severity=ir.IssueSeverity.WARNING,
-            translation_key='default_trunk_missing')
-    else:
-        ir.async_delete_issue(hass, DOMAIN, 'default_trunk_missing')
-
-
-def async_sync_extension_issues(hass: HomeAssistant, entries) -> None:
-    """Report conflicting extensions in the complete discovered phonebook."""
-    from .roster import duplicate_numeric_extensions
-
-    async_sync_pbx_configuration_issues(hass)
-    conflicts = duplicate_numeric_extensions(entries)
-    issue_id = "duplicate_extensions"
-    if not conflicts:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return
-    ir.async_create_issue(
-        hass, DOMAIN, issue_id, is_fixable=False, is_persistent=False,
-        severity=ir.IssueSeverity.ERROR, translation_key=issue_id,
-        translation_placeholders={"conflicts": "; ".join(
-            f"{extension}: {', '.join(names)}"
-            for extension, names in sorted(conflicts.items())
-        )},
-    )
-
-
-def async_sync_pbx_configuration_issues(hass: HomeAssistant) -> None:
-    """Leave existing routes intact while exposing application prerequisites."""
-    from .parking_config import parking_settings
-    from .voicemail_config import mailbox_routes_available
-    from .store import config_entry
-
-    if config_entry(hass) is None:
-        return
-    parking = parking_settings(hass)
-    for issue_id, failed in (
-        ("parking_configuration", not parking.get("enabled")),
-        ("mailbox_route_conflict", not mailbox_routes_available(hass)),
-    ):
-        if failed:
-            ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=False,
-                is_persistent=False, severity=ir.IssueSeverity.ERROR,
-                translation_key=issue_id)
-        else:
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
-
-
-
-def async_report_trunk_menu_retired(hass, entry, record) -> None:
-    """Keep a native migration notice until the owner dismisses it."""
-    from .trunk_config import trunk_menu_notice_id
-    from .trunk_policy import inbound_trunk_destination
-
-    destination = inbound_trunk_destination(record.data)
-    key = "trunk_dtmf_retired" if destination else "trunk_dtmf_retired_reject"
-    label = destination
-    for row in entry.subentries.values():
-        if row.subentry_type not in {"phone", "group", "contact", "paging"}:
-            continue
-        identities = {row.subentry_id, str(row.unique_id or ""), row.title,
-            *(str(row.data.get(name) or "") for name in ("endpoint_id", "id", "username", "name", "extension"))}
-        default = (row.subentry_type == "phone" and (row.unique_id in {"default", "phone:default"}
-                   or row.data.get("endpoint_id") == "default"))
-        if destination and (default if destination == "HA" else destination in identities):
-            label = row.title
-            break
-    if destination == "HA" and label == "HA":
-        key = "trunk_dtmf_retired_ha"
-    ownership = {"config_entry_id": entry.entry_id}
-    if "config_subentry_id" in signature(ir.async_create_issue).parameters:
-        ownership["config_subentry_id"] = record.subentry_id
-    ir.async_create_issue(hass, DOMAIN, trunk_menu_notice_id(record.subentry_id),
-        **ownership, is_fixable=False, is_persistent=True, severity=ir.IssueSeverity.WARNING,
-        translation_key=key, translation_placeholders={
-            "trunk": record.title,
-            "destination": label,
-        }, learn_more_url="https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu")

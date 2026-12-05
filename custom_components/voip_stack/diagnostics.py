@@ -10,10 +10,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
-from .config import trunk_config
-from .const import DOMAIN, INTEGRATION_VERSION
-from .runtime_diagnostics import runtime_resource_snapshot
-from .runtime_data import (
+from .ha.configuration.config import trunk_config
+from .ha.configuration.const import DOMAIN, INTEGRATION_VERSION
+from .ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
+from .ha.runtime.entry import (
     call_projection,
     endpoint_directory,
     runtime_data,

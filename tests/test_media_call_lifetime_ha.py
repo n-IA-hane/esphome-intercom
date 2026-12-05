@@ -6,8 +6,9 @@ import threading
 import pytest
 from homeassistant.core import ServiceCall
 
-from custom_components.voip_stack import media_call_lifetime
-from custom_components.voip_stack.const import CALL_EVENT
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.web import media_call_lifetime
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 from tests.test_projection_work_ha import prepare
 
 pytestmark = pytest.mark.ha
@@ -17,7 +18,7 @@ def admit(registry, call_id, endpoint_id):
     session = registry.upsert(call_id, state="in_call", owner="ha_softphone",
         endpoint_id=endpoint_id, source_endpoint_id=endpoint_id)
     registry.claim_endpoint(call_id, endpoint_id, role="source")
-    registry.observe_leg(call_id, f"browser:{endpoint_id}", role="ha_softphone",
+    registry.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
         state="in_call", endpoint_id=endpoint_id)
     return session
 
@@ -39,7 +40,7 @@ async def test_browser_media_end_notification_runs_on_ha_loop(hass, monkeypatch)
         hass.bus.async_fire(CALL_EVENT, {"call_id": session.call_id, "endpoint_id": "p000", "state": "idle"})
         await hass.async_block_till_done()
         assert not ended.is_set(), "Rendering a terminal event cannot end a live participant"
-        registry.observe_leg(session.call_id, "browser:p000", role="ha_softphone", state="cancelled")
+        registry.observe_leg(session.call_id, "browser:p000", kind=LegKind.BROWSER, role="ha_softphone", state="cancelled")
         await asyncio.wait_for(ended.wait(), 2)
         assert threads == [threading.get_ident()]
     finally:
@@ -48,8 +49,8 @@ async def test_browser_media_end_notification_runs_on_ha_loop(hass, monkeypatch)
 
 
 async def test_implicit_command_selects_actual_browser_call_despite_stale_view(hass):
-    from custom_components.voip_stack.softphone_commands import async_resolve_browser_call_command
-    from custom_components.voip_stack.softphone_termination import async_hangup_browser_call
+    from custom_components.voip_stack.ha.services.softphone_commands import async_resolve_browser_call_command
+    from custom_components.voip_stack.ha.services.softphone_termination import async_hangup_browser_call
 
     _entry, runtime, endpoints, registry = prepare(hass, 2)
     selected = admit(registry, "actual", "p000")
@@ -69,8 +70,8 @@ async def test_implicit_command_selects_actual_browser_call_despite_stale_view(h
 
 
 async def test_rendered_foreign_call_cannot_be_chosen_for_implicit_hangup(hass):
-    from custom_components.voip_stack.softphone_commands import async_resolve_browser_call_command
-    from custom_components.voip_stack.softphone_termination import async_hangup_browser_call
+    from custom_components.voip_stack.ha.services.softphone_commands import async_resolve_browser_call_command
+    from custom_components.voip_stack.ha.services.softphone_termination import async_hangup_browser_call
 
     _entry, runtime, endpoints, registry = prepare(hass, 2)
     foreign = admit(registry, "foreign", "p001")

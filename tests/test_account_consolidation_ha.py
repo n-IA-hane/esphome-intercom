@@ -1,4 +1,4 @@
-"""Lossless account upgrades and server-owned configured HA reachability."""
+"""Lossless account upgrades and availability from live account contacts."""
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -25,7 +25,7 @@ def add_phone(hass, entry, data):
 @pytest.mark.parametrize(("name", "login"), [("Casa", "Casa"), ("Piano Terra", "Piano Terra"), ('Caffè "Nord"', 'Caffè "Nord"')])
 async def test_migrated_phone_keeps_its_display_name_and_registers(hass, socket_enabled, name, login):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     from .test_linphone_registrar_wire import check_account_registration
 
     entry = MockConfigEntry(domain="voip_stack", version=6, minor_version=4,
@@ -41,7 +41,7 @@ async def test_migrated_phone_keeps_its_display_name_and_registers(hass, socket_
 
 async def test_v7_upgrade_preserves_every_id_field_preference_and_existing_credentials(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_subentry_data
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_data
     entry = MockConfigEntry(domain="voip_stack", version=6, minor_version=4,
         data={"initial_phone_created": True, "preferred_phone_device_id": "placeholder", "unrelated": {"keep": True}},
         options={"unrelated_option": "preserved"})
@@ -86,8 +86,8 @@ async def test_v7_upgrade_preserves_every_id_field_preference_and_existing_crede
     assert legacy.data["username"] == "Casa"
     assert phone_subentry_data(existing) == {**sip_before, 'endpoint_id': sip_before['username'], 'username_source': 'user'}
     assert all("endpoint_id" not in sub.data for sub in (legacy, opaque, existing))
-    from custom_components.voip_stack.const import CONF_REGISTRAR_ENABLED, HA_SOFTPHONE_DEVICE_ID
-    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.const import CONF_REGISTRAR_ENABLED, HA_SOFTPHONE_DEVICE_ID
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     assert dict(entry.data) == initialize_duration_config({**parent_before, CONF_REGISTRAR_ENABLED: True,
         "default_ringing_timeout": 120, "max_dialog_subscription_expires": 60, 'legacy_phone_references': {
         'default': 'Casa', HA_SOFTPHONE_DEVICE_ID: 'Casa', 'browser:opaque': 'existing-browser-user', 'sip:480': 'ha_phone_default'}})
@@ -124,7 +124,7 @@ async def test_v7_namespace_conflict_does_not_partially_convert_accounts(hass, n
 
 async def test_pre_v3_default_softphone_checks_its_name_before_moving_legacy_accounts(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
 
     hass.config.location_name = "Casa"
     manual = {"username": "Casa", "password": "fixture-pre-v3-password",
@@ -147,11 +147,12 @@ async def test_pre_v3_default_softphone_checks_its_name_before_moving_legacy_acc
 
 @pytest.mark.parametrize("registered,bound,enabled,expected", [
     (False, False, True, "offline"), (True, False, True, "available"),
-    (False, True, True, "available"), (True, True, True, "available"),
+    (False, True, True, "offline"), (True, True, True, "available"),
     (True, True, False, "unavailable")])
-async def test_account_availability_uses_current_contacts_or_saved_binding(phone_lab, monkeypatch, registered, bound, enabled, expected):
-    from custom_components.voip_stack.account_runtime import account_has_ha_binding, recompute_account_availability
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
+async def test_account_availability_uses_current_contacts_and_ignores_saved_binding(phone_lab, monkeypatch, registered, bound, enabled, expected):
+    from custom_components.voip_stack.ha.directory.account_runtime import account_has_ha_binding, recompute_account_availability
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
+    from .browser_document_test_inputs import connect_browser
     lab = phone_lab
     add_phone(lab.hass, lab.entry, {"endpoint_id": "sip:stable", "kind": "sip_account", "name": "Phone",
         "username": "phone", "password": "fixture-account-password", "enabled": enabled})
@@ -167,11 +168,27 @@ async def test_account_availability_uses_current_contacts_or_saved_binding(phone
     assert current.availability.value == expected
     assert current.active_call_id == "kept-call" and current.device_id == "kept-device"
     assert current.entity_ids == frozenset({"sensor.kept"})
+    assert not lab.runtime.browser_documents.count(endpoint.endpoint_id)
+
+    document = connect_browser(lab.runtime, endpoint.endpoint_id)
+    try:
+        recompute_account_availability(lab.hass, endpoint.endpoint_id)
+        live = lab.runtime.endpoints.require(endpoint.endpoint_id)
+        assert live.availability.value == ("available" if enabled else "unavailable")
+        assert lab.runtime.browser_documents.is_current(document)
+        assert live.active_call_id == "kept-call" and live.device_id == "kept-device"
+        assert live.entity_ids == frozenset({"sensor.kept"})
+        assert account_has_ha_binding(lab.hass, endpoint.endpoint_id) is bound
+    finally:
+        assert lab.runtime.browser_documents.withdraw(document)
+    recompute_account_availability(lab.hass, endpoint.endpoint_id)
+    assert lab.runtime.endpoints.require(endpoint.endpoint_id).availability.value == expected
+    assert not lab.runtime.browser_documents.count(endpoint.endpoint_id)
 
 
 def test_ha_adapter_is_ephemeral_and_does_not_change_canonical_kind():
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind, OfflinePolicy, ha_client_endpoint
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind, OfflinePolicy, ha_client_endpoint
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
     endpoint = PhoneEndpoint(endpoint_id="stable", name="Phone", kind=EndpointKind.SIP_ACCOUNT,
         username="phone", offline_policy=OfflinePolicy.FORWARD, offline_forward_target="backup")
     registry = EndpointRegistry()
@@ -186,9 +203,9 @@ def test_ha_adapter_is_ephemeral_and_does_not_change_canonical_kind():
 
 @pytest.mark.parametrize("disabled,expected", [(False, "available"), (True, "unavailable")])
 async def test_registered_account_without_ui_record_keeps_registrar_authority(phone_lab, monkeypatch, disabled, expected):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     lab = phone_lab
     lab.registrar.update_accounts([SipAccount("registered", "Registered", "fixture-registration-password")])
     endpoint = PhoneEndpoint(endpoint_id="sip:registered", name="Registered", kind=EndpointKind.SIP_ACCOUNT,
@@ -224,8 +241,8 @@ async def test_native_account_editor_has_one_kind_and_preserves_browser_preferen
 
 async def test_phone_dispatch_uses_ha_view_but_keeps_real_sip_hangup(phone_lab):
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack.phone_control import PhoneOperation
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.runtime.phone_commands import PhoneOperation
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
     lab = phone_lab
     endpoint = PhoneEndpoint(endpoint_id="sip:account", name="Account", kind=EndpointKind.SIP_ACCOUNT,
         username="account", device_id="account-device")
@@ -260,17 +277,17 @@ async def test_native_reconfigure_preserves_the_existing_ha_reception(phone_lab)
     assert sub.data["username"] == data["username"] and sub.data["password"] == data["password"]
     assert sub.data["ha_bindings"] == data["ha_bindings"]
     assert sub.data["auto_answer"] and sub.data["send_video"] and sub.data["future_unknown"] == data["future_unknown"]
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
     assert phone_endpoint_id(sub) == data["username"]
 
 
 async def test_native_account_creation_commits_physical_inverse_without_parallel_list(phone_lab):
     from homeassistant.config_entries import SOURCE_USER
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
-    from custom_components.voip_stack.phone_profile import render_phone_bundle
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.device.phone_profile import render_phone_bundle
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     from .test_physical_phone_runtime_ha import cached_profile
     from .support.ha_frontend import prepare_frontend_dependency
     lab = phone_lab
@@ -296,8 +313,8 @@ async def test_native_account_creation_commits_physical_inverse_without_parallel
     accounts = [row for row in lab.entry.subentries.values() if row.subentry_type == "phone"]
     assert len(accounts) == 1 and accounts[0].data["kind"] == "sip_account"
     assert "physical_bindings" not in accounts[0].data
-    from custom_components.voip_stack.phone_config import phone_endpoint_id, sync_registry_from_entry
-    from custom_components.voip_stack.physical_phone import physical_phone_data
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_data
     assert physical_phone_data(sub)["lines"] == [{"slot": "1", "endpoint_id": phone_endpoint_id(accounts[0]), "transport": "udp"}]
     assert sub.data["provisioning_token"] == hardware["provisioning_token"]
     sync_registry_from_entry(lab.hass, lab.entry)
@@ -343,13 +360,15 @@ async def test_interrupted_v7_registry_writes_retry_without_namespace_or_credent
     assert entry.data["preferred_phone_device_id"] == "kept-device"
 
 
-async def test_entry_update_removing_last_migration_ref_goes_offline_without_manual_reindex(phone_lab):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.config_entry_runtime import (
+async def test_entry_update_removing_last_migration_ref_preserves_live_document_presence(phone_lab):
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import (
         async_config_entry_updated, entry_phone_signature, entry_runtime_signature)
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
-    from custom_components.voip_stack.phone_config import endpoint_from_subentry
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    from .browser_document_test_inputs import connect_browser
     lab = phone_lab
     data = {"endpoint_id": "subject", "kind": "sip_account", "name": "Subject", "username": "subject",
         "password": "fixture-subject-password", "enabled": True,
@@ -362,7 +381,11 @@ async def test_entry_update_removing_last_migration_ref_goes_offline_without_man
     lab.runtime.ha_bindings = owner
     await owner.async_start()
     recompute_account_availability(lab.hass)
-    assert owner.has_binding("subject") and lab.runtime.endpoints.get("subject").availability.value == "available"
+    assert owner.has_binding("subject")
+    assert lab.runtime.endpoints.get("subject").availability.value == "offline"
+    documents = bind_entry_documents(lab.hass, lab.runtime)
+    document = connect_browser(lab.runtime, "subject")
+    assert lab.runtime.endpoints.get("subject").availability.value == "available"
     lab.runtime.entry_phone_signature = entry_phone_signature(lab.entry)
     lab.runtime.entry_runtime_signature = entry_runtime_signature(lab.entry)
     lab.runtime.entry_contacts_signature = ()
@@ -373,8 +396,12 @@ async def test_entry_update_removing_last_migration_ref_goes_offline_without_man
         await async_config_entry_updated(lab.hass, lab.entry)
         await lab.hass.async_block_till_done()
         assert not owner.has_binding("subject")
+        assert documents.is_current(document) and documents.count("subject") == 1
+        assert lab.runtime.endpoints.get("subject").availability.value == "available"
+        assert documents.withdraw(document)
         assert lab.runtime.endpoints.get("subject").availability.value == "offline"
     finally:
+        documents.withdraw(document)
         await owner.async_close()
         lab.runtime.ha_bindings = None
 

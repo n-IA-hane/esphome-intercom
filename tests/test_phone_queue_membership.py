@@ -8,9 +8,9 @@ from .test_phone_config import _load
 
 
 def test_phone_queues_accept_new_names_and_normalize_csv_without_agent_state():
-    module = _load("phone_queue_membership")
-    endpoint_module = _load("phone_endpoint")
-    config = _load("phone_config")
+    module = _load("pbx.account.membership")
+    endpoint_module = _load("pbx.account.phone_endpoint")
+    config = _load("ha.configuration.phone_config")
     assert module.normalize_phone_queues(" Support, 700, support, ") == ("Support", "700")
     endpoint = config.endpoint_from_data(SimpleNamespace(data={}, options={}), {
         "endpoint_id": "browser:one", "name": "Desk", "kind": "browser",
@@ -25,13 +25,13 @@ def test_phone_queues_accept_new_names_and_normalize_csv_without_agent_state():
                                    [str(index) * 32 for index in range(8)]])
 def test_queue_declarations_reject_unbounded_or_ambiguous_names(value):
     with pytest.raises(ValueError):
-        _load("phone_queue_membership").normalize_phone_queues(value)
+        _load("pbx.account.membership").normalize_phone_queues(value)
 
 
 def test_managed_queue_record_is_serializable_and_never_changes_sip_account():
-    managed = _load("managed_phones")
-    config = _load("phone_config")
-    registrar = _load("sip_registrar")
+    managed = _load("ha.configuration.managed_phones")
+    config = _load("ha.configuration.phone_config")
+    registrar = _load("drivers.sip.sip_registrar")
     phone = managed.ManagedPhone(device_id="esp", origin_entry_id="native",
         mac="84c7bb000001", username="phone", password="test-password", queues="Support, 700")
     assert phone.record()["queues"] == ["Support", "700"]
@@ -51,9 +51,9 @@ def test_managed_queue_record_is_serializable_and_never_changes_sip_account():
 
 
 def test_memberships_include_offline_phones_and_retained_native_config(monkeypatch):
-    membership = _load("phone_queue_membership")
-    runtime_data = _load("runtime_data")
-    endpoint = _load("phone_endpoint").PhoneEndpoint
+    membership = _load("ha.configuration.group_memberships")
+    runtime_data = _load("ha.runtime.entry")
+    endpoint = _load("pbx.account.phone_endpoint").PhoneEndpoint
     entry = SimpleNamespace(subentries={"browser": SimpleNamespace(
         subentry_type="phone", data={"endpoint_id": "browser:one", "queues": ["Support"]})},
         data={"managed_esphome_phones": {"esp": {
@@ -68,7 +68,7 @@ def test_memberships_include_offline_phones_and_retained_native_config(monkeypat
 
 
 def test_pending_and_reconnect_snapshots_cannot_restore_removed_memberships():
-    module = _load("phone_queue_membership")
+    module = _load("pbx.account.membership")
     record = {"queues": [], "membership_pending": {"queues": ""},
               "membership_observed": {"queues": "Old"}}
     stale = module.observe_native_membership(record, "queues", "Old", allow_change=True)
@@ -82,16 +82,17 @@ def test_pending_and_reconnect_snapshots_cannot_restore_removed_memberships():
 
 
 def test_existing_long_ring_declarations_keep_255_byte_text_contract(monkeypatch):
-    membership = _load("phone_queue_membership")
-    runtime_data = _load("runtime_data")
+    membership = _load("ha.configuration.group_memberships")
+    values = _load("pbx.account.membership")
+    runtime_data = _load("ha.runtime.entry")
     name = "Legacy ring group with a name longer than thirty two bytes"
     entry = SimpleNamespace(subentries={"browser": SimpleNamespace(subentry_type="phone",
         data={"endpoint_id": "browser:one", "ring_group": name})}, data={})
     monkeypatch.setattr(runtime_data, "runtime_data", lambda _hass: None)
-    assert membership.membership_value("ring_group", name) == name
+    assert values.membership_value("ring_group", name) == name
     assert dict(membership.iter_phone_memberships(object(), entry, "ring")) == {"browser:one": (name,)}
-    assert membership.membership_value("ring_group", "x" * 255) == "x" * 255
+    assert values.membership_value("ring_group", "x" * 255) == "x" * 255
     with pytest.raises(ValueError):
-        membership.membership_value("ring_group", "x" * 256)
+        values.membership_value("ring_group", "x" * 256)
     with pytest.raises(ValueError):
-        membership.membership_value("queues", name)
+        values.membership_value("queues", name)

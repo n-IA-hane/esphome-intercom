@@ -12,9 +12,11 @@ import av
 from PIL import Image
 import pytest
 
-from custom_components.voip_stack import video_transcoder, video_ws_view as view
+from custom_components.voip_stack.drivers.ws import video_transcoder
+from custom_components.voip_stack.ha.media import relay_codecs
+from custom_components.voip_stack.ha.web import video_ws_view as view
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 from .sip_peer_sockets import bind_media_pair
 
 pytestmark = pytest.mark.ha
@@ -51,17 +53,16 @@ async def test_real_prepared_decoder_is_adopted_by_restarted_browser_worker(
 ):
     ffmpeg = shutil.which("ffmpeg")
     assert ffmpeg, "This qualification requires the installed FFmpeg executable"
-    sessions, transcoders = {}, {}
+    from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
+    runtime = SimpleNamespace(media=BrowserMediaRuntime())
+    sessions, transcoders = runtime.media.sessions_for("video"), runtime.media.transcoders
     ended = asyncio.Event()
-    runtime = SimpleNamespace(media=SimpleNamespace(
-        sessions_for=lambda _kind: sessions, transcoders=transcoders,
-        shutdown=asyncio.Event()))
     store = {"call_id": "prepared-real-decoder"}
     monkeypatch.setattr(view, "require_runtime_data", lambda _: runtime)
-    monkeypatch.setattr(video_transcoder, "require_runtime_data", lambda _: runtime)
+    monkeypatch.setattr(relay_codecs, "require_runtime_data", lambda _: runtime)
     monkeypatch.setattr(view, "call_projection", lambda _: None)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
+    phone_views = SimpleNamespace(diagnostics=lambda _endpoint_id: store, publish=lambda *, endpoint_id: None)
+    monkeypatch.setattr(view, "phone_views", lambda _hass: phone_views)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
     monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
     local, control = bind_media_pair()
@@ -134,7 +135,7 @@ async def test_real_prepared_decoder_is_adopted_by_restarted_browser_worker(
         await first.close()
         await asyncio.wait_for(workers[0], 2)
         assert not stream.closed and process.returncode is None
-        from custom_components.voip_stack.video_media_leg import video_leg
+        from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
         assert video_leg(stream).peer.rx_ssrc is None
 
         current = replace(session, media_attachment=None, generation_updates=None)

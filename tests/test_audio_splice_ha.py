@@ -10,8 +10,8 @@ import struct
 import pytest
 
 from custom_components.voip_stack.core import audio_format, sdp, rtp
-from custom_components.voip_stack import sip_rtp_bridge
-from custom_components.voip_stack.media_connections import PreparedMediaConnection, connect_application
+from custom_components.voip_stack.drivers.sip import sip_rtp_bridge
+from custom_components.voip_stack.ha.media.media_connections import PreparedMediaConnection
 from .test_automation_call import application as application
 from .permanent_media_support import make_relay, close_relay
 
@@ -74,8 +74,13 @@ async def test_application_pickup_keeps_bound_socket_and_bidirectional_audio(app
         assert len(recorded) == 2
         async def complete(_reason):
             raise AssertionError("Retaining the caller must not terminate it")
-        parked_again = await connect_application(app.hass, relay, "left", media.invite, complete,
-            owner_leg_id=media.owner_leg_id)
+        prepared = await app.source_driver.prepare_application(complete)
+        try:
+            parked_again = prepared.commit()
+        except BaseException:
+            await prepared.rollback()
+            raise
+        assert parked_again.audio_leg is relay.left_media
         registry.release_resource(app.session.call_id, f"relay:{app.session.call_id}", value=relay)
         registry.attach_relay(app.session.call_id, parked_again)
         app.media = parked_again
@@ -260,9 +265,9 @@ async def test_stale_destination_prevents_any_source_swap_and_allows_retry(socke
 
 @pytest.mark.parametrize("failure", ["activate", "activated", "flush"])
 async def test_application_activation_failure_restores_exact_consumer_and_unsent_pcm(application, monkeypatch, failure):
-    from custom_components.voip_stack.local_call_media import LocalCallMedia
-    from custom_components.voip_stack.media_connections import connect_source_application
-    from custom_components.voip_stack.media_leg import MediaConnection
+    from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.ha.media.media_connections import prepare_application_media
+    from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
 
     app, registry, peer, released = application
     await app.answer()
@@ -285,7 +290,11 @@ async def test_application_activation_failure_restores_exact_consumer_and_unsent
     else:
         monkeypatch.setattr(LocalCallMedia, "activate", fail_activate)
     with pytest.raises(RuntimeError, match="activation witness"):
-        await connect_source_application(source, lambda _reason: None)
+        prepared = await prepare_application_media(source.hass, source, lambda _reason: None)
+        try:
+            prepared.commit()
+        finally:
+            await prepared.rollback()
     assert previous.current and not source.closed.is_set()
     assert owner.transport is transport and owner.receiver is native_decoder
     assert owner.tx_inputs is pending and owner.has_pending_pcm and owner.pending_native_pcm_bytes == 320

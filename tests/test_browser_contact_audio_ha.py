@@ -1,5 +1,19 @@
 """Audio negotiation is capability driven for an ordinary registered SIP phone."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import secrets
 import re
@@ -8,16 +22,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components import voip_stack
-from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.composition import endpoint_runtime
+from custom_components.voip_stack.ha.sip import invite_router
+from custom_components.voip_stack.ha.directory import peer_snapshot
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_sip_capabilities_ha import CAPS as BASE_CAPS
+from .native_document_test_inputs import begin_call, drain_tasks, register_documents, until
 
 # This independent peer explicitly supports the concrete D1 quantum it answers.
 CAPS = BASE_CAPS + b"a=ptime:10\r\n"
@@ -26,9 +42,9 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("profile", ["standard-pcm", "standard", "changed", "unknown"])
-async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab, monkeypatch, profile):
+async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab, monkeypatch, hass_admin_user, profile):
     """Public browser call to a generic SIP account, without ESP identity rules."""
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
+    await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
         # Stay outside the host client ephemeral range: releasing a successful
         # bind(0) probe otherwise races concurrent outgoing test connections.
@@ -39,11 +55,12 @@ async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab
         "sip_port": listener_port, "sip_registrar_enabled": True,
         CONF_SIP_VIDEO: False, CONF_VIDEO_CAMERA_SEND: False,
     })
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
 
     source = PhoneEndpoint(endpoint_id="browser:camera-wire", name="Camera caller",
         device_id="camera-wire-source", kind=EndpointKind.BROWSER,
@@ -52,8 +69,11 @@ async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab
         username="camera-wire-receiver", kind=EndpointKind.SIP_ACCOUNT)
     lab.runtime.endpoints.register(source)
     lab.runtime.endpoints.register(receiver)
+    document_id = "registered-audio-document"
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
+    tasks = []
     assert not any(item.kind is EndpointKind.ESPHOME for item in lab.runtime.endpoints.endpoints)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount(receiver.username, receiver.name, "fixture-only")])
     lab.hass.services.async_register("voip_stack", "set_send_video", voip_stack._handle_set_send_video_service)
@@ -137,7 +157,8 @@ async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab
                     return reply
 
     async def action(name, **data):
-        await lab.hass.services.async_call("voip_stack", name, {"device_id": source.device_id, **data}, blocking=True)
+        await lab.hass.services.async_call("voip_stack", name, {"device_id": source.device_id, **data},
+            blocking=True, context=context)
 
     try:
         challenge = await register(1)
@@ -168,19 +189,23 @@ async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab
                     await asyncio.sleep(.01)
             assert current.call_id == registration
             assert current.capabilities["sip_audio_tx_formats"] == ["PCMU/8000/1"]
-        from custom_components.voip_stack.directory_runtime import async_refresh_directory
-        from custom_components.voip_stack.roster import dump_roster_json
+        from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+        from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
         directory = await async_refresh_directory(lab.hass)
         # Publish the entity platform's canonical directory result in this socket fixture.
         lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(directory)})
         call_ids = []
         for cycle in range(2):
-            await action("call", destination=receiver.name, send_video=False)
+            session, document, command = await begin_call(lab, source, receiver.name,
+                document_id, context, tasks, receive_video=False)
+            await command
+            await until(lambda: session.answer_committed)
             initial_ack = await asyncio.wait_for(acks.get(), 2)
             call_id = initial_ack.header("Call-ID")
             call_ids.append(call_id)
-            client = lab.calls.sip_client_for(call_id)
+            client = sip_calls.sip_client_for(lab.calls, call_id)
             assert client.dialog is not None
+            assert document_audio_port(find_document_participant(session, source.endpoint_id)) is document.media.frame_audio
             if profile == "standard-pcm":
                 assert client.dialog.send_format.sample_rate == 48000 and client.dialog.recv_format.sample_rate == 16000
                 assert (client.dialog.send_format.frame_ms, client.dialog.recv_format.frame_ms) == (10, 20)
@@ -193,8 +218,8 @@ async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab
                 initial_offer = next(request for request, _address in requests
                                      if request.method == "INVITE" and request.header("Call-ID") == call_id)
                 assert client.dialog.recv_format.frame_ms == sdp.parse_sdp(initial_offer.body)["ptime"]
-            await action("hangup", call_id=call_id)
-            assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+            await action("hangup", call_id=session.call_id)
+            assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
             assert not peer_errors
         assert call_ids[0] != call_ids[1]
         observed = [(request.method, request.header("Call-ID")) for request, _address in requests]
@@ -209,8 +234,10 @@ async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab
         assert [int(request.header("CSeq").split()[0]) for request in first] == sorted({int(request.header("CSeq").split()[0]) for request in first})
         assert len({re.search(rb"m=audio (\d+)", request.body)[1] for request in first}) == 1
     finally:
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+        await drain_tasks(tasks)
+        lab.runtime.browser_documents.close()
         transport.close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)

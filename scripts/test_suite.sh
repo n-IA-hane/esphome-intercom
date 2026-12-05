@@ -15,7 +15,7 @@ SHARD_WORK=
 
 usage() {
   printf '%s\n' \
-    "Usage: scripts/test_suite.sh [fast|software-full|editorial|calls|peer|coverage|ha|js-runtime|browser|browser-ha|fault|mutation] [options]" \
+    "Usage: scripts/test_suite.sh [fast|pbx-fast|pbx-types|software-full|editorial|calls|peer|coverage|ha|js-runtime|browser|browser-ha|fault|mutation] [options]" \
     "" \
     "Options:" \
     "  --keep-going  run independent tests after a failure" \
@@ -121,6 +121,20 @@ resolve_ha_python() {
 }
 
 cd "$ROOT"
+if [[ $MODE == pbx-types ]]; then
+  resolve_ha_python
+  # An inherited source overlay can classify repository modules as installed
+  # third-party dependencies. Follow imports from the checkout and inspect HA
+  # through its actual interpreter, even if mypy runs in a separate tools venv.
+  exec env -u PYTHONPATH -u MYPYPATH "${MYPY_PYTHON:-$HA_PYTHON}" -m mypy \
+    --strict --python-version 3.14 --python-executable "$HA_PYTHON" \
+    --explicit-package-bases --no-incremental --cache-dir /dev/null \
+    --show-error-codes --show-column-numbers --no-color-output --no-pretty \
+    custom_components/voip_stack/pbx custom_components/voip_stack/apps
+fi
+if [[ $MODE == pbx-fast ]]; then
+  path_mode=not-applicable
+else
 path_mode=$(
   ./scripts/yaml_paths.sh status |
     awk '$NF == "local" || $NF == "remote" { if (!mode) mode = $NF } END { print mode }'
@@ -129,10 +143,14 @@ path_mode=$(
   printf '%s\n' "YAML paths are mixed or unknown" >&2
   exit 2
 }
+fi
 
 pytest_args=(tests -q --tb=short)
 ha_tests=(
   tests/test_ring_group.py
+  tests/test_hold_media_adapters.py
+  tests/test_preanswered_media_receipt.py
+  tests/test_sip_audio_acquisition.py
   tests/test_outbound_lifecycle_runtime.py
   tests/test_forward_operation_ownership_ha.py
   tests/test_inbound_softphone_routing.py
@@ -151,6 +169,7 @@ ha_tests=(
   tests/test_retained_video_refusal_ha.py
   tests/test_optional_video_connection_ha.py
   tests/test_native_browser_authorization_chromium_ha.py
+  tests/test_browser_audio_main_stall_ha.py
   tests/test_unprivileged_sipp_ha.py
   tests/test_native_route_precedence_ha.py
   tests/test_terminal_causes_ha.py
@@ -551,10 +570,23 @@ ha_tests=(
   tests/test_queue_membership_autocreate_ha.py
 )
 ha_ignores=()
+# New HA contracts must join their lane before pytest imports them. Markers
+# alone filter after collection, when a non-HA interpreter is already too late.
+for test_path in tests/*_ha.py; do
+  [[ -f $test_path ]] || continue
+  found=0
+  for listed in "${ha_tests[@]}"; do
+    [[ $listed != "$test_path" ]] || { found=1; break; }
+  done
+  [[ $found == 1 ]] || ha_tests+=("$test_path")
+done
 for test_path in "${ha_tests[@]}"; do
   ha_ignores+=("--ignore=$test_path")
 done
 common_pytest_args=()
+if [[ $MODE == ha ]]; then
+  KEEP_GOING=1
+fi
 if [[ $KEEP_GOING -eq 1 ]]; then
   common_pytest_args+=(--maxfail=0)
 fi
@@ -567,6 +599,23 @@ fi
 export YAML_PATH_MODE=$path_mode
 
 case "$MODE" in
+  pbx-fast)
+    mapfile -t pbx_tests < <("$PYTHON" scripts/pbx_test_scope.py)
+    [[ ${#pbx_tests[@]} -gt 0 ]] || { printf '%s\n' "PBX test selection is empty" >&2; exit 2; }
+    # Pytest deliberately collects an explicitly named file even if --ignore
+    # also names it. Filter HA files before passing this explicit scope list.
+    declare -A pbx_excluded=()
+    for test_path in "${ha_tests[@]}" tests/test_documentation_contract.py tests/test_text_style.py; do
+      pbx_excluded["$test_path"]=1
+    done
+    pbx_fast_tests=()
+    for test_path in "${pbx_tests[@]}"; do
+      [[ -v pbx_excluded["$test_path"] ]] || pbx_fast_tests+=("$test_path")
+    done
+    [[ ${#pbx_fast_tests[@]} -gt 0 ]] || { printf '%s\n' "PBX fast test selection is empty" >&2; exit 2; }
+    pytest_args=("${pbx_fast_tests[@]}" -q --tb=short)
+    pytest_args+=(-m "not ha and not js_runtime and not browser_real and not live and not mutation and not slow and not diagnostic_reference")
+    ;;
   fast)
     pytest_args+=("${ha_ignores[@]}")
     pytest_args+=(--ignore=tests/test_documentation_contract.py --ignore=tests/test_text_style.py)
@@ -617,6 +666,7 @@ PY
       tests/test_frontend_video_geometry_browser.py
       tests/test_frontend_video_runtime.py
       tests/test_frontend_popup_browser.py
+      tests/test_frontend_document_presence_browser.py
       tests/test_provisioning_panel_browser.py
       tests/test_frontend_cold_start.py
       tests/test_video_decoder_recovery_browser.py

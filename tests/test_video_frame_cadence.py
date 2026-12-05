@@ -109,7 +109,7 @@ def test_camera_sender_preserves_source_cadence(vector):
 
 def _backend_sender(events, *, encoding="JPEG", wait_hook=None):
     """Run the production sender with a controlled WebSocket, packet output and clock."""
-    frames = _load_intercom_module("video_ws_frames")
+    frames = _load_intercom_module("drivers.ws.video_ws_frames")
     clock = SimpleNamespace(now=10.0)
     session = SimpleNamespace(media_generation=1, media_current=True, remote_connection_held=False, can_send=True, removed=False,
                               send_video_format=SimpleNamespace(encoding=encoding, max_framerate=10, payload_type=26))
@@ -272,13 +272,13 @@ async def test_server_resets_for_committed_rate_and_generation_changes():
 
 @pytest.mark.parametrize("vector", VECTORS, ids=lambda item: item["name"])
 def test_server_cadence_preserves_bounded_arrival_credit(vector):
-    cadence = _load_intercom_module("video_ws_frames")._VideoFrameCadence()
+    cadence = _load_intercom_module("drivers.ws.video_ws_frames")._VideoFrameCadence()
     assert [i for i, at in enumerate(vector["times"]) if cadence.delay(at, vector["fps"]) == 0] == vector.get("backend_accepted", vector["accepted"])
 
 
 @pytest.mark.parametrize("fps", [10, 25, 29.97])
 def test_server_credit_matches_token_bucket_and_never_accumulates_stall_bursts(fps):
-    cadence = _load_intercom_module("video_ws_frames")._VideoFrameCadence()
+    cadence = _load_intercom_module("drivers.ws.video_ws_frames")._VideoFrameCadence()
     # Independent RFC 3290 token occupancy oracle uses exact rational time,
     # unlike production's progressing deadline representation.
     rng = random.Random(3290)
@@ -308,7 +308,7 @@ def test_server_credit_matches_token_bucket_and_never_accumulates_stall_bursts(f
 
 @pytest.mark.parametrize("encoding,backlog", [("JPEG", False), ("JPEG", True), ("H264", True)])
 async def test_receiver_has_no_fps_ceiling_and_only_coalesces_independent_backlog(encoding, backlog):
-    frames = _load_intercom_module("video_ws_frames")
+    frames = _load_intercom_module("drivers.ws.video_ws_frames")
     closed = asyncio.Event()
     queue = asyncio.Queue()
     sent, waits = [], []

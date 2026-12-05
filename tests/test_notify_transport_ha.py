@@ -14,10 +14,10 @@ import pytest
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import verify_digest_authorization
-from custom_components.voip_stack.call_projection import publish_bridge_projection
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.sip_endpoint import SipEndpointManager
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar, SipRegistration
+from custom_components.voip_stack.ha.presentation.call_projection import publish_bridge_projection
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar, SipRegistration
 from .test_automation_originate_ha import lab as lab
 
 pytestmark = pytest.mark.ha
@@ -108,7 +108,7 @@ async def test_udp_subscription_large_dialog_notify_uses_owned_tcp_and_keeps_tar
         contact_uri=f"sip:{watcher}@127.0.0.3:{port};transport=udp", source_host="127.0.0.3",
         source_port=port, transport="UDP", expires_at=time.time() + 300, outbound=outbound,
         instance_id="urn:uuid:10000000-0000-4000-8000-000000000001" if outbound else "", reg_id=1 if outbound else 0)
-    methods = SipApplicationMethods(lab.hass, registrar)
+    methods = compose_sip_application(lab.hass, registrar)
     lab.calls.bind_endpoint_registry(lab.runtime.endpoints)
     lab.runtime.endpoints.update("bedroom0", extension="101")
     manager = SipEndpointManager(host="127.0.0.1", port=0, local_ip="127.0.0.1",

@@ -64,4 +64,4 @@ def test_real_popup_joins_card_auto_answer_during_media_preparation(popup_page):
     page.evaluate("joinedAnswer")
     assert page.evaluate("services.filter(s=>s.service==='answer').map(s=>s.data.call_id)") == ["popup-shared-answer"]
     assert page.evaluate("[card._errorMsg,popupPhone._errorMsg]") == ["", ""]
-    assert page.evaluate("engine._softphoneAnswerOperations.size") == 0
+    assert page.evaluate("engine._phoneCommands.answerCount") == 0

@@ -1,5 +1,10 @@
 """Independent registered baresip callers qualify per-call queue membership."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import asdict, replace
 import hashlib
@@ -11,10 +16,10 @@ import shutil
 import pytest
 from homeassistant.config_entries import ConfigSubentry
 
-from custom_components.voip_stack.call_queues import QueuePolicy
-from custom_components.voip_stack.queue_config import initial_queue_policy
+from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.sip_capture import SipCapture
+from custom_components.voip_stack.drivers.sip.sip_capture import SipCapture
 from .test_queue_call_ha import queue_lab as queue_lab
 from .test_sip_capabilities_ha import wait_until
 from .test_sip_phone_transfers_ha import (
@@ -52,7 +57,7 @@ async def test_real_baresip_queue_excludes_its_caller_and_obeys_no_agent_wait(
     for name in ("transfer_a", "transfer_b"):
         lab.runtime.endpoints.update(name, queues=("Reception",))
     # Real REGISTER shutdown refreshes the directory and needs its real owner.
-    from custom_components.voip_stack.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     lab.manager.entry = entry
     group = normalize_group_data({"kind": "queue", "name": "Reception", "extension": "401",
@@ -124,23 +129,23 @@ async def test_real_baresip_queue_excludes_its_caller_and_obeys_no_agent_wait(
         if expected:
             assert_peer_audio_tones(tmp_path, (("transfer_a", 550 if mode == "other_available" else 650),))
             result["independent_decoded_tone_hz"] = 550 if mode == "other_available" else 650
-        listener = lab.calls.component("udp_listener").udp_server.endpoint
+        listener = _integration_services(lab.hass).get("udp_listener").udp_server.endpoint
         assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot() and not lab.calls.relays_snapshot()
         assert not lab.manager.waiting and not lab.manager.reservations
         assert not listener._dialog_queues and not listener._reused_dialog_keys
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert listener.transport is not None and not listener.transport.is_closing()
         result["resources_zero"] = result["passed"] = True
     finally:
         if session is not None and session.live:
-            from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+            from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         for peer in registered_phones:
             if peer.proc.poll() is None:
                 await asyncio.to_thread(peer.close)
         result["cleanup_resources_zero"] = not (lab.calls.sessions or lab.calls.endpoint_claims_snapshot()
             or lab.calls.relays_snapshot() or lab.manager.waiting or lab.manager.reservations
-            or lab.runtime.rtp_port_pool.get("used"))
+            or lab.runtime.rtp_port_pool.snapshot().used_ports)
         assert result["cleanup_resources_zero"]
         capture.stop()
         (evidence / "sip-application-io.pcap").write_bytes(capture.buffer)
@@ -162,8 +167,8 @@ async def test_baresip_queue_boundary_and_immediate_endpoint_reuse(
     isolated_baresip_output, registered_phones, queue_lab, tmp_path, monkeypatch, boundary,
 ):
     """Exercise independent peers at queue ownership changes, then redial at idle."""
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.group_config import normalize_group_data
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
     from .test_queue_call_ha import wait_for_bridge
 
     lab = queue_lab
@@ -298,11 +303,11 @@ async def test_baresip_queue_boundary_and_immediate_endpoint_reuse(
         assert received(session.call_id, method="BYE")
 
     def clean():
-        listener = lab.calls.component("udp_listener").udp_server.endpoint
+        listener = _integration_services(lab.hass).get("udp_listener").udp_server.endpoint
         assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot() and not lab.calls.relays_snapshot()
         assert not lab.manager.waiting and not lab.manager.reservations
         assert not listener._dialog_queues and not listener._reused_dialog_keys
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert listener.transport is not None and not listener.transport.is_closing()
 
     try:
@@ -410,7 +415,7 @@ async def test_baresip_queue_boundary_and_immediate_endpoint_reuse(
         result["tone_proofs"] = tones
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         for peer in peers:
             if peer.proc.poll() is None:
                 await asyncio.to_thread(peer.close)

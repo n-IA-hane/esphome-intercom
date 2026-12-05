@@ -1,6 +1,6 @@
 """A retired REFER leg cannot publish or terminate through an old media commit."""
 
-from tests.terminal_test_inputs import legacy_intent_for
+from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
 
 
 import asyncio
@@ -10,11 +10,12 @@ import logging
 
 import pytest
 
-from custom_components.voip_stack.endpoint_session import LegPhase, TerminationIntent
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.sip_server_dialogs import SipServerDialogs
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.phases import LegPhase
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.drivers.sip.sip_server_dialogs import SipServerDialogs
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from tests.test_sip_phone_transfers_ha import registered_phones as registered_phones
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks
 from tests.test_sip_video_pickup_intent_ha import (
@@ -48,11 +49,11 @@ def commit_errors(caplog):
 @pytest.mark.parametrize('registered_phones', [{'video': ('transfer_a', 'transfer_b'),
     'h264_profile_level_id': '42c01f'}], indirect=True)
 async def test_refer_retires_joined_uas_leg_while_its_accepted_hold_waits(
-    registered_phones, trunks, monkeypatch, tmp_path, caplog,
+    registered_phones, trunks, monkeypatch, tmp_path, caplog, hass_admin_user,
 ):
     runtime = trunks
     calls = runtime.calls
-    manager = calls.component('udp_listener')
+    manager = runtime.runtime.services.get('udp_listener')
     entered, release, closing, release_bye, settled = (asyncio.Event() for _ in range(5))
     state = {}
 
@@ -137,7 +138,7 @@ async def test_refer_retires_joined_uas_leg_while_its_accepted_hold_waits(
     controller = asyncio.create_task(release_after_refer())
     try:
         await run_video_route(registered_phones, runtime, monkeypatch, tmp_path,
-            source_intent='sendrecv', source_role='uas')
+            source_intent='sendrecv', source_role='uas', hass_admin_user=hass_admin_user)
         await controller
         assert not commit_errors(caplog), 'The retired leg was misreported as an active media failure'
         assert not calls.sessions and not get_parking_lot(runtime.hass).calls
@@ -159,7 +160,7 @@ async def test_active_joined_uas_media_failure_still_reports_and_terminates(
         'parking': {**entry.data['parking'], 'enabled': True}})
     source, picker, _ = registered_phones
     calls = runtime.calls
-    manager = calls.component('udp_listener')
+    manager = runtime.runtime.services.get('udp_listener')
     failed = asyncio.Event()
 
     async def observe(previous, updated, result):
@@ -178,7 +179,7 @@ async def test_active_joined_uas_media_failure_still_reports_and_terminates(
             failed.set()
             # Irrecoverable media failures may start their own cleanup before
             # rollback returns. That closing state is not proof of supersession.
-            calls.request_termination(session.call_id, TerminationIntent.from_external('controlled_active_media_failure'),
+            calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'controlled_active_media_failure'),
                 generation=token.generation)
             raise RuntimeError('controlled failure in an active accepted media commit')
 
@@ -197,7 +198,7 @@ async def test_active_joined_uas_media_failure_still_reports_and_terminates(
                 await asyncio.sleep(.01)
         assert len(commit_errors(caplog)) == 1
         assert not get_parking_lot(runtime.hass).calls
-        assert not runtime.runtime.rtp_port_pool.get('used')
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         for session in list(calls.sessions.values()):
             await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, 'test_done'))
@@ -213,7 +214,7 @@ async def test_failure_rollback_closing_only_its_leg_is_not_supersession(
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data,
         'parking': {**entry.data['parking'], 'enabled': True}})
     source, picker, _ = registered_phones
-    manager = calls.component('udp_listener')
+    manager = runtime.runtime.services.get('udp_listener')
     settled = asyncio.Event()
     state = {}
     native_answer = SipServerDialogs._answer_dialog_offer

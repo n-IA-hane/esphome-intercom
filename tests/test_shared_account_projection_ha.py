@@ -1,5 +1,6 @@
 """Committed browser-leg ownership changes reach the existing account stream."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -7,12 +8,14 @@ from copy import deepcopy
 
 import pytest
 
-from custom_components.voip_stack import websocket_api
-from custom_components.voip_stack.browser_phone_runtime import (
+from custom_components.voip_stack.ha.web import websocket_api
+from custom_components.voip_stack.ha.presentation import browser_phone_data
+from custom_components.voip_stack.ha.presentation import browser_phone_projection
+from custom_components.voip_stack.ha.presentation.browser_phone_runtime import (
     _set_ha_softphone_call_state,
 )
-from custom_components.voip_stack.phone_endpoint import EndpointKind
-from custom_components.voip_stack.phone_state import phone_state_observer, phone_states
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
+from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer, phone_states
 from tests.test_phone_state_ha import phones as phones
 
 pytestmark = pytest.mark.ha
@@ -31,6 +34,56 @@ class Connection:
         pass
 
 
+async def test_answered_account_stream_only_emits_changed_snapshots(hass, phones, hass_ws_client):
+    """An invalidation samples the clock again without changing the answered call."""
+    from homeassistant.helpers import entity_registry as er
+
+    entities = er.async_get(hass)
+    entities.async_get_or_create("event", "voip_stack", "voip_stack_call_event")
+    account = entities.async_get_or_create("event", "voip_stack", "kitchen_call")
+    phones.endpoints.update("kitchen", entity_ids={account.entity_id})
+    with phones.calls.state_operation():
+        session = phones.calls.upsert("card-duration", state="in_call", owner="bridge",
+            caller="Office", callee="Kitchen", dest_endpoint_id="kitchen")
+        phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
+        phones.calls.observe_leg(session.call_id, "physical-leg", kind=LegKind.SIP, role="callee",
+            endpoint_id="kitchen", state="in_call")
+    await hass.async_block_till_done()
+
+    client = await hass_ws_client(hass)
+    websocket_api.async_register_websocket_api(hass)
+    await client.send_json_auto_id({"type": "voip_stack/subscribe_ha_softphone_state", "endpoint_id": "kitchen"})
+    assert (await client.receive_json())["success"]
+    initial = (await client.receive_json())["event"]
+    assert initial["state"] == "in_call" and initial["connected_at"] > 0
+
+    async def read_through_query():
+        await hass.async_block_till_done()
+        query = {"type": "voip_stack/ha_softphone_state", "endpoint_id": "kitchen"}
+        await client.send_json_auto_id(query)
+        events = []
+        while True:
+            message = await client.receive_json()
+            if message["type"] == "result":
+                assert message["success"] and message["id"] == query["id"]
+                return events, message["result"]
+            assert message["type"] == "event"
+            events.append(message["event"])
+
+    try:
+        hass.bus.async_fire(websocket_api.HA_SOFTPHONE_STATE_EVENT, {"endpoint_id": "kitchen"})
+        events, queried = await read_through_query()
+        assert queried["connected_at"] == initial["connected_at"]
+        assert queried["connected_elapsed"] > initial["connected_elapsed"]
+        assert events == [], [{key for key in event if event[key] != initial[key]} for event in events]
+        phones.endpoints.update("kitchen", dnd=True)
+        events, queried = await read_through_query()
+        assert queried["dnd"] and [event["dnd"] for event in events] == [True]
+        assert events[0]["call_id"] == session.call_id
+    finally:
+        await client.close()
+
+
 @pytest.mark.parametrize("kind", [EndpointKind.BROWSER, EndpointKind.SIP_ACCOUNT])
 async def test_duration_projects_the_call_clock_instead_of_a_stale_browser_cache(
     hass, phones, kind
@@ -42,12 +95,12 @@ async def test_duration_projects_the_call_clock_instead_of_a_stale_browser_cache
             caller="Office", callee="Kitchen", dest_endpoint_id="kitchen",
         )
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
-        phones.calls.observe_leg(session.call_id, "browser:kitchen", role="ha_softphone",
+        phones.calls.observe_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
             endpoint_id="kitchen", state="in_call")
-    websocket_api._ha_softphone_store(hass, "kitchen").update(
+    browser_phone_data._ha_softphone_store(hass, "kitchen").update(
         call_id=session.call_id, state="in_call", connected_at=1.0,
     )
-    state = websocket_api._ha_softphone_state(hass, "kitchen")
+    state = browser_phone_projection._ha_softphone_state(hass, "kitchen")
     assert state["connected_at"] == session.event_context.connected_at_epoch
     assert state["connected_at"] > 1.0
     assert state["can_attach_media"]
@@ -55,7 +108,7 @@ async def test_duration_projects_the_call_clock_instead_of_a_stale_browser_cache
     _set_ha_softphone_call_state(
         hass, "idle", endpoint_id="kitchen", call_id=session.call_id,
     )
-    assert websocket_api._ha_softphone_state(hass, "kitchen")["connected_at"] == 0
+    assert browser_phone_projection._ha_softphone_state(hass, "kitchen")["connected_at"] == 0
 
 
 async def test_closing_losing_browser_updates_stream_without_republishing_sip_dialog(
@@ -95,7 +148,7 @@ async def test_closing_losing_browser_updates_stream_without_republishing_sip_di
             calls.observe_leg(
                 session.call_id,
                 "browser:kitchen",
-                role="ha_softphone",
+                kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
                 endpoint_id="kitchen",
                 state="ringing",
             )
@@ -111,7 +164,7 @@ async def test_closing_losing_browser_updates_stream_without_republishing_sip_di
         calls.observe_leg(
             session.call_id,
             "independent-sip",
-            role="callee",
+            kind=LegKind.SIP, role="callee",
             endpoint_id="kitchen",
             state="in_call",
         )
@@ -124,7 +177,7 @@ async def test_closing_losing_browser_updates_stream_without_republishing_sip_di
         calls.observe_leg(
             session.call_id,
             "browser:kitchen",
-            role="ha_softphone",
+            kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
             endpoint_id="kitchen",
             state="cancelled",
         )
@@ -142,7 +195,7 @@ async def test_closing_losing_browser_updates_stream_without_republishing_sip_di
         assert connection.events == previous, (
             "Unchanged snapshots must remain suppressed"
         )
-        from custom_components.voip_stack.browser_phone_runtime import (
+        from custom_components.voip_stack.ha.presentation.browser_phone_runtime import (
             _publish_ha_softphone_state,
         )
 
@@ -184,7 +237,7 @@ async def test_terminal_commit_replay_preserves_native_idle_scope_and_successor(
                 dest_endpoint_id="office",
             )
             calls.claim_endpoint(session.call_id, "kitchen", role="source")
-            calls.observe_leg(session.call_id, "caller-A", role="caller",
+            calls.observe_leg(session.call_id, "caller-A", kind=LegKind.SIP, role="caller",
                 state="in_call", endpoint_id="kitchen")
         await hass.async_block_till_done()
         assert connection.events[-1]["connected_at"] > 0
@@ -210,7 +263,7 @@ async def test_terminal_commit_replay_preserves_native_idle_scope_and_successor(
                 dest_endpoint_id="office",
             )
             calls.claim_endpoint(successor.call_id, "kitchen", role="source")
-            calls.observe_leg(successor.call_id, "caller-B", role="caller",
+            calls.observe_leg(successor.call_id, "caller-B", kind=LegKind.SIP, role="caller",
                 state="in_call", endpoint_id="kitchen")
         await hass.async_block_till_done()
         successor_events = deepcopy(connection.events)

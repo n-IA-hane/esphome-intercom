@@ -1,5 +1,8 @@
 """Native HA routing decisions precede browser SIP media and branch creation."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from unittest.mock import AsyncMock, Mock
 from dataclasses import replace
@@ -12,36 +15,76 @@ from homeassistant.helpers.trigger import TriggerConfig
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-from custom_components import voip_stack
-from custom_components.voip_stack import services, softphone_originate
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.roster import dump_roster_json
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.services import services, softphone_originate
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 from custom_components.voip_stack.trigger import VoipCallTrigger
-from custom_components.voip_stack.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
+from custom_components.voip_stack.pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
+from .native_document_test_inputs import begin_call, drain_tasks, register_documents, until
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.fixture
-async def browser_route_lab(trunks, monkeypatch):
+async def browser_route_lab(trunks, monkeypatch, hass_admin_user):
     lab = trunks
+    applications = tuple(
+        row for row in lab.roster
+        if row.metadata.get("virtual_endpoint") == "automation"
+    )
     source = PhoneEndpoint("route-browser", "Calling account", "browser", username="351123456",
         extension="351123456", device_id="route-browser-device")
-    lab.runtime.endpoints.register(source)
-    for identity in ("bedroom0", "bedroom1"):
-        lab.runtime.endpoints.update(identity, availability="available")
-    lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    lab.route_document_id = "route-browser-document"
+    lab.route_context = await register_documents(
+        lab, (source,), hass_admin_user, (lab.route_document_id,)
+    )
+    # The base lab injects these application entries into its directory. A
+    # contact refresh must preserve that input alongside the real accounts.
+    known = {row.id for row in lab.roster}
+    lab.roster.extend(row for row in applications if row.id not in known)
+    lab.runtime.directory.replace(lab.roster)
+    lab.route_media_tasks = []
+    lab.route_documents = []
     monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     await services.async_register_services(lab.hass, {
         "call": voip_stack._handle_sip_call_target_service,
         "hangup": voip_stack._handle_sip_hangup_service,
         "select_inbound_destination": voip_stack._handle_select_inbound_destination_service,
     })
-    return lab, source
+    try:
+        yield lab, source
+    finally:
+        active = lab.runtime.endpoints.require(source.endpoint_id).active_call_id
+        if active:
+            await lab.hass.services.async_call(
+                "voip_stack", "hangup",
+                {"device_id": source.device_id, "call_id": active},
+                blocking=True, context=lab.route_context,
+            )
+        await drain_tasks(lab.route_media_tasks)
+
+
+async def call_from_browser(lab, source, destination):
+    """Drive the real command and descriptor/READY while route gates can wait."""
+    session, document, command = await begin_call(
+        lab, source, destination, lab.route_document_id,
+        lab.route_context, lab.route_media_tasks,
+    )
+    lab.route_documents.append(document)
+    await command
+    await until(lambda: session.state == "in_call")
+    return session
+
+
+async def assert_route_document_drained(lab):
+    """Require natural document retirement before fixture failure cleanup."""
+    for document in lab.route_documents:
+        await asyncio.wait_for(asyncio.shield(document.worker), 2)
+        assert document.owner.released.is_set()
+        assert document.media.frame_audio.closed
 
 
 async def attach_route(lab, source, *, matching_weekday=True, destination="External", ingress="extension", trunk=""):
@@ -78,29 +121,30 @@ async def test_browser_native_cid_and_weekday_choose_outbound_line_before_sip(br
     detach, snapshots, tasks = await attach_route(lab, source, matching_weekday=matching_weekday)
     call_id = ""
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "External",
-        }, blocking=True)
+        session = await call_from_browser(lab, source, "External")
         await asyncio.gather(*tasks)
         assert len(snapshots) == 1
         assert snapshots[0]["caller_number"] == "351123456"
         assert snapshots[0]["ingress"] == "extension"
         call_id = snapshots[0]["call_id"]
-        assert lab.phones[index].invites[-1].header("Call-ID") == call_id
+        assert session.call_id == call_id
+        wire_id = lab.phones[index].invites[-1].header("Call-ID")
+        assert any(leg.sip_call_id == wire_id for leg in session.legs.values())
         assert not lab.phones[1 - index].invites
-        assert lab.calls.get_session(call_id).metadata["outbound_trunk_id"] == ("work" if index else "home")
+        assert session.policy.outbound_trunk_id == ("work" if index else "home")
     finally:
         call_id = call_id or lab.runtime.endpoints.get(source.endpoint_id).active_call_id
         if call_id:
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": source.device_id, "call_id": call_id,
-            }, blocking=True)
+            }, blocking=True, context=lab.route_context)
         detach()
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+    await assert_route_document_drained(lab)
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 async def test_forbidden_automation_retarget_never_constructs_media_or_sip(browser_route_lab, monkeypatch):
-    from custom_components.voip_stack import sip_client
+    from custom_components.voip_stack.drivers.sip import sip_client
 
     lab, source = browser_route_lab
     lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = (source.endpoint_id,)
@@ -109,13 +153,11 @@ async def test_forbidden_automation_retarget_never_constructs_media_or_sip(brows
     monkeypatch.setattr(sip_client, "SipCallClient", clients)
     try:
         with pytest.raises(ServiceValidationError):
-            await lab.hass.services.async_call("voip_stack", "call", {
-                "device_id": source.device_id, "destination": "bedroom0",
-            }, blocking=True)
+            await call_from_browser(lab, source, "bedroom0")
         await asyncio.gather(*tasks)
         assert len(snapshots) == 1
         clients.assert_not_called()
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not any(peer.invites for peer in lab.phones)
     finally:
         detach()
@@ -123,9 +165,9 @@ async def test_forbidden_automation_retarget_never_constructs_media_or_sip(brows
 
 @pytest.mark.parametrize("blocked", [False, True])
 async def test_normal_account_mobility_policy_keeps_external_call_permission(browser_route_lab, monkeypatch, blocked):
-    from custom_components.voip_stack import sip_client
+    from custom_components.voip_stack.drivers.sip import sip_client
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.phone_policy import PhonePolicy
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
     lab, source = browser_route_lab
     lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
@@ -137,22 +179,24 @@ async def test_normal_account_mobility_policy_keeps_external_call_permission(bro
     try:
         if blocked:
             with pytest.raises(ServiceValidationError):
-                await lab.hass.services.async_call("voip_stack", "call", {
-                    "device_id": source.device_id, "destination": "bedroom0"}, blocking=True)
+                await call_from_browser(lab, source, "bedroom0")
             clients.assert_not_called()
             assert not any(peer.invites for peer in lab.phones)
         else:
-            await lab.hass.services.async_call("voip_stack", "call", {
-                "device_id": source.device_id, "destination": "bedroom0"}, blocking=True)
+            await call_from_browser(lab, source, "bedroom0")
             assert sip.parse_sip_uri(lab.phones[0].invites[-1].uri).user == "12345"
             session, = lab.calls.sessions.values()
-            assert session.metadata["policy_endpoint_ids"] == ("bedroom0",)
+            assert session.routing_permissions.endpoint_ids == (
+                source.endpoint_id, "bedroom0"
+            )
     finally:
         active = lab.runtime.endpoints.get(source.endpoint_id).active_call_id
         if active:
             await lab.hass.services.async_call("voip_stack", "hangup", {
-                "device_id": source.device_id, "call_id": active}, blocking=True)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+                "device_id": source.device_id, "call_id": active},
+                blocking=True, context=lab.route_context)
+    await assert_route_document_drained(lab)
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 async def test_application_caller_uses_the_same_native_window_before_its_sip_leg(browser_route_lab):
@@ -176,12 +220,12 @@ async def test_application_caller_uses_the_same_native_window_before_its_sip_leg
         if lab.calls.sessions:
             await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=context)
         detach()
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_sip_group_gate_runs_before_any_member_offer(trunks, registered_phones):
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     lab = trunks
     lab.roster.append(RosterEntry("GatedGroup", ha_bridge=True,
@@ -213,7 +257,7 @@ async def test_sip_group_gate_runs_before_any_member_offer(trunks, registered_ph
             while lab.calls.sessions:
                 await asyncio.sleep(.01)
         detach()
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -221,12 +265,12 @@ async def test_dtmf_fallback_native_cid_did_and_selected_line_reach_the_outbound
     import socket
     import struct
     import json
-    from custom_components.voip_stack.const import CALL_EVENT
-    from custom_components.voip_stack.config import normalized_trunk_config
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_trunk import SipTrunkClient
-    from custom_components.voip_stack.trunk_runtime import trunk_client_config
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+    from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
     lab = trunks
     events = []
@@ -238,7 +282,7 @@ async def test_dtmf_fallback_native_cid_did_and_selected_line_reach_the_outbound
     lab.runtime.trunk_configs["inbound"] = config
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip="127.0.0.1",
         local_sip_port=lab.runtime.transport_config["sip_port"], trunk_id="inbound")
-    lab.calls.adopt_component("trunk:inbound", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:inbound", provider, closer=provider.stop)
     await services.async_register_services(lab.hass, {
         "select_inbound_destination": voip_stack._handle_select_inbound_destination_service,
     })
@@ -319,4 +363,4 @@ async def test_dtmf_fallback_native_cid_did_and_selected_line_reach_the_outbound
         unlisten()
         (tmp_path / "events.json").write_text(json.dumps(events, default=str, indent=2))
         (tmp_path / "logs.txt").write_text(caplog.text)
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports

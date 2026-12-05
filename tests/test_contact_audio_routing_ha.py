@@ -1,5 +1,11 @@
 """Authenticated Contact discovery reaches public group and forward offers."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import json
 import re
@@ -9,16 +15,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack import call_forwarder
+from custom_components.voip_stack.ha.composition.routing import call_forwarder
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_routing import roster_from_peers
-from custom_components.voip_stack.phone_endpoint import EndpointAvailability, EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.runtime_data import sip_endpoint_manager
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointAvailability, EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from .test_sip_capabilities_ha import RegisteredPeer, register_peer, wait_until
 from .test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 
@@ -64,7 +70,7 @@ class ContactPeer(RegisteredPeer):
 @pytest.mark.parametrize("winner", [0, 1])
 async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact(trunks, tmp_path, monkeypatch, route, unknown_outcome, winner):
     runtime = trunks
-    registrar = runtime.calls.component("registrar")
+    registrar = _integration_services(runtime.hass).get("registrar")
     registrar.enabled = True
     runtime.runtime.endpoints.register(PhoneEndpoint(
         endpoint_id="caps", name="Caps", username="caps", kind=EndpointKind.SIP_ACCOUNT))
@@ -134,7 +140,7 @@ async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact
             remote_host="127.0.0.1", remote_sip_port=runtime.runtime.transport_config["sip_port"], timeout=2)
         assert result == "ringing"
         if route == "forward":
-            forwarding = asyncio.create_task(runtime.calls.forward_call(
+            forwarding = asyncio.create_task(runtime.runtime.forwarding.forward(
                 call_id=caller.dialog_ids.call_id, destination="ContactGroup"))
         await wait_until(lambda: all(peer.offers for peer in peers))
         for index, peer in enumerate(peers):
@@ -184,9 +190,9 @@ async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact
         }, indent=2))
         caller.bye()
         await wait_until(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
         assert not runtime.calls.endpoint_claims_snapshot()
-        assert not runtime.calls.sip_clients_snapshot()
+        assert not sip_calls.sip_clients_snapshot(runtime.calls)
         assert not runtime.calls.relays_snapshot()
         if runtime.runtime.capability_probes:
             await asyncio.wait_for(asyncio.gather(*runtime.runtime.capability_probes.values()), 4)

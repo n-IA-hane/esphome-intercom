@@ -9,8 +9,8 @@ import pytest
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import verify_digest_authorization
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack import sip_runtime
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.ha.sip import signaling as sip_runtime
 from .test_udp_outbound_flow_ha import (
     PASSWORD, wire_lab as wire_lab, register_phone, reserve_udp_tcp_sockets,
     trunks as trunks, lab as lab,

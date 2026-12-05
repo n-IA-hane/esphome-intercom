@@ -7,11 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
-from custom_components.voip_stack.audio_media_leg import AudioMediaLeg
+from custom_components.voip_stack.drivers.sip.audio_media_leg import AudioMediaLeg
 from custom_components.voip_stack.core import rtp, sdp
-from custom_components.voip_stack.local_call_media import LocalAudioContract
-from custom_components.voip_stack.media_leg import MediaStream, MediaConnection, StaleMediaConnection
-from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
+from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection, StaleMediaConnection
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
@@ -239,7 +240,7 @@ async def test_g722_media_clock_advances_on_hold_encode_error_and_transport_fail
 
 
 async def test_failed_second_publication_restores_first_leg_and_its_pending_pcm(monkeypatch):
-    from custom_components.voip_stack.audio_media_leg import PreparedAudioAttachment
+    from custom_components.voip_stack.drivers.sip.audio_media_leg import PreparedAudioAttachment
     from custom_components.voip_stack.core.audio_format import AudioFormat
 
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
@@ -344,7 +345,7 @@ async def test_reinvite_invalidates_prepared_route_and_publishes_full_audio_cont
             audio_rtcp_min_interval=4, audio_rtcp_allowed=False)
         revision = owner.prepare_media_update(candidate)
         assert owner.contract is not candidate and owner.rtcp is None
-        with patch("custom_components.voip_stack.audio_rtcp.AudioRtcpSession",
+        with patch("custom_components.voip_stack.drivers.sip.audio_rtcp.AudioRtcpSession",
                    side_effect=AssertionError("RTCP construction must precede commit")):
             revision.commit()
         with pytest.raises(StaleMediaConnection):
@@ -397,7 +398,7 @@ async def test_candidate_contract_and_new_connection_publish_together_without_st
         observed = []
         destination.observe_revision(lambda: observed.append((relay.connected,
             destination.contract is candidate, destination.outgoing_dtmf_format() == events)))
-        with patch("custom_components.voip_stack.audio_media_leg.PcmFrameConverter",
+        with patch("custom_components.voip_stack.drivers.sip.audio_media_leg.PcmFrameConverter",
                    side_effect=AssertionError("Conversion must be staged before publication")):
             connection.commit(flush=False)
             assert not observed
@@ -419,7 +420,7 @@ async def test_candidate_contract_and_new_connection_publish_together_without_st
 
 
 async def test_internal_adapter_rejects_foreign_rtp_dtmf_and_rtcp_before_latching():
-    from custom_components.voip_stack.audio_rtcp import AudioRtcpSession
+    from custom_components.voip_stack.drivers.sip.audio_rtcp import AudioRtcpSession
     from custom_components.voip_stack.core.sdp import RtpDtmfFormat
 
     while True:

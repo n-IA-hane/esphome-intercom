@@ -1,5 +1,10 @@
 """Optional retained video recovery must not withhold admitted duplex audio."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import struct
 
@@ -120,8 +125,8 @@ async def test_slow_video_resume_does_not_delay_picked_up_duplex_audio(source_ca
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
 async def test_bye_started_before_audio_commit_preserves_the_previous_owner(source_call, monkeypatch):
-    from custom_components.voip_stack.parking_lot import ParkingError
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+    from custom_components.voip_stack.pbx.park import ParkingError
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
 
     state = source_call
     owner, application = await held_video_source(state, monkeypatch)
@@ -174,11 +179,11 @@ async def test_bye_started_before_audio_commit_preserves_the_previous_owner(sour
     if state.role == "UAS":
         # This fault starts the low-level local BYE directly. Its caller owns
         # the terminal session intent; the listener never invents one.
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         assert retained_dialog(state) is None
-        await state.lab.calls.request_termination(state.call_id, TerminationIntent.from_external("local_hangup"))
+        await state.lab.calls.request_termination(state.call_id, legacy_intent_from(TerminationIntent, "local_hangup"))
     await wait_until(lambda: not state.lab.calls.sessions)
-    assert not state.lab.runtime.rtp_port_pool["used"]
+    assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
@@ -186,7 +191,7 @@ async def test_bye_started_before_audio_commit_preserves_the_previous_owner(sour
 async def test_valid_audio_only_answer_applies_audio_even_when_video_cannot_connect(
     source_call, monkeypatch, declined_side,
 ):
-    from custom_components.voip_stack.const import CONF_VIDEO_TRANSCODING
+    from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_TRANSCODING
     from .retained_video_peer import VideoPeer
 
     state = source_call
@@ -231,7 +236,7 @@ async def test_valid_audio_only_answer_applies_audio_even_when_video_cannot_conn
             assert retained_dialog(state).video_format is None
             assert retained_dialog(state).send_format.frame_ms == 20
         else:
-            client = state.lab.calls.sip_client_for(state.lab.calls.bridge_link_for(state.call_id))
+            client = sip_calls.sip_client_for(state.lab.calls, state.lab.calls.bridge_link_for(state.call_id))
             assert client.dialog.video_format is None and client.dialog.send_format.frame_ms == 20
         await verify_picked_up_pcm(state)
         await assert_twenty_ms_wire(state, connection, changed_side=declined_side)
@@ -239,7 +244,7 @@ async def test_valid_audio_only_answer_applies_audio_even_when_video_cannot_conn
             "device_id": "device-bedroom1",
         }, blocking=True)
         await wait_until(lambda: not state.lab.calls.sessions)
-        assert not state.lab.runtime.rtp_port_pool["used"]
+        assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         picker.video_socket.close()
         picker.video_rtcp_socket.close()
@@ -248,18 +253,61 @@ async def test_valid_audio_only_answer_applies_audio_even_when_video_cannot_conn
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
 @pytest.mark.parametrize("successor", [False, True])
 async def test_video_worker_failure_preserves_the_full_accepted_audio_revision(source_call, monkeypatch, successor):
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
+    from custom_components.voip_stack.pbx.call.activity import CallActivityKind
+    from custom_components.voip_stack.pbx.dial.pickup_admission import PickupAdmission
+    from custom_components.voip_stack.pbx.dial.pickup_recovery import (
+        RetainedPickupApplication,
+        restore_failed_pickup,
+    )
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
 
     state = source_call
-    owner, _application = await held_video_source(state, monkeypatch)
+    owner, application = await held_video_source(state, monkeypatch)
+    calls = state.lab.calls
+    session = calls.get_session(state.call_id)
+    generation = session.generation
+    previous_participants = tuple(session.legs.values())
+    previous_membership = session.participants
+    retained = RetainedPickupApplication(application.commit_receipt,
+        application.contact.display_name, lambda: not application.media.closed.is_set(),
+        application.resume)
+    parked = application.parked
+    assert application.lot.calls.get("701") is parked
+    source_leg, source_driver = state.source_leg, state.driver
+    identity = (
+        owner.audio,
+        owner.audio.stream,
+        owner.audio.stream.rtp_socket,
+        owner.audio.stream.rtcp_socket,
+        owner.audio.stream.lease,
+        owner.video,
+        owner.video.rtp_socket,
+        owner.video.rtcp_socket,
+        owner.video.lease,
+    )
     previous = retained_dialog(state)
     picker = HeldEndpointPeer(state.lab.phones[1])
     monkeypatch.setattr(picker.phone, "answer", picker.answer)
     native_respond = state.peer.phone.respond
     native_prepare = SipVideoRtpRelay.prepare
+    native_complete = PickupAdmission.complete
     accepted = []
-    replacements = []
-    old_connections = []
+    adoptions = []
+    failures = []
+    entered, release = asyncio.Event(), asyncio.Event()
+    optional_task = None
+    replacement = None
+
+    def observe_adoption(claim, registry, current, *, receipt=None):
+        native_complete(claim, registry, current, receipt=receipt)
+        if registry is calls and current is session and receipt is not None:
+            assert claim.claimed and receipt.current
+            assert claim.reservation.claim.parked is parked
+            assert not claim.reservation.current
+            assert "701" not in application.lot.calls
+            adoptions.append((claim, session.control, dict(session.legs),
+                dict(session.endpoint_claims)))
 
     def accept_audio_change(request, remote, status, body=b""):
         if status == 200 and body:
@@ -268,54 +316,93 @@ async def test_video_worker_failure_preserves_the_full_accepted_audio_revision(s
         native_respond(request, remote, status, body)
 
     async def fail_optional_video(video):
+        nonlocal optional_task
         if accepted and video.left_stream is owner.video:
-            if successor:
-                # Inject a real successor through the common attachment
-                # transaction while the previous optional worker is awaiting.
-                from custom_components.voip_stack.endpoint_session import SessionHandoff
-                from custom_components.voip_stack.media_leg import MediaConnection
-                from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
-                from custom_components.voip_stack.video_media_leg import VideoHoldConnection
-                calls = state.lab.calls
-                session = calls.get_session(state.call_id)
-                old = calls.resource_for(state.call_id, "relay")
-                replacement = SipRtpRelay(left_media=old.left_media, right_media=old.right_media)
-                replacement.prepare_signaling(state.lab.hass, state.call_id,
-                    state.client.dialog.call_id, calls.bridge_link_for(state.call_id))
-                await replacement.prepare()
-                holds = tuple(VideoHoldConnection(hold.stream) for hold in old.video_holds)
-                for hold in holds:
-                    await hold.prepare()
-                replacement.video_holds = holds
-                transaction = MediaConnection(*replacement.prepared_attachments,
-                    *(item for hold in holds for item in hold.prepared_attachments))
-                with SessionHandoff(calls, session):
-                    transaction.commit(flush=False)
-                    replacement.activate()
-                    for hold in holds:
-                        hold.activate()
-                    calls.release_resource(state.call_id, f"relay:{state.call_id}", value=old)
-                    calls.attach_relay(state.call_id, replacement)
-                    transaction.flush()
-                old_connections.append(old)
-                replacements.append(replacement)
+            if optional_task is None:
+                optional_task = asyncio.current_task()
+                entered.set()
+                await release.wait()
+            failures.append(asyncio.current_task())
             raise RuntimeError("Injected optional video worker failure")
         return await native_prepare(video)
 
     monkeypatch.setattr(state.peer.phone, "respond", accept_audio_change)
     monkeypatch.setattr(SipVideoRtpRelay, "prepare", fail_optional_video)
+    monkeypatch.setattr(PickupAdmission, "complete", observe_adoption)
     try:
         await state.lab.hass.services.async_call("voip_stack", "pickup", {
             "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3,
         }, blocking=True)
-        connection = state.lab.calls.resource_for(state.call_id, "relay")
+        assert len(adoptions) == 1
+        claim, adopted_control, adopted_legs, adopted_claims = adoptions[0]
+        original_connection = claim.receipt.connection
+        # The accepted audio command finishes while its exact optional worker
+        # is still pending. Observe that worker before injecting a successor.
+        await asyncio.wait_for(entered.wait(), 3)
+        assert optional_task is original_connection.video_upgrade.task
+        assert not optional_task.done() and claim.receipt.current
+        assert len([item for item in session.call_activities
+            if item.kind is CallActivityKind.PICKED_UP]) == 1
+        expected_control = adopted_control
         if successor:
-            await wait_until(lambda: bool(replacements))
-            connection = state.lab.calls.resource_for(state.call_id, "relay")
-            assert connection is replacements[0]
-            await old_connections[0].stop()
+            replacement = await prepare_participant_connection(session,
+                claim.receipt.source_driver, claim.receipt.destination_driver)
+            replacement.commit(route_kind=session.route_kind, connected_party=session.callee)
+            assert replacement.receipt.current and not claim.receipt.current
+            expected_control = replacement.receipt.control
+            assert expected_control is not adopted_control
+        release.set()
+        await asyncio.wait_for(asyncio.shield(optional_task), 3)
+        assert failures and failures[0] is optional_task
+        if replacement is not None:
+            await replacement.complete()
+            await replacement.relay.video_upgrade.wait()
+        assert claim.claimed and claim.receipt.current is (not successor)
+        assert calls.resource_for(state.call_id, "pickup") is None
+        assert "701" not in application.lot.calls
+        assert not claim.reservation.current
+        assert calls.resource_for(state.call_id, "parking") is None
+        assert application.media.closed.is_set()
+        assert not application.commit_receipt.current
+        assert calls.get_session(state.call_id) is session
+        assert session.live and session.generation == generation
+        assert session.control is expected_control
+        assert session.legs == adopted_legs
+        assert session.endpoint_claims == adopted_claims
+        assert session.legs[source_leg.leg_id] is source_leg
+        assert source_leg.driver is source_driver and source_driver.current()
+        assert source_leg.media is owner
+        connection = calls.resource_for(state.call_id, "relay")
+        if successor:
+            assert connection is replacement.relay and replacement.receipt.current
+            # The common successor owns this control and these exact ports.
+            # Repeated obsolete rollback/drain cannot revive the old parking.
+            claim.reservation.rollback()
+            claim.reservation.rollback()
+            await restore_failed_pickup(session, claim, retained,
+                previous_participants, previous_membership)
+            await original_connection.stop()
+            assert calls.resource_for(state.call_id, "relay") is connection
+            assert calls.resource_for(state.call_id, "parking") is None
+            assert "701" not in application.lot.calls
+            assert session.control is expected_control and replacement.receipt.current
             assert all(item.current for item in connection._connection.attachments)
             assert all(hold.current for hold in connection.video_holds)
+        activities = [item for item in session.call_activities
+            if item.kind is CallActivityKind.PICKED_UP]
+        assert len(activities) == 1
+        assert (
+            owner.audio,
+            owner.audio.stream,
+            owner.audio.stream.rtp_socket,
+            owner.audio.stream.rtcp_socket,
+            owner.audio.stream.lease,
+            owner.video,
+            owner.video.rtp_socket,
+            owner.video.rtcp_socket,
+            owner.video.lease,
+        ) == identity
+        assert not identity[4].released and not identity[-1].released
         assert accepted and retained_dialog(state) is not previous
         assert retained_dialog(state).send_format.frame_ms == 20
         assert connection.connected and connection.video_relay is None
@@ -323,7 +410,14 @@ async def test_video_worker_failure_preserves_the_full_accepted_audio_revision(s
         await verify_picked_up_pcm(state)
         await assert_twenty_ms_wire(state, connection, changed_side="source")
         assert not any(request.method == "BYE" for request in state.peer.phone.requests)
+        await state.lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": "device-bedroom1",
+        }, blocking=True)
+        await wait_until(lambda: not calls.sessions)
+        assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
+        assert identity[4].released and identity[-1].released
     finally:
+        release.set()
         picker.video_socket.close()
         picker.video_rtcp_socket.close()
 
@@ -355,7 +449,7 @@ async def test_declined_video_keeps_accepted_codec_change_on_both_audio_directio
         await wait_until(lambda: connection.right_media.contract.send_format.encoding == "PCMA")
         assert replies and connection.connected and connection.video_relay is None
         assert connection.right_media.contract.recv_format.encoding == "PCMA"
-        client = state.lab.calls.sip_client_for(state.lab.calls.bridge_link_for(state.call_id))
+        client = sip_calls.sip_client_for(state.lab.calls, state.lab.calls.bridge_link_for(state.call_id))
         assert client.dialog.send_format.encoding == client.dialog.recv_format.encoding == "PCMA"
         for phone in (state.peer.phone, picker.phone):
             while not phone.audio.empty():

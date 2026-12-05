@@ -1,14 +1,17 @@
 """Configured ringing budgets terminate real SIP legs and retain caller policy."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 
 import pytest
+from custom_components.voip_stack.drivers.sip.termination import terminal_response
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.automation_originate import async_originate_automation_call
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.phone_policy import PhonePolicy
+from custom_components.voip_stack.ha.automation.automation_originate import async_originate_automation_call
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
 from .test_automation_originate_ha import lab as lab
@@ -29,7 +32,7 @@ async def test_inherited_global_timeout_cancels_sip_and_reports_no_answer(browse
     session = await originate(lab)
     await wait_until(lambda: not lab.calls.sessions)
     assert session.terminal_reason == 'no_answer'
-    assert session.termination_intent.response_status == 480
+    assert terminal_response(session.termination_intent).status == 480
     assert any(request.method == 'CANCEL' for request in lab.phones[0].requests)
 
 
@@ -44,7 +47,7 @@ async def test_unlimited_setting_retains_ringing_until_user_hangs_up(browser_lab
     assert session.live and session.state == 'remote_ringing'
     assert lab.calls.resource_for(session.call_id, 'deadline:phone_policy') is None
     assert not any(request.method == 'CANCEL' for request in lab.phones[0].requests)
-    await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('local_hangup'))
+    await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'local_hangup'))
     assert any(request.method == 'CANCEL' for request in lab.phones[0].requests)
 
 
@@ -64,7 +67,7 @@ async def test_inherited_account_no_answer_routes_the_same_browser_caller(browse
     # the old dialog. Observe CANCEL at the peer within the existing bound.
     await wait_until(lambda: any(request.method == 'CANCEL' for request in lab.phones[0].requests))
     assert any(request.method == 'CANCEL' for request in lab.phones[0].requests)
-    await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
+    await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'test_done'))
 
 
 @pytest.mark.parametrize('override', [0, 0.12])
@@ -74,7 +77,7 @@ async def test_public_forward_override_reaches_sip_destination(browser_lab, over
     for phone in lab.phones:
         phone.auto_answer = False
     session = await originate(lab)
-    task = await lab.calls.forward_call(call_id=session.call_id, destination='bedroom1',
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination='bedroom1',
         ringing_timeout=override, on_failure='terminate')
     await wait_until(lambda: bool(lab.phones[1].invites))
     if override == 0:
@@ -83,7 +86,7 @@ async def test_public_forward_override_reaches_sip_destination(browser_lab, over
         assert not any(request.method == 'CANCEL' for request in lab.phones[1].requests)
         lab.phones[1].answer()
         assert (await asyncio.wait_for(task, 3)).status == 'connected'
-        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
+        await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'test_done'))
     else:
         result = await asyncio.wait_for(task, 3)
         assert result.reason == 'no_answer'
@@ -96,8 +99,11 @@ async def test_forward_to_pending_browser_inherits_session_deadline(browser_lab)
     lab.runtime.transport_config['default_ringing_timeout'] = 0.15
     lab.phones[0].auto_answer = False
     session = await originate(lab)
-    task = await lab.calls.forward_call(call_id=session.call_id, destination='kitchen', on_failure='terminate')
-    assert (await asyncio.wait_for(task, 3)).status == 'ringing'
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination='kitchen', on_failure='terminate')
+    await wait_until(lambda: lab.runtime.softphones.get("kitchen", {}).get("state") == "ringing")
+    assert session.live and not task.done()
+    result = await asyncio.wait_for(task, 3)
+    assert result.status == "ended" and result.reason == "no_answer"
     await wait_until(lambda: not session.live)
     assert session.terminal_reason == 'no_answer'
 
@@ -120,7 +126,7 @@ async def test_automation_call_inherits_global_or_honors_explicit_override(lab, 
             assert not task.done() and session.live
             phone.answer()
             result = await asyncio.wait_for(task, 3)
-            await lab.calls.request_termination(result['call_id'], TerminationIntent.from_external('test_done'))
+            await lab.calls.request_termination(result['call_id'], legacy_intent_from(TerminationIntent, 'test_done'))
         else:
             with pytest.raises(ServiceValidationError):
                 await asyncio.wait_for(task, 3)
@@ -133,23 +139,26 @@ async def test_automation_call_inherits_global_or_honors_explicit_override(lab, 
 
 
 async def test_pending_browser_handoff_keeps_the_admitted_budget_after_live_edit(browser_lab, monkeypatch):
-    from custom_components.voip_stack.forward_operation import ForwardOperation
+    from custom_components.voip_stack.ha.composition.routing.forward_group import ForwardGroup
     lab = browser_lab
     lab.runtime.transport_config['default_ringing_timeout'] = 0.15
     lab.phones[0].auto_answer = False
     session = await originate(lab)
     prepared, release = asyncio.Event(), asyncio.Event()
-    original = ForwardOperation.retire_application
-    async def gated(operation, **kwargs):
-        await original(operation, **kwargs)
-        if kwargs.get('pending_browser'):
-            prepared.set()
-            await release.wait()
-    monkeypatch.setattr(ForwardOperation, 'retire_application', gated)
-    task = await lab.calls.forward_call(call_id=session.call_id, destination='kitchen', on_failure='terminate')
+    original = ForwardGroup.prepare
+    async def gated(group):
+        result = await original(group)
+        prepared.set()
+        await release.wait()
+        return result
+    monkeypatch.setattr(ForwardGroup, "prepare", gated)
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination='kitchen', on_failure='terminate')
     await asyncio.wait_for(prepared.wait(), 2)
     lab.runtime.transport_config['default_ringing_timeout'] = 0
     release.set()
-    assert (await asyncio.wait_for(task, 3)).status == 'ringing'
+    await wait_until(lambda: lab.runtime.softphones.get("kitchen", {}).get("state") == "ringing")
+    assert not task.done()
+    result = await asyncio.wait_for(task, 3)
+    assert result.status == "ended" and result.reason == "no_answer"
     await wait_until(lambda: not session.live)
     assert session.terminal_reason == 'no_answer'

@@ -1,5 +1,8 @@
 """Authenticated PBX peers retain caller identity through the production listener."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from dataclasses import replace
 import hashlib
@@ -8,11 +11,11 @@ import socket
 
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
 from .test_automation_originate_ha import lab as lab
 
@@ -22,7 +25,7 @@ PASSWORD = "peer-fixture-only"
 
 
 def bind_peer(lab, *, enabled=True):
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("remote_pbx", "Remote PBX", PASSWORD)])
     # This fixture configures the runtime consumer directly. Form persistence
@@ -63,7 +66,7 @@ async def test_authenticated_peer_calls_local_phone_without_replacing_caller(lab
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.01)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await caller.close()
 
@@ -77,7 +80,7 @@ async def test_peer_unknown_extension_rejects_without_using_default_destination(
             remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         assert caller.last_sip_status_code == 404
         assert not any(phone.invites for phone in lab.phones)
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await caller.close()
 
@@ -100,15 +103,15 @@ async def test_ordinary_account_still_cannot_present_another_from_identity(lab, 
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])
 @pytest.mark.parametrize("valid_password", [False, True])
 async def test_bound_static_peer_requires_digest_without_an_ip_allowlist(lab, transport, valid_password):
-    from custom_components.voip_stack.sip_trunk import SipTrunkClient
-    from custom_components.voip_stack.trunk_runtime import trunk_client_config
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+    from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
     bind_peer(lab)
     config = lab.runtime.trunk_configs["remote"]
     config.update(trunk_register=False, trunk_transport=transport.lower(), trunk_allowed_ips=[])
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip="127.0.0.1",
         local_sip_port=lab.runtime.transport_config["sip_port"], trunk_id="remote")
-    lab.calls.adopt_component("trunk:remote", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:remote", provider, closer=provider.stop)
     assert provider.ready and not provider.accepts_inbound_source("127.0.0.1", 6000, transport)
     caller = peer_client(transport, password=PASSWORD if valid_password else "wrong-fixture-secret")
     try:
@@ -118,7 +121,7 @@ async def test_bound_static_peer_requires_digest_without_an_ip_allowlist(lab, tr
             assert state in {"ringing", "in_call"}
             if state == "ringing":
                 assert await caller.wait_for_final(timeout=3) == "in_call"
-            registrar = lab.calls.component("registrar")
+            registrar = _integration_services(lab.hass).get("registrar")
             assert any(principal == "remote_pbx" for _nonce, principal, _cnonce in registrar.nonce_uses)
             await caller.terminate()
         else:
@@ -168,8 +171,8 @@ async def test_disabled_replacement_does_not_hide_the_enabled_peer_binding(lab):
 @pytest.mark.parametrize("answer", [False, True])
 async def test_peer_unknown_target_keeps_native_route_window_and_original_route_outcome(lab, answer):
     from homeassistant.helpers.trigger import TriggerConfig
-    from custom_components import voip_stack
-    from custom_components.voip_stack import services
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+    from custom_components.voip_stack.ha.services import services
     from custom_components.voip_stack.trigger import VoipCallTrigger
 
     bind_peer(lab)
@@ -213,7 +216,7 @@ async def test_peer_unknown_target_keeps_native_route_window_and_original_route_
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.01)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         detach()
         await caller.close()
@@ -237,9 +240,9 @@ async def test_unknown_target_keeps_explicitly_configured_destination(lab):
 
 @pytest.mark.parametrize("bound,local_digest", [(True, False), (False, True), (False, False)])
 def test_owned_trunk_flow_keeps_explicit_account_admission(lab, bound, local_digest):
-    from custom_components.voip_stack.sip_ingress import SipIngressPolicy
-    from custom_components.voip_stack.sip_trunk import SipTrunkClient
-    from custom_components.voip_stack.trunk_runtime import trunk_client_config
+    from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+    from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
     from .test_invite_router_behavior import _invite
 
     bind_peer(lab)
@@ -249,7 +252,7 @@ def test_owned_trunk_flow_keeps_explicit_account_admission(lab, bound, local_dig
     config.update(trunk_register=False, trunk_allowed_ips=["127.0.0.1/32"])
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip="127.0.0.1",
         local_sip_port=lab.runtime.transport_config["sip_port"], trunk_id="remote")
-    lab.calls.adopt_component("trunk:remote", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:remote", provider, closer=provider.stop)
     invite = replace(_invite(), identified_source_endpoint_id="", received_via_trunk=True,
                      trunk_id="remote", source_host="127.0.0.1")
     headers = [
@@ -261,7 +264,7 @@ def test_owned_trunk_flow_keeps_explicit_account_admission(lab, bound, local_dig
         headers.append(("Authorization", 'Digest username="bedroom0", realm="voip_stack", nonce="invalid"'))
     request = sip.parse_message(sip.build_request("INVITE", str(invite.request_uri), headers))
     policy = SipIngressPolicy(lab.hass, lab.runtime.transport_config, "127.0.0.1",
-                              lab.calls.component("registrar"))
+                              _integration_services(lab.hass).get("registrar"))
     result = policy.authorize_initial_invite(request, invite, ("127.0.0.1", 5060), "TCP")
     if bound or local_digest:
         assert result.status == 401 and dict(result.headers)["WWW-Authenticate"]
@@ -271,7 +274,7 @@ def test_owned_trunk_flow_keeps_explicit_account_admission(lab, bound, local_dig
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])
 async def test_independent_wire_peer_with_invalid_digest_cannot_present_a_caller(lab, transport):
-    from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+    from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
 
     bind_peer(lab)
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
@@ -324,7 +327,7 @@ async def test_independent_wire_peer_with_invalid_digest_cannot_present_a_caller
                 rejected = await receive()
         assert rejected.status_code == 401
         assert not any(phone.invites for phone in lab.phones)
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         if stream is not None:
             stream.close()

@@ -30,7 +30,7 @@ def load_voip_stack_module(name: str):
 
     spec = importlib.util.spec_from_file_location(
         full_name,
-        PACKAGE_ROOT / f"{name}.py",
+        PACKAGE_ROOT.joinpath(*name.split(".")).with_suffix(".py"),
     )
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")

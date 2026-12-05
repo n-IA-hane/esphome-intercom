@@ -1,8 +1,14 @@
 """A rendered Fanvil Casa key picks up the real P4-to-browser SIP route."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from contextlib import suppress
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -16,11 +22,14 @@ import pytest
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from homeassistant.config_entries import ConfigSubentry
-from custom_components.voip_stack.phone_profile import render_phone_bundle, resolve_phone_keys
-from custom_components.voip_stack.phone_profile_catalog import decode_profile_bundle
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.device.phone_profile import render_phone_bundle
+from custom_components.voip_stack.ha.configuration.profile_keys import resolve_phone_keys
+from custom_components.voip_stack.ha.runtime.phone_profile_catalog import decode_profile_bundle
+from custom_components.voip_stack.pbx.call.phases import LegKind, LegPhase, SessionPhase
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from .test_browser_logical_availability_ha import open_browser_ws, ws_request
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 
@@ -47,19 +56,22 @@ def _power(samples, rate, frequency):
 @pytest.mark.parametrize('registered_phones', [{'manual': 'transfer_b'}], indirect=True)
 @pytest.mark.parametrize('hangup_side', ['p4', 'fanvil'])
 async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_cleanup(
-    trunks, registered_phones, tmp_path, caplog, hangup_side, hass_admin_user,
+    trunks, registered_phones, tmp_path, caplog, hangup_side, hass_admin_user, hass_ws_client,
 ):
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+
     profile, templates = _catalog()
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.drivers.sip.sip_listener")
     lab = trunks
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data, 'parking': {**entry.data['parking'], 'enabled': True},
         'sip_registrar_enabled': True})
     lab.runtime.transport_config['sip_registrar_enabled'] = True
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     for username in ('transfer_a', 'transfer_b', 'transfer_c', 'Casa', 'P4'):
         name = {'P4': 'Waveshare P4 Touch'}.get(username, username)
         existing = next((row for row in entry.subentries.values()
@@ -72,7 +84,7 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
             assert existing.data['password'] == 'isolated-test-only'
     sync_registry_from_entry(lab.hass, entry)
     casa, p4 = lab.runtime.endpoints.require('Casa'), lab.runtime.endpoints.require('P4')
-    registrar = lab.calls.component('registrar')
+    registrar = _integration_services(lab.hass).get('registrar')
     registrar.update_accounts([SipAccount(row.data['username'], row.data['name'], row.data['password'])
         for row in entry.subentries.values() if row.subentry_type == 'phone'])
     registrar.enabled = True
@@ -107,11 +119,16 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
     caller.local_sip_port = caller.transport.get_extra_info('sockname')[1]
     picker = registered_phones[2]
     media_task = final = dialog_reader = None
-    original = None
+    original = document = None
+    presence = bind_entry_documents(lab.hass, lab.runtime)
     try:
         if created_bindings:
             await bindings.async_start()
         await bindings.async_set_popup_binding(hass_admin_user.id, 'fanvil-casa-fixture', casa.endpoint_id, True)
+        document = await open_browser_ws(lab, hass_ws_client)
+        await ws_request(document, 'voip_stack/subscribe_browser_terminal',
+            endpoint_id=casa.endpoint_id, document_id='fanvil-casa-fixture', connection_epoch=1)
+        assert lab.runtime.browser_documents.count(casa.endpoint_id) == 1
         from custom_components.voip_stack.core.sip_auth import build_digest_authorization
         registrar_uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
         async def register(cseq, authorization=''):
@@ -136,10 +153,15 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
         assert bindings.has_binding('Casa')
         assert await caller.invite(target='Casa', remote_host='127.0.0.1',
             remote_sip_port=lab.runtime.transport_config['sip_port'], timeout=3) == 'ringing'
-        original = next(iter(lab.calls.sessions.values()))
-        assert original.owner == 'ha_softphone' and original.state == 'ringing'
-        assert original.metadata['source_endpoint_id'] == p4.endpoint_id
-        assert original.metadata['endpoint_id'] == casa.endpoint_id
+        original = lab.calls.get_session(caller.dialog_ids.call_id)
+        assert original is not None
+        async with asyncio.timeout(3):
+            while not any(leg.kind is LegKind.BROWSER and leg.endpoint_id == casa.endpoint_id
+                          and leg.phase is LegPhase.RINGING for leg in original.legs.values()):
+                await asyncio.sleep(.01)
+        assert original.phase is SessionPhase.RINGING
+        assert casa.endpoint_id in original.endpoint_claims
+        assert original.participants.source_endpoint_id == p4.endpoint_id
         original_call_id = original.call_id
         final = asyncio.create_task(caller.wait_for_final(timeout=4))
         await asyncio.to_thread(picker.dial, pickup_uri)
@@ -184,7 +206,7 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
         async with asyncio.timeout(4):
             while lab.calls.sessions:
                 await asyncio.sleep(.01)
-        assert not lab.runtime.rtp_port_pool.get('used')
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert all(not item.active_call_id for item in lab.runtime.endpoints.endpoints)
         await asyncio.to_thread(picker.close)
         heard = False
@@ -203,11 +225,14 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
             await caller.terminate(timeout=1)
         await caller.close()
         audio.close()
+        if document is not None:
+            await document.close()
+        presence.close()
         if created_bindings:
             await bindings.async_close()
             lab.runtime.ha_bindings = None
         else:
             await bindings.async_set_popup_binding(hass_admin_user.id, 'fanvil-casa-fixture', casa.endpoint_id, False)
         if original is not None and original.live:
-            from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(original.call_id, TerminationIntent.from_external('test_done'))
+            from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+            await lab.calls.request_termination(original.call_id, legacy_intent_from(TerminationIntent, 'test_done'))

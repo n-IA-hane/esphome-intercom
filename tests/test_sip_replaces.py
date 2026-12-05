@@ -1,5 +1,7 @@
 """RFC 3891 input validation and initial-dialog transition ownership."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from .voip_phase1_support import asyncio, audio_format, sdp, sip, sip_listener, unittest
 
 
@@ -7,7 +9,7 @@ class InitialTransitionTest(unittest.IsolatedAsyncioTestCase):
     def request(self, method="INVITE", *, replaces=(), body=None):
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
         if body is None:
-            body = sdp.build_offer_directional("127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm]).encode()
+            body = media_inputs.build_offer_directional("127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm]).encode()
         return sip.build_request(method, "sip:HA@127.0.0.1", [
             ("Via", "SIP/2.0/UDP 127.0.0.2:5060;branch=z9hG4bKreplace"),
             ("From", "<sip:alice@127.0.0.2>;tag=alice"),

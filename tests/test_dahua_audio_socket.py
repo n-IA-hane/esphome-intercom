@@ -1,5 +1,14 @@
 """Issue 115: all negotiated RTP audio payloads must reach browser playback."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from tests import media_negotiation_inputs as media_inputs
+
+from .socket_document_test_inputs import SocketBrowser, owned_sip_client_runtime
+
+
 import asyncio
 import math
 import json
@@ -15,54 +24,8 @@ from .voip_phase1_support import (
     _load_audio_ws_runtime_module, _load_intercom_module,
     audio_format, rtp, sdp, sip, sip_client,
 )
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 from .permanent_media_support import attach_runtime, make_audio_leg
-
-
-class _Browser:
-    def __init__(self):
-        self.json = []
-        self.audio = asyncio.Queue()
-        self.messages = asyncio.Queue()
-        self.ready = asyncio.Event()
-
-    async def send_json(self, value):
-        self.json.append(value)
-        self.ready.set()
-
-    async def send_bytes(self, value):
-        await self.audio.put(bytes(value))
-
-    def force_close(self):
-        pass
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        message = await self.messages.get()
-        if message is None:
-            raise StopAsyncIteration
-        return message
-
-
-def _owned_sip_client_registry(client):
-    """Attach the real client to its production session and generation owner."""
-    registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime()
-    registry.activate()
-    endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
-    endpoint = _load_intercom_module("phone_endpoint").PhoneEndpoint(
-        endpoint_id="default", name="Browser", kind="browser")
-    endpoints.register(endpoint)
-    registry.bind_endpoint_registry(endpoints)
-    call_id = client.dialog.call_id
-    registry.upsert(call_id, state="in_call", owner="ha_softphone",
-        endpoint_id="default", source_endpoint_id="default")
-    registry.claim_endpoint(call_id, "default", role="source")
-    registry.observe_leg(call_id, "browser:default", role="ha_softphone",
-        endpoint_id="default", state="in_call")
-    registry.attach_sip_client(call_id, call_id, client, state="in_call")
-    return registry
 
 
 def test_media_view_uses_the_canonical_codec_and_format_types():
@@ -86,7 +49,7 @@ def test_dahua_answer_order_yields_to_explicit_policy_and_established_binding():
     answer = prefix + "m=audio 41000 RTP/AVP 0 97\r\n" + attributes
 
     def apply(**kwargs):
-        return sdp.negotiate_answer_directional(answer, preferred, preferred,
+        return media_inputs.negotiate_answer_directional(answer, preferred, preferred,
             local_offer_sdp=offer, compatibility=legacy_pcm_compatibility(True), **kwargs)
 
     selected = apply()
@@ -142,7 +105,7 @@ async def test_permanent_leg_codec_follow_preserves_unsent_native_six_khz_pcm():
     remote = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote.bind(("127.0.0.1", 0))
     remote.setblocking(False)
-    peer = _load_intercom_module("sip_rtp_bridge").RtpPeer(
+    peer = _load_intercom_module("drivers.sip.sip_rtp_bridge").RtpPeer(
         "127.0.0.1", remote.getsockname()[1], 0, initial.audio_format,
         rtp_format=initial, send_rtp_format=initial,
         inbound_rtp_formats=(initial, following), outbound_rtp_formats=(initial, following),
@@ -205,108 +168,129 @@ def test_browser_encoder_input_preserves_long_and_fractional_wire_quanta(wire, e
     pytest.param(frame_ms, True, id=f"{frame_ms}-late-wakeups") for frame_ms in [2.5, 10, 15, 32, 40]
 ])
 async def test_browser_runtime_preserves_negotiated_fractional_playout_clock(monkeypatch, frame_ms, late_wakeups):
-    """Run the real media owner with a deterministic timer and no UDP I/O."""
-    view = _load_audio_ws_runtime_module()
-    browser = _Browser()
-    clock = [10.0]
-    delays = []
-    packets = []
-    sent_at = []
+    """Exercise the document/peer bridge with real codecs and a controlled scheduler."""
+    from .permanent_media_support import make_memory_audio_leg
+    from .socket_document_test_inputs import connected_socket_document
+
+    _load_audio_ws_runtime_module()
+    bridge = _load_intercom_module("pbx.bridge.pcm_connection")
+    registry = _load_intercom_module("pbx.runtime.registry").CallRegistry()
+    registry.activate()
+    hass = SimpleNamespace(store={"call_id": "generic-quantum"}, data={})
+    runtime = attach_runtime(hass, registry, compose_drivers=True)
+    runtime.endpoints.register(_load_intercom_module("pbx.account.phone_endpoint").PhoneEndpoint(
+        endpoint_id="default", name="Browser", kind="browser"))
+    registry.bind_endpoint_registry(runtime.endpoints)
+    call = registry.upsert("generic-quantum", state="in_call", owner="ha_softphone",
+        source_endpoint_id="default")
+    registry.claim_endpoint(call.call_id, "default", role="source")
+    fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, frame_ms)
+    relay = _load_intercom_module("drivers.sip.sip_rtp_bridge")
+    peer = relay.RtpPeer("192.0.2.1", 40000, fmt.payload_type, fmt.audio_format,
+        rtp_format=fmt, send_rtp_format=fmt)
+    leg = make_memory_audio_leg(relay.peer_audio_contract(peer, call_id="wire-clock"))
+    registry.add_leg(call.call_id, "wire-clock", kind=LegKind.SIP, role="callee", state="in_call")
+    registry.attach_leg_media(call.call_id, "wire-clock", "audio", leg)
+    start, complete, paused = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    clock = [0.0]
+    packets, sent_at = [], []
     interval = frame_ms / 1000
-    ticks = 100 if late_wakeups else 4
+    ticks = 100 if late_wakeups else 5
 
-    class Loop:
-        def time(self):
-            return clock[0]
-
-    class AsyncioProxy:
+    class Timer:
         def __getattr__(self, name):
             return getattr(asyncio, name)
 
         def get_running_loop(self):
-            return Loop()
+            return SimpleNamespace(time=lambda: clock[0])
 
         async def sleep(self, delay):
-            delays.append(delay)
-            # Persistent small timer jitter must not accumulate into drift.
-            # A single nearly-one-quantum stall must not produce an RTP burst.
-            lateness = interval * (0.9 if len(delays) == 10 else 0.1) if late_wakeups else 0
-            clock[0] += delay + lateness
-            if len(delays) == ticks:
-                browser.messages.put_nowait(None)
+            await start.wait()
+            if len(sent_at) >= ticks:
+                await paused.wait()
+            deadline = clock[0] + delay
+            instant = deadline / interval
+            if late_wakeups:
+                # A periodic independent source occupies the scheduler for
+                # 0.1 quantum per 0.2 quantum. At t=10 a single longer
+                # stall lasts 0.9 quantum. Both media clocks see this timeline.
+                slot = math.floor(round(instant * 5, 11)) / 5
+                instant = max(instant, slot + .1,
+                    10.9 if 10 - 1e-10 <= instant <= 10.9 else 0)
+            # Returning from the installed timer means the requested deadline
+            # was reached; division into quanta must not round it backwards.
+            clock[0] = math.nextafter(max(deadline, instant * interval), math.inf)
             await asyncio.sleep(0)
 
-    hass = SimpleNamespace(store={"call_id": "generic-quantum"})
-    monkeypatch.setattr(view, "asyncio", AsyncioProxy())
-    monkeypatch.setattr(view, "media_capture_enabled", lambda _: False)
-    monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_args: hass.store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_args, **_kwargs: (asyncio.Event(), lambda: None))
-    registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime()
-    registry.activate()
-    registry.upsert("generic-quantum", state="in_call", owner="ha_softphone")
-    runtime = attach_runtime(hass, registry)
-    sessions = runtime.media.sessions_for("audio")
-    fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, frame_ms)
-    peer = _load_intercom_module("sip_rtp_bridge").RtpPeer(
-        "192.0.2.1", 40000, fmt.payload_type, fmt.audio_format,
-        rtp_format=fmt, send_rtp_format=fmt)
-    leg = make_audio_leg(peer)
-    registry.attach_leg_media("generic-quantum", "generic-quantum", "audio", leg)
-    await leg.start()
-
-    def send_packet(packet, _addr):
-        packets.append(packet)
+    def send(raw, _address):
+        packets.append(raw)
         sent_at.append(clock[0])
+        if len(packets) == ticks:
+            complete.set()
 
-    monkeypatch.setattr(leg.transport, "sendto", send_packet)
-    session = view._SoftphoneMediaSession(
-        call_id="generic-quantum", local_rtp_port=leg.local_port, audio_leg=leg,
-        remote_rtp_host="192.0.2.1", remote_rtp_port=40000,
-        send_format=fmt, recv_format=fmt,
-    )
-
+    monkeypatch.setattr(bridge, "asyncio", Timer())
+    monkeypatch.setattr(leg.transport, "sendto", send)
+    browser = SocketBrowser()
     try:
-        await asyncio.wait_for(view._run_audio_session(
-            hass, browser, session, endpoint_id="default",
-        ), 1)
+        async with connected_socket_document(hass, runtime, call, leg, browser,
+                endpoint_id="default", document_id="clock-document") as graph:
+            assert graph.media.frame_audio is document_audio_port(graph.source.leg)
+            assert browser.json[0]["selected_tx_format"] == "48000:s16le:1:10"
+            start.set()
+            await asyncio.wait_for(complete.wait(), 1)
         assert not leg.closed, "A browser connection cannot close its signaling leg"
     finally:
         await registry.shutdown()
 
+    gaps = [right - left for left, right in zip(sent_at, sent_at[1:])]
     if late_wakeups:
-        measured = sent_at[:ticks]
-        gaps = [right - left for left, right in zip(measured, measured[1:])]
-        assert min(gaps) >= interval / 2 - 1e-12
+        # The former T/2 spacing clamp carried lateness into the next ticks.
+        # After the 0.9T wake, a 0.2T gap is legal: ptime is a media quantum,
+        # not minimum datagram spacing. Recover the original absolute grid.
+        assert min(gaps) > 0
+        assert sent_at[-20:] == pytest.approx([
+            (tick + .1) * interval for tick in range(ticks - 20, ticks)
+        ])
         assert gaps[-20:] == pytest.approx([interval] * 20)
-        assert measured[-1] - measured[0] <= ticks * interval + 1e-12
+        assert sent_at[-1] - sent_at[0] <= ticks * interval + 1e-12
     else:
-        assert delays[:4] == pytest.approx([interval] * 4)
-    assert browser.json[0]["selected_tx_format"] == "48000:s16le:1:10"
-    assert len(packets) >= ticks
-    parsed = [rtp.parse_packet(packet) for packet in packets[:ticks]]
+        assert gaps == pytest.approx([interval] * 4)
+    assert len(packets) == ticks
+    parsed = [rtp.parse_packet(packet) for packet in packets]
     assert all(len(packet.payload) == fmt.audio_format.nominal_frame_bytes for packet in parsed)
-    assert [(right.timestamp - left.timestamp) & 0xFFFFFFFF for left, right in zip(parsed, parsed[1:])] == [fmt.rtp_timestamp_step] * (ticks - 1)
-    assert not sessions
+    assert [(right.timestamp - left.timestamp) & 0xFFFFFFFF for left, right in
+        zip(parsed, parsed[1:])] == [fmt.rtp_timestamp_step] * (ticks - 1)
+    assert not runtime.media.owners_for("audio") and not runtime.media.sessions_for("audio")
     assert leg.closed
 
 
 async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_tx_pt=97, delayed_playback=False,
                                dtmf_reconfigure=False, dtmf_interrupt=""):
     """Independent SDP and PCM bytes reproduce the reporter's PT97/0 mismatch."""
-    view = _load_audio_ws_runtime_module()
-    audio_ws = _load_intercom_module("audio_ws")
+    from contextlib import AsyncExitStack
+    from .socket_document_test_inputs import connected_socket_document, socket_call_runtime
+
+    _load_audio_ws_runtime_module()
+    audio_ws = _load_intercom_module("core.media.audio_ws")
     loop = asyncio.get_running_loop()
     remote = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote.bind(("127.0.0.1", 0))
     remote.setblocking(False)
     remote_port = remote.getsockname()[1]
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    probe.bind(("127.0.0.1", 0))
-    local_port = probe.getsockname()[1]
-    probe.close()
+    bus_events = []
+    hass = SimpleNamespace(
+        data={"voip_stack": {}}, store={"state": "in_call"},
+        bus=SimpleNamespace(async_listen=lambda *_args: lambda: None,
+            async_fire=lambda event, payload, **_: bus_events.append((event, payload))),
+    )
+    runtime_state = socket_call_runtime(hass)
+    port_range = _load_intercom_module("core.media.ports").RtpPortRange(16000, 30000)
+    reservation = runtime_state.rtp_port_pool.reserve(port_range, count=1)
+    reservation.bind_audio_sockets()
+    local_port, = reservation.ports
+    reserved_rtp = reservation.audio_socket(local_port)
+    reserved_rtcp = reservation.audio_socket(local_port + 1)
+    assert reserved_rtp is not None and reserved_rtcp is not None
     requests = []
     pcm_rx_pt = 97
 
@@ -352,7 +336,7 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
     formats = _load_intercom_module("audio_format").HA_TRUNK_AUDIO_FORMATS
     client = sip_client.SipCallClient(
         local_ip="127.0.0.1", local_name="Browser", local_sip_port=0,
-        local_rtp_port=local_port, supported_send_formats=list(formats),
+        local_rtp_port=local_port, media_reservation=reservation, supported_send_formats=list(formats),
         supported_recv_formats=list(formats), include_common_codecs=True,
         peer_user_agent=user_agent, match_received_codec=symmetric, local_video_rtp_port=41002,
         video_formats=(sdp.RtpVideoFormat(
@@ -360,20 +344,11 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
             packetization_mode=0, level_asymmetry_allowed=False,
         ),), video_direction="recvonly",
     )
-    browser = _Browser()
-    runtime = None
+    browser = SocketBrowser()
+    documents = AsyncExitStack()
     pending_update = None
     registry = None
     sessions = {}
-    hass = SimpleNamespace(
-        data={"voip_stack": {}}, store={"state": "in_call"},
-        bus=SimpleNamespace(async_listen=lambda *_args: lambda: None),
-    )
-    runtime_state = SimpleNamespace(
-        sip=None,
-        media=SimpleNamespace(sessions_for=lambda _: sessions),
-    )
-    monkeypatch.setattr(view, "require_runtime_data", lambda _: runtime_state)
     try:
         assert await client.invite(
             target="door", remote_host="127.0.0.1",
@@ -388,26 +363,28 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
         assert b"a=rtpmap:0 PCMU/8000" in requests[0].body
         assert b"b=RS:0\r\nb=RR:0" in requests[0].body
         hass.store["call_id"] = client.dialog.call_id
-        registry = _owned_sip_client_registry(client)
-        runtime_state = attach_runtime(hass, registry)
+        owned_sip_client_runtime(hass, client, runtime=runtime_state)
+        registry = runtime_state.sip
         sessions = runtime_state.media.sessions_for("audio")
-        assert view.active_media_call(hass, "default") is not None
-        # Use the actual dialog-to-browser adapter, so this test also catches
-        # negotiated receive payloads lost between signaling and the media view.
-        session = view._active_softphone_media_session(hass, "default")
-        signaling = _load_intercom_module("media_signaling")
-        signaling.initial_browser_signaling(hass, client, "default", "test-browser")
-        playback = None
-        if delayed_playback:
-            playback = _load_intercom_module("browser_playback").BrowserPlayback()
-            playback.attach(browser)
-        runtime = asyncio.create_task(view._run_audio_session(
-            hass, browser, session, endpoint_id="default", playback=playback,
-        ))
-        await asyncio.wait_for(browser.ready.wait(), 1)
-        capture = audio_format.parse_audio_format_token(browser.json[0]["tx_format"])
-        receive = audio_format.parse_audio_format_token(browser.json[0]["rx_format"])
-        assert (capture.sample_rate, capture.frame_ms) == (48000, 10)
+        call_id = client.dialog.call_id
+        owner = registry.get_session(call_id)
+        driver = owner.legs[call_id].driver
+        audio = driver.acquire_audio()
+        await audio.start()
+        assert audio.stream.rtp_socket is reserved_rtp and audio.stream.rtcp_socket is reserved_rtcp
+        native_pcm = asyncio.Queue()
+        audio.observe_pcm(lambda pcm, _fmt: native_pcm.put_nowait(pcm))
+
+        async def document_signal():
+            async with asyncio.timeout(1):
+                while True:
+                    frame = audio_ws.decode_audio_frame(await browser.audio.get())
+                    if any(frame):
+                        return frame
+
+        def clear_native():
+            while not native_pcm.empty():
+                native_pcm.get_nowait()
 
         source_sequence = 65520 if delayed_playback else 1
         source_timestamps = {8000: 0, 16000: 0}
@@ -425,25 +402,38 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                 source_timestamps[rate] += len(payload) // (1 if pt == 0 else 2)
             await loop.sock_sendto(remote, packet, ("127.0.0.1", local_port))
 
-        if delayed_playback:
-            # The SIP answer can precede the browser's final ready message.
-            # Preserve each initial PCMU frame while that handshake completes.
+        async def first_rtp_before_ready():
+            # This peer has received its SIP answer before its document's
+            # playback acknowledgement. It sends four distinct 20-ms quanta.
             for encoded in (0xCE, 0xBE, 0xAE, 0x9E):
                 await send(0, bytes([encoded]) * 160)
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(.02)
             assert browser.audio.empty()
-            playback.ready(browser)
+
+        graph = await documents.enter_async_context(connected_socket_document(hass,
+            runtime_state, owner, audio, browser, endpoint_id="default", document_id="door-document",
+            peer_driver=driver, before_ready=first_rtp_before_ready if delayed_playback else None))
+        lease = graph.source.audio_leg.document
+        receipt = graph.receipt
+        signaling_call, attachment, strategy = client._media_signaling.current()
+        assert signaling_call is owner and receipt.current and lease.current
+        assert attachment is audio.attachment and attachment.current and strategy is attachment.signaling
+        capture = audio_format.parse_audio_format_token(browser.json[0]["tx_format"])
+        receive = audio_format.parse_audio_format_token(browser.json[0]["rx_format"])
+        assert (capture.sample_rate, capture.frame_ms) == (48000, 10)
+        if delayed_playback:
             for encoded in (0xCE, 0xBE, 0xAE, 0x9E):
-                frame = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 1))
+                frame = await document_signal()
                 value = encoded ^ 0xFF
                 expected = (((value & 0x0F) * 8 + 132) << ((value >> 4) & 7)) - 132
                 assert len(frame) == receive.nominal_frame_bytes
                 assert all(abs(value - expected) <= 2 for value in struct.unpack(f"<{len(frame)//2}h", frame)[-64:])
 
+        clear_native()
         await send(pcm_rx_pt, struct.pack("<320h", *([1000] * 320)))
         expected_bytes = receive.nominal_frame_bytes
         if user_agent:
-            first = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 1))
+            first = await document_signal()
             assert len(first) == expected_bytes
             samples = struct.unpack(f"<{len(first) // 2}h", first)
             assert all(abs(sample - 1000) <= 2 for sample in samples[-64:])
@@ -451,19 +441,26 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
             # The manual contact offers L16/8000. An answer's conflicting
             # PCM mapping must not silently reinterpret that payload as Dahua PCM.
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(browser.audio.get(), 0.05)
+                await asyncio.wait_for(native_pcm.get(), .05)
+            while not browser.audio.empty():
+                assert not any(audio_ws.decode_audio_frame(browser.audio.get_nowait()))
 
         # A payload present in the same answer remains valid even when the
         # peer changes encoder without a new offer. Mu-law 0xff decodes to zero.
+        clear_native()
         await send(0, b"\xff" * 160)
+        assert not any(await asyncio.wait_for(native_pcm.get(), 1))
         second = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 1))
         assert len(second) == expected_bytes
         assert all(abs(sample) <= 2 for sample in struct.unpack(f"<{len(second) // 2}h", second)[-64:])
 
+        clear_native()
+        dropped = audio.counters["drop_payload"]
         await send(111, b"\xff" * 160)
         with pytest.raises(TimeoutError):
-            await asyncio.wait_for(browser.audio.get(), 0.05)
-        assert not runtime.done()
+            await asyncio.wait_for(native_pcm.get(), .05)
+        assert audio.counters["drop_payload"] == dropped + 1
+        assert not graph.worker.done() and receipt.current
 
         from aiohttp import WSMsgType
 
@@ -483,7 +480,7 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
             # Establish the received codec before starting microphone capture;
             # frames transmitted before that observation legitimately use PCMU.
             await send(97, struct.pack("<320h", *([1000] * 320)))
-            await asyncio.wait_for(browser.audio.get(), 1)
+            await document_signal()
 
         # Queue less than the production 200 ms limit before measuring. This
         # tests the encoder and its pacing, not synthetic microphone scheduler
@@ -561,7 +558,7 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                         for value, left, right in zip(stable, sine, cosine)) / len(stable)) <= 128
                     assert sum(sample * sample for sample in decoded) / 160 > 10_000_000
                 decoded_frames.append(tuple(decoded))
-                received = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 1))
+                received = await document_signal()
                 assert len(received) == expected_bytes
                 assert any(received)
             await producer
@@ -586,7 +583,7 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                 data=json.dumps({"type": "dtmf", "digit": "5", "duration_ms": 40}),
             ))
             events = []
-            initial_dtmf_payload = session.send_dtmf_payload_type
+            initial_dtmf_payload = audio.outgoing_dtmf_format().payload_type
             async with asyncio.timeout(2):
                 while len([item for item in events if item.payload[1] & 128]) < 3:
                     raw, _address = await loop.sock_recvfrom(remote, 2048)
@@ -594,19 +591,13 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                     if packet.payload_type in {initial_dtmf_payload, 110, 126} and len(packet.payload) == 4:
                         events.append(packet)
                         if len(events) == 1:
-                            if dtmf_interrupt:
-                                if dtmf_interrupt == "close":
-                                    await browser.messages.put(None)
-                                    await asyncio.wait_for(runtime, 1)
-                                    # Drain packets already queued before close.
-                                    while True:
-                                        try:
-                                            remote.recv(2048)
-                                        except BlockingIOError:
-                                            break
-                                    with pytest.raises(TimeoutError):
-                                        await asyncio.wait_for(loop.sock_recvfrom(remote, 2048), .05)
-                                return tuple(decoded_frames)
+                            assert [payload["digit"] for _, payload in bus_events
+                                    if payload.get("event_type") == "dtmf"] == ["5"]
+                            if dtmf_interrupt == "close":
+                                await browser.messages.put(None)
+                                await asyncio.wait_for(graph.worker, 1)
+                                assert not lease.current and not lease.send_dtmf("7")
+                                assert receipt.current and audio.attachment is attachment
                             if dtmf_reconfigure == "dialog":
                                 # Use the production offer negotiator and the
                                 # browser session's actual committed-update API.
@@ -622,25 +613,38 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                                 accepted = await client.on_media_update(client.dialog, candidate, "INVITE")
                                 assert accepted is not None
                                 async def accept_dialog():
+                                    from custom_components.voip_stack.core.sip_dialog import (
+                                        AcceptedMediaCommitResult, commit_accepted_media, notify_media_commit,
+                                    )
+
+                                    participant = owner.legs[client.dialog.call_id]
+                                    previous_receipt = participant.accepted_media_receipt
+                                    assert previous_receipt.current
                                     await accepted.commit()
                                     client.dialog = candidate
-                                    if accepted.on_committed is not None:
-                                        accepted.on_committed(candidate)
+                                    assert commit_accepted_media(accepted.commit_accepted, candidate) is AcceptedMediaCommitResult.COMMITTED
+                                    current = participant.accepted_media_receipt
+                                    assert current is not previous_receipt and current.current
+                                    notify_media_commit(accepted.on_committed, candidate)
                                 pending_update = asyncio.create_task(accept_dialog())
                             elif dtmf_reconfigure:
                                 # A stale UI projection cannot change an active
                                 # event. The next mapping comes from one accepted
                                 # leg contract, serialized after the terminal repeats.
-                                session.send_dtmf_payload_type = 110
-                                session.send_dtmf_clock_rate = 48000
-                                session.send_dtmf_events = frozenset({6})
+                                # The renderer's stale cached contract is not an
+                                # authority for the already-admitted RTP event.
+                                browser.json[-1]["dtmf_clock_rate"] = 48000
+                                browser.json[-1]["dtmf_payload_type"] = 110
+                                browser.json[-1]["dtmf_events"] = [6]
                                 next_dtmf = sdp.RtpDtmfFormat(110, 48000, frozenset({6}))
-                                revision = session.audio_leg.prepare_media_update(replace(
-                                    session.audio_leg.contract, send_dtmf_formats=(next_dtmf,),
+                                revision = audio.prepare_media_update(replace(
+                                    audio.contract, send_dtmf_formats=(next_dtmf,),
                                     dtmf_direction=None))
                                 pending_update = asyncio.create_task(revision.async_commit())
                             if pending_update is not None:
                                 await asyncio.sleep(0)
+                                if pending_update.done():
+                                    pending_update.result()
                                 assert not pending_update.done()
                             await send(0, b"\xff" * 160)
             assert {item.payload_type for item in events} == {initial_dtmf_payload}
@@ -648,12 +652,25 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
             assert len({item.ssrc for item in events}) == 1
             assert events[0].ssrc != outgoing_packets[-1].ssrc
             assert all(struct.unpack("!H", item.payload[2:])[0] == 320 for item in events[-3:])
+            if dtmf_interrupt == "close":
+                assert all(packet.payload[0] == 5 for packet in events)
+                assert sum(bool(packet.payload[1] & 128) for packet in events) == 3
+                await registry.shutdown()
+                assert not receipt.current and not attachment.current and audio.closed
+                while True:
+                    try:
+                        remote.recv(2048)
+                    except BlockingIOError:
+                        break
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(loop.sock_recvfrom(remote, 2048), .05)
+                return tuple(decoded_frames)
             if dtmf_reconfigure:
                 await asyncio.wait_for(pending_update, 1)
                 if dtmf_reconfigure == "dialog":
-                    await asyncio.wait_for(browser.ready.wait(), 1)
-                    assert session.media_generation == 1
-                    assert browser.json[-1]["type"] == "media_update"
+                    assert audio.media_generation == 1 and receipt.current and lease.current
+                    assert driver.leg.accepted_media_receipt.current
+                    assert len(browser.json) == 1 and browser.json[0]["tx_format"] == capture.wire_token()
                 await browser.messages.put(SimpleNamespace(type=WSMsgType.TEXT,
                     data=json.dumps({"type": "dtmf", "digit": "6", "duration_ms": 40})))
                 following = []
@@ -682,39 +699,43 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
         if user_agent:
             # RFC 3264 overlap accepts in-flight packets under the old mapping,
             # but that overlap must expire rather than keeping stale codecs forever.
-            receiver_module = sys.modules[view.RtpAudioReceiver.__module__]
+            receiver_module = sys.modules[type(audio.receiver).__module__]
             real_monotonic = receiver_module.monotonic
             clock_offset = [0.0]
             # Advance the mapping lease without freezing the reorder deadline.
             monkeypatch.setattr(receiver_module, "monotonic",
                 lambda: real_monotonic() + clock_offset[0])
             # Retire the primary PCM mapping as well as its accepted alias.
-            browser.ready.clear()
-            await session.audio_leg.prepare_media_update(replace(
-                session.audio_leg.contract, recv_format=pcmu, recv_formats=(pcmu,))).async_commit()
-            await asyncio.wait_for(browser.ready.wait(), 1)
-            assert browser.json[-1]["type"] == "media_update"
-            assert session.audio_rtcp is None and client.audio_rtcp_socket is None
-            assert not any(resource.name.startswith("audio_rtcp:")
-                           for resource in registry.get_session(session.call_id).resources)
+            accepted_generation = audio.media_generation
+            await audio.prepare_media_update(replace(
+                audio.contract, recv_format=pcmu, recv_formats=(pcmu,))).async_commit()
+            assert audio.media_generation == accepted_generation + 1
+            assert audio.rtcp is None and client.audio_rtcp_socket is None
+            assert len(browser.json) == 1 and graph.source.audio_leg.document is lease and lease.current
+            assert not any(resource.name.startswith("audio_rtcp:") for resource in owner.resources)
+            while not browser.audio.empty():
+                browser.audio.get_nowait()
+            clear_native()
             await send(97, struct.pack("<320h", *([1000] * 320)))
-            overlap = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 1))
+            overlap = await document_signal()
             assert len(overlap) == expected_bytes
+            assert any(await asyncio.wait_for(native_pcm.get(), 1))
+            clear_native()
             clock_offset[0] += 61
             await send(97, struct.pack("<320h", *([1000] * 320)))
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(browser.audio.get(), 0.05)
+                await asyncio.wait_for(native_pcm.get(), .05)
+            while not browser.audio.empty():
+                assert not any(audio_ws.decode_audio_frame(browser.audio.get_nowait()))
             await send(0, b"\xff" * 160)
+            assert not any(await asyncio.wait_for(native_pcm.get(), 1))
             current = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 1))
-            assert len(current) == expected_bytes
-            assert current == bytes(expected_bytes)
+            assert len(current) == expected_bytes and current == bytes(expected_bytes)
     finally:
         if pending_update is not None and not pending_update.done():
             pending_update.cancel()
             await asyncio.gather(pending_update, return_exceptions=True)
-        await browser.messages.put(None)
-        if runtime is not None:
-            await asyncio.wait_for(runtime, 2)
+        await documents.aclose()
         if registry is not None:
             await registry.shutdown()
             assert not registry.sessions
@@ -723,6 +744,8 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
             await client.close()
         transport.close()
         remote.close()
+        assert not runtime_state.rtp_port_pool.snapshot().used_ports
+        assert reserved_rtp.fileno() == reserved_rtcp.fileno() == -1
         assert client.dialog is None
         assert client.transport is None
         assert not sessions

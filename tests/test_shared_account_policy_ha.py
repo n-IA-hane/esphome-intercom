@@ -9,11 +9,21 @@ import pytest
 from .test_shared_account_fork_ha import (
     shared_account as shared_account, canonical_browser as canonical_browser,
     logical_browser as logical_browser, registered_phones as registered_phones,
-    trunks as trunks, lab as lab, assert_no_active_calls,
+    trunks as trunks, lab as lab, assert_no_active_calls, open_shared_document, document_answer,
 )
 from .test_browser_logical_availability_ha import assert_no_browser_media_owner, end_call, resources
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.fixture(autouse=True)
+async def receiving_card(shared_account, hass_ws_client):
+    lab, _caller, _contacts = shared_account
+    client = await open_shared_document(lab, hass_ws_client)
+    try:
+        yield client
+    finally:
+        await client.close()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -22,25 +32,26 @@ pytestmark = pytest.mark.ha
 async def test_shared_noanswer_retains_caller_for_real_fallback(
     shared_account, registered_phones, monkeypatch, single_timeout_owner, tmp_path,
 ):
-    from custom_components.voip_stack import ring_group_orchestrator
-    from custom_components.voip_stack.call_deadlines import CallDeadline
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.ha.composition.routing import forward_group
+    from custom_components.voip_stack.ha.automation.call_deadlines import CallDeadline
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 
     runtime, caller, contacts = shared_account
     fallback = registered_phones[2]
     budgets, deadlines, events = [], [], []
-    original_fork, original_arm = ring_group_orchestrator.run_owned_ring_group_fork, CallDeadline.arm
+    original_fork, original_arm = forward_group.run_pickup_fork, CallDeadline.arm
 
-    async def observe_fork(*args, **kwargs):
-        budgets.append(kwargs.get("overall_timeout"))
-        return await original_fork(*args, **kwargs)
+    async def observe_fork(session, candidates, payloads, **kwargs):
+        if any(candidate.endpoint_id == runtime.browser_endpoint_id for candidate in candidates):
+            budgets.append(kwargs["overall_timeout"])
+        return await original_fork(session, candidates, payloads, **kwargs)
 
     def observe_arm(deadline, loop, delay):
         if deadline.name.startswith("deadline:phone_policy:"):
             deadlines.append({"name": deadline.name, "delay": delay})
         return original_arm(deadline, loop, delay)
 
-    monkeypatch.setattr(ring_group_orchestrator, "run_owned_ring_group_fork", observe_fork)
+    monkeypatch.setattr(forward_group, "run_pickup_fork", observe_fork)
     monkeypatch.setattr(CallDeadline, "arm", observe_arm)
     unsubscribe = runtime.hass.bus.async_listen(CALL_EVENT, lambda event: events.append({
         key: event.data.get(key) for key in ("call_id", "generation", "scope", "event_type", "state", "reason", "terminal_reason")}))
@@ -81,8 +92,8 @@ async def test_shared_noanswer_retains_caller_for_real_fallback(
         assert_no_browser_media_owner(runtime)
         await assert_no_active_calls(contacts)
         if single_timeout_owner:
-            assert len(budgets) == 1 and math.isinf(budgets[0]), evidence
-            assert any(deadline["delay"] == 1 for deadline in deadlines), evidence
+            assert budgets == [1], evidence
+            assert not deadlines, "The admitted Dial owns the account timeout for every offered transport"
         evidence["result"] = "PASS"
     finally:
         unsubscribe()
@@ -98,8 +109,8 @@ async def test_shared_noanswer_retains_caller_for_real_fallback(
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 1}], indirect=True)
 @pytest.mark.parametrize("forward_source", ["public", "no_answer"])
 async def test_public_forward_to_shared_account_uses_its_noanswer_policy(shared_account, registered_phones, tmp_path, forward_source):
-    from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
     from .test_sip_phone_transfers_ha import assert_peer_audio_tones
 
     runtime, caller, contacts = shared_account
@@ -141,12 +152,12 @@ async def test_public_forward_to_shared_account_uses_its_noanswer_policy(shared_
                 await asyncio.sleep(.01)
         forwarding = [event for event in events if event.get("event_type") == "forwarding"
                       and event.get("scope") == "sip_bridge" and event.get("call_id") == identity]
-        assert sum(event.get("callee") == "Casa" for event in forwarding) == 1, forwarding
+        assert [event.get("destination") for event in forwarding] == ["Casa", "transfer_c"], forwarding
         assert all(event.get("generation") == token.generation for event in forwarding), forwarding
         # The later orchestrator handoff is already claimed, not this migrated
         # forward-claim presentation family.
         assert all(event.get("route_source") == "automation" for event in forwarding
-                   if event.get("callee") == "Casa"), forwarding
+                   if event.get("destination") == "Casa"), forwarding
     finally:
         unsubscribe()
         await asyncio.to_thread(caller.hangup)
@@ -178,11 +189,9 @@ async def test_shared_account_is_still_answerable_after_thirty_seconds(shared_ac
         token = session.token
         await asyncio.sleep(max(0, started + 31 - asyncio.get_running_loop().time()))
         route = runtime.calls.artifact_for(session.call_id, "pending_route")
-        assert session.owns(token) and route and not route["future"].done()
+        assert session.owns(token) and route and not route.future.done()
         assert all("Call established" not in contact.read() for contact in contacts)
-        await runtime.hass.services.async_call("voip_stack", "answer", {
-            "device_id": "browser-casa", "call_id": session.call_id, "media_client_id": "after-thirty",
-        }, blocking=True)
+        await document_answer(runtime, session.call_id)
         await asyncio.to_thread(caller.wait_for, "Call established", 3)
         assert session.owns(token) and caller.read().count("Call established") == 1
         await assert_no_active_calls(contacts)

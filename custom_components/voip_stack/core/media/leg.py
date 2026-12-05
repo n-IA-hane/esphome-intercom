@@ -16,11 +16,11 @@ from ..codec_capabilities import codec_available
 from ..sdp_audio_facts import is_rtp_pcm_mappable, offered_dtmf_formats, offered_pcm_formats
 from ..sdp_parser import parse_sdp
 from ..sdp_types import RtpDtmfDirection, RtpDtmfFormat, RtpPcmFormat
-from .codecs import DEFAULT_OPUS_RECEIVE_FMTP
-from .codecs import CODECS
+from ..rtp_codecs import DEFAULT_OPUS_RECEIVE_FMTP
+from ..rtp_codecs import CODECS
 from .capability import AnswerOrder, MediaCompatibility
-from .packet_time import PacketTimes, ReceiverBounds, choose_transmit_packet_ms
-from .payload_map import TELEPHONE_EVENT, RtpMapping, PayloadMap
+from ..packet_time import PacketTimes, ReceiverBounds, choose_transmit_packet_ms
+from ..rtp_payload_map import TELEPHONE_EVENT, RtpMapping, PayloadMap
 
 # Decoded PCM preferences may include the valid sample width.
 Geometry = tuple[int, int] | tuple[int, int, int]
@@ -171,6 +171,14 @@ def _codec_rank(policy: LegPolicy, fmt: RtpPcmFormat) -> int:
     return policy.codec_order.index(fmt.encoding) if fmt.encoding in policy.codec_order else len(policy.codec_order)
 
 
+def _prefer_peer_transmit(policy: LegPolicy, established: LegContract | None) -> bool:
+    """Use peer preference for a new transmitter, preserving explicit ordering."""
+    order = policy.compatibility.answer_order
+    return established is None and (order is AnswerOrder.PEER or (
+        order is AnswerOrder.PEER_IF_UNCONFIGURED
+        and not policy.codec_policy_explicit and not policy.codec_order))
+
+
 def _same_payload(left: RtpPcmFormat, right: RtpPcmFormat) -> bool:
     return (left.payload_type, left.encoding, left.sample_rate, left.channels) == (
         right.payload_type, right.encoding, right.sample_rate, right.channels)
@@ -287,9 +295,13 @@ def answer_offer(
     in_use_send = established.send if established else None
     in_use_receive = established.receive if established else None
     candidates = offered
-    send_candidates = sorted(candidates, key=lambda fmt: (
-        not kept(fmt, in_use_send), _codec_rank(policy, fmt),
-        _rank(policy.send_rank if needs_send else policy.receive_rank, fmt), offered.index(fmt)))
+    if needs_send and _prefer_peer_transmit(policy, established):
+        send_candidates = candidates
+        trace.append("P1 prefer the peer's first feasible offered mapping")
+    else:
+        send_candidates = sorted(candidates, key=lambda fmt: (
+            not kept(fmt, in_use_send), _codec_rank(policy, fmt),
+            _rank(policy.send_rank if needs_send else policy.receive_rank, fmt), offered.index(fmt)))
     for candidate in send_candidates:
         retained = kept(candidate, in_use_send)
         transmit = _choose_local_time(candidate, policy, ReceiverBounds(
@@ -418,10 +430,7 @@ def apply_answer(local_offer_sdp, answer_sdp, policy: LegPolicy, *,
     if local is None and not needs_send:
         send_candidates = sorted(answered, key=lambda fmt: (
             _preferred_receiver(fmt, policy, receive_preferred)[0], answered.index(fmt)))
-    elif (directional and established is None
-          and (policy.compatibility.answer_order is AnswerOrder.PEER
-               or (policy.compatibility.answer_order is AnswerOrder.PEER_IF_UNCONFIGURED
-                   and not policy.codec_policy_explicit and not policy.codec_order))):
+    elif directional and _prefer_peer_transmit(policy, established):
         send_candidates = peer_receives
         trace.append("P1 prefer the peer's first feasible answered mapping")
     elif directional:

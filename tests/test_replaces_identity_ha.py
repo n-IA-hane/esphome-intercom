@@ -5,6 +5,13 @@ authentication, INVITE/Replaces, ACK/BYE and RTP sockets remain real. The
 separate independent-phone suite exercises complete peer-driven REFER usages.
 """
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -17,13 +24,14 @@ from types import SimpleNamespace
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.call_replaces import prepare_replacement, prepare_replacement_grant
-from custom_components.voip_stack.const import CALL_EVENT, SIP_DTMF_EVENT
+from custom_components.voip_stack.ha.sip.replaces import prepare_replacement
+from custom_components.voip_stack.ha.sip.replaces import prepare_replacement_grant
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT, SIP_DTMF_EVENT
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_transfer import SipReplaces, SipReferTarget
-from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
-from custom_components.voip_stack.sip_client import SipCallClient, SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDatagramQueueProtocol
 from .test_automation_originate_ha import PHONE_PASSWORD, assert_call_resources_released, lab as lab
 from .test_local_redirect_ha import _source
 
@@ -68,7 +76,7 @@ async def connect(lab, client, destination, replaces=None):
 
 
 def reference(lab, session):
-    manager = lab.calls.component("udp_listener")
+    manager = _integration_services(lab.hass).get("udp_listener")
     dialog = next(endpoint.active_dialogs[session.call_id]
         for endpoint in manager._dialog_endpoints() if session.call_id in endpoint.active_dialogs)
     return SipReplaces(session.call_id, dialog.to_tag,
@@ -112,6 +120,10 @@ async def conversations(lab):
         observers.append(await connect(lab, consultation_peer, "bedroom1"))
         consultation = lab.calls.get_session(consultation_peer.dialog_ids.call_id)
         assert consultation.live and consultation.answer_committed
+        # A wire 200 may precede the core's accepted-offer publication. Capture
+        # rollback baselines only after both established conversations settle.
+        await until(lambda: original.policy.ringing_target is None
+            and consultation.policy.ringing_target is None)
         assert set(lab.calls.sessions) == {original.call_id, consultation.call_id}
         yield SimpleNamespace(lab=lab, original=original, consultation=consultation,
             original_peer=original_peer, consultation_peer=consultation_peer,
@@ -137,7 +149,7 @@ async def conversations(lab):
 def authorize(state):
     lab, original, consultation = state.lab, state.original, state.consultation
     reference_key, previous = reference(lab, consultation)
-    referrer = lab.calls.sip_client_for(lab.calls.bridge_link_for(original.call_id))
+    referrer = sip_calls.sip_client_for(lab.calls, lab.calls.bridge_link_for(original.call_id))
     grant = prepare_replacement_grant(lab.runtime, original.call_id,
         SipReferTarget("sip:bedroom1@127.0.0.1", reference_key), referrer)
     return grant, reference_key, previous, referrer
@@ -160,7 +172,7 @@ async def test_replaces_retains_original_identity_media_and_stale_control_is_har
         audio.stream.rtcp_transport, audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
     old_legs = tuple(original.legs.values())
     historical_loser = lab.calls.add_leg(original.call_id, "failed-group-candidate",
-        role="callee", state="cancelled")
+        kind=LegKind.SIP, role="callee", state="cancelled")
     assert historical_loser.closed
     state.observers.append(await connect(lab, state.replacement_peer, "bedroom1", key))
     wire_id = state.replacement_peer.dialog_ids.call_id
@@ -176,6 +188,7 @@ async def test_replaces_retains_original_identity_media_and_stale_control_is_har
         audio.stream.rtcp_transport, audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno()) == identity
     assert set(original.endpoint_claims) == {"local-origin", "bedroom1"}
     await pcm(lab, state.replacement_peer, state.replacement_audio, lab.phones[1], ssrc=2000)
+    assert consultation.live and all(not leg.closed for leg in old_legs)
     for retired in old_legs:
         await EndpointTerminationHandler(lab.hass).handle(retired.sip_call_id, "remote_hangup")
     assert original.live and grant.original is original
@@ -199,7 +212,7 @@ async def test_replaces_retains_original_identity_media_and_stale_control_is_har
     assert_call_resources_released(lab)
 
 
-@pytest.mark.parametrize("failure", ["register", "flush", "publication", "cancel_cleanup", "candidate_reuse"])
+@pytest.mark.parametrize("failure", ["relationships", "flush", "publication", "cancel_cleanup", "candidate_reuse"])
 async def test_failed_replaces_never_ends_or_changes_existing_calls(conversations, monkeypatch, failure):
     state, lab = conversations, conversations.lab
     original, consultation = state.original, state.consultation
@@ -208,7 +221,7 @@ async def test_failed_replaces_never_ends_or_changes_existing_calls(conversation
         caller="local-origin", identified_source_endpoint_id="local-origin")
     before = tuple((session, session.token, dict(session.legs), dict(session.metadata),
         lab.calls.resource_for(session.call_id, "relay")) for session in (original, consultation))
-    claims, ports = lab.calls.endpoint_claims_snapshot(), set(lab.runtime.rtp_port_pool["used"])
+    claims, ports = lab.calls.endpoint_claims_snapshot(), set(lab.runtime.rtp_port_pool.snapshot().used_ports)
     result = await prepare_replacement(lab.hass, incoming, "127.0.0.1")
     assert result.status == 200 and result.validate is not None
     assert set(lab.calls.sessions) == {original.call_id, consultation.call_id}
@@ -217,18 +230,18 @@ async def test_failed_replaces_never_ends_or_changes_existing_calls(conversation
     # A pending transaction's CANCEL cannot use the established call's identity.
     await EndpointTerminationHandler(lab.hass).handle(incoming.call_id, "cancelled")
     assert original.live and consultation.live
-    if failure in {"register", "flush", "publication"}:
+    if failure in {"relationships", "flush", "publication"}:
         def fail(*_args, **_kwargs):
             raise RuntimeError("injected replacement publication failure")
         with monkeypatch.context() as inject:
-            if failure == "register":
-                native = lab.calls.register_bridge
-                def register(**kwargs):
+            if failure == "relationships":
+                native = original.relate_calls
+                def relate(**kwargs):
                     native(**kwargs)
                     fail()
-                inject.setattr(lab.calls, "register_bridge", register)
+                inject.setattr(original, "relate_calls", relate)
             elif failure == "flush":
-                from custom_components.voip_stack.media_leg import MediaConnection
+                from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
                 inject.setattr(MediaConnection, "flush", fail)
             else:
                 native = lab.calls._state_snapshot
@@ -258,7 +271,7 @@ async def test_failed_replaces_never_ends_or_changes_existing_calls(conversation
     else:
         lab.calls.remove_leg(original.call_id, incoming.call_id)
         await candidate.close("test_reuse")
-        lab.calls.observe_leg(original.call_id, incoming.call_id, role="replacement", state="connecting",
+        lab.calls.observe_leg(original.call_id, incoming.call_id, kind=LegKind.SIP, role="replacement", state="connecting",
             generation=original.generation)
         successor = original.legs[incoming.call_id]
         await result.rollback()
@@ -266,10 +279,11 @@ async def test_failed_replaces_never_ends_or_changes_existing_calls(conversation
         await lab.calls.close_leg(original.call_id, incoming.call_id, reason="test_done")
     await result.rollback()
     assert not grant.current() and candidate.closed
-    assert lab.calls.endpoint_claims_snapshot() == claims and lab.runtime.rtp_port_pool["used"] == ports
+    assert lab.calls.endpoint_claims_snapshot() == claims and lab.runtime.rtp_port_pool.snapshot().used_ports == ports
     for session, token, legs, metadata, relay in before:
         assert lab.calls.get_session(session.call_id) is session and session.owns(token)
-        assert session.legs == legs and session.metadata == metadata
+        assert session.legs == legs
+        assert dict(session.metadata) == metadata
         assert not session.retired_signaling_ids and not session.absorbed_call_ids
         assert not session.absorbed_into_call_id and not relay._stop_requested
         assert lab.calls.resource_for(session.call_id, "relay") is relay and relay.connected
@@ -302,10 +316,10 @@ async def test_same_user_replaces_retains_one_call_without_self_absorption(conve
 async def test_public_controls_and_remote_hold_follow_current_uas_wire(
     conversations, monkeypatch, telephone_events,
 ):
-    from custom_components import voip_stack
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services
     from custom_components.voip_stack.core.media.local_offer import LocalOfferStatus
-    from custom_components.voip_stack.dtmf import RtpDtmfDecoder
-    from custom_components.voip_stack.sip_leg_control import inbound_sip_dialog
+    from custom_components.voip_stack.core.dtmf import RtpDtmfDecoder
+    from custom_components.voip_stack.ha.sip.signaling import inbound_sip_dialog
 
     state, lab, original = conversations, conversations.lab, conversations.original
     peer = state.replacement_peer
@@ -363,7 +377,7 @@ async def test_public_controls_and_remote_hold_follow_current_uas_wire(
 
     monkeypatch.setattr(destination, "datagram_received", receive_info)
     try:
-        await voip_stack._async_register_services(lab.hass)
+        await register_native_services(lab.hass)
         response = await lab.hass.services.async_call("voip_stack", "send_dtmf", {
             "device_id": "device-bedroom1", "call_id": original.call_id,
             "digits": "5", "duration_ms": 80,

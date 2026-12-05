@@ -12,8 +12,8 @@ pytestmark = pytest.mark.ha
 
 
 async def test_disabled_account_entity_still_carries_its_device_permission(phone_lab):
-    from custom_components.voip_stack.authorization import require_websocket_endpoint_control
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.web.authorization import require_websocket_endpoint_control
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 
     lab = phone_lab
     device = dr.async_get(lab.hass).async_get_or_create(config_entry_id=lab.entry.entry_id,

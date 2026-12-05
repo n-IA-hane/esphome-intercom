@@ -31,16 +31,20 @@ const {hasAttachableCallMedia,isEstablishedCallState}=await import(pathToFileURL
 assert.equal(isEstablishedCallState(state.state),false);
 for(const denied of [{...state,early_media:false},{...state,direction:'incoming'},
  {...state,can_attach_media:false},{...state,state:'idle'}]) assert.equal(hasAttachableCallMedia(denied),false);
-engine.claimSoftphoneSession(call,endpoint);engine._state='REMOTE_RINGING';
+engine.rememberSoftphoneState(state);
+engine.retainLocalMedia(call,endpoint);
 let attached=0;
 engine._setupAudioOrAbort=async()=>{attached++;return true;};engine._ensureVideo=async()=>{};
 if(ENTRYPOINT==='resume') await engine.resumeSession(owner,owner.device_id,state);
-if(ENTRYPOINT==='owned') await engine.syncOwnedSoftphoneState(owner,state);
+if(ENTRYPOINT==='owned') await engine.syncDocumentMedia(owner,state);
 if(ENTRYPOINT==='unmounted'){engine._syncUnmountedSoftphoneState(state);await new Promise(resolve=>setTimeout(resolve,0));}
 assert.equal(attached,1,'Selected provisional SDP must open the existing browser audio path before any 200');
-assert.equal(engine._state,'REMOTE_RINGING','Media negotiation must not falsely answer the call');
-assert.equal(engine.softphoneCallIdFor(endpoint),call);
-engine.releaseSoftphoneSession(call,endpoint);
+assert.equal(engine._state,'ACTIVE','The local media pipeline is active during provisional audio');
+assert.equal(engine.softphoneStateFor(owner).state,'remote_ringing',
+  'Media activity cannot change the authoritative call phase or manufacture an answer');
+assert.equal(isEstablishedCallState(engine.softphoneStateFor(owner).state),false);
+assert.equal(engine.localMediaCallIdFor(endpoint),call);
+engine.releaseLocalMedia(call,endpoint);
 '''.replace('ENGINE', json.dumps(str(ENGINE))).replace('ENTRYPOINT', json.dumps(entrypoint))
     result = subprocess.run(['node','--input-type=module','-e',script],cwd=ROOT,capture_output=True,text=True)
     assert result.returncode == 0, result.stderr or result.stdout

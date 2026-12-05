@@ -15,10 +15,10 @@ from homeassistant.components.logbook import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 
-from .const import DOMAIN, SIP_CALL_ENDED_EVENT, QUEUE_EVENT
+from .ha.configuration.const import DOMAIN, SIP_CALL_ENDED_EVENT, QUEUE_EVENT
 
-from .entity_identity import shared_entity_ids
-from .counterpart_display import counterpart_display
+from .ha.runtime.entity_identity import shared_entity_ids
+from .ha.runtime.counterpart_display import counterpart_display
 
 
 def _party(data: Mapping[str, Any], *keys: str) -> str:
@@ -180,8 +180,8 @@ def async_setup_account_activity(hass, entry):
     """Use the existing Recorder/Logbook stream with this entry's callback owner."""
     from homeassistant.components.logbook import async_log_entry
     from homeassistant.helpers import entity_registry as er
-    from .phone_state import PHONE_STATE_CHANGED
-    from .runtime_data import runtime_data
+    from .ha.runtime.event_types import PHONE_STATE_CHANGED
+    from .ha.runtime.entry import runtime_data
 
     owner = entry.runtime_data
     def publish(endpoint, message, context):

@@ -12,6 +12,7 @@ Production is independently checked against the normative cases in
 """
 
 import copy
+import hashlib
 import json
 import re
 
@@ -127,3 +128,21 @@ def test_alias_ledger_requires_one_exact_row_and_detects_stale_declaration():
     changed = media[:-len(suffix)] + " ".join(map(str, row["intended"]))
     observed[row["step"]]["answer_bytes"] = observed[row["step"]]["answer_bytes"].replace(media, changed, 1)
     assert any("stale row" in problem and "answer.payloads" in problem for problem in ledger_problems(LEDGER, STEPS, observed))
+
+
+def test_receiver_preference_ledger_preserves_previous_overrides_and_rejects_false_history():
+    rows = [row for row in LEDGER if "previous_intended" in row]
+    assert len(rows) == 6
+    previous = [{"step": row["step"], "field": row["field"], "prior": row["prior"],
+                 "intended": row["previous_intended"]} for row in rows]
+    assert hashlib.sha256(json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == (
+        "ba0a87fa77a52d7cf38146b79a362497a7d666b4cb814eeaf0f0eea91f6a9303"
+    )
+    for key in ("previous_intended", "intended"):
+        changed = copy.deepcopy(LEDGER)
+        row = next(item for item in changed if "previous_intended" in item)
+        if key == "previous_intended":
+            row.pop(key)
+        else:
+            row[key] = "false receiver preference"
+        assert ledger_problems(changed, STEPS, OBSERVED)

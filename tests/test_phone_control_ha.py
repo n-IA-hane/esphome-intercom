@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from custom_components.voip_stack.fsm import TerminalReason
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
 
 
 from types import SimpleNamespace
@@ -11,20 +12,15 @@ from unittest.mock import AsyncMock, MagicMock
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_control import (
-    CallControlRequest,
-    OriginateRequest,
-    PhoneActionResult,
-    PhoneAdapterRegistry,
-    PhoneOperation,
-)
-from custom_components.voip_stack.phone_endpoint import (
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, OriginateRequest, PhoneActionResult, PhoneOperation
+from custom_components.voip_stack.pbx.account.phone_endpoint import (
     EndpointAvailability,
     EndpointKind,
     PhoneEndpoint,
 )
-from custom_components.voip_stack.softphone_originate import BrowserOriginationResult
+from custom_components.voip_stack.ha.services.softphone_originate import BrowserOriginationResult
 
 
 from .test_managed_phones_ha import (
@@ -89,7 +85,7 @@ async def test_esphome_originate_uses_native_action_and_canonical_response(manag
 
 
 async def test_sip_account_originate_uses_ephemeral_ha_view(monkeypatch) -> None:
-    from custom_components.voip_stack import phone_control
+    from custom_components.voip_stack.ha.services import phone_control
     endpoint = _endpoint(
         endpoint_id="sip:zoiper",
         device_id="device-zoiper",
@@ -113,7 +109,7 @@ async def test_sip_account_originate_uses_ephemeral_ha_view(monkeypatch) -> None
 async def test_browser_originate_uses_the_same_result_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack import phone_control
+    from custom_components.voip_stack.ha.services import phone_control
 
     endpoint = _endpoint(
         endpoint_id="casa",
@@ -151,7 +147,7 @@ async def test_browser_originate_uses_the_same_result_type(
 async def test_implicit_source_uses_the_only_browser_phone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack import phone_control
+    from custom_components.voip_stack.ha.services import phone_control
 
     endpoints = EndpointRegistry()
     endpoint = _endpoint(
@@ -199,7 +195,7 @@ async def test_implicit_source_requires_selection_when_two_phones_exist() -> Non
 async def test_esphome_answer_preserves_context_and_control_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack import phone_control
+    from custom_components.voip_stack.ha.services import phone_control
 
     endpoint = _endpoint(
         endpoint_id="esphome:ws3",
@@ -260,7 +256,7 @@ async def test_esphome_answer_preserves_context_and_control_scope(
 async def test_esphome_control_requires_the_explicit_native_action(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack import phone_control
+    from custom_components.voip_stack.ha.services import phone_control
 
     endpoint = _endpoint(
         endpoint_id="esphome:ws3",
@@ -291,13 +287,11 @@ async def test_esphome_control_requires_the_explicit_native_action(
 async def test_esphome_hangup_terminates_owned_pbx_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack import (
-        endpoint_lifecycle,
-        endpoint_termination,
-        phone_control,
-    )
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.ha.composition import endpoint_lifecycle
+    from custom_components.voip_stack.ha.sip import endpoint_termination
+    from custom_components.voip_stack.ha.services import phone_control
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent, TerminationInitiator
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 
     endpoint = _endpoint(
         endpoint_id="esphome:p4",
@@ -313,7 +307,7 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
         "name": endpoint.name,
         "entities": {"decline": "button.p4_hangup"},
     }
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     session = registry.upsert(
         "p4-call", state="in_call", owner="bridge",
         source_endpoint_id=endpoint.endpoint_id,
@@ -332,7 +326,8 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
     )
     monkeypatch.setattr(phone_control, "has_action", lambda *_args: True)
     monkeypatch.setattr(phone_control, "async_call_action", invoke)
-    monkeypatch.setattr(endpoint_lifecycle, "call_registry", lambda _hass: registry)
+    from custom_components.voip_stack.ha.runtime import entry as runtime_data
+    monkeypatch.setattr(runtime_data, "call_runtime_artifacts", lambda _hass: registry)
     monkeypatch.setattr(
         endpoint_termination,
         "EndpointTerminationHandler",
@@ -352,7 +347,8 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
 
     assert result.call_id == "p4-call"
     termination.terminate.assert_awaited_once_with(
-        session.call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP))
+        session.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP,
+            initiator=TerminationInitiator.LOCAL_USER))
     invoke.assert_not_awaited()
 
 
@@ -367,7 +363,7 @@ async def test_linked_sip_account_without_ha_binding_uses_native_controls(
     from homeassistant.core import Context, ServiceCall
     from homeassistant.helpers import entity_registry as er
     from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
-    from custom_components.voip_stack.account_runtime import account_has_ha_binding
+    from custom_components.voip_stack.ha.directory.account_runtime import account_has_ha_binding
     from .test_managed_phones_ha import phone_record, phone_subentry
 
     lab = managed
@@ -431,8 +427,8 @@ async def test_linked_account_explicit_or_declared_ha_answer_keeps_browser_trans
     from homeassistant.core import Context, ServiceCall
     from homeassistant.helpers import entity_registry as er
     from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
-    from custom_components.voip_stack.account_runtime import account_has_ha_binding
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.directory.account_runtime import account_has_ha_binding
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
     from .test_managed_phones_ha import phone_record, phone_subentry
 
     lab = managed
@@ -479,7 +475,7 @@ async def test_linked_account_owned_browser_leg_is_not_replaced_by_native_answer
             caller="Caller", callee=endpoint.name, dest_endpoint_id=endpoint.endpoint_id,
             endpoint_id=endpoint.endpoint_id)
         calls.claim_endpoint(session.call_id, endpoint.endpoint_id, role="destination")
-        calls.observe_leg(session.call_id, "browser-recipient", role="ha_softphone",
+        calls.observe_leg(session.call_id, "browser-recipient", kind=LegKind.BROWSER, role="ha_softphone",
             endpoint_id=endpoint.endpoint_id, state="ringing")
     call = ServiceCall(lab.hass, "voip_stack", "answer", {
         "device_id": endpoint.device_id, "call_id": session.call_id,

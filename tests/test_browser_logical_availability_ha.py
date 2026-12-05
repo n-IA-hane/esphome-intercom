@@ -1,4 +1,4 @@
-"""Configured browser phones retain policy and signaling without media cards.
+"""Live document presence selects unavailable versus no-answer policy.
 
 These in-process HA and loopback SIP tests do not qualify browser audio or ESPs.
 """
@@ -12,16 +12,16 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.trigger import TriggerConfig
 import pytest
 
-from custom_components.voip_stack.automation_context import current_execution
-from custom_components.voip_stack.endpoint_routing import roster_from_peers
-from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot
-from custom_components.voip_stack.phone_config import (
+from custom_components.voip_stack.ha.automation.automation_context import current_execution
+from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+from custom_components.voip_stack.ha.configuration.phone_config import (
     endpoint_from_data, endpoint_from_subentry, sync_registry_from_entry,
 )
-from custom_components.voip_stack.runtime_diagnostics import runtime_resource_snapshot
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.trigger import PhoneStateTrigger
-from custom_components.voip_stack.websocket_api import async_register_websocket_api
+from custom_components.voip_stack.ha.web.websocket_api import async_register_websocket_api
 
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
@@ -31,7 +31,8 @@ pytestmark = pytest.mark.ha
 
 @pytest.fixture
 async def logical_browser(trunks, registered_phones, request, monkeypatch):
-    from custom_components.voip_stack import invite_router, peer_snapshot
+    from custom_components.voip_stack.ha.sip import invite_router
+    from custom_components.voip_stack.ha.directory import peer_snapshot
 
     entry = config_entry(trunks.hass)
     settings = getattr(request, "param", {})
@@ -61,14 +62,20 @@ async def logical_browser(trunks, registered_phones, request, monkeypatch):
     # The reused transfer fixture freezes its directory. Exercise real configured
     # phone/contact discovery instead, including changes made after startup.
     peer_snapshot.async_build_peer_snapshot.side_effect = async_build_peer_snapshot
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", roster_from_peers)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", roster_from_peers)
     monkeypatch.setattr(invite_router, "_roster_from_peers", roster_from_peers)
     trunks.browser_subentry = subentry
-    assert not trunks.runtime.softphone_presence
+    assert not trunks.runtime.browser_documents.counts
     # The independent peers have completed real REGISTER before this fixture.
     assert all(trunks.runtime.endpoints.require(name).availability.value == "available"
                for name in ("transfer_a", "transfer_b", "transfer_c"))
-    return trunks
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+
+    documents = bind_entry_documents(trunks.hass, trunks.runtime)
+    try:
+        yield trunks
+    finally:
+        documents.close()
 
 
 async def public_phone(lab):
@@ -112,9 +119,9 @@ async def ws_request(client, command, **kwargs):
                 return reply.get("result"), message["id"]
 
 
-async def browser_snapshot(client):
+async def browser_snapshot(client, endpoint_id="casa"):
     result, _ = await ws_request(
-        client, "voip_stack/ha_softphone_state", endpoint_id="casa",
+        client, "voip_stack/ha_softphone_state", endpoint_id=endpoint_id,
     )
     return result
 
@@ -143,10 +150,12 @@ async def test_configured_unregistered_sip_phone_stays_offline(lab):
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("transport", ["udp", "tcp"])
-async def test_no_card_uses_noanswer_instead_of_unavailable_policy(
-    logical_browser, registered_phones, transport,
+@pytest.mark.parametrize("live_document", [False, True])
+async def test_document_presence_selects_unavailable_or_noanswer_policy(
+    logical_browser, registered_phones, transport, live_document, hass_ws_client,
 ):
     lab = logical_browser
+    endpoint = getattr(lab, "browser_endpoint_id", "casa")
     caller, unavailable, noanswer = registered_phones
     ringing, actions = [], []
     subject = PhoneStateTrigger(
@@ -163,9 +172,14 @@ async def test_no_card_uses_noanswer_instead_of_unavailable_policy(
         return task
 
     detach = await subject.async_attach_runner(record)
+    client = await open_browser_ws(lab, hass_ws_client)
+    if live_document:
+        await ws_request(client, "voip_stack/subscribe_browser_terminal", endpoint_id=endpoint,
+                         document_id="browser-document-casa", connection_epoch=1)
     try:
         before = await public_phone(lab)
-        assert before["state"] == "idle" and before["availability"] == "available"
+        assert before["state"] == ("idle" if live_document else "unavailable")
+        assert before["availability"] == ("available" if live_document else "offline")
         assert_no_browser_media_owner(lab)
         target = f'sip:221@127.0.0.1:{lab.runtime.transport_config["sip_port"]};transport={transport}'
         await asyncio.to_thread(caller.command, f"/dial {target}")
@@ -174,63 +188,63 @@ async def test_no_card_uses_noanswer_instead_of_unavailable_policy(
                 "Call established" in peer.read() for peer in (unavailable, noanswer)
             )):
                 await asyncio.sleep(.01)
-        assert "Call established" not in unavailable.read(), "No card incorrectly selected unavailable"
-        assert "Call established" in noanswer.read()
+        assert ("Call established" in unavailable.read()) is (not live_document)
+        assert ("Call established" in noanswer.read()) is live_document
         await asyncio.gather(*actions)
-        assert len(ringing) == 1
-        phone, token = ringing[0]
-        assert phone["phone"]["state"] == "ringing"
-        assert token is not None
-        assert phone["call"]["call_id"] == token.call_id
-        assert not lab.runtime.softphone_presence
+        assert len(ringing) == int(live_document)
+        if live_document:
+            phone, token = ringing[0]
+            assert phone["phone"]["state"] == "ringing"
+            assert token is not None
+            assert phone["call"]["call_id"] == token.call_id
+        assert lab.runtime.browser_documents.count(endpoint) == int(live_document)
         assert_no_browser_media_owner(lab)
         assert caller.read().count("Call established") == 1
     finally:
         detach()
+        await client.close()
+        await lab.hass.async_block_till_done()
         await end_call(lab, caller)
-    assert (await public_phone(lab))["state"] == "idle"
+    assert (await public_phone(lab))["state"] == "unavailable"
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_public_snapshot_and_card_lease_do_not_change_enabled_state(
+async def test_document_contact_and_view_lifetime_are_separate_from_enabled_state(
     logical_browser, hass_ws_client,
 ):
     lab = logical_browser
+    endpoint = getattr(lab, "browser_endpoint_id", "casa")
     client = await open_browser_ws(lab, hass_ws_client)
     try:
-        baseline = resources(lab)
-        state = await browser_snapshot(client)
-        assert state["available"] and state["enabled"]
-        assert state["connected_cards"] == 0
+        state = await browser_snapshot(client, endpoint)
+        assert not state["available"] and state["enabled"]
+        assert state["connected_documents"] == 0
         assert state["sip_udp_ready"] and state["sip_tcp_ready"]
-        _, subscription = await ws_request(
-            client, "voip_stack/subscribe_ha_softphone_state", endpoint_id="casa",
-        )
-        assert (await browser_snapshot(client))["connected_cards"] == 1
-        await ws_request(client, "unsubscribe_events", subscription=subscription)
-        state = await browser_snapshot(client)
-        assert state["available"] and state["enabled"] and state["connected_cards"] == 0
-        assert resources(lab) == baseline
+        _, view = await ws_request(client, "voip_stack/subscribe_ha_softphone_state", endpoint_id=endpoint)
+        assert (await browser_snapshot(client, endpoint))["connected_documents"] == 0
+        _, contact = await ws_request(client, "voip_stack/subscribe_browser_terminal", endpoint_id=endpoint,
+                                      document_id="browser-document-casa", connection_epoch=1)
+        assert (await browser_snapshot(client, endpoint))["connected_documents"] == 1
+        await ws_request(client, "unsubscribe_events", subscription=view)
+        state = await browser_snapshot(client, endpoint)
+        assert state["available"] and state["enabled"] and state["connected_documents"] == 1
         entry = config_entry(lab.hass)
         lab.hass.config_entries.async_update_subentry(
             entry, lab.browser_subentry, data={**lab.browser_subentry.data, "enabled": False},
         )
         sync_registry_from_entry(lab.hass, entry)
-        _, subscription = await ws_request(
-            client, "voip_stack/subscribe_ha_softphone_state", endpoint_id="casa",
-        )
-        state = await browser_snapshot(client)
+        state = await browser_snapshot(client, endpoint)
         assert not state["available"] and not state["enabled"]
-        assert state["connected_cards"] == 1
+        assert state["connected_documents"] == 1
         assert (await public_phone(lab))["state"] == "unavailable"
-        await ws_request(client, "unsubscribe_events", subscription=subscription)
-        assert not (await browser_snapshot(client))["enabled"]
+        await ws_request(client, "unsubscribe_events", subscription=contact)
+        assert (await browser_snapshot(client, endpoint))["connected_documents"] == 0
         assert_no_browser_media_owner(lab)
         assert resources(lab)["call_scoped_quiescent"]
     finally:
         await client.close()
         await lab.hass.async_block_till_done()
-    assert not lab.runtime.softphone_presence
+    assert not lab.runtime.browser_documents.counts
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -264,14 +278,20 @@ async def test_disabled_browser_rejects_without_using_phone_policy(
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 3}], indirect=True)
 @pytest.mark.parametrize("transport", ["udp", "tcp"])
-async def test_late_card_can_publicly_answer_and_cancel_noanswer(
+async def test_late_view_preserves_document_and_service_answer_cancels_noanswer(
     logical_browser, registered_phones, hass_ws_client, transport, dial_target="221",
 ):
+    from .document_media_test_inputs import connected_document, document_context
+
     lab = logical_browser
+    endpoint = getattr(lab, "browser_endpoint_id", "casa")
     caller, unavailable, noanswer = registered_phones
     client = await open_browser_ws(lab, hass_ws_client)
+    answer = media_context = None
     try:
-        assert (await browser_snapshot(client))["connected_cards"] == 0
+        assert (await browser_snapshot(client, endpoint))["connected_documents"] == 0
+        await ws_request(client, "voip_stack/subscribe_browser_terminal", endpoint_id=endpoint,
+                         document_id="browser-document-casa", connection_epoch=1)
         target = f'sip:{dial_target}@127.0.0.1:{lab.runtime.transport_config["sip_port"]};transport={transport}'
         await asyncio.to_thread(caller.command, f"/dial {target}")
         async with asyncio.timeout(3):
@@ -281,22 +301,31 @@ async def test_late_card_can_publicly_answer_and_cancel_noanswer(
         generation = phone["calls"][0]["generation"]
         assert_no_browser_media_owner(lab)
         _, subscription = await ws_request(
-            client, "voip_stack/subscribe_ha_softphone_state", endpoint_id="casa",
+            client, "voip_stack/subscribe_ha_softphone_state", endpoint_id=endpoint,
         )
-        state = await browser_snapshot(client)
-        assert state["available"] and state["connected_cards"] == 1
+        state = await browser_snapshot(client, endpoint)
+        assert state["available"] and state["connected_documents"] == 1
         assert_no_browser_media_owner(lab)
-        await lab.hass.services.async_call(
-            "voip_stack", "answer", {"device_id": dial_target, "call_id": call_id},
-            blocking=True,
-        )
+        answer = asyncio.create_task(lab.hass.services.async_call(
+            "voip_stack", "answer", {"device_id": "browser-casa", "call_id": call_id,
+                "media_client_id": "browser-document-casa", "expected_generation": generation,
+                "dial_id": state["dial_id"]}, blocking=True,
+            context=document_context(lab.runtime, endpoint, "browser-document-casa")))
+        # A document can answer before the user grants microphone access.
+        # Witness the remote SIP answer while no audio or video socket exists.
+        await asyncio.wait_for(answer, 2)
         await asyncio.to_thread(caller.wait_for, "Call established", 3)
+        assert_no_browser_media_owner(lab)
+        media_context = connected_document(lab, endpoint, "browser-document-casa")
+        await media_context.__aenter__()
         answered = await public_phone(lab)
         assert answered["state"] == "in_call"
         assert answered["calls"][0]["call_id"] == call_id
         assert answered["calls"][0]["generation"] == generation
         await ws_request(client, "unsubscribe_events", subscription=subscription)
-        assert (await browser_snapshot(client))["connected_cards"] == 0
+        assert (await browser_snapshot(client, endpoint))["connected_documents"] == 1
+        # The production document port, grant and READY path run above; only
+        # this test's WebSocket network boundary is represented by a fixture.
         # Observe beyond the configured deadline to prove answer cancels fallback.
         await asyncio.sleep(3.1)
         assert (await public_phone(lab))["state"] == "in_call"
@@ -307,16 +336,23 @@ async def test_late_card_can_publicly_answer_and_cancel_noanswer(
             blocking=True,
         )
     finally:
+        if answer is not None:
+            if not answer.done():
+                answer.cancel()
+            await asyncio.gather(answer, return_exceptions=True)
+        if media_context is not None:
+            await media_context.__aexit__(None, None, None)
         await client.close()
+        await lab.hass.async_block_till_done()
         await end_call(lab, caller)
-    assert (await public_phone(lab))["state"] == "idle"
+    assert (await public_phone(lab))["state"] == "unavailable"
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_migrated_account_stream_uses_canonical_username(logical_browser, hass_ws_client):
     """Legacy HA event references must not drop the account's browser update."""
-    from custom_components.voip_stack.browser_phone_data import _ha_softphone_store
-    from custom_components.voip_stack.browser_phone_runtime import _publish_ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _publish_ha_softphone_state
 
     lab = logical_browser
     entry = config_entry(lab.hass)

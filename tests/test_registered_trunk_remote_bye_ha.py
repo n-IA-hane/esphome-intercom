@@ -1,17 +1,19 @@
-"""Actual registered phone -> HA -> UDP registered trunk upgraded to TCP."""
+"""A registered phone calls a TCP trunk and the provider ends the bridged call."""
 import asyncio
 
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
-from custom_components.voip_stack.core import rtp, sdp, sip
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_endpoint import SipEndpointManager
-from custom_components.voip_stack.sip_listener import SipInviteResult
-from custom_components.voip_stack.runtime_data import sip_trunks
-from custom_components.voip_stack.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
+from custom_components.voip_stack.core.sip_auth import verify_digest_authorization
+from custom_components.voip_stack.drivers.sip.sip_listener_request import SipRequestResult
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult
+from custom_components.voip_stack.ha.runtime.entry import sip_trunks
+from custom_components.voip_stack.ha.sip.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
@@ -19,7 +21,7 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
-async def test_registered_phone_trunk_auth_growth_remote_tcp_bye(trunks, registered_phones, monkeypatch):
+async def test_registered_phone_trunk_auth_growth_remote_tcp_bye(trunks, registered_phones):
     import pytest_socket
 
     # HA's socket fixture permits only 127.0.0.1 unless the test explicitly
@@ -28,24 +30,27 @@ async def test_registered_phone_trunk_auth_growth_remote_tcp_bye(trunks, registe
     runtime = trunks
     provider = runtime.phones[1]
     port = provider.transport.get_extra_info('sockname')[1]
-    # Registered-trunk trust is address-scoped. A distinct provider address
-    # keeps the independent registered phone out of that trust domain.
-    provider.transport.close()
-    await asyncio.get_running_loop().create_datagram_endpoint(lambda: provider,
-        local_addr=('127.0.0.2', port))
     audio_port = provider.rtp_socket.getsockname()[1]
     challenges, invites = [], []
-    original = provider.datagram_received
+    nonce = 'n' * 400
 
-    def receive(raw, address):
-        request = sip.parse_message(raw)
-        if request.method != 'INVITE':
-            return original(raw, address)
-        challenges.append(request)
-        provider.transport.sendto(sip.build_uas_response(request, 401, 'Unauthorized', to_tag='provider',
-            extra_headers=(('WWW-Authenticate', 'Digest realm="test", nonce="' + 'n' * 400 + '", qop="auth"'),)), address)
+    async def register(request, _addr, transport):
+        assert transport == 'TCP'
+        return SipRequestResult(200, 'OK', headers=(
+            ('Contact', request.header('Contact')), ('Expires', request.header('Expires')),
+        ))
 
-    monkeypatch.setattr(provider, 'datagram_received', receive)
+    def authorize(request, initial, _addr, transport):
+        assert transport == 'TCP'
+        if not request.header('Authorization'):
+            challenges.append(request)
+            return SipRequestResult(401, 'Unauthorized', headers=(
+                ('WWW-Authenticate', f'Digest realm="test", nonce="{nonce}", qop="auth"'),
+            ))
+        verify_digest_authorization(authorization_header=request.header('Authorization'),
+            username='work', password='test-only', method='INVITE', uri=request.uri,
+            realm='test', nonce=nonce, body=request.body)
+        return initial
 
     async def accept(invite):
         invites.append(invite)
@@ -56,10 +61,11 @@ async def test_registered_phone_trunk_auth_growth_remote_tcp_bye(trunks, registe
 
     server = SipEndpointManager(host='127.0.0.2', port=port, local_ip='127.0.0.2',
         local_rtp_port=audio_port, supported_formats=[AudioFormat(16000, 's16le', 1, 20)],
-        on_invite=accept, udp_enabled=False, tcp_enabled=True)
+        on_invite=accept, invite_authorizer=authorize, on_register=register,
+        udp_enabled=False, tcp_enabled=True)
     assert await server.start()
     runtime.runtime.trunk_configs = {'work': normalized_trunk_config({"trunk_options_interval": 30, 'trunk_enabled': True,
-        'trunk_register': True, 'trunk_server': '127.0.0.2', 'trunk_port': port,
+        'trunk_register': True, 'trunk_transport': 'tcp', 'trunk_server': '127.0.0.2', 'trunk_port': port,
         'trunk_username': 'work', 'trunk_password': 'test-only'})}
     runtime.runtime.trunk_config = runtime.runtime.trunk_configs['work']
     runtime.runtime.default_trunk_id = 'work'
@@ -91,7 +97,7 @@ async def test_registered_phone_trunk_auth_growth_remote_tcp_bye(trunks, registe
         async with asyncio.timeout(3):
             while 'session closed' not in caller.read()[len(before):].lower():
                 await asyncio.sleep(.01)
-        assert not runtime.calls.sessions and not runtime.runtime.rtp_port_pool['used']
+        assert not runtime.calls.sessions and not runtime.runtime.rtp_port_pool.snapshot().used_ports
         assert server.active_dialog_count() == 0
         assert sip_trunks(runtime.hass)['work'].ready
     finally:

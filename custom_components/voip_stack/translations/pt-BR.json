@@ -2820,6 +2820,14 @@
         "accept_video": {
           "name": "Aceitar vídeo",
           "description": "Aceita o vídeo oferecido em um telefone do navegador. Desative para atender somente com áudio, independentemente da preferência da câmera local."
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
         }
       },
       "sections": {
@@ -2852,6 +2860,18 @@
         },
         "decline_reason": {
           "name": "Motivo da automação"
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
+        },
+        "media_client_id": {
+          "name": "Documento do navegador",
+          "description": "Identidade do documento do navegador. Quando informada, recusa apenas a oferta pendente deste documento."
         }
       },
       "sections": {
@@ -2976,6 +2996,14 @@
         "replaces_call_id": {
           "name": "ID da chamada de consulta",
           "description": "Use a chamada de consulta estabelecida para uma transferência assistida."
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
         }
       },
       "sections": {
@@ -3006,6 +3034,14 @@
         "expected_sequence": {
           "name": "Sequência esperada",
           "description": "Proteção opcional contra automações obsoletas, copiada do evento da chamada."
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
         }
       },
       "sections": {
@@ -3021,6 +3057,14 @@
       "fields": {
         "call_id": {
           "name": "ID da chamada"
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
         }
       },
       "sections": {
@@ -3064,6 +3108,14 @@
         "trunk_id": {
           "name": "Tronco SIP de saída",
           "description": "Linha de saída configurada opcional para este destino."
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
         }
       },
       "sections": {
@@ -3097,6 +3149,14 @@
         "ringing_timeout": {
           "name": "Tempo padrão de toque",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Geração da chamada capturada no início deste comando. Rejeita comandos referentes a um estado anterior."
+        },
+        "dial_id": {
+          "name": "Tentativa de chamada",
+          "description": "Tentativa capturada no início deste comando. Um comando atrasado não pode afetar uma tentativa posterior."
         }
       },
       "sections": {
@@ -3349,8 +3409,8 @@
         }
       }
     },
-    "set_ha_softphone_settings": {
-      "name": "Configurar telefone Home Assistant",
+    "set_account_settings": {
+      "name": "Configurar preferências da conta",
       "description": "Set persistent account preferences. Ring membership updates the same native group records used by the group editor.",
       "fields": {
         "device_id": {

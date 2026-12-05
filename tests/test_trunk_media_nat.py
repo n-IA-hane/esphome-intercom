@@ -13,7 +13,7 @@ from .voip_phase1_support import sip, sdp, sip_client, _load_intercom_module
 from .test_media_stun import _Server, _response
 
 addressing = importlib.import_module("custom_components.voip_stack.core.media_address")
-trunk_media = _load_intercom_module("trunk_media")
+trunk_media = _load_intercom_module("drivers.sip.trunk_media")
 
 
 def test_sdp_mapping_retains_contract_and_rejected_sections():

@@ -3,18 +3,12 @@
 from __future__ import annotations
 
 import numpy as np
+from numpy.typing import NDArray
 
 _BIAS = 0x84
 _CLIP = 32635
 _ULAW_SEG_END = (0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF, 0x3FFF, 0x7FFF)
 _ALAW_SEG_END = (0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF)
-
-
-def _search(value: int, table: tuple[int, ...]) -> int:
-    for index, end in enumerate(table):
-        if value <= end:
-            return index
-    return len(table)
 
 
 def _clip_s16(value: int) -> int:
@@ -40,44 +34,6 @@ def _decode_ulaw_byte(value: int) -> int:
     sample = ((value & 0x0F) << 3) + _BIAS
     sample <<= (value & 0x70) >> 4
     return _clip_s16(_BIAS - sample if value & 0x80 else sample - _BIAS)
-
-
-def _encode_alaw_sample(sample: int) -> int:
-    # ITU-T G.711 linear PCM input is reduced to 13 significant bits before
-    # segment selection.  Searching ``sample >> 4`` while quantizing the
-    # original 16-bit value shifts every segment up by one and costs roughly
-    # 6 dB on decoded telephone audio.
-    sample >>= 3
-    if sample >= 0:
-        mask = 0xD5
-    else:
-        mask = 0x55
-        sample = -sample - 1
-    segment = _search(sample, _ALAW_SEG_END)
-    if segment >= 8:
-        return 0x7F ^ mask
-    encoded = segment << 4
-    if segment < 2:
-        encoded |= (sample >> 1) & 0x0F
-    else:
-        encoded |= (sample >> segment) & 0x0F
-    return encoded ^ mask
-
-
-def _encode_ulaw_sample(sample: int) -> int:
-    if sample < 0:
-        sample = _BIAS - sample
-        mask = 0x7F
-    else:
-        sample = _BIAS + sample
-        mask = 0xFF
-    if sample > _CLIP:
-        sample = _CLIP
-    segment = _search(sample, _ULAW_SEG_END)
-    if segment >= 8:
-        return 0x7F ^ mask
-    encoded = (segment << 4) | ((sample >> (segment + 3)) & 0x0F)
-    return encoded ^ mask
 
 
 def _build_alaw_encode_lut() -> np.ndarray:
@@ -136,7 +92,7 @@ _ALAW_ENCODE_LUT = _build_alaw_encode_lut()
 _ULAW_ENCODE_LUT = _build_ulaw_encode_lut()
 
 
-def _s16le_lut_indices(data: bytes) -> np.ndarray:
+def _s16le_lut_indices(data: bytes) -> NDArray[np.uint16]:
     if len(data) % 2:
         raise ValueError("s16le frame length is not sample-aligned")
     # The encode LUT is ordered from -32768 through +32767. Flipping the sign
@@ -153,8 +109,10 @@ def ulaw_to_s16le(payload: bytes) -> bytes:
 
 
 def s16le_to_alaw(pcm: bytes) -> bytes:
-    return _ALAW_ENCODE_LUT[_s16le_lut_indices(pcm)].tobytes()
+    encoded: NDArray[np.uint8] = _ALAW_ENCODE_LUT[_s16le_lut_indices(pcm)]
+    return encoded.tobytes()
 
 
 def s16le_to_ulaw(pcm: bytes) -> bytes:
-    return _ULAW_ENCODE_LUT[_s16le_lut_indices(pcm)].tobytes()
+    encoded: NDArray[np.uint8] = _ULAW_ENCODE_LUT[_s16le_lut_indices(pcm)]
+    return encoded.tobytes()

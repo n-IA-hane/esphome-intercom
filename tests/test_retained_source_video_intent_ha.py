@@ -1,10 +1,13 @@
 """Outbound planning keeps the peer's intent apart from an inactive consumer."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack.connection_negotiation import source_video_offer_direction
+from custom_components.voip_stack.ha.media.connection_negotiation import source_video_offer_direction
 from custom_components.voip_stack.core import sdp
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call,
@@ -51,7 +54,7 @@ async def test_retained_outbound_plan_uses_current_peer_offer_without_publishing
     assert source_video_offer_direction(state.lab.hass, media.invite,
         call_id=state.call_id) == expected
     if expected == "inactive":
-        from custom_components.voip_stack.connection_negotiation import prepare_retained_source
+        from custom_components.voip_stack.ha.media.connection_negotiation import prepare_retained_source
         destination = replace(media.invite,
             video_format=replace(media.invite.video_format, direction="sendrecv"),
             send_video_format=replace(media.invite.send_video_format, direction="sendrecv"),
@@ -70,7 +73,7 @@ async def test_retained_outbound_plan_uses_current_peer_offer_without_publishing
 async def test_optional_source_video_refusal_keeps_audio_and_publishes_actual_leg_contracts(
     source_call, monkeypatch,
 ):
-    from custom_components.voip_stack.video_media_leg import video_leg
+    from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 
     state = source_call
     owner = state.lab.calls.get_leg_media(state.call_id, state.client.dialog.call_id)
@@ -107,7 +110,7 @@ async def test_optional_source_video_refusal_keeps_audio_and_publishes_actual_le
         assert connection.video_relay is None
         destination_id = state.lab.calls.bridge_link_for(state.call_id)
         destination = state.lab.calls.get_leg_media(state.call_id, destination_id)
-        destination_client = state.lab.calls.sip_client_for(destination_id)
+        destination_client = sip_calls.sip_client_for(state.lab.calls, destination_id)
         assert destination_client.dialog.video_format.encoding == "JPEG"
         assert video_leg(owner.video).peer is None
         assert video_leg(destination.video).peer.recv_format.encoding == "JPEG"
@@ -120,7 +123,7 @@ async def test_optional_source_video_refusal_keeps_audio_and_publishes_actual_le
             "device_id": "device-bedroom1",
         }, blocking=True)
         await wait_until(lambda: not state.lab.calls.sessions)
-        assert not state.lab.runtime.rtp_port_pool["used"]
+        assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         picker.video_socket.close()
         picker.video_rtcp_socket.close()

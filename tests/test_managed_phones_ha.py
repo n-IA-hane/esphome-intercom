@@ -1,5 +1,9 @@
 """Managed phones through HA registries and their existing native API owner."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -54,23 +58,23 @@ def native_services(*, managed=True):
 
 @pytest.fixture
 async def phone_lab(hass):
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.sip_registrar import SipRegistrar
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistrar
 
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
 
     entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({
         "initial_phone_created": True, "advertise_host": "127.0.0.1"}))
     entry.add_to_hass(hass)
     hass.data.setdefault("voip_stack", {})
     endpoints = EndpointRegistry()
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     def registration_changed(username, _registered):
-        from custom_components.voip_stack.account_runtime import recompute_account_availability
+        from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
 
         endpoint = endpoints.by_username(username)
         if endpoint is not None:
@@ -78,11 +82,13 @@ async def phone_lab(hass):
 
     registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=False, accounts=[], local_ip="127.0.0.1", local_sip_port=5060,
         on_registration_change=registration_changed)
-    calls.attach_component("registrar", registrar)
     calls.activate()
     entry.runtime_data = VoipStackRuntime(transport_config={**entry_transport_config(entry), "sip_port": 5060,
         "rtp_port": 40000, "advertise_host": "127.0.0.1"}, assist_config={},
         trunk_config={}, endpoints=endpoints, phones=PhoneAdapterRegistry(hass, endpoints), sip=calls)
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    compose_call_runtime(hass, entry.runtime_data)
+    _integration_services(hass).attach("registrar", registrar)
     native = MockConfigEntry(domain="esphome", title="Technical name", data={
         "host": "127.0.0.2", "device_name": "phone_node"})
     native.add_to_hass(hass)
@@ -128,15 +134,15 @@ async def phone_lab(hass):
         await owner.async_close()
     if entry.runtime_data.sip is not None:
         await entry.runtime_data.sip.shutdown()
-    from custom_components.voip_stack.endpoint_lifecycle import cancel_runtime_tasks
+    from custom_components.voip_stack.ha.runtime.tasks import cancel_runtime_tasks
     await cancel_runtime_tasks(hass)
     unsub()
 
 
 async def test_setup_entry_provisions_device_name_on_existing_native_owner(phone_lab, monkeypatch, socket_enabled):
     """The integration setup hook, rather than a test-only provisioner, must run."""
-    from custom_components import voip_stack
-    from custom_components.voip_stack import mailbox
+    from custom_components.voip_stack.ha.composition import integration as voip_stack
+    from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
 
     lab = phone_lab
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
@@ -144,13 +150,13 @@ async def test_setup_entry_provisions_device_name_on_existing_native_owner(phone
     for name in ("_async_setup_shared", "_async_apply_assist_intents", "_async_start_sip_trunk",
                  "_initialize_directory"):
         monkeypatch.setattr(voip_stack, name, AsyncMock())
-    monkeypatch.setattr(mailbox, "async_setup_mailboxes", AsyncMock())
+    monkeypatch.setattr(mailbox_observers, "async_setup_mailboxes", AsyncMock())
     monkeypatch.setattr(lab.hass.config_entries, "async_forward_entry_setups", AsyncMock())
 
     async def start(_hass):
-        from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-        owner = SipEndpointRuntime(allow_dark_sessions=True)
-        owner.attach_component('registrar', lab.registrar)
+        from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+        owner = CallRegistry(allow_dark_sessions=True)
+        _integration_services(lab.hass).attach('registrar', lab.registrar)
         owner.activate()
         lab.entry.runtime_data.sip = owner
         return True
@@ -175,7 +181,7 @@ async def test_setup_entry_provisions_device_name_on_existing_native_owner(phone
 
 @pytest.fixture
 async def managed(phone_lab):
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
     lab = phone_lab
     lab.controller = EspHomeProvisioner(lab.hass, lab.entry)
     lab.runtime.phone_provisioning = lab.controller
@@ -193,12 +199,12 @@ async def drain_provisioning(lab, owner):
 
 
 def phone_record(lab):
-    from custom_components.voip_stack.managed_phones import managed_records
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_records
     return managed_records(lab.entry)[lab.device.id]
 
 
 def phone_subentry(lab):
-    from custom_components.voip_stack.managed_phones import managed_account_subentries
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_account_subentries
     return managed_account_subentries(lab.entry)[lab.device.id]
 
 
@@ -215,6 +221,70 @@ def account_service_device(lab):
     assert service.configuration_url == f"homeassistant://config/devices/device/{hardware.id}"
     assert not service.connections
     return service
+
+
+async def test_camera_only_entry_update_does_not_repeat_managed_enrollment(managed, monkeypatch):
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.device import esphome_provisioning
+
+    lab = managed
+    _add_phone_subentry(lab.hass, lab.entry, title="Camera", data={"kind": "sip_account",
+        "username": "camera", "name": "Camera", "password": "fixture-camera-password", "send_video": False})
+    sync_registry_from_entry(lab.hass, lab.entry)
+    lab.controller.start()
+    await drain_provisioning(lab, lab.controller)
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    sync = MagicMock(wraps=esphome_provisioning.sync_registry_from_entry)
+    enrollment = AsyncMock(wraps=lab.controller.async_sync)
+    monkeypatch.setattr(esphome_provisioning, "sync_registry_from_entry", sync)
+    monkeypatch.setattr(lab.controller, "async_sync", enrollment)
+    lab.sent.clear()
+    for enabled in (True, False):
+        await async_set_account_settings(lab.hass, endpoint_id="camera", send_video=enabled)
+        await lab.hass.async_block_till_done(wait_background_tasks=True)
+        assert lab.runtime.endpoints.require("camera").send_video is enabled
+        assert lab.runtime.softphones["camera"]["send_video"] is enabled
+    enrollment.assert_not_awaited()
+    sync.assert_not_called()
+    assert lab.sent == []
+    account_service_device(lab)
+
+
+async def test_origin_reconnect_pending_enrollment_survives_same_signature_camera_update(managed, monkeypatch):
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+
+    lab = managed
+    _add_phone_subentry(lab.hass, lab.entry, title="Camera", data={"kind": "sip_account",
+        "username": "camera", "name": "Camera", "password": "fixture-camera-password", "send_video": False})
+    sync_registry_from_entry(lab.hass, lab.entry)
+    lab.controller.start()
+    await drain_provisioning(lab, lab.controller)
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    account = phone_record(lab)
+    service_id = account_service_device(lab).id
+    execute = lab.native.runtime_data.client.execute_service
+    lab.native.runtime_data.client = SimpleNamespace(is_connected=True, execute_service=execute)
+    lab.gate.entered, lab.gate.release = asyncio.Event(), asyncio.Event()
+    enrollment = AsyncMock(wraps=lab.controller.async_sync)
+    monkeypatch.setattr(lab.controller, "async_sync", enrollment)
+    lab.sent.clear()
+    lab.hass.config_entries.async_update_entry(lab.native, title="Reconnected origin")
+    await asyncio.wait_for(lab.gate.entered.wait(), 1)
+    pending = lab.controller._task
+    try:
+        await async_set_account_settings(lab.hass, endpoint_id="camera", send_video=True)
+        assert not pending.done()
+    finally:
+        lab.gate.release.set()
+    await drain_provisioning(lab, lab.controller)
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    assert enrollment.await_count == 1
+    assert not pending.cancelled()
+    assert phone_record(lab) == account and account_service_device(lab).id == service_id
+    assert [name for name, _data in lab.sent] == ["set_ha_display_name", "set_account", "register_ha_account"]
+    assert lab.runtime.endpoints.require("camera").send_video is True
 
 
 async def test_provisioning_state_listener_is_indexed_and_tracks_registry_changes(managed, monkeypatch):
@@ -262,7 +332,7 @@ async def test_provisioning_state_listener_is_indexed_and_tracks_registry_change
 
 
 async def test_state_bridge_indexes_only_ESP_state_entities_and_rebinds(phone_lab, monkeypatch):
-    from custom_components.voip_stack import esphome_state_bridge as bridge
+    from custom_components.voip_stack.ha.presentation import esphome_state_bridge as bridge
 
     lab = phone_lab
     emit = AsyncMock()
@@ -314,7 +384,7 @@ async def bind_account(lab, phone):
 
 async def test_identity_idempotence_secret_boundaries_and_sip_readiness(managed, caplog):
     from custom_components.voip_stack.diagnostics import async_get_config_entry_diagnostics
-    from custom_components.voip_stack.websocket_api import _get_voip_devices
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -363,9 +433,9 @@ async def test_name_node_and_address_changes_keep_commissioned_credential_and_en
 async def test_managed_account_in_native_list_links_to_device_and_delete_revokes_login(managed, hass_ws_client):
     from homeassistant.components import websocket_api
     from homeassistant.components.config import config_entries
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
-    from custom_components.voip_stack.phone_config import phone_subentries
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentries
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     from .support.ha_frontend import prepare_frontend_dependency
 
     lab = managed
@@ -415,8 +485,9 @@ async def test_managed_account_in_native_list_links_to_device_and_delete_revokes
 
 async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(managed):
     from homeassistant.config_entries import ConfigEntryState
-    from custom_components.voip_stack.esphome_actions import async_resolve_source_device
-    from custom_components.voip_stack.websocket_api import _get_voip_devices, _ha_softphone_devices
+    from custom_components.voip_stack.ha.device.esphome_actions import async_resolve_source_device
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_devices
 
     lab = managed
     from .support.ha_frontend import prepare_frontend_dependency
@@ -424,7 +495,7 @@ async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(ma
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source",
                                        "network", "stream", "web_rtc", "stt", "tts", "voip_stack"})
     prepare_frontend_dependency(lab.hass)
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     entry_phonebook(lab.hass, lab.runtime)
     lab.entry.mock_state(lab.hass, ConfigEntryState.LOADED)
     platforms = ["sensor", "binary_sensor", "event", "switch"]
@@ -459,7 +530,7 @@ async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(ma
         with calls.state_operation():
             session = calls.upsert("incoming-esp-line", state="ringing", owner="router", caller="Office",
                 callee="Ingresso", dest_endpoint_id=phone.endpoint_id)
-            calls.add_leg(session.call_id, 'managed-callee', role='callee', state='ringing', endpoint_id=phone.endpoint_id)
+            calls.add_leg(session.call_id, 'managed-callee', kind=LegKind.SIP, role='callee', state='ringing', endpoint_id=phone.endpoint_id)
             calls.claim_endpoint(session.call_id, phone.endpoint_id, role="destination")
         assert lab.hass.states.get(state_id).state == "ringing"
         assert lab.hass.states.get(state_id).attributes["call_id"] == session.call_id
@@ -474,8 +545,8 @@ async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(ma
 
 
 async def test_deleted_account_stays_revoked_if_provisioner_was_stopped(managed):
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
 
     lab = managed
     lab.controller.start()
@@ -536,7 +607,7 @@ async def test_manual_account_collision_is_rejected_without_partial_owner(manage
     from homeassistant.helpers import issue_registry as ir
 
     lab = managed
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
     manual = _add_phone_subentry(lab.hass, lab.entry, title="Manual QA", data=sip_account_phone_data({
         "username": "ingresso", "password": "manual-fixture-only", "display_name": "Manual QA"}))
     sync_registry_from_entry(lab.hass, lab.entry)
@@ -559,7 +630,7 @@ async def test_manual_account_collision_is_rejected_without_partial_owner(manage
 
 
 async def test_account_admin_edit_preserves_the_managed_hardware_owner(managed):
-    from custom_components.voip_stack.store import update_sip_accounts
+    from custom_components.voip_stack.ha.configuration.store import update_sip_accounts
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -576,15 +647,15 @@ async def test_account_admin_edit_preserves_the_managed_hardware_owner(managed):
 
 async def test_live_settings_owner_retains_unknown_but_clears_explicit_empty(managed):
     from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack.phone_config import update_phone_subentry
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships
-    from custom_components.voip_stack.websocket_api import _get_voip_devices
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
     lab = managed
     await lab.controller.async_sync()
     account = phone_record(lab)
     update_phone_subentry(lab.hass, lab.entry, account.endpoint_id,
         {'extension': '301', 'conference_group': 'Famiglia', 'conference_ring': True})
-    await async_set_phone_memberships(lab.hass, lab.entry, account.endpoint_id, 'ring_group', ['Casa'])
+    set_phone_memberships(lab.hass, lab.entry, account.endpoint_id, 'ring_group', ['Casa'])
     entities = {}
     for domain, role, value in (("text", "voip_extension", "301"),
             ("text", "voip_ring_groups", "Casa"), ("text", "voip_conference_groups", "Famiglia"),
@@ -614,7 +685,7 @@ async def test_live_settings_owner_retains_unknown_but_clears_explicit_empty(man
     assert (endpoint.ring_group, endpoint.conference_group, endpoint.conference_ring) == ('Casa', 'Famiglia', True)
     update_phone_subentry(lab.hass, lab.entry, phone.endpoint_id,
         {'conference_group': '', 'conference_ring': False})
-    await async_set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'ring_group', [])
+    set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'ring_group', [])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     device, = await _get_voip_devices(lab.hass)
     endpoint = lab.runtime.endpoints.get(phone.endpoint_id)
@@ -623,10 +694,11 @@ async def test_live_settings_owner_retains_unknown_but_clears_explicit_empty(man
 
 
 async def test_queue_declaration_changes_preserve_native_delivery_and_unknown_cache(managed):
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships, iter_phone_queue_memberships
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_memberships import iter_phone_queue_memberships
     lab = managed
     await lab.controller.async_sync()
-    await async_set_phone_memberships(lab.hass, lab.entry, phone_record(lab).endpoint_id, 'queues', ['Support', '7100'])
+    set_phone_memberships(lab.hass, lab.entry, phone_record(lab).endpoint_id, 'queues', ['Support', '7100'])
     entity = er.async_get(lab.hass).async_get_or_create("text", "esphome",
         "84c7bb000001-voip_queues", config_entry=lab.native,
         device_id=lab.device.id, suggested_object_id="voip_queues")
@@ -646,13 +718,13 @@ async def test_queue_declaration_changes_preserve_native_delivery_and_unknown_ca
     lab.hass.states.async_set(entity.entity_id, "7100, New queue")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == phone.queues
-    await async_set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', ['7100', 'New queue'])
+    set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', ['7100', 'New queue'])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ("7100", "New queue")
     lab.hass.states.async_set(entity.entity_id, "")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ('7100', 'New queue')
-    await async_set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', [])
+    set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', [])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ()
     assert lab.runtime.endpoints.get(phone.endpoint_id).queues == ()
@@ -660,10 +732,10 @@ async def test_queue_declaration_changes_preserve_native_delivery_and_unknown_ca
 
 
 async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_live_edits(managed):
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
     lab = managed
     await lab.controller.async_sync()
-    await async_set_phone_memberships(lab.hass, lab.entry, phone_record(lab).endpoint_id, 'queues', ['Old'])
+    set_phone_memberships(lab.hass, lab.entry, phone_record(lab).endpoint_id, 'queues', ['Old'])
     entity = er.async_get(lab.hass).async_get_or_create("text", "esphome",
         "84c7bb000001-voip_queues", config_entry=lab.native,
         device_id=lab.device.id, suggested_object_id="voip_queues")
@@ -680,7 +752,7 @@ async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_l
     lab.native.runtime_data.client.is_connected = False
     lab.hass.states.async_set(entity.entity_id, "unavailable")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
-    await async_set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, "queues", [])
+    set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, "queues", [])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ()
     assert phone_record(lab).membership_pending == {}
@@ -705,7 +777,7 @@ async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_l
     lab.hass.states.async_set(entity.entity_id, "New local")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ()
-    await async_set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', ['New local'])
+    set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', ['New local'])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ("New local",)
     assert phone_record(lab).membership_pending == {}
@@ -713,37 +785,52 @@ async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_l
 
 
 async def test_central_group_batch_updates_browser_sip_and_offline_esp_atomically(managed):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships, async_update_group_members
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_config import async_apply_group_updates, group_records, group_subentries
+    from .group_flow_test_inputs import account_devices, member_rows, open_group_form, submit_group_form
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
-    for endpoint_id, kind in (("browser_desk", "sip_account"), ("sip_desk", "sip_account")):
+    for endpoint_id, kind in (("browser_desk", "browser"), ("sip_desk", "sip_account")):
         _add_phone_subentry(lab.hass, lab.entry, data={"endpoint_id": endpoint_id,
             "kind": kind, "name": endpoint_id, "username": endpoint_id,
             "queues": ["Old", "Keep"], "ring_group": "Old ring, Keep ring"}, title=endpoint_id)
-        await async_set_phone_memberships(lab.hass, lab.entry, endpoint_id, 'queues', ['Old', 'Keep'])
-        await async_set_phone_memberships(lab.hass, lab.entry, endpoint_id, 'ring_group', ['Old ring', 'Keep ring'])
+        set_phone_memberships(lab.hass, lab.entry, endpoint_id, 'queues', ['Old', 'Keep'])
+        set_phone_memberships(lab.hass, lab.entry, endpoint_id, 'ring_group', ['Old ring', 'Keep ring'])
     sync_registry_from_entry(lab.hass, lab.entry)
     lab.native.runtime_data.available = False
     lab.native.runtime_data.client.is_connected = False
     selected = ["browser_desk", "sip_desk", phone.endpoint_id]
-    await async_update_group_members(lab.hass, lab.entry, "queue", "Renamed", selected, old_name="Old")
-    await async_update_group_members(lab.hass, lab.entry, "ring", "Renamed ring", selected, old_name="Old ring")
+    devices = account_devices(lab, *selected)
+    for kind, old_name, name in (("queue", "Old", "Renamed"), ("ring", "Old ring", "Renamed ring")):
+        item = next(row for row in group_subentries(lab.entry)
+            if row.data["kind"] == kind and row.data["name"] == old_name)
+        form = await open_group_form(lab, subentry=item)
+        result = await submit_group_form(lab, form,
+            {"name": name, "members": member_rows(devices, *selected)})
+        assert result["type"] == "abort"
+        await async_apply_group_updates(lab.hass, lab.entry)
     assert lab.runtime.endpoints.get("browser_desk").queues == ("Renamed", "Keep")
     assert lab.runtime.endpoints.get("sip_desk").queues == ("Renamed", "Keep")
     assert phone_record(lab).queues == ("Renamed",)
     assert phone_record(lab).membership_pending == {}
     assert lab.runtime.endpoints.get("browser_desk").ring_group == "Renamed ring, Keep ring"
-    from custom_components.voip_stack.group_config import group_records
     for kind, name in (('queue', 'Renamed'), ('ring', 'Renamed ring')):
         record = next(row for row in group_records(lab.entry, kind).values() if row['name'] == name)
         assert record['members'] == selected
     before = dict(lab.entry.data)
-    with pytest.raises(ValueError, match="configuration owner"):
-        await async_update_group_members(lab.hass, lab.entry, "queue", "Renamed", selected + ["unknown"])
+    before_groups = group_records(lab.entry)
+    item = next(row for row in group_subentries(lab.entry) if row.data["name"] == "Renamed")
+    form = await open_group_form(lab, subentry=item)
+    result = await submit_group_form(lab, form, {"name": "Renamed",
+        "members": [*member_rows(devices, *selected), {"device": "0" * 32}]})
+    assert result["type"] == "form" and result["errors"] == {"base": "invalid_group"}
     assert dict(lab.entry.data) == before
-    await async_update_group_members(lab.hass, lab.entry, "queue", "Renamed", [])
+    assert group_records(lab.entry) == before_groups
+    result = await submit_group_form(lab, result, {"name": "Renamed", "members": []})
+    assert result["type"] == "abort"
+    await async_apply_group_updates(lab.hass, lab.entry)
     assert lab.runtime.endpoints.get("browser_desk").queues == ("Keep",)
     assert phone_record(lab).queues == ()
     assert len(lab.sent) == 3
@@ -751,10 +838,11 @@ async def test_central_group_batch_updates_browser_sip_and_offline_esp_atomicall
 
 async def test_legacy_direct_phone_uses_membership_only_record_and_removal_cleanup(managed):
     """A saved direct-phone association upgrades to an ordinary offline SIP account."""
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships, iter_phone_memberships
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
-    from custom_components.voip_stack.group_config import reconcile_group_records
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_memberships import iter_phone_memberships
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records
     from homeassistant.helpers import issue_registry as ir
     lab = managed
     old = 'esphome:' + lab.device.id
@@ -776,7 +864,7 @@ async def test_legacy_direct_phone_uses_membership_only_record_and_removal_clean
     assert not lab.sent
     issue = ir.async_get(lab.hass).async_get_issue('voip_stack', 'esphome_account_setup_' + lab.entry.entry_id + '_' + lab.device.id)
     assert issue.translation_key == 'esphome_account_setup_required'
-    await async_set_phone_memberships(lab.hass, lab.entry, phone.username, "queues", ["New"])
+    set_phone_memberships(lab.hass, lab.entry, phone.username, "queues", ["New"])
     assert dict(iter_phone_memberships(lab.hass, lab.entry, "queue"))[phone.username] == ("New",)
     dr.async_get(lab.hass).async_remove_device(lab.device.id)
     await lab.controller.async_sync()
@@ -810,8 +898,8 @@ async def test_api_await_cannot_commit_into_replaced_owner(managed, replacement)
 
 
 async def test_offline_and_legacy_suspend_without_mailbox_or_credential_purge(managed):
-    from custom_components.voip_stack.websocket_api import _get_voip_devices
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -932,7 +1020,7 @@ async def test_private_native_rpc_uses_real_api_client_and_protobuf_wire(managed
 
 
 async def test_managed_default_does_not_replace_multiple_manual_qa_accounts(managed):
-    from custom_components.voip_stack.store import update_sip_accounts
+    from custom_components.voip_stack.ha.configuration.store import update_sip_accounts
     lab = managed
     manual = [{"username": f"qa_{index}", "display_name": f"QA {index}", "password": "fixture-only"}
               for index in range(2)]
@@ -947,8 +1035,8 @@ async def test_managed_default_does_not_replace_multiple_manual_qa_accounts(mana
 
 
 async def test_managed_physical_peer_and_contact_have_one_roster_identity(managed):
-    from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -963,7 +1051,7 @@ async def test_managed_physical_peer_and_contact_have_one_roster_identity(manage
 
 
 async def test_restart_keeps_credential_and_replays_only_on_current_native_owner(managed):
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -981,7 +1069,7 @@ async def test_restart_keeps_credential_and_replays_only_on_current_native_owner
     (False, "phone_node"), (True, "esp_84c7bb000001"), (True, "Caffè"),
 ])
 async def test_quarantine_record_migration_preserves_matching_mac_origin_identity(managed, explicit_identity, username):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
     lab = managed
     historical_id = "esphome:retained-physical-identity" if explicit_identity else f"esphome:{lab.device.id}"
     record = dict(device_id=lab.device.id, origin_entry_id=lab.native.entry_id,
@@ -1091,7 +1179,7 @@ async def test_name_limit_repairs_and_native_named_account_recovers_after_unavai
 
 
 async def test_source_ip_await_cannot_send_to_replaced_api_owner(managed, monkeypatch):
-    from custom_components.voip_stack import esphome_provisioning as module
+    from custom_components.voip_stack.ha.device import esphome_provisioning as module
     lab = managed
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -1128,10 +1216,10 @@ async def test_rpc_error_never_logs_secret_parameters(managed, caplog):
 async def test_permanent_removal_drains_calls_subscriptions_and_media_before_forgetting(managed, tmp_path, remove):
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.endpoint_session import CleanupStage
-    from custom_components.voip_stack.mailbox import get_archive, mailbox_settings
-    from custom_components.voip_stack.phone_config import update_phone_subentry
-    from custom_components.voip_stack.sip_application import SipApplicationMethods
+    from custom_components.voip_stack.pbx.call.session import CleanupStage
+    from custom_components.voip_stack.ha.media.mailbox import get_archive, mailbox_settings
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -1148,8 +1236,8 @@ async def test_permanent_removal_drains_calls_subscriptions_and_media_before_for
         await writer.finish()
         files.append(archive.segment_path(writer.identity, phone.endpoint_id))
     assert all(path.exists() for path in files)
-    methods = SipApplicationMethods(lab.hass, lab.registrar)
-    lab.runtime.sip.adopt_component("sip_application", methods, closer=methods.stop)
+    methods = compose_sip_application(lab.hass, lab.registrar)
+    lab.runtime.services.adopt("sip_application", methods, closer=methods.stop)
     notify_entered, notify_cancelled = asyncio.Event(), asyncio.Event()
 
     async def sender(_request, _address, _result):
@@ -1293,8 +1381,8 @@ async def test_managed_register_uses_generated_secret_on_real_udp_then_legacy_re
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.sip_listener import SipUdpServer
-    from custom_components.voip_stack.const import CONF_REGISTRAR_ENABLED
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpServer
+    from custom_components.voip_stack.ha.configuration.const import CONF_REGISTRAR_ENABLED
     lab = managed
     lab.runtime.transport_config[CONF_REGISTRAR_ENABLED] = global_registrar
     await lab.controller.async_sync()
@@ -1354,7 +1442,7 @@ async def test_managed_register_uses_generated_secret_on_real_udp_then_legacy_re
 async def test_public_esphome_action_follows_registered_owner_and_emits_service_data(managed):
     import probatio
     from homeassistant.components.esphome.manager import _async_register_service
-    from custom_components.voip_stack.esphome_actions import async_call_action
+    from custom_components.voip_stack.ha.device.esphome_actions import async_call_action
 
     lab = managed
     original = lab.native.runtime_data

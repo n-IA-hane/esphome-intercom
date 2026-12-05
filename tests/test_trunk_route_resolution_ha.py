@@ -1,11 +1,13 @@
 """Trunk routing preserves configured choices and the selected route's outcome."""
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.router import CallContext, RouteAction, RouteReason, route_inbound_trunk
-from custom_components.voip_stack.trunk_routing import trunk_default_target
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.routing import CallContext, RouteAction, RouteReason
+from custom_components.voip_stack.pbx.plan.router import route_inbound_trunk
+from custom_components.voip_stack.pbx.plan.trunk_policy import trunk_default_target
 
 pytestmark = pytest.mark.ha
 
@@ -33,6 +35,6 @@ def test_incoming_account_route_retains_actual_failure(enabled, status, reason):
     decision = route_inbound_trunk(CallContext(call_id="incoming", direction="inbound", origin="trunk",
                                               route_hint="desk"), [entry])
     assert decision.action is RouteAction.REJECT
-    assert decision.status == status
+    assert route_refusal_response(decision).status == status
     assert decision.reason is reason
     assert decision.entry is entry

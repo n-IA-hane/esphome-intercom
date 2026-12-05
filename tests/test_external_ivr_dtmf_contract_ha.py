@@ -17,11 +17,11 @@ from types import SimpleNamespace
 import pytest
 from homeassistant.core import callback
 
-from custom_components.voip_stack.const import SIP_DTMF_EVENT
+from custom_components.voip_stack.ha.configuration.const import SIP_DTMF_EVENT
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.runtime_data import sip_registrar, sip_trunks
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.ha.runtime.entry import sip_registrar, sip_trunks
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
 from .support.sip_invite_auth import send_authenticated_invite
 from .test_automation_originate_ha import assert_call_resources_released, lab as lab
@@ -191,7 +191,7 @@ async def external_call(lab, monkeypatch, caller_mode, provider_mode, *, explici
 
     monkeypatch.setattr(provider, "datagram_received", provider_receive)
     monkeypatch.setattr(provider, "answer", provider_answer)
-    baseline_ports = set(lab.runtime.rtp_port_pool.get("used", ()))
+    baseline_ports = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
     call_id = sip.make_call_id("external-ivr")
     events = []
 
@@ -216,7 +216,7 @@ async def external_call(lab, monkeypatch, caller_mode, provider_mode, *, explici
             caller.receive, username, PASSWORD)
         assert signed.header("Authorization"), "The external call must cross the actual account authentication boundary"
         if explicit_forward:
-            from custom_components.voip_stack.automation_context import CallExecution, current_execution
+            from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
 
             async with asyncio.timeout(3):
                 while True:
@@ -251,7 +251,7 @@ async def external_call(lab, monkeypatch, caller_mode, provider_mode, *, explici
         audio.close()
         assert not lab.calls.sessions
         assert all(client.ready and not client._outbound_dialogs for client in sip_trunks(lab.hass).values())
-        assert set(lab.runtime.rtp_port_pool.get("used", ())) == baseline_ports
+        assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == baseline_ports
         assert_call_resources_released(lab)
 
 

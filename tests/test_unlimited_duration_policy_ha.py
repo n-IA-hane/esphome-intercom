@@ -5,12 +5,12 @@ from copy import deepcopy
 import pytest
 import voluptuous as vol
 
-from custom_components.voip_stack.duration_config import initialize_duration_config
-from custom_components.voip_stack.duration_policy import validate_duration
-from custom_components.voip_stack.mailbox_config import initial_mailbox_settings
-from custom_components.voip_stack.parking_config import normalize_parking_config
-from custom_components.voip_stack.queue_config import initial_queue_policy
-from custom_components.voip_stack.services import async_register_services
+from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+from custom_components.voip_stack.pbx.plan.durations import validate_duration
+from custom_components.voip_stack.ha.configuration.mailbox_config import initial_mailbox_settings
+from custom_components.voip_stack.ha.configuration.parking_config import normalize_parking_config
+from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
+from custom_components.voip_stack.ha.services.services import async_register_services
 
 pytestmark = pytest.mark.ha
 

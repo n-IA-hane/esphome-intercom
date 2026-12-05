@@ -1,5 +1,8 @@
 """Configured DID selection routes directly without a HA routing automation."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -11,10 +14,10 @@ import struct
 
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import rtp, sip
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 from .test_automation_originate_ha import lab as lab
 from .test_trunk_calls_ha import trunks as trunks
@@ -39,7 +42,7 @@ async def test_direct_did_policy_and_fallback_reach_real_registered_peers(trunks
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip="127.0.0.1",
                               local_sip_port=listener[1], trunk_id="direct-did")
     lab.runtime.trunk_configs["direct-did"] = config
-    registry.adopt_component("trunk:direct-did", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:direct-did", provider, closer=provider.stop)
     signal = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     for sock in (signal, media):
@@ -122,7 +125,7 @@ async def test_direct_did_policy_and_fallback_reach_real_registered_peers(trunks
             async with asyncio.timeout(3):
                 while registry.sessions:
                     await asyncio.sleep(.001)
-            assert not lab.runtime.rtp_port_pool.get("used")
+            assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         signal.close()
         media.close()

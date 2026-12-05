@@ -1,0 +1,149 @@
+"""Bind one waiting call and its ticket to the shared queue coordinator."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ...core.transactions import preserve
+
+from ...pbx.application import ApplicationCall
+from .coordinator import QueueCoordinator, QueueExit, QueueTicket
+from .policy import QueuePolicy
+
+
+@dataclass(slots=True)
+class QueueOffer:
+    identity: str
+    rang: bool
+    settled: bool = False
+
+
+@dataclass(slots=True)
+class QueueOfferObserver:
+    """Bind offer progress and a committed winner to one exact reserved ticket."""
+
+    coordinator: QueueCoordinator
+    ticket: QueueTicket
+    _attempts: dict[str, QueueOffer] = field(default_factory=dict, init=False)
+
+    @property
+    def endpoints(self) -> tuple[str, ...]:
+        """Return the logical agents observed during this Dial attempt."""
+        return tuple(self._attempts)
+
+    def started(self, endpoint_id: str, *, rang: bool) -> None:
+        """Coalesce ringing updates from the contacts of one logical agent."""
+        offer = self._attempts.get(endpoint_id)
+        if offer is not None:
+            offer.rang |= rang
+            return
+        identity = self.coordinator.begin_offer(self.ticket, endpoint_id)
+        if identity:
+            self._attempts[endpoint_id] = QueueOffer(identity, rang)
+
+    def ended(self, endpoint_id: str, outcome: str) -> None:
+        """Finish only the offer opened by this attempt."""
+        offer = self._attempts.get(endpoint_id)
+        if offer is not None and not offer.settled:
+            self.coordinator.finish_offer(self.ticket, endpoint_id, outcome, offer.rang, offer.identity)
+            offer.settled = True
+
+    def adopted(self, endpoint_id: str) -> None:
+        """Capture the winner in the same journal as its media adoption."""
+        if self.coordinator.reservations.get(endpoint_id) is self.ticket and not self.ticket.closed:
+            preserve(self.ticket, "adopted_agent")
+            self.ticket.adopted_agent = endpoint_id
+
+
+@dataclass(frozen=True, slots=True)
+class QueueSnapshot:
+    """The policy inputs captured for one waiting iteration."""
+
+    policy: QueuePolicy
+    name: str
+    exists: bool
+    closed: bool
+    now: float
+    deadline: float | None
+    online_agents: bool
+
+
+@dataclass(frozen=True, slots=True)
+class QueueDeparture:
+    """The control and chosen agent captured before policy cleanup awaits."""
+
+    agent: str
+    destination: str
+    observe_end: Callable[[Callable[[str], None]], None]
+
+
+class QueueTicketLifecycle:
+    """Own the admitted ticket, attempted agents, departure and post-call wrap-up."""
+
+    def __init__(self, call: ApplicationCall, manager: QueueCoordinator, ticket: QueueTicket,
+                 departure: Callable[[], QueueDeparture]) -> None:
+        self.call = call
+        self._capture = departure
+        self.manager = manager
+        self.ticket = ticket
+        self._departure: QueueDeparture | None = None
+
+    def snapshot(self) -> QueueSnapshot:
+        manager, ticket = self.manager, self.ticket
+        definition = manager.resolve(ticket.queue_id)
+        policy = manager.policy(ticket.queue_id) if definition is not None else ticket.policy
+        return QueueSnapshot(policy, definition.name if definition is not None else "",
+            definition is not None, manager.closed, manager.clock(), ticket.deadline,
+            bool(definition is not None and manager.has_online_agents(ticket.queue_id,
+                exclude_endpoint_id=self.call.facts.source_endpoint_id)))
+
+    def claim_turn(self) -> tuple[str, ...]:
+        self.call.require_current()
+        return self.manager.claim_turn(self.ticket)
+
+    def release_attempt(self) -> None:
+        self.manager.release_attempt(self.ticket)
+
+    def notify(self) -> None:
+        self.ticket.changed.set()
+
+    async def wait_changed(self, timeout: float) -> None:
+        self.call.require_current()
+        changed = self.ticket.changed
+        changed.clear()
+        waiting = self.call.spawn(changed.wait(), name=f"queue-change:{self.ticket.entry_id}")
+        try:
+            await self.call.wait_operation(waiting, timeout=timeout)
+        except TimeoutError:
+            pass
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    def record_exit(self, reason: str, destination: str) -> None:
+        self.call.require_current()
+        self.ticket.exit = QueueExit(reason, destination=destination)
+
+    def finish(self, reason: str | None = None) -> None:
+        self.manager.finish(self.ticket, reason="abandoned" if reason is None else reason)
+
+    def capture_departure(self) -> None:
+        """Freeze the adopted agent and control before any retirement suspends."""
+        if self._departure is None:
+            self._departure = self._capture()
+
+    def settle_departure(self) -> None:
+        """Consume the exact handoff once and observe only its winning conversation."""
+        departure, self._departure = self._departure, None
+        if departure is None or self.ticket.closed:
+            return
+        if departure.agent:
+            self.manager.connected(self.ticket, departure.agent)
+            departure.observe_end(
+                lambda reason: self.manager.complete_conversation(self.ticket, departure.agent, reason))
+        else:
+            cause = self.ticket.exit or QueueExit("transferred", destination=departure.destination)
+            self.manager.finish(self.ticket, queue_exit=QueueExit(cause.cause, "forwarded", cause.destination))

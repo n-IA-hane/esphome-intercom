@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
 from .support.sip_policy import configured_registrar_policy
 
 from .voip_phase1_support import (
@@ -967,7 +968,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(entries, [])
         self.assertEqual(decision.action, router.RouteAction.REJECT)
-        self.assertEqual(decision.status, 404)
+        self.assertEqual(route_refusal_response(decision).status, 404)
         self.assertEqual(decision.reason, router.RouteReason.ROUTE_NOT_FOUND)
 
     def test_sip_uri_parser_accepts_name_addr_with_header_params(self) -> None:

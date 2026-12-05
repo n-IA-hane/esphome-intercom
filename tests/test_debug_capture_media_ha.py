@@ -4,10 +4,10 @@ import pytest
 from homeassistant.components.media_source.local_source import async_get_media_source
 from homeassistant.components.media_source.models import MediaSourceItem
 
-from custom_components.voip_stack.audio_ws_view import _DebugAudioCapture
+from custom_components.voip_stack.ha.web.audio_ws_view import _DebugAudioCapture
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.mailbox import archive_path
-from custom_components.voip_stack.media_paths import debug_capture_path
+from custom_components.voip_stack.ha.runtime.storage_paths import archive_path
+from custom_components.voip_stack.ha.runtime.storage_paths import debug_capture_path
 
 pytestmark = pytest.mark.ha
 

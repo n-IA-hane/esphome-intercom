@@ -1,13 +1,19 @@
 """The public park result includes a ready owner in the native phone stream."""
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+from .native_document_test_inputs import begin_call, drain_tasks, register_documents
 import asyncio
 import json
 from copy import deepcopy
 
 import pytest
 
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_phone_monitor_ha import subscribe
@@ -16,7 +22,7 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_public_park_commits_installed_application_before_phone_monitor_delivery(queue_lab, tmp_path):
+async def test_public_park_commits_installed_application_before_phone_monitor_delivery(queue_lab, tmp_path, hass_admin_user):
     runtime = queue_lab
     operator = PhoneEndpoint(
         endpoint_id="parking-ready-operator", username="parking-ready-operator",
@@ -25,34 +31,35 @@ async def test_public_park_commits_installed_application_before_phone_monitor_de
         capabilities=frozenset({"audio", "dtmf"}),
     )
     runtime.runtime.endpoints.register(operator)
-    runtime.runtime.softphone_presence[operator.endpoint_id] = 1
     runtime.roster.append(RosterEntry(operator.username, name=operator.name,
         metadata={"local_ha": True, "endpoint_id": operator.endpoint_id}))
     runtime.runtime.directory.replace(runtime.roster)
+    context = await register_documents(runtime, (operator,), hass_admin_user,
+        ("parking-ready-client",))
     retained_id = "bedroom0"
     retained = runtime.runtime.endpoints.update(retained_id, device_id="parking-ready-retained-device")
     entities = []
     for identity in (operator.endpoint_id, retained_id, "source"):
         entity = "sensor." + identity.replace("-", "_")
-        runtime.runtime.endpoints.update(identity, entity_ids={entity})
+        endpoint = runtime.runtime.endpoints.require(identity)
+        runtime.runtime.endpoints.update(identity, entity_ids=(*endpoint.entity_ids, entity))
         entities.append(entity)
     connection = subscribe(runtime.hass, *entities)
     pickup_watcher = None
+    tasks = []
     try:
-        await runtime.hass.services.async_call("voip_stack", "call", {
-            "device_id": operator.device_id, "destination": retained_id,
-            "media_client_id": "parking-ready-client",
-        }, blocking=True)
-        call_id = runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
-        await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
-        session = runtime.calls.get_session(call_id)
+        session, _document, command = await begin_call(runtime, operator, retained_id,
+            "parking-ready-client", context, tasks)
+        await command
+        call_id = session.call_id
+        await wait_until(lambda: session.state == "in_call")
         generation = session.generation
-        original_client = runtime.calls.sip_client_for(call_id)
+        original_client = sip_calls.sip_client_for(runtime.calls, runtime.calls.bridge_link_for(call_id))
         original_dialog = original_client.dialog
         original_dialog_ids = original_client.dialog_ids
         result = await runtime.hass.services.async_call("voip_stack", "park", {
             "device_id": operator.device_id, "call_id": call_id,
-        }, blocking=True, return_response=True)
+        }, blocking=True, return_response=True, context=context)
         fresh = await runtime.hass.services.async_call("voip_stack", "get_phone_state", {
             "device_id": retained.device_id,
         }, blocking=True, return_response=True)
@@ -114,7 +121,13 @@ async def test_public_park_commits_installed_application_before_phone_monitor_de
             "claims": dict(session.endpoint_claims), "same_wire_dialog_ids": original_client.dialog_ids == original_dialog_ids}
         (tmp_path / "parking-ready-witness.json").write_text(json.dumps(witness, indent=2) + "\n")
         assert session.generation == generation and original_client.dialog_ids == original_dialog_ids
-        assert session.owner == "bridge" and runtime.calls.resource_for(call_id, "parking") is None
+        assert session.control.application is None
+        session.control.require_current()
+        assert runtime.calls.resource_for(call_id, "parking") is None
+        connection_owner = runtime.calls.resource_for(call_id, "relay")
+        assert connection_owner.connected
+        assert session.participants.source_endpoint_id == retained_id
+        assert session.participants.dest_endpoint_id == picker.endpoint_id
         for phone in (recovered, current[retained_id]):
             assert phone["state"] == "in_call"
             assert phone["calls"][0]["peer_endpoint_id"] == picker.endpoint_id
@@ -123,8 +136,9 @@ async def test_public_park_commits_installed_application_before_phone_monitor_de
         connection.subscriptions.pop(20)()
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+                await runtime.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         if pickup_watcher is not None:
             pickup_watcher.cancel()
             await asyncio.gather(pickup_watcher, return_exceptions=True)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        await drain_tasks(tasks)
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports

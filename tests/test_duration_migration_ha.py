@@ -36,8 +36,8 @@ def native_ids(hass, entry):
 
 async def test_76_upgrade_preserves_saved_values_and_native_owners(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.const import CONF_PHONEBOOK_CONTACTS
-    from custom_components.voip_stack.duration_config import INITIAL_SERVICE_TIMEOUTS
+    from custom_components.voip_stack.ha.configuration.const import CONF_PHONEBOOK_CONTACTS
+    from custom_components.voip_stack.ha.configuration.duration_config import INITIAL_SERVICE_TIMEOUTS
 
     parent = {
         "initial_phone_created": True, "default_ringing_timeout": 0,
@@ -119,7 +119,7 @@ async def test_76_upgrade_preserves_saved_values_and_native_owners(hass):
 @pytest.mark.parametrize("parking", [None, {"return_timeout": 0}, {"timeout": 217, "return_timeout": None}])
 async def test_upgrade_materializes_parking_even_when_its_form_was_never_opened(hass, parking):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.duration_config import INITIAL_SERVICE_TIMEOUTS
+    from custom_components.voip_stack.ha.configuration.duration_config import INITIAL_SERVICE_TIMEOUTS
 
     data = {"default_ringing_timeout": 0}
     if parking is not None:
@@ -337,7 +337,7 @@ async def test_queue_and_mailbox_migration_materializes_only_absent_values(hass)
 async def test_explicit_unlimited_durations_survive_migration_and_repeat(hass):
     """Approved zero policies stay explicit while finite sibling waits survive."""
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.duration_repair import duration_repair_owners
+    from custom_components.voip_stack.ha.configuration.duration_repair import duration_repair_owners
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=6, data={
         "parking": {"timeout": 0, "return_timeout": 9},

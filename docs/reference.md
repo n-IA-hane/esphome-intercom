@@ -296,7 +296,7 @@ for the complete action schemas, selectors, responses and preconditions.
 - `voip_stack.set_dnd`
 - `voip_stack.set_auto_answer`
 - `voip_stack.set_send_video`
-- `voip_stack.set_ha_softphone_settings`
+- `voip_stack.set_account_settings`
 - `voip_stack.set_phone_settings`
 - `voip_stack.add_contact`
 - `voip_stack.remove_contact`
@@ -329,7 +329,7 @@ defaults and update its native switches. Browser microphone/camera permission
 remains local and is never stored by Home Assistant.
 
 `call`, `answer`, `decline`, `hangup`, `forward`, `set_dnd` and
-`set_ha_softphone_settings` expose one optional `device_id` phone selector. If
+`set_account_settings` expose one optional `device_id` phone selector. If
 omitted, the explicitly preferred phone is used, or the sole compatible phone
 when only one exists. An ambiguous selection fails instead of guessing. This
 is the local phone performing the action, not the remote destination:
@@ -501,7 +501,9 @@ The in-call DTMF payload uses the same call envelope and contains `call_id`,
 `callee`, `source`, `source_leg`, `side`, `digit` and `transport`. `digit` is
 one string value from `0-9`, `*`, `#` or `A-D`; a multi-key sequence produces
 one event per key. `transport` is `rtp_event` for negotiated RFC 4733 named
-events or `sip_info` for the widely deployed legacy SIP INFO representation.
+events, `sip_info` for the widely deployed legacy SIP INFO representation, or
+`browser` for keypad input received from an authorized HA document. This event
+field is distinct from the media descriptor's `media_transport: websocket`.
 HA can observe this only when VoIP Stack is a signaling/media participant in
 the call; direct ESP-to-ESP or third-party peer-to-peer calls bypass HA.
 

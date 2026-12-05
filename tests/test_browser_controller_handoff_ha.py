@@ -1,301 +1,277 @@
-"""A participant keeps its HA user identity when its media transport changes."""
+"""Document users survive native connection changes and failed adoption.
 
-from tests.terminal_test_inputs import legacy_intent_for
+The retained leg and consultation use real HA admission, READY and UDP SIP.
+Only the accepted transfer authorization and fault points are controlled here.
+"""
+
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
 
 
 import asyncio
-import json
-import struct
 from types import SimpleNamespace
 
 import pytest
-from homeassistant.core import Context
-from homeassistant.exceptions import Unauthorized
+from homeassistant.core import Context, ServiceCall
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from pytest_homeassistant.common import MockUser
 
-from custom_components.voip_stack.authorization import (
-    async_require_media_controller, media_controller_status,
+from custom_components.voip_stack.ha.web.authorization import async_require_media_controller, media_controller_status
+from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.transfer import PreparedTransferConnection
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from .native_document_test_inputs import (
+    DocumentBoundary, begin_call, drain_tasks, exchange_pcm, exchange_sip_pcm, ready_audio,
+    register_documents, until,
 )
-from custom_components.voip_stack import local_softphone_runtime as local
-from .test_local_source_runtime import local_source_lab as local_source_lab
+from .test_local_source_runtime import local_source_lab as local_source_lab, document_call
 from .test_automation_originate_ha import lab as lab
-
 
 pytestmark = pytest.mark.ha
 
 
+async def authorized(lab, session, leg, user):
+    return await async_require_media_controller(lab.hass, lab.calls, session.call_id, user,
+        endpoint_id=leg.endpoint_id, media_client_id=leg.media_client_id, leg_id=leg.leg_id,
+        document_scoped=True)
+
+
+async def close_calls(lab, tasks=()):
+    for session in tuple(lab.calls.sessions.values()):
+        await lab.calls.terminate_call_wait(session.call_id,
+            intent=TerminationIntent(TerminalReason.LOCAL_HANGUP, detail="test_cleanup"))
+    await drain_tasks(tasks)
+
+
 @pytest.mark.parametrize("action", ["reconnect", "other_admin", "rebind"])
-async def test_retained_browser_keeps_HA_user_after_leaving_local_bridge(local_source_lab, action):
-    """The real local-source commit must not reset a surviving participant."""
+async def test_retained_browser_keeps_HA_user_after_leaving_document_connection(local_source_lab, action):
     lab = local_source_lab
-    caller = SimpleNamespace(id="caller-user", is_admin=False)
-    other = SimpleNamespace(id="different-admin", is_admin=True)
-    call = local.start_local_softphone_call(lab.hass, "caller", "callee",
-        context=Context(user_id=caller.id), caller_owner_id="retained-document-id")
-    session = lab.calls.get_session(call.call_id)
-    assert await async_require_media_controller(lab.hass, lab.calls, call.call_id,
-        caller, endpoint_id="caller") == caller.id
-
-    source = local.PendingLocalSource(lab.hass, call, "127.0.0.1", 15060)
-    source.commit()
-    assert not session.metadata["local_bridge"]
-    assert lab.bridge.get_call(call.call_id) is None
-    assert session.endpoint_claims == {"caller": "source"}
-    assert session.metadata["source_media_client_id"] == "retained-document-id"
-    assert session.metadata["controller_user_ids"]["caller"] == caller.id
-
+    session, _source, caller_audio, _callee_audio = await document_call(
+        lab, answered=True, caller_boundary=DocumentBoundary())
+    caller = SimpleNamespace(id=lab.context.user_id, is_admin=True)
+    stranger = SimpleNamespace(id="different-admin", is_admin=True)
+    leg = find_document_participant(session, "browser")
+    before = leg, leg.driver, leg.media, document_audio_port(leg), document_audio_port(leg).document
+    grant = session.controllers.document_grant_for(leg.leg_id)
+    assert await authorized(lab, session, leg, caller) == caller.id
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="bedroom0",
+        control_endpoint_id="kitchen", on_failure="resume")
+    result = await task
+    assert result.committed_for(session)
+    assert (leg, leg.driver, leg.media, document_audio_port(leg), document_audio_port(leg).document) == before
+    assert session.controllers.document_grant_for(leg.leg_id) is grant
+    assert session.endpoint_claims == {"browser": "source", "bedroom0": "destination"}
     if action == "reconnect":
-        assert await async_require_media_controller(lab.hass, lab.calls, call.call_id,
-            caller, endpoint_id="caller") == caller.id
-        assert media_controller_status(lab.calls, call.call_id, "caller", caller.id) == "self"
+        assert await authorized(lab, session, leg, caller) == caller.id
+        assert media_controller_status(lab.calls, session.call_id, "browser", caller.id,
+            leg_id=leg.leg_id) == "self"
     elif action == "other_admin":
         with pytest.raises(Unauthorized):
-            await async_require_media_controller(lab.hass, lab.calls, call.call_id,
-                other, endpoint_id="caller")
-        assert media_controller_status(lab.calls, call.call_id, "caller", other.id) == "other"
+            await authorized(lab, session, leg, stranger)
+        assert media_controller_status(lab.calls, session.call_id, "browser", stranger.id,
+            leg_id=leg.leg_id) == "other"
     else:
         with pytest.raises(ValueError, match="already controlled"):
-            lab.calls.bind_controller(call.call_id, user_id=other.id, endpoint_id="caller")
-
-    assert session.metadata["controller_user_ids"] == {"caller": caller.id}
-    assert not session.metadata.get("controller_user_id")
+            lab.calls.bind_controller(session.call_id, user_id=stranger.id, endpoint_id="browser")
+    assert grant.user_id == caller.id and grant.leg is leg and grant.document_id == leg.media_client_id
+    client = next(item.driver.client for item in session.legs.values()
+        if item.endpoint_id == "bedroom0")
+    assert client is not None
+    await exchange_sip_pcm(lab, caller_audio.socket, client, lab.phones[0])
 
 
 @pytest.mark.parametrize("scoped", [False, True])
 @pytest.mark.parametrize("failure", ["commit", "absorption", "snapshot"])
-async def test_answered_consultation_preserves_HA_user_on_browser_adoption(lab, monkeypatch, tmp_path, scoped, failure):
-    """The native handoff moves an answered participant and its user together.
-
-    The retained source has a real established UDP SIP dialog. The consultation
-    here starts at an already-authorized answered browser descriptor; this case
-    qualifies its user handoff, not a browser READY or REFER wire exchange.
-    """
-    from custom_components.voip_stack.browser_source_control import RetainedBrowserSource
-    from custom_components.voip_stack.browser_transfer_handoff import adopt_consultation
-    from custom_components.voip_stack.local_softphone_bridge import LocalMediaLease, _MediaLeaseState
-    from .test_browser_retained_refer_ha import browser_call, wait_for
-    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
-
-    original = await browser_call(lab, monkeypatch)
-    caller = SimpleNamespace(id="retained-caller-user", is_admin=False)
-    recipient = SimpleNamespace(id="answered-consultation-user", is_admin=False)
+async def test_answered_consultation_preserves_HA_user_on_browser_adoption(
+    lab, monkeypatch, hass_admin_user, scoped, failure,
+):
+    caller = hass_admin_user
+    recipient = MockUser(name="Consultation user").add_to_hass(lab.hass)
+    recipient.mock_policy({"entities": True})
     stranger = SimpleNamespace(id="unrelated-administrator", is_admin=True)
-    lab.calls.bind_controller(original.call_id, user_id=caller.id, endpoint_id="retained")
-    consultation = lab.calls.upsert("answered-consultation", owner="ha_softphone", state="in_call",
-        caller="Operator", callee="Destination", endpoint_id="destination")
-    lab.calls.claim_endpoint(consultation.call_id, "destination", role="destination")
-    lab.calls.observe_leg(consultation.call_id, "browser:destination", role="ha_softphone",
-        endpoint_id="destination", state="in_call")
-    recipient_leg = consultation.legs["browser:destination"]
-    recipient_leg.media_client_id = "answered-consultation-document"
-    frames = recipient_leg.frame_transport = lab.runtime.local_bridge._new_endpoint_media("destination")
-    frames.lease = _MediaLeaseState(LocalMediaLease(consultation.call_id, "destination",
-        recipient_leg.media_client_id, "preexisting-destination-lease"))
-    destination_lease = frames.lease
-    frames.audio.put_nowait(b"queued-consultation-audio")
-    frames.video.put_nowait(b"queued-consultation-video")
-    old_consumer = frames.prepare_consumer(consultation, lambda _payload, _kind: None).commit()
-    lab.calls.attach_media(consultation.call_id, {
-        "endpoint_id": "destination", "media_client_id": "answered-consultation-document",
-    })
-    lab.calls.bind_controller(consultation.call_id, user_id=recipient.id, endpoint_id="destination")
-    if scoped:
-        lab.calls.scope_controllers_by_endpoint(consultation.call_id, "destination")
-        lab.calls.scope_controllers_by_endpoint(original.call_id, "retained")
-        original.update_metadata(local_bridge=False)
-    assert await async_require_media_controller(lab.hass, lab.calls, consultation.call_id,
-        recipient, endpoint_id="destination") == recipient.id
-    state = SimpleNamespace(lab=lab, call_id=original.call_id, tasks=[])
-    active, boundary = await attach_recipient_audio(state,
-        lab.runtime.endpoints.require("retained"), client_id="retained-owner")
-    audio = active.audio_leg
-    source_stream_identity = (audio, audio.sender, audio.encoder, audio.receiver,
-        audio.stream, audio.stream.rtp_socket, audio.stream.rtcp_socket, audio.stream.lease,
-        audio.attachment)
-    owner_key = f"retained|{original.call_id}"
-    source_ws_owner = lab.runtime.media.owners_for("audio")[owner_key]
-
-    client = lab.calls.sip_client_for(original.call_id)
-    completed = asyncio.Event()
-    transaction = asyncio.create_task(completed.wait())
-    client._incoming_refer_task = transaction
-    committed = False
+    phones = tuple(PhoneEndpoint(name, name, kind=EndpointKind.BROWSER,
+        device_id="device-" + name, availability="available", capabilities=frozenset({"audio"}))
+        for name in ("retained", "destination"))
+    caller_context = await register_documents(lab, (phones[0],), caller, ("retained-document-id",))
+    recipient_context = await register_documents(lab, (phones[1],), recipient, ("consultation-document-id",))
+    tasks, prepared = [], None
+    transaction_done = asyncio.Event()
+    transaction = asyncio.create_task(transaction_done.wait())
     try:
-        source = RetainedBrowserSource(lab.hass, original, client, "127.0.0.1",
-            lab.runtime.transport_config["sip_port"])
-        # The direct browser connection borrows the outgoing SIP participant's
-        # RTP owner. That participant must survive rollback, and must close on
-        # a successful transfer after the REFER transaction has finished.
-        referring_leg = source.retirement.control.leg
-        assert referring_leg.dialog is client and referring_leg.media.audio is audio
-        ownership = {"borrowed_audio_id": id(audio), "referring_leg_id": referring_leg.leg_id,
-            "referring_leg_audio_id": id(referring_leg.media.audio),
-            "audio_belongs_to_referring_SIP_leg": referring_leg.media.audio is audio}
-        (tmp_path / "BROWSER_HANDOFF_OWNER_IDENTITY.json").write_text(json.dumps(ownership, indent=2))
-        grant = SimpleNamespace(consultation=consultation, endpoint_id="retained", current=lambda: True)
+        original, source_audio, first_command = await begin_call(lab, phones[0], "bedroom0",
+            "retained-document-id", caller_context, tasks, receive_video=False)
+        await first_command
+        await until(lambda: original.state == "in_call")
+        consultation, target_audio, second_command = await begin_call(lab, phones[1], "bedroom1",
+            "consultation-document-id", recipient_context, tasks, receive_video=False)
+        await second_command
+        await until(lambda: consultation.state == "in_call")
+        source, destination = find_document_participant(original, "retained"), find_document_participant(consultation, "destination")
+        if scoped:
+            lab.calls.scope_controllers_by_endpoint(original.call_id, "retained")
+            lab.calls.scope_controllers_by_endpoint(consultation.call_id, "destination")
+        assert await authorized(lab, original, source, caller) == caller.id
+        assert await authorized(lab, consultation, destination, recipient) == recipient.id
+        old_relays = tuple(lab.calls.resource_for(call.call_id, "relay") for call in (original, consultation))
+        old_ports = tuple((leg, leg.driver, leg.media, document_audio_port(leg), document_audio_port(leg).document)
+            for leg in (source, destination))
+        old_streams = tuple(relay.right_media for relay in old_relays)
+        source_sockets = tuple((stream.stream.rtp_socket, stream.stream.rtcp_socket) for stream in old_streams)
+        old_owner = source_audio.owner
+        captured = tuple((call, dict(call.legs), dict(call.endpoint_claims), call.controllers,
+            call.control, call.call_activities, call.event_context.sequence) for call in (original, consultation))
+        descriptors = tuple(browser_media_descriptor(lab.calls, call.call_id, leg.endpoint_id,
+            document_id=leg.media_client_id) for call, leg in ((original, source), (consultation, destination)))
+        prepared = PreparedTransferConnection(original, source.driver, destination.driver,
+            transaction=transaction, authorize=lambda: True)
+        await prepared.prepare()
+        previous_grant = consultation.controllers.document_grant_for(destination.leg_id)
         if failure != "commit":
-            previous = {"controller_user_id": original.metadata.get("controller_user_id"),
-                "controller_user_ids": dict(original.metadata.get("controller_user_ids") or {})}
-            previous_graph = {session.call_id: (
-                {key: id(leg) for key, leg in session.legs.items()},
-                {resource.name: id(resource.value) for resource in session.resources},
-                dict(session.endpoint_claims),
-            ) for session in (original, consultation)}
-            previous_flags = (source.committed, source.retired, source.retirement.committed,
-                source.retirement._scheduled)
-            descriptors = {session.call_id: lab.calls.resource_for(session.call_id, "softphone_media")
-                for session in (original, consultation)}
-            native_snapshot = lab.calls._state_snapshot
-            def refuse_absorption(_consultation):
-                # Inject after both users have been published within the same
-                # transaction, so shallow metadata aliasing cannot hide here.
-                assert original.metadata["controller_user_ids"] == {
-                    "retained": caller.id, "destination": recipient.id,
-                }
+            capture_snapshot = lab.calls._state_snapshot
+            def fail_absorption(_consultation):
+                assert original.controllers.document_grant_for(destination.leg_id) is previous_grant
                 raise RuntimeError("injected adoption publication failure")
-            def refuse_snapshot(session):
-                if session is original and consultation.absorbed_into_call_id == original.call_id:
+            def fail_snapshot(call):
+                if call is original and consultation.absorbed_into_call_id == original.call_id:
                     raise RuntimeError("injected adoption publication failure")
-                return native_snapshot(session)
+                return capture_snapshot(call)
+            # Both buffers are populated immediately before the synchronous
+            # publication: rollback must not drain their exact current leases.
+            markers = ((old_ports[0][4], b"queued-source-audio"),
+                       (old_ports[1][4], b"queued-consultation-audio"))
+            for lease, pcm in markers:
+                while not lease.frames.empty():
+                    lease.frames.get_nowait()
+                lease.frames.put_nowait((lease.port.attachment, pcm))
             with monkeypatch.context() as fault:
                 if failure == "absorption":
-                    fault.setattr(original, "absorb_consultation", refuse_absorption)
+                    fault.setattr(original, "absorb_consultation", fail_absorption)
                 else:
-                    fault.setattr(lab.calls, "_state_snapshot", refuse_snapshot)
+                    fault.setattr(lab.calls, "_state_snapshot", fail_snapshot)
                 with pytest.raises(RuntimeError, match="injected adoption"):
-                    await adopt_consultation(lab.hass, lab.runtime, source, grant)
-            assert original.metadata.get("controller_user_id") == previous["controller_user_id"]
-            assert (original.metadata.get("controller_user_ids") or {}) == previous["controller_user_ids"]
-            assert not consultation.absorbed_into_call_id
-            assert (source.committed, source.retired, source.retirement.committed,
-                source.retirement._scheduled) == previous_flags
-            for session in (original, consultation):
-                assert ({key: id(leg) for key, leg in session.legs.items()},
-                    {resource.name: id(resource.value) for resource in session.resources},
-                    dict(session.endpoint_claims)) == previous_graph[session.call_id]
-                assert lab.calls.resource_for(session.call_id, "softphone_media") is descriptors[session.call_id]
-            assert (audio, audio.sender, audio.encoder, audio.receiver,
-                audio.stream, audio.stream.rtp_socket, audio.stream.rtcp_socket, audio.stream.lease,
-                audio.attachment) == source_stream_identity
-            assert not audio.closed and not audio.stream.lease.released and audio.attachment.current
-            assert not source_ws_owner.handoff_requested.is_set() and not boundary.closed
-            assert recipient_leg.frame_transport is frames
-            assert not frames.closed and not frames.quiesced and frames.attachment is old_consumer
-            assert old_consumer.current and frames.lease is destination_lease
-            assert not destination_lease.released.is_set()
-            assert frames.audio.get_nowait() == b"queued-consultation-audio"
-            assert frames.video.get_nowait() == b"queued-consultation-video"
-            assert lab.runtime.endpoints.require("destination").active_call_id == consultation.call_id
-            assert await async_require_media_controller(lab.hass, lab.calls, consultation.call_id,
-                recipient, endpoint_id="destination") == recipient.id
-            assert await async_require_media_controller(lab.hass, lab.calls, original.call_id,
-                caller, endpoint_id="retained") == caller.id
+                    prepared.commit()
+            for lease, pcm in markers:
+                assert lease.frames.get_nowait() == (lease.port.attachment, pcm)
+            assert not prepared.prepared.committed and not consultation.absorbed_into_call_id
+            for call, legs, claims, controllers, control, activities, sequence in captured:
+                assert call.legs == legs and call.endpoint_claims == claims
+                assert call.controllers is controllers and call.control is control
+                assert call.call_activities == activities and call.event_context.sequence == sequence
+            for leg, driver, media, frames, lease in old_ports:
+                assert (leg.driver, leg.media, document_audio_port(leg), frames.document) == (driver, media, frames, lease)
+                assert not frames.closed and lease.current and not lease.released.is_set()
+                assert frames.attachment.current
+            assert tuple(browser_media_descriptor(lab.calls, call.call_id, leg.endpoint_id,
+                document_id=leg.media_client_id) for call, leg in ((original, source), (consultation, destination))) == descriptors
+            assert lab.calls.resource_for(original.call_id, "document_handoff:destination") is None
+            assert not source_audio.socket.closed and not target_audio.socket.closed
+            assert not old_owner.handoff_requested.is_set()
+            assert all(not stream.closed and not stream.stream.lease.released for stream in old_streams)
+            await prepared.rollback()
+            assert await authorized(lab, original, source, caller) == caller.id
+            assert await authorized(lab, consultation, destination, recipient) == recipient.id
+            client = next(item.driver.client for item in original.legs.values()
+                if item.endpoint_id == "bedroom0")
+            assert client is not None
+            await exchange_sip_pcm(lab, source_audio.socket, client, lab.phones[0])
             return
-        result = await adopt_consultation(lab.hass, lab.runtime, source, grant)
-        committed = result.accepted
-        assert result.accepted and result.retained_call
-        bridge = lab.runtime.local_bridge
-        connection = bridge.connection_for(original.call_id)
-        retained_browser_leg = connection.caller_leg
-        retained_frames = retained_browser_leg.frame_transport
-        assert retained_browser_leg is not referring_leg
-        assert retained_browser_leg.endpoint_id == "retained"
-        assert retained_browser_leg.media_client_id == "retained-owner"
-        assert lab.calls.get_session(original.call_id) is original
-        assert consultation.absorbed_into_call_id == original.call_id
-        assert original.legs[recipient_leg.leg_id] is recipient_leg
-        assert recipient_leg.frame_transport is frames and not frames.closed
-        assert recipient_leg.media_client_id == "answered-consultation-document"
-        assert lab.runtime.endpoints.require("destination").active_call_id == original.call_id
-        assert await async_require_media_controller(lab.hass, lab.calls, original.call_id,
-            recipient, endpoint_id="destination") == recipient.id
-        assert await async_require_media_controller(lab.hass, lab.calls, original.call_id,
-            caller, endpoint_id="retained") == caller.id
+        receipt = prepared.commit()
+        assert receipt.current and original.legs[destination.leg_id] is destination
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+        assert _ha_softphone_state(lab.hass, "destination")["media_handoff"] == {
+            "previous_call_id": consultation.call_id, "endpoint_id": "destination"}
+        handoff = lab.calls.resource_for(original.call_id, "document_handoff:destination")
+        assert handoff.current_for(original) and not handoff.current_for(consultation)
+        assert original.controllers.document_grant_for(destination.leg_id) is previous_grant
+        assert await authorized(lab, original, destination, recipient) == recipient.id
+        assert await authorized(lab, original, source, caller) == caller.id
         with pytest.raises(Unauthorized):
-            await async_require_media_controller(lab.hass, lab.calls, original.call_id,
-                stranger, endpoint_id="destination")
-        assert original.metadata["controller_user_ids"] == {
-            "retained": caller.id, "destination": recipient.id,
-        }
-        completed.set()
+            await authorized(lab, original, destination, stranger)
+        with pytest.raises(Unauthorized):
+            await authorized(lab, consultation, destination, recipient)
+        outcome = await prepared.complete()
+        assert outcome.accepted and outcome.receipt.current
+        transaction_done.set()
         await transaction
-        await wait_for(lambda: not lab.calls.get_session(consultation.call_id))
-        # A predecessor's deferred closer is part of the transfer contract.
-        # Check again after it has really retired, before ending the live call.
-        assert original.live and original.legs[recipient_leg.leg_id] is recipient_leg
-        assert recipient_leg.frame_transport is frames and not frames.closed and not frames.quiesced
-        assert original.legs[retained_browser_leg.leg_id] is retained_browser_leg
-        assert retained_browser_leg.frame_transport is retained_frames
-        assert not retained_frames.closed and not retained_frames.quiesced
-        assert referring_leg.closed and audio.closed and audio.stream.lease.released
-        assert source_stream_identity[5].fileno() == source_stream_identity[6].fileno() == -1
-        # Verify the actual surviving browser frame route after both deferred
-        # retirements, rather than preserving the obsolete SIP transport.
-        caller_lease = bridge.acquire_media(original.call_id, "retained", "retained-owner")
-        callee_lease = bridge.acquire_media(original.call_id, "destination", "answered-consultation-document")
-        caller_pcm = struct.pack("<320h", *(1200 if index % 8 < 4 else -1200 for index in range(320)))
-        callee_pcm = struct.pack("<320h", *(900 if index % 6 < 3 else -900 for index in range(320)))
-        bridge.send_audio(original.call_id, "retained", caller_lease.token, caller_pcm)
-        assert bridge.receive_audio_nowait(original.call_id, "destination", callee_lease.token) == caller_pcm
-        bridge.send_audio(original.call_id, "destination", callee_lease.token, callee_pcm)
-        assert bridge.receive_audio_nowait(original.call_id, "retained", caller_lease.token) == callee_pcm
-        ownership.update(retained_browser_leg_id=retained_browser_leg.leg_id,
-            retained_browser_frame_id=id(retained_frames), destination_frame_id=id(frames),
-            referring_SIP_audio_closed=audio.closed, surviving_browser_PCM_bidirectional=True)
-        (tmp_path / "BROWSER_HANDOFF_OWNER_IDENTITY.json").write_text(json.dumps(ownership, indent=2))
+        await until(lambda: lab.calls.get_session(consultation.call_id) is None)
+        assert original.live and lab.calls.get_session(original.call_id) is original
+        assert original.legs[source.leg_id] is source and original.legs[destination.leg_id] is destination
+        assert source.driver is old_ports[0][1] and destination.driver is old_ports[1][1]
+        assert document_audio_port(source) is old_ports[0][3] and document_audio_port(destination) is old_ports[1][3]
+        assert all(stream.closed and stream.stream.lease.released for stream in old_streams)
+        assert all(rtp.fileno() == rtcp.fileno() == -1 for rtp, rtcp in source_sockets)
+        assert document_audio_port(source).document is old_ports[0][4] and old_ports[0][4].current
+        assert old_ports[1][4].released.is_set()
+        renewed_target = await ready_audio(lab, "destination", "consultation-document-id", tasks,
+            call_id=original.call_id)
+        await exchange_pcm(source_audio.socket, renewed_target.socket, 1200)
+        await exchange_pcm(renewed_target.socket, source_audio.socket, 900)
+        assert outcome.receipt.current and not document_audio_port(source).closed and not document_audio_port(destination).closed
     finally:
-        completed.set()
+        transaction_done.set()
         await transaction
-        if committed:
-            await wait_for(lambda: not lab.calls.get_session(consultation.call_id))
-        for session in list(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
-        for task in state.tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*state.tasks, return_exceptions=True)
+        if prepared is not None:
+            await prepared.rollback()
+        await close_calls(lab, tasks)
 
 
-async def test_failed_group_pickup_releases_only_attempt_user_for_another_user_retry(lab, monkeypatch):
-    """A refused selection must not pin the idle pickup account to that user."""
-    from homeassistant.core import ServiceCall
-    from homeassistant.exceptions import ServiceValidationError
-    from pytest_homeassistant.common import MockUser
-    from custom_components.voip_stack import softphone_answer
-    from custom_components.voip_stack.call_pickup import _pickup_group_phone
-    from .test_group_pickup_regressions_ha import prepare_browser_group
+async def test_failed_group_pickup_releases_only_attempt_user_for_another_user_retry(
+    lab, monkeypatch, hass_admin_user,
+):
+    from custom_components.voip_stack.ha.media import pickup_offers
+    from custom_components.voip_stack.ha.services.pickup import pickup_phone
+    from custom_components.voip_stack.pbx.dial.dial_fork import LegCloseMode
+    from .browser_document_test_inputs import connect_browser
 
-    session, route, _gate, (_, other_endpoint, picker) = prepare_browser_group(lab)
-    lab.runtime.endpoints.update(picker.endpoint_id, entity_ids={"event.pickup_access"})
-    picker = lab.runtime.endpoints.require(picker.endpoint_id)
-    lab.calls.bind_controller(session.call_id, user_id="retained-source-user")
-    lab.calls.scope_controllers_by_endpoint(session.call_id, "retained-source")
-    first = MockUser(name="First pickup operator").add_to_hass(lab.hass)
-    retry = MockUser(name="Second pickup operator").add_to_hass(lab.hass)
-    for user in (first, retry):
+    phones = tuple(PhoneEndpoint(name, name, kind=EndpointKind.BROWSER,
+        device_id="device-" + name, availability="available", capabilities=frozenset({"audio"}))
+        for name in ("source", "callee", "picker"))
+    context = await register_documents(lab, phones, hass_admin_user,
+        ("source-document", "callee-document", "unused-picker-document"))
+    users = [MockUser(name=name).add_to_hass(lab.hass) for name in ("First", "Retry")]
+    for index, user in enumerate(users):
         user.mock_policy({"entities": True})
-    reached = []
-
-    def refuse_selection(_hass, decision):
-        assert decision["endpoint_id"] == picker.endpoint_id
-        reached.append(session.metadata["controller_user_ids"][picker.endpoint_id])
-        # A concurrent independent participation must survive this attempt's
-        # rollback; restoring the whole old map would silently erase it.
-        lab.calls.bind_controller(session.call_id, user_id="another-participant",
-            endpoint_id=other_endpoint.endpoint_id)
-        raise ServiceValidationError("injected group selection failure")
-
-    monkeypatch.setattr(softphone_answer, "set_pending_route_decision", refuse_selection)
-    for user in (first, retry):
-        call = ServiceCall(lab.hass, "voip_stack", "pickup", {
-            "device_id": picker.device_id, "media_client_id": "pickup-document",
-            "answer_timeout": .5,
-        }, context=Context(user_id=user.id))
-        with pytest.raises(ServiceValidationError, match="injected group selection failure"):
-            await _pickup_group_phone(call, picker, session)
-        assert session.metadata["controller_user_ids"] == {
-            "retained-source": "retained-source-user",
-            other_endpoint.endpoint_id: "another-participant",
-        }
-        assert not lab.runtime.endpoints.require(picker.endpoint_id).active_call_id
-        assert not route["future"].done() and session.state == "ringing"
-    assert reached == [first.id, retry.id]
+        connect_browser(lab.runtime, "picker", document_id=f"pickup-document-{index}", user_id=user.id)
+    tasks, reached = [], []
+    native_prepare = pickup_offers.prepare_browser_pickup_offer
+    try:
+        session, _audio, command = await begin_call(lab, phones[0], "callee",
+            "source-document", context, tasks, receive_video=False)
+        await until(lambda: lab.runtime.softphones.get("callee", {}).get("state") == "ringing", command=command)
+        await command
+        lab.calls.scope_controllers_by_endpoint(session.call_id, "source")
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def refuse_selection(operation, **adapter):
+            offer = await native_prepare(operation, **adapter)
+            candidate = offer.candidate
+            reached.append(session.controllers.endpoint_user_ids["picker"])
+            entered.set()
+            await release.wait()
+            await candidate.close(LegCloseMode.CLOSE)
+            raise ServiceValidationError("injected pickup preparation failure")
+        monkeypatch.setattr(pickup_offers, "prepare_browser_pickup_offer", refuse_selection)
+        for index, user in enumerate(users):
+            entered.clear(); release.clear()
+            call = ServiceCall(lab.hass, "voip_stack", "pickup", {
+                "device_id": phones[2].device_id, "media_client_id": f"pickup-document-{index}",
+                "answer_timeout": .5}, context=Context(user_id=user.id))
+            task = asyncio.create_task(pickup_phone(call, phones[2], session))
+            tasks.append(task)
+            await until(entered.is_set, command=task)
+            # This runs outside the pending picker's mutation context, so its
+            # independently acquired controller must survive failed cleanup.
+            lab.calls.bind_controller(session.call_id, user_id="independent-participant", endpoint_id="callee")
+            release.set()
+            with pytest.raises(ServiceValidationError, match="injected pickup"):
+                await task
+            assert session.controllers.endpoint_user_ids == {
+                "source": hass_admin_user.id, "callee": "independent-participant"}
+            assert not lab.runtime.endpoints.require("picker").active_call_id
+            assert session.artifacts.dial_attempt.accepting and not session.answer_committed
+        assert reached == [user.id for user in users]
+    finally:
+        await close_calls(lab, tasks)

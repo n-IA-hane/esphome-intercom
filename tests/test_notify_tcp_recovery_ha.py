@@ -13,10 +13,10 @@ import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.call_projection import publish_bridge_projection
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.sip_endpoint import SipEndpointManager
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar, SipRegistration
+from custom_components.voip_stack.ha.presentation.call_projection import publish_bridge_projection
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar, SipRegistration
 from .test_automation_originate_ha import lab as lab
 from .test_notify_transport_ha import NS, read_record
 
@@ -31,7 +31,7 @@ async def test_closed_tcp_subscription_recovers_only_by_its_route_and_renews_aft
     contact_writers, subscriber_writers, tasks = [], [], set()
     registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("watcher", "Watcher", "test-only")],
                              local_ip="127.0.0.1", local_sip_port=5060)
-    methods = SipApplicationMethods(lab.hass, registrar)
+    methods = compose_sip_application(lab.hass, registrar)
     lab.calls.bind_endpoint_registry(lab.runtime.endpoints)
     lab.runtime.endpoints.update("bedroom0", extension="101")
 

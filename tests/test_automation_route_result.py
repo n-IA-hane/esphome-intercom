@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from types import SimpleNamespace
 
@@ -7,16 +11,16 @@ import pytest
 from homeassistant.core import callback
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.endpoint_lifecycle import call_registry
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.inbound_routing import automation
-from custom_components.voip_stack.inbound_routing.automation import AutomationRoute
-from custom_components.voip_stack import routing_automation
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
-from custom_components.voip_stack.const import CALL_EVENT
+from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.ha.automation import inbound as automation
+from custom_components.voip_stack.ha.automation.inbound import AutomationRoute
+from custom_components.voip_stack.ha.automation import routing_automation
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 
 pytestmark = pytest.mark.ha
 
@@ -27,11 +31,13 @@ async def route_registry(hass):
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
     endpoints = EndpointRegistry()
-    registry = SipEndpointRuntime()
+    registry = CallRegistry()
     registry.activate()
     entry.runtime_data = VoipStackRuntime(
         {}, {}, {}, endpoints, PhoneAdapterRegistry(hass, endpoints), sip=registry
     )
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    assert compose_call_runtime(hass, entry.runtime_data) is registry
     assert call_registry(hass) is registry
     try:
         yield registry
@@ -70,7 +76,7 @@ async def test_route_request_commits_identity_before_projection(
         assert registry.get_session("call-1") is session
         assert (session.caller, session.callee) == ("Alice", "Casa")
         projected.append((session, details))
-        registry.artifact_for(session.call_id, "pending_route")["future"].set_result({"action": "default"})
+        registry.artifact_for(session.call_id, "pending_route").future.set_result(AutomationRoute(action="default"))
     detach = hass.bus.async_listen(CALL_EVENT, published)
     wire = SimpleNamespace(
         audio_format=SimpleNamespace(wire_token=lambda: "PCMA/8000"),
@@ -126,7 +132,9 @@ def test_route_result_retains_the_selected_outbound_trunk():
     assert route.trunk_id == "work"
 
 
-async def test_initial_window_is_shared_and_does_not_reopen(hass, route_registry):
+async def test_initial_window_is_shared_and_does_not_reopen(hass, route_registry, monkeypatch):
+    created_at = 1_800_000_000.0
+    monkeypatch.setattr(routing_automation, "time", SimpleNamespace(time=lambda: created_at))
     registry = route_registry
     registry.upsert("same-call", state="connecting", owner="router")
     projected = []
@@ -140,9 +148,9 @@ async def test_initial_window_is_shared_and_does_not_reopen(hass, route_registry
         projected.append(details)
         route = registry.artifact_for(session.call_id, "pending_route")
         assert details["decision_timeout_ms"] == 1500
-        assert details["decision_deadline"] - route["created_at"] == pytest.approx(1.5)
+        assert details["decision_deadline"] - created_at == pytest.approx(1.5)
         payload = {"action": "forward", "destination": "First" if len(projected) == 1 else "Second"}
-        asyncio.get_running_loop().call_soon(route["future"].set_result, payload)
+        asyncio.get_running_loop().call_soon(route.future.set_result, AutomationRoute.from_payload(payload))
 
     detach = hass.bus.async_listen(CALL_EVENT, published)
     wire = SimpleNamespace(audio_format=SimpleNamespace(wire_token=lambda: "PCMA/8000"), wire_token=lambda: "PCMA/8000")
@@ -162,7 +170,7 @@ async def test_initial_window_is_shared_and_does_not_reopen(hass, route_registry
     assert later.destination == "Second"
     assert len(projected) == 2
     generation = registry.get_session("same-call").generation
-    await registry.request_termination("same-call", TerminationIntent.from_external("test_done"))
+    await registry.request_termination("same-call", legacy_intent_from(TerminationIntent, "test_done"))
     replacement = registry.upsert("same-call", state="connecting", owner="router")
     assert replacement.generation != generation
     assert (await automation.request_route_override(**values)).destination == "Second"
@@ -174,8 +182,8 @@ async def test_initial_gate_cannot_replace_an_existing_group_decision(hass, rout
     registry = route_registry
     session = registry.upsert("group-owned", state="ringing", owner="router")
     future = asyncio.get_running_loop().create_future()
-    group = {"future": future, "ring_group_endpoint_ids": ("desk",)}
-    registry.set_pending_route(session.call_id, group)
+    group = PendingRoute(future=future, ring_group_endpoint_ids=("desk",))
+    group.publish(registry, session.call_id)
     try:
         with pytest.raises(RuntimeError):
             await routing_automation.request_route_window(hass, session)

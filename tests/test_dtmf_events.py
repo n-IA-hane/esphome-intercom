@@ -3,61 +3,70 @@
 from __future__ import annotations
 
 import asyncio
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.pbx.call.dtmf import DtmfSource
 import importlib.util
 from pathlib import Path
 import sys
 import types
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "dtmf_events.py"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/presentation/dtmf_events.py"
 
 
 def _load_dtmf_events(monkeypatch):
     from .voip_phase1_support import _load_intercom_module
 
-    real_dtmf = _load_intercom_module("dtmf")
+    real_dtmf = _load_intercom_module("core.dtmf")
     homeassistant = types.ModuleType("homeassistant")
     homeassistant_core = types.ModuleType("homeassistant.core")
     homeassistant_core.HomeAssistant = object
     package = types.ModuleType("custom_components")
     package.__path__ = []
     voip_stack = types.ModuleType("custom_components.voip_stack")
-    voip_stack.__path__ = [str(MODULE.parent)]
-    automation = types.ModuleType("custom_components.voip_stack.automation_routing")
+    voip_stack.__path__ = [str(ROOT / "custom_components" / "voip_stack")]
+    automation = types.ModuleType("custom_components.voip_stack.ha.automation.automation_routing")
     automation.CALL_EVENT_SCHEMA_VERSION = 1
     automation.canonical_call_origin = lambda origin, _route: origin or "extension"
-    const = types.ModuleType("custom_components.voip_stack.const")
+    const = types.ModuleType("custom_components.voip_stack.ha.configuration.const")
     const.DOMAIN = "voip_stack"
     const.SIP_DTMF_EVENT = "voip_stack.dtmf"
-    lifecycle = types.ModuleType("custom_components.voip_stack.endpoint_lifecycle")
-    lifecycle.call_registry = lambda _hass: None
-    fsm = types.ModuleType("custom_components.voip_stack.fsm")
-    fsm.CallState = SimpleNamespace(IN_CALL=SimpleNamespace(value="in_call"))
-    runtime_data = types.ModuleType("custom_components.voip_stack.runtime_data")
-    runtime_data.call_runtime_artifacts = lambda hass: hass.artifacts
-    runtime_data.sip_endpoint_manager = lambda _hass: None
+    _load_intercom_module("ha.runtime.entry")
     for name, module in {
         "homeassistant": homeassistant,
         "homeassistant.core": homeassistant_core,
         "custom_components": package,
         "custom_components.voip_stack": voip_stack,
-        "custom_components.voip_stack.automation_routing": automation,
-        "custom_components.voip_stack.const": const,
-        "custom_components.voip_stack.dtmf": real_dtmf,
-        "custom_components.voip_stack.endpoint_lifecycle": lifecycle,
-        "custom_components.voip_stack.fsm": fsm,
-        "custom_components.voip_stack.runtime_data": runtime_data,
+        "custom_components.voip_stack.ha.automation.automation_routing": automation,
+        "custom_components.voip_stack.ha.configuration.const": const,
+        "custom_components.voip_stack.core.dtmf": real_dtmf,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
-    module_name = "custom_components.voip_stack.dtmf_events"
+    module_name = "custom_components.voip_stack.ha.presentation.dtmf_events"
     spec = importlib.util.spec_from_file_location(module_name, MODULE)
     assert spec is not None and spec.loader is not None
     loaded = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, module_name, loaded)
     spec.loader.exec_module(loaded)
     return loaded
+
+
+def bind_digits(hass, registry, projection):
+    from custom_components.voip_stack.ha.sip.in_dialog import CallDigits
+
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+
+    runtime = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
+        endpoints=EndpointRegistry(), phones=None, sip=registry)
+    hass.config_entries = SimpleNamespace(async_entries=lambda _domain: (SimpleNamespace(runtime_data=runtime),))
+    receiver = CallDigits(hass, registry, projection.publish_dtmf_event)
+    runtime.services.adopt("call_digits", receiver)
+    return receiver
 
 
 class _Bus:
@@ -68,36 +77,34 @@ class _Bus:
         self.events.append((event_type, payload, context))
 
 
+def _registry():
+    from .voip_phase1_support import _load_intercom_module
+
+    return _load_intercom_module("pbx.runtime.registry").CallRegistry(allow_dark_sessions=True)
+
+
 def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> None:
     dtmf_events = _load_dtmf_events(monkeypatch)
     bus = _Bus()
     hass = SimpleNamespace(bus=bus)
-    session = SimpleNamespace(
-        metadata={"ingress": "trunk", "direction": "incoming"},
-        route_kind="ring_group",
-    )
-    registry = SimpleNamespace(
-        event_context=lambda _call_id: SimpleNamespace(state="in_call"),
-        sessions={"source": session},
-        resolve_session_id=lambda _call_id: "source",
-        event_fields=lambda call_id, state: {
-            "session_id": "source",
-            "revision": 4,
-            "canonical_call_id": call_id,
-            "canonical_state": state,
-        },
-        ha_context=lambda _call_id: "ha-context",
-    )
-    monkeypatch.setattr(dtmf_events, "call_registry", lambda _hass: registry)
+    registry = _registry()
+    session = registry.upsert("source-call", state="in_call", ingress="trunk",
+        direction="incoming", route_kind="ring_group")
+    registry.bind_controller(session.call_id, context="ha-context")
+    application = SimpleNamespace(session=session)
+    session.install_application_control(application)
+    acquisition = session.dtmf_input.acquire(application, source=DtmfSource.CALLER)
+    digits = bind_digits(hass, registry, dtmf_events)
 
     relayed: list[tuple[str, str]] = []
     relay = SimpleNamespace(
         on_dtmf=None,
         relay_dtmf=lambda side, digit, *, duration_ms=160: relayed.append((side, digit)),
+        stop=AsyncMock(),
     )
+    registry.attach_relay(session.call_id, relay)
     client = SimpleNamespace(on_info_dtmf=None)
-    callbacks = dtmf_events.attach_dtmf_event_bridge(
-        hass,
+    callbacks = digits.bind_bridge(
         relay,
         call_id="source-call",
         dest_call_id="dest-call",
@@ -131,6 +138,14 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
     assert right["source_leg"] == "callee"
     assert right["side"] == "right"
     assert right["transport"] == "sip_info"
+    assert asyncio.run(acquisition.next_digit(timeout=0.1)) == "6"
+    assert not acquisition.pending
+    # A retired relay callback cannot feed the successor's internal input or
+    # publish another occurrence merely because the public call ID is equal.
+    registry.release_resource(session.call_id, f"relay:{session.call_id}", value=relay)
+    relay.on_dtmf("left", "8", "rfc4733")
+    assert len(bus.events) == 2 and not acquisition.pending
+    asyncio.run(registry.shutdown())
 
 
 def test_bridge_falls_back_to_client_info_when_rtp_dtmf_is_unavailable(
@@ -138,14 +153,9 @@ def test_bridge_falls_back_to_client_info_when_rtp_dtmf_is_unavailable(
 ) -> None:
     dtmf_events = _load_dtmf_events(monkeypatch)
     hass = SimpleNamespace(bus=_Bus())
-    registry = SimpleNamespace(
-        event_context=lambda _call_id: None,
-        sessions={},
-        resolve_session_id=lambda call_id: call_id,
-        event_fields=lambda _call_id, _state: {},
-        ha_context=lambda _call_id: None,
-    )
-    monkeypatch.setattr(dtmf_events, "call_registry", lambda _hass: registry)
+    registry = _registry()
+    session = registry.upsert("source-call", state="in_call")
+    digits = bind_digits(hass, registry, dtmf_events)
 
     sent: list[str] = []
 
@@ -157,9 +167,10 @@ def test_bridge_falls_back_to_client_info_when_rtp_dtmf_is_unavailable(
             sent.append(digit)
             return True
 
-    relay = SimpleNamespace(on_dtmf=None, relay_dtmf=lambda _side, _digit, **_kwargs: False)
-    dtmf_events.attach_dtmf_event_bridge(
-        hass,
+    relay = SimpleNamespace(on_dtmf=None, relay_dtmf=lambda _side, _digit, **_kwargs: False,
+                            stop=AsyncMock())
+    registry.attach_relay(session.call_id, relay)
+    digits.bind_bridge(
         relay,
         call_id="source-call",
         dest_call_id="dest-call",
@@ -170,32 +181,21 @@ def test_bridge_falls_back_to_client_info_when_rtp_dtmf_is_unavailable(
 
     assert asyncio.run(relay.on_dtmf_fallback("left", "9", 160))
     assert sent == ["9"]
+    asyncio.run(registry.shutdown())
 
 
 def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
     dtmf_events = _load_dtmf_events(monkeypatch)
     bus = _Bus()
     hass = SimpleNamespace(bus=bus)
-    session = SimpleNamespace(
-        metadata={"ingress": "extension", "direction": "outgoing"},
-        route_kind="direct",
-        call_id="outbound-call", caller="Casa", callee="Codex",
-    )
-    registry = SimpleNamespace(
-        event_context=lambda _call_id: SimpleNamespace(state="in_call"),
-        sessions={"outbound": session},
-        resolve_session_id=lambda _call_id: "outbound",
-        event_fields=lambda call_id, state: {
-            "session_id": "outbound",
-            "canonical_call_id": call_id,
-            "canonical_state": state,
-        },
-        ha_context=lambda _call_id: None,
-    )
-    monkeypatch.setattr(dtmf_events, "call_registry", lambda _hass: registry)
+    registry = _registry()
+    session = registry.upsert("outbound-call", state="in_call", ingress="extension",
+        direction="outgoing", route_kind="direct", caller="Casa", callee="Codex")
+    leg = registry.add_leg(session.call_id, "outbound-peer", kind=LegKind.SIP, role="callee", state="in_call")
+    digits = bind_digits(hass, registry, dtmf_events)
     from .voip_phase1_support import _load_intercom_module
-    signaling = _load_intercom_module("media_signaling")
-    binding = SimpleNamespace(leg=SimpleNamespace(role="callee"),
+    signaling = _load_intercom_module("ha.media.media_signaling")
+    binding = SimpleNamespace(leg=leg,
         current=lambda: (session, None, None))
     callback = signaling._direct_info_event(hass, binding)
     callback("8", 160)
@@ -210,6 +210,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
     binding.current = lambda: (None, None, None)
     callback("9", 160)
     assert len(bus.events) == 1
+    asyncio.run(registry.shutdown())
 
 
 class _InfoRequest:
@@ -229,21 +230,12 @@ def test_sip_info_prefers_the_live_relay_callback(monkeypatch) -> None:
     dtmf_events = _load_dtmf_events(monkeypatch)
     received: list[tuple[str, str, str]] = []
     relay = SimpleNamespace(
-        on_dtmf=lambda side, digit, transport: received.append((side, digit, transport))
+        on_dtmf=lambda side, digit, transport: received.append((side, digit, transport)),
+        stop=AsyncMock(),
     )
-    registry = SimpleNamespace(
-        relays={"call-1": relay},
-        softphone_media={},
-        sessions={},
-        bridge_clients={},
-        resolve_session_id=lambda call_id: call_id,
-    )
-    registry.get_session = registry.sessions.get
-    registry.resource_for = lambda call_id, kind: (
-        registry.relays if kind == "relay" else registry.softphone_media
-    ).get(call_id)
-    registry.bridge_link_for = lambda call_id: registry.bridge_clients.get(call_id, "")
-    monkeypatch.setattr(dtmf_events, "call_registry", lambda _hass: registry)
+    registry = _registry()
+    session = registry.upsert("call-1", state="in_call")
+    registry.attach_relay(session.call_id, relay)
     hass = SimpleNamespace(
         data={"voip_stack": {}},
         artifacts=SimpleNamespace(
@@ -251,9 +243,9 @@ def test_sip_info_prefers_the_live_relay_callback(monkeypatch) -> None:
         ),
     )
 
+    digits = bind_digits(hass, registry, dtmf_events)
     asyncio.run(
-        dtmf_events.handle_sip_info(
-            hass,
+        digits.handle_sip_info(
             _InfoRequest("call-1", "5"),
             ("192.0.2.10", 5060),
             "udp",
@@ -261,21 +253,19 @@ def test_sip_info_prefers_the_live_relay_callback(monkeypatch) -> None:
     )
 
     assert received == [("left", "5", "sip_info")]
-    registry.resolve_session_id = lambda call_id: "call-1" if call_id == "pickup" else call_id
-    asyncio.run(dtmf_events.handle_sip_info(
-        hass, _InfoRequest("pickup", "6"), ("192.0.2.11", 5060), "udp",
+    registry.add_leg(session.call_id, "pickup", kind=LegKind.SIP, role="callee", state="in_call")
+    asyncio.run(digits.handle_sip_info(
+        _InfoRequest("pickup", "6"), ("192.0.2.11", 5060), "udp",
     ))
     assert received == [("left", "5", "sip_info"), ("right", "6", "sip_info")]
-    registry.sessions["call-1"] = SimpleNamespace(
-        legs={"replacement": SimpleNamespace(role="caller")},
-        retired_signaling_ids=frozenset({"call-1"}), absorbed_into_call_id="",
-    )
-    registry.resolve_session_id = lambda _call_id: "call-1"
-    asyncio.run(dtmf_events.handle_sip_info(
-        hass, _InfoRequest("replacement", "7"), ("192.0.2.12", 5060), "udp",
+    registry.add_leg(session.call_id, "replacement", kind=LegKind.SIP, role="caller", state="in_call")
+    session.retired_signaling_ids = frozenset({"call-1"})
+    asyncio.run(digits.handle_sip_info(
+        _InfoRequest("replacement", "7"), ("192.0.2.12", 5060), "udp",
     ))
-    asyncio.run(dtmf_events.handle_sip_info(
-        hass, _InfoRequest("call-1", "8"), ("192.0.2.10", 5060), "udp",
+    asyncio.run(digits.handle_sip_info(
+        _InfoRequest("call-1", "8"), ("192.0.2.10", 5060), "udp",
     ))
     assert received == [("left", "5", "sip_info"), ("right", "6", "sip_info"),
                         ("left", "7", "sip_info")]
+    asyncio.run(registry.shutdown())

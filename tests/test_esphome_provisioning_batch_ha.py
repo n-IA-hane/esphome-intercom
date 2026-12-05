@@ -52,7 +52,7 @@ def add_phone(lab, index):
 
 @pytest.mark.parametrize("count", [1, 10, 50])
 async def test_unchanged_inventory_has_no_global_replacement(managed, monkeypatch, count):
-    from custom_components.voip_stack import esphome_provisioning as production
+    from custom_components.voip_stack.ha.device import esphome_provisioning as production
 
     lab = managed
     lab.expected_count = count

@@ -16,8 +16,9 @@ pytestmark = pytest.mark.ha
 
 @pytest.fixture
 async def select_lab(phone_lab):
-    from custom_components.voip_stack.call_queues import QueueManager, async_set_queue_agent_state
-    from custom_components.voip_stack import services
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.services.queue import async_set_queue_agent_state
+    from custom_components.voip_stack.ha.services import services
     from homeassistant.helpers import entity_registry as er
     lab = phone_lab
     shared = er.async_get(lab.hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event", config_entry=lab.entry)

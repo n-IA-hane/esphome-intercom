@@ -1,0 +1,342 @@
+"""Deliver one finite HA stream or one live caller to admitted paging outputs."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import aclosing
+from dataclasses import dataclass
+from typing import Protocol, TypedDict
+
+from homeassistant.components import tts
+from homeassistant.core import HomeAssistant
+
+from ...apps.paging import PagingState, PagingStatus
+from ...core.transactions import after_commit, on_rollback, preserve
+from ...core.audio_format import LOCAL_PCM_FORMAT
+from ...pbx.application import ApplicationCall
+from ...pbx.call.application import AudioStream
+from . import announcement_media
+
+_CHUNK_BYTES = 4096
+_FANOUT_CHUNKS = 4
+type OutputKey = tuple[str, str]
+
+
+class PagingSourceData(TypedDict, total=False):
+    """The validated announce service fields which select the finite source."""
+
+    options: Mapping[str, object]
+    tts_entity_id: str
+    language: str
+    message: str
+    media: str | Mapping[str, str]
+
+
+class PagingSink(Protocol):
+    """A prepared receive-only output that owns its PCM encoder and pacing."""
+
+    @property
+    def closed(self) -> asyncio.Event: ...
+    @property
+    def counters(self) -> Mapping[str, int]: ...
+    async def play_pcm_stream(self, chunks: AudioStream) -> None: ...
+    async def drain_output(self) -> None: ...
+
+
+@dataclass(slots=True)
+class _Output:
+    media: PagingSink
+    close: Callable[[], Awaitable[None]]
+    queue: asyncio.Queue[bytes | None] | None
+    task: asyncio.Task[None] | None = None
+
+
+class PagingDelivery:
+    """Own one source lifetime and the independent delivery task for each output."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        call: ApplicationCall,
+        status: PagingStatus,
+        data: PagingSourceData,
+        *,
+        live_input: Callable[[], AudioStream] | None = None,
+    ) -> None:
+        self._hass = hass
+        self._call = call
+        self._status = status
+        self._data = data
+        self._live_input = live_input
+        self._outputs: dict[OutputKey, _Output] = {}
+        self._live_task: asyncio.Task[None] | None = None
+        self._live_ended = False
+        self._stopped = False
+        self._stream: tts.ResultStream | None = None
+        self._input: AsyncGenerator[bytes, None] | None = None
+        self._read: asyncio.Task[bytes] | None = None
+        self._input_started = False
+        self._input_complete = False
+        self._input_closed = asyncio.Event()
+        self.deadline = 0.0
+        self.source_error = ""
+
+    @property
+    def accepting(self) -> bool:
+        """Return whether this exact page can adopt a new output."""
+        return self._call.current and not self._status.finishing and not self._stopped and not self._live_ended
+
+    @property
+    def has_outputs(self) -> bool:
+        """Return whether any output was admitted to this page."""
+        return bool(self._outputs)
+
+    def has_account_output(self, endpoint_id: str) -> bool:
+        """Return whether an account has an admitted client."""
+        return any(identity == endpoint_id for identity, _ in self._outputs)
+
+    @property
+    def output_tasks(self) -> dict[OutputKey, asyncio.Task[None]]:
+        """Read the tasks of committed outputs, grouped by exact candidate."""
+        return {key: output.task for key, output in self._outputs.items() if output.task is not None}
+
+    @property
+    def workers(self) -> tuple[asyncio.Task[None], ...]:
+        """Capture the workers joined by the page's cancellation barrier."""
+        tasks = tuple(self.output_tasks.values())
+        return tasks if self._live_task is None else (*tasks, self._live_task)
+
+    async def drain(self) -> None:
+        """Wait for the live caller to finish, then for every committed output."""
+        if self._live_task is not None:
+            await self._live_task
+        await asyncio.gather(*self.output_tasks.values())
+
+    def ensure_source(self) -> None:
+        """Acquire the finite HA stream before answering the first ready recipient."""
+        if self.source_error:
+            raise ConnectionError(self.source_error)
+        if self._live_input is not None or self._stream is not None:
+            return
+        options = {**self._data.get("options", {}), **announcement_media.tts_audio_output()}
+        try:
+            if media := self._data.get("media"):
+                identity = media if isinstance(media, str) else media["media_content_id"]
+                self._stream = tts.async_create_audio_stream(self._hass, options)
+                self._input = self._owned_media_pcm(identity)
+                self._stream.async_set_audio_stream(tts.PcmFormat(16000, 2, 1), self._input)
+            else:
+                self._stream = tts.async_create_stream(
+                    self._hass, self._data["tts_entity_id"], self._data.get("language"), options
+                )
+                self._stream.async_set_message(self._data["message"])
+        except Exception as error:
+            self.source_error = str(error)
+            raise
+
+    def accept(
+        self,
+        endpoint_id: str,
+        candidate_id: str,
+        media: PagingSink,
+        close: Callable[[], Awaitable[None]],
+    ) -> bool:
+        """Install a prepared sink in the Dial transaction and start it after commit."""
+        key = (endpoint_id, candidate_id)
+        if key in self._outputs or not self.accepting:
+            return False
+        client = self._status.clients[endpoint_id][candidate_id]
+        previous_client = client.copy()
+        preserve(self._status, "state")
+        output = _Output(
+            media, close, asyncio.Queue(maxsize=_FANOUT_CHUNKS) if self._live_input is not None else None
+        )
+        self._outputs[key] = output
+
+        def withdraw() -> None:
+            if self._outputs.get(key) is output:
+                self._outputs.pop(key)
+                client.clear()
+                client.update(previous_client)
+
+        def start() -> None:
+            if self._outputs.get(key) is not output or not self.accepting:
+                return
+            output.task = self._call.spawn(
+                self._play_output(key, output), name=f"voip-page-output-{endpoint_id}-{candidate_id}"
+            )
+            if self._live_input is not None and self._live_task is None:
+                self._live_task = self._call.spawn(self._broadcast_live(self._live_input), name="paging-live-source")
+
+        on_rollback(withdraw)
+        client["status"] = "playing"
+        self._status.state = PagingState.PLAYING
+        after_commit(start)
+        return True
+
+    async def _owned_media_pcm(self, identity: str) -> AsyncGenerator[bytes, None]:
+        self._input_started = True
+        used = 0
+        sample_bytes = LOCAL_PCM_FORMAT.container_bytes_per_sample
+        bytes_per_second = LOCAL_PCM_FORMAT.sample_rate * LOCAL_PCM_FORMAT.channels * sample_bytes
+        try:
+            if self._stopped or not self._call.current:
+                return
+            budget = int(max(0, self.deadline - self._call.time()) * bytes_per_second)
+            budget -= budget % sample_bytes
+            async with aclosing(announcement_media.async_audio_stream(self._hass, identity)) as chunks:
+                while not self._stopped and self._call.current:
+                    if self._call.time() >= self.deadline:
+                        raise ConnectionError("Announcement source exceeded its duration limit")
+                    read = self._read = self._call.spawn(anext(chunks), name="paging-source-read")
+                    try:
+                        chunk = await read
+                    except StopAsyncIteration:
+                        if used % sample_bytes:
+                            raise ConnectionError("Announcement source ended inside a PCM sample")
+                        self._input_complete = True
+                        return
+                    except asyncio.CancelledError:
+                        if self._stopped or not self._call.current:
+                            return
+                        raise
+                    finally:
+                        await asyncio.gather(read, return_exceptions=True)
+                        self._read = None
+                    used += len(chunk)
+                    if used > budget:
+                        raise ConnectionError("Announcement source exceeded its PCM byte limit")
+                    yield chunk
+        except Exception as error:
+            # HA consumes this iterator in a Core-owned producer. Let it see
+            # EOF; the page reports the decoder error to each receiving client.
+            self.source_error = str(error)
+        finally:
+            self._input_closed.set()
+
+    async def _finite_chunks(self) -> AsyncGenerator[bytes, None]:
+        if self._stream is None:
+            raise RuntimeError("The paging output has no finite source")
+        pending = bytearray()
+        try:
+            async with aclosing(self._stream.async_stream_result()) as chunks:
+                async for chunk in chunks:
+                    view = memoryview(chunk)
+                    while view:
+                        size = min(_CHUNK_BYTES - len(pending), len(view))
+                        pending.extend(view[:size])
+                        view = view[size:]
+                        if len(pending) == _CHUNK_BYTES:
+                            yield bytes(pending)
+                            pending.clear()
+            if len(pending) % LOCAL_PCM_FORMAT.container_bytes_per_sample:
+                raise ConnectionError("Announcement source ended inside a PCM sample")
+            if pending:
+                yield bytes(pending)
+            if self.source_error:
+                raise ConnectionError(self.source_error)
+            if self._input is not None and not self._input_complete:
+                raise ConnectionError("Announcement source did not complete")
+        except Exception as error:
+            self.source_error = str(error)
+            raise
+
+    @staticmethod
+    async def _live_chunks(queue: asyncio.Queue[bytes | None]) -> AsyncGenerator[bytes, None]:
+        while (chunk := await queue.get()) is not None:
+            yield chunk
+
+    async def _play_output(self, key: OutputKey, output: _Output) -> None:
+        endpoint_id, candidate_id = key
+        media = output.media
+        client = self._status.clients[endpoint_id][candidate_id]
+        if not self._call.current or self._stopped:
+            client["status"] = "stopped"
+            await output.close()
+            return
+
+        async def play() -> None:
+            chunks = self._finite_chunks() if output.queue is None else self._live_chunks(output.queue)
+            async with aclosing(chunks):
+                await media.play_pcm_stream(chunks)
+
+        errors = media.counters["tx_error"]
+        suppressed = media.counters["tx_suppressed"]
+        task_key = f"{endpoint_id}:{candidate_id}"
+        playback = self._call.spawn(play(), name=f"paging-output-playback:{task_key}")
+        closed = self._call.spawn(media.closed.wait(), name=f"paging-output-closed:{task_key}")
+        try:
+            done, _ = await asyncio.wait((playback, closed), return_when=asyncio.FIRST_COMPLETED)
+            if closed in done:
+                raise ConnectionError("The paging output ended")
+            await playback
+            await media.drain_output()
+            if self.source_error:
+                raise ConnectionError(self.source_error)
+            if media.counters["tx_error"] != errors or media.counters["tx_suppressed"] != suppressed:
+                raise ConnectionError("Paging audio could not be transmitted")
+            client["status"] = "completed" if self._call.current and not self._stopped else "stopped"
+        except asyncio.CancelledError:
+            client["status"] = "timeout" if self._status.deadline_expired else "stopped"
+        except Exception as error:
+            client.update(status="failed", reason=str(error))
+        finally:
+            playback.cancel()
+            closed.cancel()
+            await asyncio.gather(playback, closed, return_exceptions=True)
+            try:
+                await output.close()
+            except Exception as error:
+                client.update(status="failed", reason=str(error))
+
+    async def _broadcast_chunk(self, chunk: bytes | None) -> None:
+        for (endpoint_id, candidate_id), output in tuple(self._outputs.items()):
+            consumer = output.task
+            queue = output.queue
+            if queue is None or consumer is None or consumer.done() or not self._call.current:
+                continue
+            pending = self._call.spawn(
+                queue.put(chunk), name=f"paging-live-enqueue:{endpoint_id}:{candidate_id}"
+            )
+            try:
+                await asyncio.wait((pending, consumer), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+
+    async def _broadcast_live(self, source: Callable[[], AudioStream]) -> None:
+        try:
+            await self._call.answer()
+            self._call.require_current()
+            async with aclosing(source()) as chunks:
+                async for chunk in chunks:
+                    view = memoryview(chunk)
+                    for offset in range(0, len(view), _CHUNK_BYTES):
+                        await self._broadcast_chunk(bytes(view[offset:offset + _CHUNK_BYTES]))
+        except Exception as error:
+            self.source_error = str(error)
+        finally:
+            self._live_ended = True
+            if self._call.current and not self._stopped:
+                await self._broadcast_chunk(None)
+
+    async def stop_source(self) -> None:
+        """Release the page's decoder, then drain HA's finite stream and remove its token."""
+        self._stopped = True
+        try:
+            if self._read is not None:
+                self._read.cancel()
+                await asyncio.gather(self._read, return_exceptions=True)
+            if self._input is not None:
+                if not self._input_started:
+                    await self._input.aclose()
+                    self._input_closed.set()
+                await self._input_closed.wait()
+                if self._stream is not None:
+                    async with aclosing(self._stream.async_stream_result()) as chunks:
+                        async for _ in chunks:
+                            pass
+        finally:
+            if self._stream is not None:
+                self._stream.delete()

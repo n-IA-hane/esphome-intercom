@@ -1,5 +1,10 @@
 """A completed keypad choice, not its first digit, selects the native IVR route."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -9,10 +14,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack import automation_call, trigger
-from custom_components.voip_stack.const import DOMAIN, SIP_DTMF_EVENT
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.automation import automation_call
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.ha.configuration.const import DOMAIN, SIP_DTMF_EVENT
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipDatagramQueueProtocol
 
 from .sip_peer_sockets import bind_media_pair
 from .test_automation_originate_ha import assert_call_resources_released, lab as lab
@@ -36,8 +42,8 @@ def _branch(name, *actions):
 
 @asynccontextmanager
 async def _menu_call(lab, *, extension="222", timeout=3, gap=.35):
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.phone_config import (
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.configuration.phone_config import (
         phone_subentry_by_endpoint_id,
         sync_registry_from_entry,
     )
@@ -50,7 +56,7 @@ async def _menu_call(lab, *, extension="222", timeout=3, gap=.35):
         lab.hass.config_entries.async_update_subentry(entry, phone,
             data={**phone.data, "name": name, "extension": number})
     sync_registry_from_entry(lab.hass, entry)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     applications = [row for row in lab.roster
                     if row.metadata.get("virtual_endpoint") == "automation"]
     lab.roster[:] = [*compose_directory_entries(lab.hass, [], registrar.registered_roster_entries()),
@@ -114,11 +120,14 @@ async def _menu_call(lab, *, extension="222", timeout=3, gap=.35):
         assert session is not None and session.owner == "automation"
         application = automation_call.automation_call(lab.hass, session.call_id)
         assert application is not None
-        await _until(lambda: application.operation is not None
-            and application.operation.get_name() == "automation-wait_for_dtmf"
-            and lab.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0) > previous_listeners)
+        await _until(lambda: session.dtmf_input.active is not None
+            and session.dtmf_input.active.current)
+        acquisition = session.dtmf_input.active
+        assert acquisition.application is application
+        assert lab.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0) == previous_listeners
         yield SimpleNamespace(caller=caller, session=session, token=session.token,
-            runs=runs, outcomes=outcomes, received_digits=received_digits)
+            runs=runs, outcomes=outcomes, received_digits=received_digits,
+            acquisition=acquisition, previous_listeners=previous_listeners)
     finally:
         detach_trigger()
         detach_result()
@@ -128,7 +137,7 @@ async def _menu_call(lab, *, extension="222", timeout=3, gap=.35):
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         await caller.close()
@@ -165,6 +174,8 @@ async def _assert_destination(lab, menu, *, digits, index):
     assert not lab.phones[1 - index].invites
     assert lab.calls.get_session(menu.session.call_id) is menu.session
     assert menu.session.token == menu.token and menu.session.live
+    assert not menu.acquisition.current and menu.session.dtmf_input.active is None
+    assert lab.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0) == menu.previous_listeners
     await menu.caller.terminate()
     await asyncio.wait_for(menu.session.terminated.wait(), 3)
     assert_call_resources_released(lab)
@@ -200,4 +211,6 @@ async def test_no_input_takes_the_completed_empty_branch_without_forwarding(lab)
         await asyncio.gather(*menu.runs)
         assert not menu.received_digits
         assert not any(phone.invites for phone in lab.phones)
+        assert not menu.acquisition.current and menu.session.dtmf_input.active is None
+        assert lab.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0) == menu.previous_listeners
         assert_call_resources_released(lab)

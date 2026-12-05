@@ -1,5 +1,8 @@
 """Import native legacy settings once when an ESP first gains a SIP account."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -29,7 +32,7 @@ def add_native_setting(lab, origin, device, role, value):
 
 @pytest.fixture
 async def legacy_pair(phone_lab):
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
     lab = phone_lab
     lab.expected_count = 2
@@ -74,7 +77,7 @@ def registry_snapshot(lab):
 
 async def test_real_legacy_creation_imports_native_extensions_conference_and_group_owner(legacy_pair):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.group_config import group_records
+    from custom_components.voip_stack.ha.configuration.group_config import group_records
 
     lab = legacy_pair
     before = registry_snapshot(lab)
@@ -101,7 +104,7 @@ async def test_real_legacy_creation_imports_native_extensions_conference_and_gro
 @pytest.mark.parametrize("role", ["voip_extension", "voip_conference_groups"])
 async def test_missing_native_state_defers_only_that_esp_then_existing_event_retries(legacy_pair, pending_state, role):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
 
     lab = legacy_pair
     box, p4 = lab.legacy_phones
@@ -135,7 +138,7 @@ async def test_missing_native_state_defers_only_that_esp_then_existing_event_ret
 
 async def test_incomplete_inventory_waits_for_existing_service_inventory_event(legacy_pair):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
 
     lab = legacy_pair
     box, p4 = lab.legacy_phones
@@ -155,7 +158,7 @@ async def test_incomplete_inventory_waits_for_existing_service_inventory_event(l
 
 async def test_available_empty_native_text_and_false_switch_are_legitimate_values(legacy_pair):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.group_config import group_records
+    from custom_components.voip_stack.ha.configuration.group_config import group_records
 
     lab = legacy_pair
     box = lab.legacy_phones[0]
@@ -187,7 +190,7 @@ async def test_optional_controls_absent_from_complete_native_inventory_do_not_bl
 
 async def test_native_ring_and_queue_texts_seed_existing_ordered_group_owner(legacy_pair):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.group_config import group_records
+    from custom_components.voip_stack.ha.configuration.group_config import group_records
 
     lab = legacy_pair
     box, p4 = lab.legacy_phones
@@ -202,7 +205,7 @@ async def test_native_ring_and_queue_texts_seed_existing_ordered_group_owner(leg
 
 async def test_saved_ha_membership_desire_takes_precedence_over_native_snapshot(legacy_pair):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.group_config import group_records
+    from custom_components.voip_stack.ha.configuration.group_config import group_records
 
     lab = legacy_pair
     box = lab.legacy_phones[0]
@@ -215,9 +218,9 @@ async def test_saved_ha_membership_desire_takes_precedence_over_native_snapshot(
 
 async def test_created_account_never_reimports_later_hardware_settings_or_name(legacy_pair):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
-    from custom_components.voip_stack.group_config import group_records
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.group_config import group_records
 
     lab = legacy_pair
     assert await async_migrate_entry(lab.hass, lab.entry)
@@ -253,8 +256,8 @@ async def test_native_hardware_automation_and_entity_ids_survive_settings_import
     from homeassistant.components.automation import DATA_COMPONENT
     from homeassistant.setup import async_setup_component
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
 
     lab = legacy_pair
     box = lab.legacy_phones[0]
@@ -276,15 +279,15 @@ async def test_native_hardware_automation_and_entity_ids_survive_settings_import
     assert registry_snapshot(lab) == identities
     session = lab.runtime.sip.upsert("migrated-hardware-ring", state="ringing", owner="router",
         caller="Caller", callee="Box", dest_endpoint_id="Box")
-    lab.runtime.sip.add_leg(session.call_id, "migrated-callee", role="callee", state="ringing", endpoint_id="Box")
+    lab.runtime.sip.add_leg(session.call_id, "migrated-callee", kind=LegKind.SIP, role="callee", state="ringing", endpoint_id="Box")
     lab.runtime.sip.claim_endpoint(session.call_id, "Box", role="destination")
     await lab.hass.async_block_till_done()
     assert seen == [{"message": "kept-trigger"}]
-    await lab.runtime.sip.request_termination(session.call_id, TerminationIntent.from_external("test_complete"))
+    await lab.runtime.sip.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_complete"))
 
 
 async def test_failed_creation_commit_rolls_back_settings_policy_groups_and_native_registries(legacy_pair, monkeypatch):
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
 
     lab = legacy_pair
     before = deepcopy(lab.entry.as_dict())

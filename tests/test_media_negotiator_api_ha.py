@@ -46,10 +46,12 @@ def test_a_receive_only_leg_uses_its_receive_budget_not_its_transmit_budget():
 
 
 def test_explicit_codec_order_is_applied_before_quality_tie_breaks():
+    """Saved codec order filters choices; the default transmitter follows the peer."""
     offer = description("m=audio 5000 RTP/AVP 96 8\na=rtpmap:96 L16/48000/1\na=ptime:10")
     result = negotiator.answer_offer(offer, [PCM16_20], [PCM16_20],
         capabilities=HA_AUDIO_CAPABILITIES, codec_policy=CodecPolicy(audio=("PCMA", "L16")))
-    assert result.send.encoding == "PCMA"
+    assert result.send.encoding == "L16"
+    assert result.send.sample_rate == 48000
 
 
 def test_standard_multiformat_peer_has_independent_receiver_packet_time():
@@ -77,8 +79,8 @@ def test_declared_peer_plan_is_consumed_by_the_production_offer_writer():
     """Binding evidence must produce the same complete plan as an ordinary call."""
     from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS
-    from custom_components.voip_stack.core.media.capability import PeerEvidence
-    from custom_components.voip_stack.core.sdp_composer import _write_offer_plan
+    from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
+    from custom_components.voip_stack.core.media.negotiator import render_offer
 
     evidence = PeerEvidence.from_tokens(
         ["L16/16000/1/20", "L16/16000/1/10", "L16/48000/1/10"],
@@ -86,7 +88,7 @@ def test_declared_peer_plan_is_consumed_by_the_production_offer_writer():
     plan = negotiator.create_offer(
         HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS, evidence,
         capabilities=HA_AUDIO_CAPABILITIES, common=True)
-    body = _write_offer_plan(
+    body = render_offer(
         plan, "192.0.2.1", "192.0.2.1", 40000,
         audio_direction="sendrecv", audio_rtcp=False, video_port=0, video_formats=(),
         video_direction="inactive", codec_policy=None)

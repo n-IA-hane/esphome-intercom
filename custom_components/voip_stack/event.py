@@ -8,21 +8,22 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .automation_routing import (
+from .pbx.plan.directory import DirectoryService
+from .ha.automation.automation_routing import (
     AUTOMATION_EVENT_TYPES,
     CALL_EVENT_SCHEMA_VERSION,
     automation_event_type,
     is_logbook_call_summary,
 )
-from .const import DOMAIN
-from .phone_entity import PhoneEndpointEntity
-from .endpoint_entity_manager import (
+from .ha.configuration.const import DOMAIN
+from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     event_matches_endpoint,
     register_endpoint_entity_manager,
 )
-from .const import CALL_EVENT, SIP_DTMF_EVENT
-from .pbx_device import pbx_device_info, pbx_subentry_id
+from .ha.configuration.const import CALL_EVENT, SIP_DTMF_EVENT
+from .ha.entities.pbx_device import pbx_device_info, pbx_subentry_id
 
 
 async def async_setup_entry(
@@ -34,7 +35,7 @@ async def async_setup_entry(
     async_add_entities([VoipStackCallEvent(hass, entry)],
         config_subentry_id=pbx_subentry_id(entry))
     _setup_automation_contact_events(hass, entry, async_add_entities)
-    from .queue_activity import async_setup_queue_activity
+    from .ha.presentation.queue_activity import async_setup_queue_activity
     async_setup_queue_activity(hass, entry, async_add_entities)
     endpoint_manager = EndpointEntityManager(
         hass,
@@ -163,7 +164,7 @@ class PhoneEndpointCallEvent(PhoneEndpointEntity, EventEntity):
 
 def _setup_automation_contact_events(hass, entry, async_add_entities):
     """Follow canonical contact records through HA's entry/entity lifecycle."""
-    from .automation_contact_device import (
+    from .ha.configuration.contact_devices import (
         async_sync_automation_contact_devices,
         automation_contact_records,
         automation_contact_subentry_id,
@@ -204,7 +205,7 @@ class AutomationContactCallEvent(EventEntity):
     _unrecorded_attributes = VoipStackCallEvent._unrecorded_attributes
 
     def __init__(self, hass, entry, contact):
-        from .automation_contact_device import automation_contact_event_unique_id
+        from .ha.configuration.contact_devices import automation_contact_event_unique_id
 
         self.hass, self.entry, self.contact = hass, entry, contact
         self._attr_unique_id = automation_contact_event_unique_id(entry.entry_id, contact.id)
@@ -216,7 +217,7 @@ class AutomationContactCallEvent(EventEntity):
 
     @callback
     def async_update_contact(self, contact):
-        from .automation_contact_device import AUTOMATION_CONTACT_MODEL, automation_contact_device_identifier
+        from .ha.configuration.contact_devices import AUTOMATION_CONTACT_MODEL, automation_contact_device_identifier
 
         self.contact = contact
         self._attr_available = contact.enabled
@@ -247,13 +248,12 @@ class AutomationContactCallEvent(EventEntity):
             return True
         if payload.get("source_automation") == self.contact.id:
             return True
-        from .runtime_data import runtime_data
+        from .ha.runtime.entry import runtime_data
         runtime = runtime_data(self.hass)
         registry = runtime.sip if runtime is not None else None
         application = registry.resource_for(identity, "automation") if registry is not None else None
         if application is not None:
-            return (application.contact.id == self.contact.id
-                    and application.contact.metadata.get("virtual_endpoint") == "automation")
+            return application.contact.service_identity(DirectoryService.AUTOMATION) == self.contact.id
         if payload.get("route_kind") != "automation":
             return False
         aliases = {self.contact.id.casefold(), self.contact.display_name.casefold()}

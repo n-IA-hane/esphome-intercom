@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from custom_components.voip_stack.ha.media import relay_codecs
+from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
+
 import asyncio
 from dataclasses import replace
 import socket
@@ -10,8 +13,8 @@ from unittest import mock
 import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtcp, video_rtp
-from custom_components.voip_stack import sip_video_relay
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.drivers.sip import sip_video_relay
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
@@ -67,7 +70,7 @@ def test_direction_update_keeps_unchanged_worker_and_never_duplicates_a_directio
         left = VideoRtpPeer("127.0.0.1", 41000, 41001, RtpVideoFormat(payload_type=104, encoding="VP8"))
         right = VideoRtpPeer("127.0.0.1", 42000, 42001, RtpVideoFormat(payload_type=26, encoding="JPEG"))
         relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
-        relay.configure_transcoding(types.SimpleNamespace(data={}), "direction-owner")
+        relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "direction-owner")
         relay.started, relay._transcode_registered = True, True
         relay._maintain_nat = mock.Mock()
         alive = {side: set() for side in ("left", "right")}
@@ -96,8 +99,8 @@ def test_direction_update_keeps_unchanged_worker_and_never_duplicates_a_directio
         original_right = relay._transcode.transcoders["right"]
         held_right = replace(right, video_format=replace(right.video_format, direction="recvonly"))
         with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
-             mock.patch.object(sip_video_relay, "_register_transcoder", new=mock.AsyncMock()), \
-             mock.patch.object(sip_video_relay, "_unregister_transcoder", new=mock.AsyncMock()):
+             mock.patch.object(RelayCodecs, "register", new=mock.AsyncMock()), \
+             mock.patch.object(RelayCodecs, "unregister", new=mock.AsyncMock()):
             try:
                 relay.stage_peer_reconfiguration("right", held_right)
                 commit, rollback = await relay.async_prepare_peer_generation(left=left, right=held_right)
@@ -469,7 +472,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.assertIs(self.relay.left, replacement_left)
         self.assertIs(self.relay.right, replacement_right)
         self.assertFalse(self.relay.transcoding)
-        self.assertIsNone(self.relay._transcode_hass)  # noqa: SLF001
+        self.assertIsNone(self.relay._codecs)  # noqa: SLF001
 
     def test_direction_change_preserves_transcoder_but_codec_change_does_not(self) -> None:
         self.relay.started = True
@@ -599,7 +602,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.left.local_video_format = jpeg
         self.right.video_format = h264
         self.right.local_video_format = h264
-        self.relay.configure_transcoding(types.SimpleNamespace(data={}), "cross-codec")
+        self.relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "cross-codec")
 
         class Transcoder:
             def __init__(self) -> None:
@@ -645,9 +648,9 @@ class SipVideoRelayTests(unittest.TestCase):
         self.right.local_video_format = jpeg
 
         owner = types.SimpleNamespace(data={})
-        self.relay.configure_transcoding(owner, "direction-update")
+        self.relay.configure_transcoding(RelayCodecs(owner), "direction-update")
         self.assertEqual(self.relay._transcode.directions, {"right"})
-        self.assertIs(self.relay._transcode_hass, owner)
+        self.assertIs(self.relay._codecs.hass, owner)
         next_left = replace(self.left, video_format=replace(vp8, direction="sendrecv"))
         next_right = replace(self.right, video_format=replace(jpeg, direction="sendrecv"))
         self.assertEqual(
@@ -662,7 +665,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.left.local_video_format = jpeg
         self.right.video_format = h264
         self.right.local_video_format = h264
-        self.relay.configure_transcoding(types.SimpleNamespace(data={}), "cross-codec")
+        self.relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "cross-codec")
 
         class Transcoder:
             def __init__(self) -> None:
@@ -711,7 +714,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.left.local_video_format = jpeg
         self.right.video_format = h264
         self.right.local_video_format = h264
-        self.relay.configure_transcoding(types.SimpleNamespace(data={}), "cross-codec")
+        self.relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "cross-codec")
         output = rtp.build_packet(rtp.RtpPacket(105, 1, 9000, 0x5566, b"encoded"))
 
         self.relay.handle_transcoded_rtp("left", output)
@@ -878,7 +881,7 @@ def test_direction_addition_fences_owner_and_joins_new_worker_cleanup(failure):
         right = VideoRtpPeer("127.0.0.1", 42000, 42001,
             RtpVideoFormat(payload_type=26, encoding="JPEG"))
         relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
-        relay.configure_transcoding(types.SimpleNamespace(data={}), "direction-fence")
+        relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "direction-fence")
         relay.started, relay._transcode_registered = True, True
         relay._maintain_nat = mock.Mock()
         alive = {side: set() for side in ("left", "right")}
@@ -913,7 +916,7 @@ def test_direction_addition_fences_owner_and_joins_new_worker_cleanup(failure):
 
         active_left = replace(left, video_format=replace(left.video_format, direction="sendrecv"))
         with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
-             mock.patch.object(sip_video_relay, "_unregister_transcoder", side_effect=no_slot):
+             mock.patch.object(RelayCodecs, "unregister", side_effect=no_slot):
             try:
                 relay.stage_peer_reconfiguration("left", active_left)
                 relay.stage_peer_reconfiguration("right", right)
@@ -955,7 +958,7 @@ def test_changed_video_contract_stops_old_before_start_and_restores_exclusively(
         # remains the independently negotiated local_video_format.
         right.local_video_format = right.video_format
         relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
-        relay.configure_transcoding(types.SimpleNamespace(data={}), "exclusive-codec-owner")
+        relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "exclusive-codec-owner")
         relay.started, relay._transcode_registered = True, True
         relay._maintain_nat = mock.Mock()
         alive = {side: set() for side in ("left", "right")}
@@ -999,8 +1002,8 @@ def test_changed_video_contract_stops_old_before_start_and_restores_exclusively(
         if outcome == "unsupported":
             changed = replace(right, video_format=replace(right.video_format, encoding="H265"))
         with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
-             mock.patch.object(sip_video_relay, "_register_transcoder", new=mock.AsyncMock()), \
-             mock.patch.object(sip_video_relay, "_unregister_transcoder", new=mock.AsyncMock()):
+             mock.patch.object(RelayCodecs, "register", new=mock.AsyncMock()), \
+             mock.patch.object(RelayCodecs, "unregister", new=mock.AsyncMock()):
             try:
                 relay.stage_peer_reconfiguration("right", changed)
                 if outcome == "unsupported":
@@ -1056,8 +1059,8 @@ def test_changed_video_contract_stops_old_before_start_and_restores_exclusively(
 
 @pytest.mark.parametrize("phase", ["preparing", "ready", "cancel"])
 async def test_owner_joins_provisional_generation(phase):
-    from custom_components.voip_stack import video_transcoder
-    from custom_components.voip_stack.runtime_data import BrowserMediaRuntime
+    from custom_components.voip_stack.drivers.ws import video_transcoder
+    from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
 
     runtime = types.SimpleNamespace(media=BrowserMediaRuntime())
     hass = types.SimpleNamespace()
@@ -1070,7 +1073,7 @@ async def test_owner_joins_provisional_generation(phase):
     _released = []
     relay = sip_video_relay.SipVideoRtpRelay(left=left, right=right,
         left_stream=MediaStream(43000), right_stream=MediaStream(43002))
-    relay.configure_transcoding(hass, "owned-preparation")
+    relay.configure_transcoding(RelayCodecs(hass), "owned-preparation")
     relay.started = True
     relay._maintain_nat = mock.Mock()
     entered, build_release = asyncio.Event(), asyncio.Event()
@@ -1105,7 +1108,7 @@ async def test_owner_joins_provisional_generation(phase):
 
     preparation = stopping = None
     rollback = None
-    with mock.patch.object(video_transcoder, "require_runtime_data", return_value=runtime), \
+    with mock.patch.object(relay_codecs, "require_runtime_data", return_value=runtime), \
          mock.patch.object(relay, "_build_transcode_generation", side_effect=build):
         try:
             relay.stage_peer_reconfiguration("left", left)
@@ -1119,7 +1122,7 @@ async def test_owner_joins_provisional_generation(phase):
                 preparation.cancel()
                 await asyncio.wait_for(close_entered.wait(), 1)
             runtime.media.shutdown.set()
-            stopping = asyncio.create_task(video_transcoder.async_close_transcoders(hass))
+            stopping = asyncio.create_task(runtime.media.close_transcoders())
             if phase == "cancel":
                 for _ in range(12):
                     await asyncio.sleep(0)
@@ -1177,7 +1180,7 @@ async def test_runtime_jpeg_geometry_preparation_is_owned(outcome):
         left.video_format = bounded
         right.local_video_format = RtpVideoFormat(payload_type=26, encoding="JPEG")
     relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
-    relay.configure_transcoding(types.SimpleNamespace(data={}), "runtime-jpeg-owner")
+    relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "runtime-jpeg-owner")
     relay.started, relay._transcode_registered = True, True
     relay._maintain_nat = mock.Mock()
     left_output, right_output = _Transport(), _Transport()
@@ -1225,8 +1228,8 @@ async def test_runtime_jpeg_geometry_preparation_is_owned(outcome):
             raise
 
     with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
-         mock.patch.object(sip_video_relay, "_register_transcoder", new=mock.AsyncMock()), \
-         mock.patch.object(sip_video_relay, "_unregister_transcoder", new=mock.AsyncMock()):
+         mock.patch.object(RelayCodecs, "register", new=mock.AsyncMock()), \
+         mock.patch.object(RelayCodecs, "unregister", new=mock.AsyncMock()):
         try:
             # Spoofed hosts and unnegotiated PTs cannot allocate a converter.
             bad = _jpeg_wire_fragment(1, 9000, marker=outcome != "overflow",
@@ -1344,7 +1347,7 @@ async def test_compatible_jpeg_fragments_remain_raw_when_reordered():
     left = VideoRtpPeer("127.0.0.1", 41000, 41001, jpeg)
     right = VideoRtpPeer("127.0.0.1", 42000, 42001, bounded)
     relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
-    relay.configure_transcoding(types.SimpleNamespace(data={}), "jpeg-compatible-reordering")
+    relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "jpeg-compatible-reordering")
     relay.started = True
     relay._maintain_nat = mock.Mock()
     output = _Transport()

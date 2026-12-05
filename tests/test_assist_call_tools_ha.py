@@ -18,9 +18,13 @@ pytestmark = pytest.mark.ha
 def add_assist(lab, identity="assist-call"):
     session = lab.calls.upsert(identity, state="in_call", owner="assist", route_kind="assist")
     context = Context()
-    media = SimpleNamespace(conversation=SimpleNamespace(context=context, detached=False))
-    lab.calls.own_resource(session.call_id, f"relay:{session.call_id}", media, lambda _reason: None)
-    return session, media, LLMContext(platform="conversation", context=context, language="en", assistant="conversation",
+    from custom_components.voip_stack.ha.assist.assist_application import AssistCall
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    application = AssistCall(lab.hass, session, None, RosterEntry("Assist"), "127.0.0.1",
+        conversation=SimpleNamespace(context=context, detached=False))
+    session.control.bind_application(application)
+    return session, application, LLMContext(platform="conversation", context=context, language="en", assistant="conversation",
                                     device_id=None)
 
 
@@ -41,7 +45,7 @@ async def test_only_this_live_call_context_receives_current_call_tools(lab):
 
 
 async def test_transfer_rejects_external_uri_unknown_and_model_supplied_identity(lab):
-    from custom_components.voip_stack.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
     _session, _media, context = add_assist(lab)
     transfer = next(tool for tool in current_call_tools(lab.hass, context.context) if tool.action == "transfer")
     for destination in ("sip:attacker@example.org", "+390550000", "missing"):
@@ -52,7 +56,7 @@ async def test_transfer_rejects_external_uri_unknown_and_model_supplied_identity
 
 
 async def test_hangup_only_terminates_the_bound_generation(lab):
-    from custom_components.voip_stack.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
     session, _media, context = add_assist(lab)
     other, _other_media, _other_ctx = add_assist(lab, "unrelated")
     hangup = next(tool for tool in current_call_tools(lab.hass, context.context) if tool.action == "hangup")
@@ -62,7 +66,7 @@ async def test_hangup_only_terminates_the_bound_generation(lab):
 
 
 async def test_detached_or_replaced_relay_revokes_tool_authority(lab):
-    from custom_components.voip_stack.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
     _session, media, context = add_assist(lab)
     tool = current_call_tools(lab.hass, context.context)[0]
     media.conversation.detached = True
@@ -72,9 +76,9 @@ async def test_detached_or_replaced_relay_revokes_tool_authority(lab):
 @pytest.mark.parametrize("status", ["connected", "failed_resumed"])
 @pytest.mark.parametrize("replace_call", [False, True])
 async def test_transfer_result_after_hangup_does_not_mutate_ended_or_successor_call(lab, monkeypatch, status, replace_call):
-    from custom_components.voip_stack.assist_call_tools import current_call_tools
-    from custom_components.voip_stack.forward_plan import TransferResult
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.pbx.call.route_receipt import TransferResult
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
 
     session, _media, context = add_assist(lab)
     lab.runtime.directory = PhoneDirectory(lab.roster)
@@ -88,7 +92,7 @@ async def test_transfer_result_after_hangup_does_not_mutate_ended_or_successor_c
             return TransferResult(status)
         return asyncio.create_task(settle())
 
-    monkeypatch.setattr(lab.calls, "forward_call", forward)
+    monkeypatch.setattr(lab.runtime, "forwarding", SimpleNamespace(forward=forward))
     task = asyncio.create_task(transfer.async_call(lab.hass,
         ToolInput(transfer.name, {"destination": "bedroom0"}), context))
     try:

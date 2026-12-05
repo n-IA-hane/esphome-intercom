@@ -1,0 +1,208 @@
+"""Serialized automation policy over one revocable Call capability."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Coroutine, Mapping
+from typing import Literal, Protocol, TypeVar, TypedDict
+from contextlib import aclosing
+from dataclasses import dataclass, field
+
+from ...pbx.application import ApplicationCall, ApplicationRejected, ApplicationDeadline, SentDigits
+from ...pbx.call.application import AudioStream
+from ...pbx.call.dtmf import DigitPolicy
+from ...pbx.call.route_selection import DestinationSelection
+from ...pbx.call.causes import TerminalReason
+from ...pbx.call.termination import TerminationIntent, TerminationInitiator
+from ...pbx.call.operations import OperationRevoked
+
+
+_T = TypeVar("_T")
+
+
+class AutomationServices(Protocol):
+    """Existing execution ownership and closeable host content providers."""
+
+    def execution_controls(self, controller: str) -> bool: ...
+    def audio(self, reference: str) -> AudioStream: ...
+    def speech(self, message: str, entity_id: str, language: str | None = None,
+               options: Mapping[str, object] | None = None) -> AudioStream: ...
+
+
+class CollectedDigits(TypedDict):
+    status: Literal["received", "timeout"]
+    digits: str
+
+
+@dataclass(frozen=True, slots=True)
+class AutomationAction:
+    name: str
+    controller: str
+    generation: int
+
+
+@dataclass(frozen=True, slots=True)
+class AutomationSettings:
+    idle_timeout: float
+    fallback: str = ""
+
+
+@dataclass(slots=True)
+class Automation:
+    call: ApplicationCall
+    services: AutomationServices
+    settings: AutomationSettings
+    controller: str = ""
+    deadline: ApplicationDeadline | None = None
+    operation: asyncio.Task[object] | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def require_current(self) -> None:
+        """Reject obsolete control and cancel the action when its Call is ending."""
+        if self.operation is asyncio.current_task() and self.call.ending:
+            raise asyncio.CancelledError
+        self.call.require_current()
+
+    def claim(self, action: AutomationAction) -> None:
+        """Bind one controller to this exact generation before admitting an action."""
+        self.require_current()
+        if action.generation != self.call.facts.generation:
+            raise ApplicationRejected("This call has ended or changed owner")
+        if self.controller and self.controller != action.controller:
+            raise ApplicationRejected("Another automation already controls this call")
+        self.controller = action.controller
+
+    def cancel_deadline(self) -> None:
+        """Disarm only the idle timer acquired by this policy."""
+        deadline, self.deadline = self.deadline, None
+        if deadline is not None:
+            deadline.cancel()
+
+    def arm_deadline(self) -> None:
+        """Time idle custody only while no active execution controls the Call."""
+        self.cancel_deadline()
+        if not self.call.current or self.services.execution_controls(self.controller):
+            return
+        self.deadline = self.call.deadline("idle", self.settings.idle_timeout,
+            lambda: self.call.spawn(self.expire(), name="automation-timeout"))
+
+    async def expire(self) -> None:
+        """Route an idle incoming Call to its fallback or request terminal timeout."""
+        self.deadline = None
+        self.require_current()
+        if self.settings.fallback and not self.call.outgoing:
+            try:
+                await self.forward(self.settings.fallback, on_failure="terminate")
+            except Exception:
+                self.cancel_deadline()
+                self.call.finish(TerminationIntent(TerminalReason.ROUTE_FAILED, detail="fallback_failed"))
+        else:
+            self.call.finish(TerminationIntent(TerminalReason.TIMEOUT,
+                initiator=TerminationInitiator.TIMEOUT))
+
+    async def close(self) -> None:
+        """Disarm idle expiry and drain the policy's unfinished action."""
+        self.cancel_deadline()
+        task = self.operation
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def stopping(self, _reason: str) -> None:
+        """Withdraw idle expiry as soon as the host starts stopping."""
+        self.cancel_deadline()
+
+    async def run_operation(self, action: AutomationAction, operation: Callable[[], Coroutine[object, object, _T]],
+                            *, timeout: float | None) -> _T:
+        """Serialize an admitted action and keep its worker under Call supervision."""
+        self.claim(action)
+        if self.lock.locked():
+            raise ApplicationRejected("An action is already running on this call")
+        async with self.lock:
+            self.cancel_deadline()
+            outgoing = self.call.outgoing
+            owned = self.call.spawn(operation(), name=f"automation-{action.name}")
+            self.operation = owned
+            try:
+                return await self.call.wait_operation(owned, timeout=timeout)
+            except OperationRevoked:
+                if self.call.ending:
+                    raise asyncio.CancelledError from None
+                raise
+            except BaseException:
+                if outgoing:
+                    await self.call.terminate(TerminationIntent(TerminalReason.APPLICATION_FAILED,
+                        detail="automation_action_failed"))
+                raise
+            finally:
+                self.operation = None
+                self.call.discard_output()
+                self.arm_deadline()
+
+    async def play(self, action: AutomationAction, stream_factory: Callable[[], AudioStream],
+                   *, timeout: float | None) -> None:
+        """Answer, wait for output readiness, and play this action's finite stream."""
+        async def announce() -> None:
+            await self.call.answer()
+            self.require_current()
+            await self.call.wait_ready()
+            if not self.call.can_send:
+                raise ApplicationRejected("This caller cannot receive announcement audio")
+            async with aclosing(stream_factory()) as chunks:
+                await self.call.play(chunks, require_delivery=self.call.outgoing)
+            self.require_current()
+        await self.run_operation(action, announce, timeout=timeout)
+
+    async def wait_unanswered(self, action: AutomationAction, duration: float) -> None:
+        """Wait on the Call clock while withholding its final answer."""
+        if self.call.answered or not self.call.ringing:
+            raise ApplicationRejected("Wait without answering requires an unanswered automation call")
+        async def wait() -> None:
+            self.require_current()
+            await self.call.delay(duration)
+            self.require_current()
+        await self.run_operation(action, wait, timeout=None)
+
+    async def collect(self, action: AutomationAction, policy: DigitPolicy) -> CollectedDigits:
+        """Acquire keypad input before answer so an immediate digit is retained."""
+        async def collect() -> CollectedDigits:
+            acquisition = self.call.digits()
+            try:
+                # Admission precedes answer so an immediate peer digit survives.
+                await self.call.answer()
+                result = await acquisition.collect(policy)
+                self.require_current()
+                return {"status": "received" if result.received else "timeout", "digits": result.digits}
+            finally:
+                acquisition.close()
+        return await self.run_operation(action, collect, timeout=None)
+
+    async def send_digits(self, action: AutomationAction, digits: str, *, duration_ms: int, gap_ms: int) -> SentDigits:
+        """Answer and deliver the sequence through the current media attachment."""
+        async def send() -> SentDigits:
+            await self.call.answer()
+            self.require_current()
+            return await self.call.send_digits(digits, duration_ms=duration_ms, gap_ms=gap_ms)
+        return await self.run_operation(action, send, timeout=None)
+
+    async def forward(self, destination: str, *, on_failure: str = "resume", trunk_id: str = "",
+                      ringing_timeout: float | None = None, selection: DestinationSelection | None = None) -> None:
+        """Admit incoming routing after active announcements have finished."""
+        self.require_current()
+        if self.call.outgoing:
+            raise ApplicationRejected("Forward is supported for incoming automation calls")
+        if self.lock.locked():
+            raise ApplicationRejected("Wait for the current announcement before forwarding")
+        self.cancel_deadline()
+        try:
+            await self.call.forward(destination, on_failure=on_failure, trunk_id=trunk_id,
+                ringing_timeout=ringing_timeout, selection=selection)
+        except BaseException:
+            self.arm_deadline()
+            raise
+
+    async def resume(self) -> None:
+        """Restore required media and idle expiry on the retained attachment."""
+        if self.call.answered and not self.call.has_media:
+            await self.call.answer()
+        self.arm_deadline()

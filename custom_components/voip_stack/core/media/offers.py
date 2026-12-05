@@ -7,11 +7,11 @@ from ..audio_format import PcmFormat
 from ..codec_capabilities import codec_available
 from ..codec_policy import DEFAULT_AUDIO_CODECS
 from ..sdp_types import RtpDtmfFormat, RtpPcmFormat
-from .codecs import CODECS
+from ..rtp_codecs import CODECS
 from .capability import constrain_formats
 from .leg import OfferPlan
-from .packet_time import PacketTimes, ReceiverBounds, STANDARD_LADDER_MS, choose_transmit_packet_ms
-from .payload_map import PayloadMap, TELEPHONE_EVENT
+from ..packet_time import PacketTimes, ReceiverBounds, STANDARD_LADDER_MS, choose_transmit_packet_ms
+from ..rtp_payload_map import PayloadMap, TELEPHONE_EVENT
 
 
 def _key(fmt):
@@ -148,7 +148,7 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
                       declared=peer_receives) if direction != "recvonly" else [])
     receives = (_catalog(receive_formats, recv_rtp_formats, receive=True, common=common,
                          capabilities=capabilities, policy=policy, codec_policy=codec_policy,
-                         declared=peer_sends) if direction != "sendonly" else [])
+                         declared=(*peer_sends, *peer_receives)) if direction != "sendonly" else [])
     explicit = send_rtp_formats is not None or recv_rtp_formats is not None
     explicit_rows = list(audio_rtp_formats if audio_rtp_formats is not None else
                          (*(send_rtp_formats or ()), *(recv_rtp_formats or ())))
@@ -169,6 +169,9 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
                     and fmt.encoding not in {"L16", "L24"})
         sends.extend(fmt for fmt in extra_send if additional(fmt))
         receives.extend(fmt for fmt in extra_receive if additional(fmt))
+    # Local receiver support and the peer's transmitter declaration are
+    # different facts. Every advertised mapping must remain locally receivable.
+    local_receive = tuple(receives)
     if known_receive:
         sends = _declared_catalog(sends, peer_receives, explicit=send_rtp_formats is not None,
                                  capabilities=capabilities, receive=False)
@@ -183,12 +186,19 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
             policy.codec_order.index(fmt.encoding) if fmt.encoding in policy.codec_order else len(policy.codec_order),
             ranking.get(_key(fmt), len(ranking))))
     receive_keys = {_key(fmt) for fmt in receives}
+    if direction == "sendrecv":
+        local_receive_keys = {_key(fmt) for fmt in local_receive}
+        sends = [fmt for fmt in sends if _key(fmt) in local_receive_keys]
     if direction == "sendrecv" and (not sends or not receives):
         raise ValueError("No enabled audio codec has the required local directions")
     if direction == "sendonly":
         chosen = sends
     elif direction == "recvonly":
         chosen = receives
+    elif known_send or known_receive:
+        # A complete directional peer need not use the same mapping for its
+        # microphone and speaker. Keep both legal local directions in the SDP.
+        chosen = [*sends, *receives]
     else:
         chosen = [fmt for fmt in sends if _key(fmt) in receive_keys]
     if explicit:
@@ -203,6 +213,9 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
     if not ordered:
         raise ValueError("No enabled audio codec has the required local directions")
     active_receive = [fmt for fmt in receives if _key(fmt) in ordered] if direction != "sendonly" else []
+    advertised_receive = ([fmt for fmt in local_receive if _key(fmt) in ordered]
+                          if direction == "sendrecv" and (known_send or known_receive)
+                          else active_receive)
     def pcm_geometry(pcm):
         wire_pcm = PcmFormat.S24LE if pcm.pcm_format is PcmFormat.S24LE_IN_S32 else pcm.pcm_format
         return pcm.sample_rate, wire_pcm, pcm.channels
@@ -216,7 +229,13 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
                     else max(fixed_times(fmt, receive_formats), default=0))
         return min(envelope, fmt.max_frame_ms) if fmt.max_frame_ms else envelope
 
-    maximum = min((receive_limit(fmt) for fmt in active_receive), default=0)
+    maximum = min((receive_limit(fmt) for fmt in advertised_receive), default=0)
+    if known_send and maximum:
+        declared_times = {item.mapping: item.times.explicit for item in peer_sends}
+        active_receive = [fmt for fmt in active_receive
+                          if not declared_times.get(_key(fmt)) or fmt.frame_ms <= maximum]
+        if not active_receive and direction != "sendonly":
+            raise ValueError("Peer transmit packet times exceed the local receive bound")
     receiver = capabilities or HA_AUDIO_CAPABILITIES
     # Codec ordering ranks mappings, not the local receiver's packet duration.
     # Explicit RTP rows and complete peer sender evidence remain authoritative.
@@ -244,8 +263,8 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
             return False
         if maximum and packet_ms > maximum:
             return False
-        return all(supports_time(fmt, packet_ms, receive=True) for fmt in active_receive)
-    declared = [{fmt.frame_ms for fmt in active_receive if _key(fmt) == mapping}
+        return all(supports_time(fmt, packet_ms, receive=True) for fmt in advertised_receive)
+    declared = [{fmt.frame_ms for fmt in advertised_receive if _key(fmt) == mapping}
                 for mapping in ordered if mapping in receive_keys]
     common_times = set.intersection(*declared) if declared else set()
     # Preserve a duration declared for every mapping before considering a

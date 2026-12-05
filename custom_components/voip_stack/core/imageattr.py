@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 from dataclasses import dataclass
 from fractions import Fraction
 import re
@@ -151,11 +153,12 @@ def _set(value: str) -> ImageSet | None:
             square = 1 in tuple(_ratio(item) for item in values)
     else:
         square = _ratio(sar) == 1
-    par = fields.pop("par", None)
-    if par is not None:
-        if not par.startswith("[") or not par.endswith("]"):
+    par: tuple[Fraction, Fraction] | None = None
+    text = fields.pop("par", None)
+    if text is not None:
+        if not text.startswith("[") or not text.endswith("]"):
             return None  # Optional unsupported form, never reject audio/SDP.
-        low, high = map(_ratio, par[1:-1].split("-"))
+        low, high = map(_ratio, text[1:-1].split("-"))
         if low >= high:
             raise ValueError("invalid picture aspect interval")
         par = low, high
@@ -234,7 +237,7 @@ def merge_image_attributes(first: ImageAttributes | None, second: ImageAttribute
     """Retain split send/recv lines and bounded alternatives in wire order."""
     if first is None:
         return second
-    def merge(a, b):
+    def merge(a: ImageConstraints | None, b: ImageConstraints | None) -> ImageConstraints | None:
         if a is None or a.wildcard:
             return b or a
         if b is None or b.wildcard:
@@ -243,13 +246,31 @@ def merge_image_attributes(first: ImageAttributes | None, second: ImageAttribute
     return ImageAttributes(merge(first.send, second.send), merge(first.recv, second.recv))
 
 
-def constraints_payload(attributes: ImageAttributes | None) -> dict | None:
+class _RangePayload(TypedDict):
+    min: int
+    max: int
+    step: int
+    values: list[int]
+
+
+class _ImageSetPayload(TypedDict):
+    x: _RangePayload
+    y: _RangePayload
+    q: int
+    par: list[float] | None
+
+
+class ImageDirectionPayload(TypedDict):
+    wildcard: bool
+    sets: list[_ImageSetPayload]
+
+
+def constraints_payload(attributes: ImageAttributes | None) -> dict[str, ImageDirectionPayload] | None:
     """Project immutable SDP preferences; the sender chooses using actual frames."""
     if attributes is None:
         return None
-    result = {}
-    for name in ("send", "recv"):
-        constraints = getattr(attributes, name)
+    result: dict[str, ImageDirectionPayload] = {}
+    for name, constraints in (("send", attributes.send), ("recv", attributes.recv)):
         if constraints is None:
             continue
         result[name] = {"wildcard": constraints.wildcard, "sets": [

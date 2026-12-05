@@ -21,58 +21,79 @@ MEDIA_BOUNDARIES = {
     module: responsibility
     for responsibility, modules in {
         "SIP transport, dialogs, offers and permanent signaling callbacks": (
-            "sip_trunk.py", "sip_client.py", "sip_client_types.py", "sip_client_invite.py",
-            "sip_client_offers.py", "sip_endpoint.py", "sip_listener.py", "sip_tcp_server.py",
-            "sip_server_dialogs.py", "sip_server_invite.py", "sip_server_state.py",
-            "sip_server_offers.py", "media_signaling.py", "dtmf.py",
+            "drivers/sip/sip_trunk.py", "drivers/sip/sip_client.py", "drivers/sip/sip_client_types.py", "drivers/sip/sip_client_invite.py",
+            "drivers/sip/sip_client_offers.py", "drivers/sip/sip_endpoint.py", "drivers/sip/sip_listener.py", "drivers/sip/sip_tcp_server.py",
+            "drivers/sip/sip_server_dialogs.py", "drivers/sip/sip_server_invite.py", "drivers/sip/sip_server_state.py",
+            "drivers/sip/sip_server_offers.py", "ha/media/media_signaling.py", "core/dtmf.py",
+            "drivers/sip/sip_participation_driver.py", "drivers/sip/sip_port_connection.py", "drivers/sip/video_renegotiation.py",
+        ),
+        "SIP media offers, committed contracts and SDP answer translation": (
+            "drivers/sip/application_source.py", "drivers/sip/bridge_media_updates.py",
+            "drivers/sip/bridge_signaling.py", "drivers/sip/retained_offer.py",
+            "drivers/sip/media_update.py", "drivers/sip/peer_capabilities.py",
         ),
         "Permanent audio/video transports, codec adaptation and socket allocation": (
-            "media_leg.py", "audio_media_leg.py", "video_media_leg.py", "media_ports.py",
-            "frame_audio_port.py", "rtp_audio_receiver.py", "audio_rtcp.py", "video_transcoder.py",
-            "sip_rtp_bridge.py", "sip_video_relay.py", "video_rtp_keepalive.py", "video_rtcp_worker.py",
+            "pbx/bridge/media_leg.py", "drivers/sip/media_stream.py", "drivers/sip/audio_media_leg.py", "drivers/sip/video_media_leg.py", "drivers/sip/streams.py",
+            "drivers/ws/frame_audio_port.py", "core/media/rtp_audio_receiver.py", "drivers/sip/audio_rtcp.py", "drivers/ws/video_transcoder.py",
+            "drivers/sip/sip_rtp_bridge.py", "drivers/sip/sip_video_relay.py", "drivers/ws/video_rtp_keepalive.py", "drivers/ws/video_rtcp_worker.py",
+            "drivers/ws/frame_sip_video.py", "drivers/ws/video_codec_session.py",
+            "drivers/sip/audio_acquisition.py",
         ),
         "Accepted media contracts, connection preparation and owned attachment changes": (
-            "media_connections.py", "connection_negotiation.py", "media_leg_updates.py",
-            "media_session_updates.py", "media_renegotiation.py", "bridge_media_updates.py",
-            "bridge_video_state.py", "sip_bridge.py", "outbound_bridge_commit.py",
-            "owned_sip_source.py", "pending_sip_destination.py", "local_application.py",
+            "ha/media/media_connections.py", "ha/media/connection_negotiation.py", "drivers/sip/media_leg_updates.py",
+            "drivers/ws/media_session_updates.py", "ha/media/media_renegotiation.py", "ha/media/bridge_media_updates.py",
+            # Committed media attachments select their technical SIP offer adapter.
+            "ha/media/preanswered_offer.py", "ha/media/document_offer.py", "ha/media/application_offer.py",
+            "ha/media/bridge_offer.py", "ha/media/bridge_video_offer.py", "ha/media/source_offer.py",
+            "drivers/sip/bridge_contract.py",
+            "drivers/sip/bridge_video_state.py", "ha/media/sip_bridge.py",
+            "ha/composition/local_application.py",
+            "pbx/bridge/pcm_connection.py",
+            # Translates complete accepted SIP contracts and stages codecs;
+            # admission, membership and committed facts stay in pbx/hold.py.
+            "drivers/sip/hold.py",
+            # Copies declared UAC/UAS fields into the immutable physical audio
+            # contract; it cannot select a participant or an application.
+            "drivers/sip/audio_contract.py",
         ),
         "Browser transport, camera consent and dialog-to-document adaptation": (
-            "audio_ws_view.py", "audio_ws_frames.py", "video_ws_view.py", "video_ws_frames.py",
-            "video_ws_io.py", "video_receive.py", "video_receive_state.py", "video_receive_generation.py",
-            "video_browser_connection.py", "browser_gateway_video.py", "softphone_video_intent.py",
-            "local_video_source.py", "local_call_media.py", "local_softphone_runtime.py",
-            "browser_answer_media.py", "browser_media_connection.py", "browser_dialog_updates.py",
+            "ha/web/audio_ws_view.py", "drivers/ws/audio_ws_frames.py", "ha/web/video_ws_view.py", "drivers/ws/video_ws_frames.py",
+            "drivers/ws/video_ws_io.py", "drivers/ws/video_receive.py", "drivers/ws/video_receive_state.py", "drivers/ws/video_receive_generation.py",
+            "ha/services/softphone_video_intent.py",
+            "local_video_source.py", "ha/media/local_call_media.py",
+            "browser_answer_media.py",
+            "drivers/ws/browser_application_source.py", "drivers/ws/document_connections.py", "ha/media/document_sip_video.py",
         ),
         "Initial endpoint/answer adapters and replacement admission": (
-            "softphone_originate.py", "softphone_answer.py", "automation_originate.py",
-            "browser_replacement.py", "endpoint_dialing.py", "endpoint_routing.py",
-            "endpoint_runtime.py", "endpoint_call_routing.py", "assist_endpoint.py", "trunk_media.py",
-            "inbound_routing/softphone.py", "inbound_routing/local.py", "inbound_routing/bridge.py",
+            "ha/services/softphone_originate.py", "ha/services/softphone_answer.py", "ha/automation/automation_originate.py",
+            "ha/composition/routing/endpoint_dialing.py", "ha/composition/routing/endpoint_routing.py",
+            "ha/composition/endpoint_runtime.py", "ha/composition/endpoint_call_routing.py", "drivers/sip/trunk_media.py",
+            "inbound_routing/local.py", "ha/media/paging_sip.py",
         ),
         "Application PCM processing, mixer ports and application answer contracts": (
-            "conference.py", "paging.py", "browser_paging.py", "mailbox_actions.py", "voicemail_menu.py",
-            "assist_call.py",
+            "drivers/ws/paging.py", "ha/media/mailbox_actions.py", "apps/voicemail/menu.py",
         ),
         "Physical phone discovery owns network discovery sockets, not call media": (
-            "physical_phone_discovery.py",
+            "ha/device/physical_phone_discovery.py",
         ),
     }.items()
     for module in modules
 }
 READ_ONLY_MEDIA = {
-    "call_presentation.py": "Render accepted media formats into a view.",
-    "pbx_media_diagnostics.py": "Read accepted contract diagnostics.",
-    "video_receive_diagnostics.py": "Read counters and port/format diagnostics.",
-    "call_state.py": "Fingerprint owned presentation facts without changing media.",
-    "pbx_runtime.py": "Capture committed accepted media contracts in the canonical snapshot.",
-    "dialog_info.py": "Render accepted contract capabilities for SIP BLF.",
-    "route_decisions.py": "Observe whether the inbound offer has an audio contract before connecting.",
+    "ha/presentation/call_presentation.py": "Render accepted media formats into a view.",
+    "ha/diagnostics/pbx_media_diagnostics.py": "Read accepted contract diagnostics.",
+    "ha/diagnostics/video_receive_diagnostics.py": "Read counters and port/format diagnostics.",
+    'pbx/call/snapshots.py': "Fingerprint owned presentation facts without changing media.",
+    'pbx/runtime/registry.py': "Capture committed accepted media contracts in the canonical snapshot.",
+    "ha/presentation/dialog_info.py": "Render accepted contract capabilities for SIP BLF.",
+    "ha/automation/route_decisions.py": "Observe whether the inbound offer has an audio contract before connecting.",
+    "ha/presentation/call_snapshot.py": "Fingerprint accepted connection formats for committed HA views.",
+    "drivers/sip/progress.py": "Read offered formats before invoking common early-media admission.",
 }
-READ_ONLY_DESCRIPTORS = {"video_receive_diagnostics.py": {"local_rtp_port"}}
+READ_ONLY_DESCRIPTORS = {"ha/diagnostics/video_receive_diagnostics.py": {"local_rtp_port"}}
 CALLBACK_BOUNDARIES = {
-    "sip_client.py", "sip_endpoint.py", "sip_listener.py", "sip_tcp_server.py",
-    "media_signaling.py", "dtmf_events.py", "sip_rtp_bridge.py",
+    "drivers/sip/sip_client.py", "drivers/sip/sip_endpoint.py", "drivers/sip/sip_listener.py", "drivers/sip/sip_tcp_server.py",
+    "drivers/sip/dialog_signaling.py", "ha/presentation/dtmf_events.py", "drivers/sip/sip_rtp_bridge.py",
 }
 MEDIA_CONSTRUCTORS = {
     "RtpPortReservation", "RtpPeer", "VideoRtpPeer", "AudioMediaLeg", "MediaStream",
@@ -83,7 +104,7 @@ MEDIA_CONSTRUCTORS = {
 RAW_MEDIA_CALLS = {
     "socket", "dup", "dup2", "create_datagram_endpoint", "set_protocol",
     "take_audio_socket", "reserve_sip_video_media", "reserve_rtp_pair",
-    "configure_transcoding", "configure_answered_invite_video_relay",
+    "configure_transcoding",
     "build_answer_directional", "build_offer", "build_sdp",
     "prepare_peer_reconfiguration", "prepare_media_update",
     "prepare_video_session_update", "commit_audio_session_update",
@@ -109,11 +130,16 @@ def components(node):
 
 
 def _media_violations(module, tree):
-    # The HA-independent protocol/codec package is itself the low-level owner.
-    if module.startswith("core/") or module in MEDIA_BOUNDARIES:
-        return []
+    media_owner = module.startswith("core/") or module in MEDIA_BOUNDARIES
+    constructors = set() if media_owner else MEDIA_CONSTRUCTORS
+    descriptors = set() if media_owner else DESCRIPTOR_DETAILS
+    details = set() if media_owner else MEDIA_DETAILS
+    raw_calls = set() if media_owner else RAW_MEDIA_CALLS
+    # Only the SIP bridge update applies its peer's accepted answer to a new relay.
+    if module != "drivers/sip/bridge_video_update.py":
+        raw_calls = raw_calls | {"configure_answered_video_relay"}
+    forbidden_details = raw_calls | (set() if module in READ_ONLY_MEDIA else details)
     violations = []
-    forbidden_details = RAW_MEDIA_CALLS | (set() if module in READ_ONLY_MEDIA else MEDIA_DETAILS)
     aliases = {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.ImportFrom, ast.Import)):
@@ -123,14 +149,14 @@ def _media_violations(module, tree):
         if isinstance(node, ast.Attribute):
             chain = components(node)
             if (node.attr in forbidden_details
-                    or (node.attr in MEDIA_DETAILS and isinstance(node.ctx, ast.Store))
-                    or any(aliases.get(name, name) in MEDIA_CONSTRUCTORS for name in chain)):
+                    or (node.attr in details and isinstance(node.ctx, ast.Store))
+                    or any(aliases.get(name, name) in constructors for name in chain)):
                 violations.append(f"{module}:{node.lineno}: {ast.unparse(node)}")
-        if isinstance(node, ast.keyword) and node.arg in DESCRIPTOR_DETAILS:
+        if isinstance(node, ast.keyword) and node.arg in descriptors:
             violations.append(f"{module}:{node.lineno}: descriptor {node.arg}")
         if isinstance(node, ast.Dict):
             for key in node.keys:
-                if (isinstance(key, ast.Constant) and key.value in DESCRIPTOR_DETAILS
+                if (isinstance(key, ast.Constant) and key.value in descriptors
                         and key.value not in READ_ONLY_DESCRIPTORS.get(module, ())):
                     violations.append(f"{module}:{key.lineno}: descriptor {key.value}")
         if not isinstance(node, ast.Call):
@@ -141,12 +167,12 @@ def _media_violations(module, tree):
             violations.append(f"{module}:{node.lineno}: {ast.unparse(node)}")
         if (isinstance(node.func, ast.Name) and node.func.id == "setattr" and len(node.args) >= 2
                 and isinstance(node.args[1], ast.Constant)
-                and node.args[1].value in MEDIA_DETAILS | RAW_MEDIA_CALLS):
+                and node.args[1].value in details | raw_calls):
             violations.append(f"{module}:{node.lineno}: {ast.unparse(node)}")
         chain = components(node.func)
         resolved = tuple(aliases.get(name, name) for name in chain)
-        if resolved and (any(name in MEDIA_CONSTRUCTORS for name in resolved)
-                or resolved[-1] in RAW_MEDIA_CALLS):
+        if resolved and (any(name in constructors for name in resolved)
+                or resolved[-1] in raw_calls):
             violations.append(f"{module}:{node.lineno}: {ast.unparse(node.func)}")
     return violations
 
@@ -194,12 +220,49 @@ def future_feature(peer):
     assert len(_callback_violations(tmp_path)) == 1
 
 
+@pytest.mark.parametrize(
+    "module",
+    [
+        "ha/media/media_ports.py",
+        "drivers/media/future_policy.py",
+        "drivers/future_policy.py",
+        "drivers/sip/future_policy.py",
+    ],
+)
+def test_stream_construction_boundary_is_the_exact_permanent_owner(module):
+    tree = ast.parse('''
+from engine import MediaStream as PermanentStream
+import socket as network
+def prepare(reservation):
+    stream = PermanentStream(12000)
+    network.socket()
+    reservation.take_audio_socket(12000)
+    return stream.rtp_socket
+''')
+    assert module not in MEDIA_BOUNDARIES
+    assert len(_media_violations(module, tree)) == 6
+    assert not _media_violations("drivers/sip/streams.py", tree)
+
+
+def test_only_the_sip_bridge_update_configures_its_new_video_relay():
+    configure = ast.parse("""
+from drivers.sip.bridge_contract import configure_answered_video_relay as apply_answer
+apply_answer(invite, dialog, relay, codecs=codecs)
+""")
+    owner = "drivers/sip/bridge_video_update.py"
+    assert not _media_violations(owner, configure)
+    assert _media_violations(owner, ast.parse("reservation.take_audio_socket()"))
+    for module in ("pbx/routing.py", "apps/dial.py", "apps/voicemail/menu.py"):
+        assert _media_violations(module, configure) == [f"{module}:3: apply_answer"]
+
+
 def test_projection_can_read_contract_but_cannot_construct_or_mutate_media():
-    assert not _media_violations("call_presentation.py", ast.parse("value = contract.send_format"))
-    assert _media_violations("call_presentation.py", ast.parse("AudioMediaLeg()"))
-    assert _media_violations("call_presentation.py", ast.parse("peer.take_audio_socket()"))
-    assert _media_violations("call_presentation.py", ast.parse("contract.send_format = other"))
-    assert _media_violations("call_presentation.py", ast.parse('setattr(contract, "send_format", other)'))
+    for module in READ_ONLY_MEDIA:
+        assert not _media_violations(module, ast.parse("value = contract.send_format"))
+        assert _media_violations(module, ast.parse("AudioMediaLeg()"))
+        assert _media_violations(module, ast.parse("peer.take_audio_socket()"))
+        assert _media_violations(module, ast.parse("contract.send_format = other"))
+        assert _media_violations(module, ast.parse('setattr(contract, "send_format", other)'))
 
 
 def test_legacy_transport_moving_layer_is_not_imported_by_the_component():

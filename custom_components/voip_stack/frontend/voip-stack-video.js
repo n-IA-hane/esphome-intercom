@@ -216,9 +216,6 @@ export class VoipStackVideo extends EventTarget {
       this._endpointId === endpointId
     ) return true;
     await this.close();
-    if (!window.isSecureContext) {
-      throw new Error("SIP video requires a secure browser context");
-    }
     const generation = ++this._generation;
     this._callId = callId;
     this._endpointId = endpointId;

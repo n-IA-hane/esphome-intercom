@@ -1,5 +1,10 @@
 """Real owned H264/JPEG media crosses the retained parking video owner."""
 
+from custom_components.voip_stack.core.media import sockets as media_sockets
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from collections import defaultdict
 from io import BytesIO
@@ -28,17 +33,18 @@ pytestmark = pytest.mark.ha
 async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
     registered_phones, trunks, monkeypatch, tmp_path, jpeg_fps, enabled, socket_enabled,
 ):
-    from custom_components.voip_stack.const import CONF_VIDEO_TRANSCODING
+    from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_TRANSCODING
     from custom_components.voip_stack.core import rtp, sdp, video_rtp
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.parking import get_parking_lot
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_registrar import SipAccount
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.endpoint_routing import assemble_directory_entries
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
-    from custom_components.voip_stack import video_transcoder, media_ports
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.directory.entries import assemble_directory_entries
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.drivers.ws import video_transcoder
+    from custom_components.voip_stack.ha.media import media_ports
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     runtime = trunks
     runtime.runtime.transport_config[CONF_VIDEO_TRANSCODING] = enabled
@@ -113,7 +119,7 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         try:
-            jpeg_socket, rtcp_socket = media_ports.bind_sip_video_sockets(port)
+            jpeg_socket, rtcp_socket = media_sockets.bind_sip_video_sockets(port)
             break
         except OSError:
             continue
@@ -122,7 +128,7 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
     sockets = [audio_socket, jpeg_socket, rtcp_socket]
     jpeg = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=jpeg_fps)
     username = "owned-jpeg-picker"
-    registrar = runtime.calls.component("registrar")
+    registrar = _integration_services(runtime.hass).get("registrar")
     original_accounts = list(registrar.accounts.values())
     registrar.update_accounts([*original_accounts, SipAccount(username, username, PASSWORD)])
     runtime.runtime.endpoints.register(PhoneEndpoint(endpoint_id=username, name=username, username=username, kind=EndpointKind.SIP_ACCOUNT))
@@ -156,19 +162,35 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
         assert binding.source_port == picker.local_sip_port
         runtime.roster[:] = assemble_directory_entries(runtime.hass, [], registrar.registered_roster_entries())
         result = await picker.invite(target="701", remote_host="127.0.0.1", remote_sip_port=runtime.runtime.transport_config["sip_port"], timeout=3)
-        if not enabled:
-            assert result != "in_call"
-            await wait_for(lambda: lot.calls["701"].claim is None)
-            assert lot.calls["701"].session is session and session.live
-            assert media.video_hold is held and held.current and media.transport is audio
-            assert (source_stream.rtp_socket.fileno(), source_stream.rtcp_socket.fileno(),
-                source_stream.rtp_transport, source_stream.rtcp_transport, source_stream.lease) == source_identity
-            assert not video._transcode.transcoders and not video._staged_peers
-            return
         assert result == "in_call"
         watcher = asyncio.create_task(picker.wait_for_dialog_termination())
         await wait_for(lambda: not lot.calls)
         resumed = runtime.calls.resource_for(session.call_id, "relay")
+        if not enabled:
+            # Both phones offered compatible audio. JPEG is optional and cannot
+            # pass through to the H.264 peer without an enabled converter.
+            from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+            answer_sdp = sip_endpoint_manager(runtime.hass).local_sdp_for_call(picker.dialog.call_id)
+            assert "m=video 0 " in answer_sdp and sdp.parse_video_sdp(answer_sdp) is None
+            assert picker.dialog.video_format is None and picker.dialog.remote_video_rtp_port == 0
+            assert resumed.video_relay is None
+            assert session.live and resumed.left_transport is audio
+            assert (source_stream.rtp_socket.fileno(), source_stream.rtcp_socket.fileno(),
+                source_stream.rtp_transport, source_stream.rtcp_transport, source_stream.lease) == source_identity
+            assert not spawned and not video._transcode.transcoders and not video._staged_peers
+            peer_format = picker.dialog.send_format
+            samples = round(peer_format.sample_rate * peer_format.frame_ms / 1000)
+            payload = b"\x08\x00" * samples
+            assert peer_format.encoding == "L16" and peer_format.channels == 1
+            remote = (picker.dialog.remote_rtp_host, picker.dialog.remote_rtp_port)
+            for seq in range(10):
+                await runtime.hass.loop.sock_sendto(audio_socket, rtp.build_packet(rtp.RtpPacket(
+                    peer_format.payload_type, seq, samples * seq, 0x78112, payload)), remote)
+                await asyncio.sleep(peer_format.frame_ms / 1000)
+            await wait_for(lambda: resumed.right_rx_packets and resumed.left_tx_packets)
+            data = await asyncio.wait_for(runtime.hass.loop.sock_recv(audio_socket, 4096), 2)
+            assert rtp.parse_packet(data).payload_type == picker.dialog.recv_format.payload_type
+            return
         previous_video, video = video, resumed.video_relay
         assert resumed.left_transport is audio and video.left_stream is source_stream
         assert previous_video.stopping and not held.current
@@ -214,7 +236,7 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
         left_worker = video._transcode.transcoders["left"]
         left_pid = left_worker.process.pid
         server_dialog = next(endpoint.active_dialogs[picker.dialog_ids.call_id]
-            for endpoint in runtime.calls.component("udp_listener")._dialog_endpoints()
+            for endpoint in _integration_services(runtime.hass).get("udp_listener")._dialog_endpoints()
             if picker.dialog_ids.call_id in endpoint.active_dialogs)
         resume_start = 0
         for direction, active in (("recvonly", {"left"}), ("sendrecv", {"left", "right"})):
@@ -254,7 +276,7 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
             sock.close()
         await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions, timeout=5)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
         assert not runtime.calls.endpoint_claims_snapshot()
         assert not video._transcode.transcoders
         assert all(process.returncode is not None for process in processes)

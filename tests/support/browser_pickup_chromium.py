@@ -11,6 +11,9 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from chromium_driver_input import input_lines
+from worker_websocket_observer import observe_websockets
+
 base, wav, output, user_id = sys.argv[1:]
 assert urlsplit(base).hostname in {"127.0.0.1", "localhost"}
 output = Path(output)
@@ -33,6 +36,60 @@ with sync_playwright() as runner:
     )
     page = context.new_page()
     page.set_default_timeout(8000)
+    # Keep references to actual browser resources after the product detaches
+    # them. Observing only the current engine fields would miss a leaked
+    # predecessor, and closing Chromium would hide that leak completely.
+    page.add_init_script("""(() => {
+      const tracks = new Map(), contexts = [], sockets = [];
+      const capture = navigator.mediaDevices.getUserMedia;
+      navigator.mediaDevices.getUserMedia = function(...args) {
+        const result = Reflect.apply(capture, this, args);
+        result.then(stream => {
+          for (const track of stream.getTracks()) {
+            if (tracks.has(track)) continue;
+            const row = {track, stops: 0};
+            tracks.set(track, row);
+            const stop = track.stop;
+            track.stop = function(...values) {
+              row.stops++;
+              return Reflect.apply(stop, this, values);
+            };
+          }
+        }, () => {});
+        return result;
+      };
+      const NativeAudioContext = window.AudioContext;
+      window.AudioContext = new Proxy(NativeAudioContext, {
+        construct(target, args, newTarget) {
+          const value = Reflect.construct(target, args, newTarget);
+          contexts.push(value);
+          return value;
+        },
+      });
+      const NativeWebSocket = window.WebSocket;
+      window.WebSocket = new Proxy(NativeWebSocket, {
+        construct(target, args, newTarget) {
+          const value = Reflect.construct(target, args, newTarget);
+          sockets.push(value);
+          return value;
+        },
+      });
+      window.observeBrowserResources = () => ({
+        tracks: [...tracks.values()].map(({track, stops}) => ({
+          id: track.id, kind: track.kind, state: track.readyState, stop_calls: stops,
+        })),
+        audio_contexts: contexts.map((value, index) => ({
+          id: index, state: value.state, sample_rate: value.sampleRate,
+        })),
+        media_sockets: sockets.filter(value => ['/api/voip_stack/ws', '/api/voip_stack/video_ws']
+          .includes(new URL(value.url).pathname)).map((value, index) => ({
+            id: index, path: new URL(value.url).pathname, state: value.readyState,
+            buffered_bytes: value.bufferedAmount,
+          })),
+        control_sockets: sockets.filter(value => new URL(value.url).pathname === '/control/ws')
+          .map(value => ({state: value.readyState})),
+      });
+    })();""")
     errors = []
     messages = []
     formats = {}
@@ -54,14 +111,13 @@ with sync_playwright() as runner:
         ),
     )
     cdp = context.new_cdp_session(page)
-    cdp.send("Network.enable")
-    cdp.on(
-        "Network.webSocketCreated",
-        lambda event: sockets.update({event["requestId"]: event["url"]}) or (
-            (media.add(event["requestId"]), wire_events.append({
-                "event": "audio_ws_created", "request_id": event["requestId"]}))
-            if "/api/voip_stack/ws?" in event["url"] else None),
-    )
+    observer = None
+
+    def created(event):
+        sockets[event["requestId"]] = event["url"]
+        if "/api/voip_stack/ws?" in event["url"]:
+            media.add(event["requestId"])
+            wire_events.append({"event": "audio_ws_created", "request_id": event["requestId"]})
 
     def frame(event, direction):
         request = event["requestId"]
@@ -96,9 +152,10 @@ with sync_playwright() as runner:
             assert value[0] == 1
             audio.setdefault((request, direction), bytearray()).extend(value[1:])
 
-    cdp.on("Network.webSocketFrameReceived", lambda event: frame(event, "rx"))
-    cdp.on("Network.webSocketFrameSent", lambda event: frame(event, "tx"))
     try:
+        observer = observe_websockets(cdp, created=created,
+            frame_received=lambda event: frame(event, "rx"),
+            frame_sent=lambda event: frame(event, "tx"))
         page.goto(base)
         page.evaluate(
             """async ({userId,surface}) => {
@@ -148,10 +205,10 @@ with sync_playwright() as runner:
           card._ensureHaSoftphoneAudioPath=function(snapshot){
             const result=ensure.call(this,snapshot);
             if(window.audioPathObservations.length<500)window.audioPathObservations.push({
-              last_sip_event:snapshot.last_sip_event,call_id:snapshot.call_id,
+              media_prepared:snapshot.media_prepared,last_sip_event:snapshot.last_sip_event,call_id:snapshot.call_id,
               generation:snapshot.generation,can_attach_media:snapshot.can_attach_media,
               starting:card._starting,intent:engine._mediaIntent?.endpointId,
-              attachPending:!!engine._sessionAttachPromise,ownedCallId:engine.softphoneCallIdFor(snapshot.endpoint_id)});
+              attachPending:!!engine._sessionAttachPromise,localMediaCallId:engine.localMediaCallIdFor(snapshot.endpoint_id)});
             return result;
           };
         }""",
@@ -161,7 +218,7 @@ with sync_playwright() as runner:
             page.evaluate("""() => {
               let count = 0;
               const snapshot = () => ({call: engine._callId,
-                claim: engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
+                claim: engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
                 cleanup: !!engine._mediaCleanupPromise, socket: engine._ws?.readyState,
                 direction:engine._audioDirection, mode:engine._audioMode,
                 capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream});
@@ -188,7 +245,7 @@ with sync_playwright() as runner:
               }
             }""")
         print(json.dumps({"result": "ready"}), flush=True)
-        for line in sys.stdin:
+        for line in input_lines(page, sys.stdin):
             command = json.loads(line)
             action = command["action"]
             try:
@@ -244,7 +301,7 @@ with sync_playwright() as runner:
                     # every other control request currently in flight has settled.
                     # No READY, claim or resume is injected by this observer.
                     page.wait_for_function("""() =>
-                      audioPathObservations.some(row=>row.last_sip_event==='BROWSER_MEDIA_PREPARED') &&
+                      audioPathObservations.some(row=>row.media_prepared===true) &&
                       requestLog.every(row=>!row.pending || (row.type==='call_service' && row.service==='call' && row.destination==='701'))
                     """, timeout=6000)
                     page.evaluate("() => new Promise(resolve=>requestAnimationFrame(()=>queueMicrotask(resolve)))")
@@ -254,6 +311,33 @@ with sync_playwright() as runner:
                     result = True
                 elif action == "stats":
                     page.wait_for_timeout(10)
+                    browser_state = page.evaluate("""() => {
+                      const state = card._softphoneSnapshot;
+                      return {
+                        requests: requestLog,
+                        browser_resources: observeBrowserResources(),
+                        server_snapshot: state ? {
+                          endpoint_id: state.endpoint_id, call_id: state.call_id,
+                          generation: state.generation, state: state.state,
+                          can_attach_media: state.can_attach_media, media_owner: state.media_owner,
+                        } : null,
+                        audio_path_observations: audioPathObservations,
+                        progress: {starting:card._starting,
+                          intent:engine._mediaIntent?.endpointId,
+                          phoneOperations:engine._phoneCommands.pendingCount,
+                          attachPending:!!engine._sessionAttachPromise,
+                          localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),
+                          localMediaResources:engine._localMediaResources.size,
+                          pending:requestLog.filter(row=>row.pending)},
+                        dashboard: window.dashboard ? {
+                          owner:dashboard._owner(),pending:dashboard._pending,
+                          tiles:[...dashboard._tiles.values()].map(tile=>tile.main.getAttribute('aria-label')),
+                          error:dashboard._error} : null,
+                        control_events: controlEvents.filter(message=>message.type==='event'||message.success===false),
+                        card: {state:card._softphoneSnapshot?.state,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive}
+                      };
+                    }""")
+                    observer.check()
                     files = []
                     for (identity, direction), data in audio.items():
                         path = output / (
@@ -268,33 +352,20 @@ with sync_playwright() as runner:
                                 "bytes": len(data),
                             }
                         )
+                    # Worker sockets have a separate JS realm. CDP supplies
+                    # their observed lifecycle; bufferedAmount is not inferred.
+                    browser_state["browser_resources"]["media_sockets"].extend(observer.worker_media_sockets())
                     result = {
-                        "formats": formats,
-                        "calls": calls,
+                        "formats": dict(formats),
+                        "calls": dict(calls),
                         "streams": files,
-                        "messages": messages,
-                        "errors": errors,
+                        "messages": list(messages),
+                        "errors": list(errors),
+                        "worker_observer": observer.snapshot(),
                         "media_connections": len(media),
-                        "wire_events": wire_events,
-                        "requests": page.evaluate("() => requestLog"),
-                        "audio_path_observations": page.evaluate("() => audioPathObservations"),
-                        "progress": page.evaluate("""() => ({starting:card._starting,
-                          intent:engine._mediaIntent?.endpointId,
-                          dashboardOperations:engine._dashboardOperations.size,
-                          attachPending:!!engine._sessionAttachPromise,
-                          ownedCallId:engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id),
-                          pending:requestLog.filter(row=>row.pending)})"""),
+                        "wire_events": list(wire_events),
                         "surface": surface,
-                        "dashboard": page.evaluate("""() => window.dashboard ? {
-                          owner:dashboard._owner(),pending:dashboard._pending,
-                          tiles:[...dashboard._tiles.values()].map(tile=>tile.main.getAttribute('aria-label')),
-                          error:dashboard._error} : null"""),
-                        "control_events": page.evaluate(
-                            "()=>controlEvents.filter(message=>message.type==='event'||message.success===false)"
-                        ),
-                        "card": page.evaluate(
-                            "()=>({state:card._softphoneSnapshot?.state,callId:engine._callId,ownedCallId:engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive})"
-                        ),
+                        **browser_state,
                     }
                 elif action == "close":
                     page.evaluate("()=>card.remove()")
@@ -310,4 +381,10 @@ with sync_playwright() as runner:
         print(json.dumps({"error": str(error)}), flush=True)
         raise
     finally:
-        browser.close()
+        try:
+            if observer is not None:
+                observer.close()
+                (output / "worker-websocket-observer.json").write_text(
+                    json.dumps(observer.snapshot(), indent=2) + "\n")
+        finally:
+            browser.close()

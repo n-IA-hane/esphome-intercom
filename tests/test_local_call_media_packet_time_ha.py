@@ -1,5 +1,7 @@
 """Local application media normalizes valid wire packet times before resampling."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -15,9 +17,12 @@ import pytest
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia, LOCAL_PCM_FORMAT
+from custom_components.voip_stack.ha.media.local_call_media import LOCAL_PCM_FORMAT
+from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_audio
+from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
-from custom_components.voip_stack.media_ports import RtpPortReservation
+from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
 from tests.test_automation_originate_ha import lab as lab
 
 pytestmark = pytest.mark.ha
@@ -27,7 +32,7 @@ pytestmark = pytest.mark.ha
 async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_envelope(
     lab, monkeypatch, tmp_path, packet_times
 ):
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     reservation.bind_audio_sockets()
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))
@@ -36,7 +41,7 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
         "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
         f"m=audio {peer.getsockname()[1]} RTP/AVP 96\r\na=rtpmap:96 L16/48000/1\r\n"
         "a=ptime:10\r\na=maxptime:10\r\na=sendrecv\r\n")
-    selected = sdp.negotiate_directional(body, [AudioFormat(48000, frame_ms=10)],
+    selected = media_inputs.negotiate_directional(body, [AudioFormat(48000, frame_ms=10)],
         [AudioFormat(48000, frame_ms=20)], local_capabilities=AudioCapabilities(receive_payload_bytes=1920))
     assert selected is not None
     assert (selected.send.frame_ms, selected.recv.frame_ms, selected.recv.max_frame_ms) == (10, 20, 20)
@@ -47,8 +52,11 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
         selected.send, selected.recv, recv_formats=selected.recv_formats,
         local_audio_direction="recvonly", remote_sdp=body)
     lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="peer", callee="app")
-    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=AsyncMock())
+    audio_leg = acquire_leg_audio(lab.hass, contract, reservation.ports[0], reservation=reservation)
+    media = bind_local_call_media(
+        lab.hass, invite=contract, port=audio_leg, reservation=reservation,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=AsyncMock(),
+    )
     converted_native = []
     original_convert = PcmFrameConverter.convert
     def convert(converter, pcm, **kwargs):
@@ -109,21 +117,22 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
         await media.stop()
         await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         peer.close()
-        assert reservation.released and not lab.runtime.rtp_port_pool.get("used")
+        assert reservation.released and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("packet_samples", [(160, 160), (320,), (256, 64), (159, 161), (160, 160, 159), (640,)])
 async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples(lab, packet_samples):
     """Exercise the legacy 16 kHz A-law media contract, without claiming SIP admission."""
-    from custom_components.voip_stack.assist_runtime import AssistMediaSession as AssistMediaSession
-
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     fmt = sdp.RtpPcmFormat(120, "PCMA", 16000, 1, 16, max_frame_ms=40)
     contract = LocalAudioContract("fritzbox-short-packets", "192.0.2.2", 40000, fmt, fmt,
                                   local_audio_direction="recvonly")
     lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="peer", callee="app")
-    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=AsyncMock())
+    audio_leg = acquire_leg_audio(lab.hass, contract, reservation.ports[0], reservation=reservation)
+    media = bind_local_call_media(
+        lab.hass, invite=contract, port=audio_leg, reservation=reservation,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=AsyncMock(),
+    )
     # Independent G.711 A-law codewords: D5 is +8 and 55 is -8.
     total = sum(packet_samples)
     wire = (bytes((0xD5, 0x55)) * ((total + 1) // 2))[:total]
@@ -167,15 +176,16 @@ async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples
 
 @pytest.mark.parametrize("packet_samples", [(80, 80), (160,)])
 async def test_standard_8khz_pcma_keeps_fixed_resampling_quantum_and_assist_16khz_output(lab, monkeypatch, packet_samples):
-    from custom_components.voip_stack.assist_runtime import AssistMediaSession as AssistMediaSession
-
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)
     contract = LocalAudioContract("standard-g711", "192.0.2.2", 40000, fmt, fmt,
                                   local_audio_direction="recvonly")
     lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="peer", callee="app")
-    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=AsyncMock())
+    audio_leg = acquire_leg_audio(lab.hass, contract, reservation.ports[0], reservation=reservation)
+    media = bind_local_call_media(
+        lab.hass, invite=contract, port=audio_leg, reservation=reservation,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=AsyncMock(),
+    )
     decoded, converted = [], []
     detach = media.decoder.add_pcm_observer(lambda pcm, _fmt: decoded.append(pcm))
     convert = PcmFrameConverter.convert

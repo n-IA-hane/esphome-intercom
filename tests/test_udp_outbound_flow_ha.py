@@ -1,9 +1,17 @@
 """Authenticated outbound routing and ordinary UDP dialog routing stay distinct."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
-from contextlib import ExitStack
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import replace
 import errno
 import secrets
@@ -19,11 +27,11 @@ import pytest
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack import sip_runtime
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.sip import signaling as sip_runtime
 from tests.test_automation_originate_ha import lab as lab, dial
 from tests.test_trunk_calls_ha import trunks as trunks, sip_test_account
 
@@ -112,7 +120,7 @@ class WirePhone(asyncio.DatagramProtocol):
 
 @pytest.fixture
 async def wire_lab(trunks, request):
-    from custom_components.voip_stack.runtime_data import sip_endpoint_manager, sip_registrar
+    from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager, sip_registrar
 
     lab = trunks
     registrar = sip_registrar(lab.hass)
@@ -141,14 +149,55 @@ async def wire_lab(trunks, request):
     try:
         yield SimpleNamespace(lab=lab, registrar=registrar, manager=manager,
             listener=("127.0.0.1", listener_port), a=phones[0], b=phones[1], tcp_socket=tcp_socket,
-            idle_ports=set(lab.runtime.rtp_port_pool.get("used", ())))
+            idle_ports=set(lab.runtime.rtp_port_pool.snapshot().used_ports))
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         for phone in phones:
             phone.transport.close()
         if tcp_socket is not None:
             tcp_socket.close()
+
+
+@asynccontextmanager
+async def document_contact(lab, endpoint, user, document_id):
+    """Admit a real account contact without rebuilding a routing snapshot."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from .browser_document_test_inputs import connect_browser
+
+    entity = er.async_get(lab.hass).async_get_or_create(
+        "event", "voip_stack", endpoint.endpoint_id + "_wire_call",
+        config_entry=config_entry(lab.hass),
+        suggested_object_id=endpoint.endpoint_id + "_wire_call",
+    )
+    lab.runtime.endpoints.update(endpoint.endpoint_id,
+        entity_ids=tuple(endpoint.entity_ids) + (entity.entity_id,))
+    documents = bind_entry_documents(lab.hass, lab.runtime)
+    contact = connect_browser(lab.runtime, endpoint.endpoint_id,
+        document_id=document_id, user_id=user.id)
+    try:
+        yield Context(user_id=user.id)
+    finally:
+        documents.withdraw(contact)
+
+
+async def call_from_document(lab, endpoint, document_id, context, resources, data):
+    """Run the service against its actual descriptor, frame owner and READY."""
+    from .document_media_test_inputs import connected_document
+
+    command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call",
+        {**data, "media_client_id": document_id}, blocking=True, context=context))
+    try:
+        document = await resources.enter_async_context(connected_document(
+            lab, endpoint.endpoint_id, document_id, command=command))
+        await command
+        return document
+    finally:
+        if not command.done():
+            command.cancel()
+        await asyncio.gather(command, return_exceptions=True)
 
 
 async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120):
@@ -325,8 +374,9 @@ async def test_registered_udp_transport_policy_resets_with_its_flow_owner(wire_l
 
 async def test_public_register_ack_never_exposes_stale_routing_snapshot(wire_lab, monkeypatch):
     """Observe REGISTER200 while an explicitly older refresh is still pending."""
-    from custom_components.voip_stack import peer_snapshot, sip_capabilities
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory, routing_snapshot
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.sip import capabilities as sip_capabilities
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory, routing_snapshot
 
     wire = wire_lab
     first_started, release = asyncio.Event(), asyncio.Event()
@@ -369,83 +419,101 @@ async def test_public_register_ack_never_exposes_stale_routing_snapshot(wire_lab
 
 
 @pytest.mark.parametrize("ha_binding", [False, True])
-async def test_immediate_browser_call_and_unregister_use_current_binding_owner(wire_lab, monkeypatch, ha_binding):
+async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
+    wire_lab, monkeypatch, hass_admin_user, ha_binding,
+):
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack import endpoint_runtime, softphone_originate
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import routing_snapshot
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
-    from custom_components.voip_stack.local_softphone_runtime import async_setup_local_softphone_bridge, async_shutdown_local_softphone_bridge
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import routing_snapshot
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
 
     wire, lab = wire_lab, wire_lab.lab
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", roster_from_peers)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", roster_from_peers)
     endpoint = PhoneEndpoint(endpoint_id="wire-account", username="outbound-phone", name="Wire account",
         kind=EndpointKind.SIP_ACCOUNT, device_id="wire-account-device")
     source = PhoneEndpoint(endpoint_id="wire-browser", username="wire-browser", name="Browser source",
-        kind=EndpointKind.BROWSER, device_id="wire-browser-device", availability="available")
+        kind=EndpointKind.BROWSER, device_id="wire-browser-device")
     lab.runtime.endpoints.register(endpoint)
     lab.runtime.endpoints.register(source)
     bindings = None
     if ha_binding:
-        async_setup_local_softphone_bridge(lab.hass)
         entry = lab.hass.config_entries.async_entries("voip_stack")[0]
         bindings = HaCardBindings(lab.hass, entry, lab.runtime,
             lambda ids: recompute_account_availability(lab.hass, ids))
         lab.runtime.ha_bindings = bindings
         await bindings.async_start()
-        await bindings.async_set_popup_binding("test-user", "unregister-keeps-ha-binding", endpoint.endpoint_id, True)
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
+        await bindings.async_set_popup_binding(hass_admin_user.id,
+            "unregister-keeps-ha-binding", endpoint.endpoint_id, True)
+        assert bindings.has_binding(endpoint.endpoint_id)
+    recompute_account_availability(lab.hass, endpoint.endpoint_id)
+    assert not lab.runtime.browser_documents.count(endpoint.endpoint_id)
+    assert lab.runtime.endpoints.require(endpoint.endpoint_id).availability.value == "offline"
+    assert lab.runtime.transport_config["advertise_host"] == "127.0.0.1"
     monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
 
-    async def call():
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": endpoint.name, "media_client_id": "binding-owner-test",
-        }, blocking=True)
-
-    async def hangup():
-        identity = lab.runtime.endpoints.require(source.endpoint_id).active_call_id
-        if identity and (session := lab.calls.get_session(identity)) is not None:
-            await lab.hass.services.async_call("voip_stack", "hangup", {
-                "device_id": source.device_id, "call_id": identity,
-            }, blocking=True)
-            await asyncio.wait_for(session.terminated.wait(), 2)
-
-    try:
-        await register_phone(wire, outbound=False, discover=False)
-        await call()
-        _invite, _address = await wire.a.receive("INVITE")
-        await wire.b.receive("ACK")
-        await hangup()
-        await wire.b.receive("BYE")
-        # Keep the old public projection deliberately unchanged. The actual
-        # REGISTER owner still authenticates and commits the removal normally.
-        lab.runtime.directory.replace(routing_snapshot(lab.runtime))
-        monkeypatch.setattr(endpoint_runtime, "_refresh_directory", AsyncMock())
-        await register_phone(wire, outbound=False, discover=False, cseq=3, expires=0)
-        row = next(row for row in routing_snapshot(lab.runtime) if row.metadata.get("endpoint_id") == endpoint.endpoint_id)
-        assert not row.metadata.get("sip_contacts") and not row.sip_uri
-        assert bool(row.metadata.get("local_ha")) is ha_binding
-        assert lab.runtime.endpoints.require(endpoint.endpoint_id).availability.value == ("available" if ha_binding else "offline")
+    async with AsyncExitStack() as resources:
+        context = await resources.enter_async_context(document_contact(
+            lab, source, hass_admin_user, "binding-owner-test"))
         if ha_binding:
-            await call()
+            await resources.enter_async_context(document_contact(
+                lab, endpoint, hass_admin_user, "binding-destination-test"))
+
+        async def call():
+            return await call_from_document(lab, source, "binding-owner-test", context, resources,
+                {"device_id": source.device_id, "destination": endpoint.name})
+
+        async def hangup():
             identity = lab.runtime.endpoints.require(source.endpoint_id).active_call_id
-            assert lab.runtime.endpoints.require(endpoint.endpoint_id).active_call_id == identity
-            assert lab.runtime.softphones[endpoint.endpoint_id]["state"] == "ringing"
-        else:
-            with pytest.raises(ServiceValidationError):
+            if identity and (session := lab.calls.get_session(identity)) is not None:
+                await lab.hass.services.async_call("voip_stack", "hangup", {
+                    "device_id": source.device_id, "call_id": identity,
+                }, blocking=True, context=context)
+                await asyncio.wait_for(session.terminated.wait(), 2)
+
+        try:
+            await register_phone(wire, outbound=False, discover=False)
+            await call()
+            _invite, _address = await wire.a.receive("INVITE")
+            await wire.b.receive("ACK")
+            await hangup()
+            await wire.b.receive("BYE")
+            # Keep the old public projection deliberately unchanged. The actual
+            # REGISTER owner authenticates and commits removal normally.
+            lab.runtime.directory.replace(routing_snapshot(lab.runtime))
+            monkeypatch.setattr(endpoint_runtime, "_refresh_directory", AsyncMock())
+            await register_phone(wire, outbound=False, discover=False, cseq=3, expires=0)
+            row = next(row for row in routing_snapshot(lab.runtime)
+                if row.metadata.get("endpoint_id") == endpoint.endpoint_id)
+            assert not row.metadata.get("sip_contacts") and not row.sip_uri
+            assert bool(row.metadata.get("local_ha")) is ha_binding
+            assert lab.runtime.endpoints.require(endpoint.endpoint_id).availability.value == (
+                "available" if ha_binding else "offline")
+            if ha_binding:
+                assert lab.runtime.browser_documents.count(endpoint.endpoint_id) == 1
                 await call()
-        assert sum(request.method == "INVITE" for request in wire.a.requests) == 1
-    finally:
-        await hangup()
-        if bindings is not None:
-            await bindings.async_close()
-            async_shutdown_local_softphone_bridge(lab.hass)
-        assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()
-        assert set(lab.runtime.rtp_port_pool.get("used", ())) == wire.idle_ports
-
-
+                identity = lab.runtime.endpoints.require(source.endpoint_id).active_call_id
+                # RouteLaunch acknowledges admission before the candidate's
+                # actual ringing publication. Observe that commit explicitly.
+                async with asyncio.timeout(2):
+                    while lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") != "ringing":
+                        await asyncio.sleep(0)
+                assert lab.runtime.endpoints.require(endpoint.endpoint_id).active_call_id == identity
+                assert lab.runtime.softphones[endpoint.endpoint_id]["state"] == "ringing"
+            else:
+                with pytest.raises(ServiceValidationError):
+                    await call()
+            assert sum(request.method == "INVITE" for request in wire.a.requests) == 1
+        finally:
+            await hangup()
+            if bindings is not None:
+                await bindings.async_close()
+                lab.runtime.ha_bindings = None
+            assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()
+            assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
 
 
 @pytest.mark.parametrize(("source_selector", "name", "dialed", "update_name"), [
@@ -456,75 +524,80 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(w
     ("browser-account", "Casa", "Casa", None),
 ])
 async def test_browser_call_displays_the_party_on_the_sip_dialog(
-    wire_lab, monkeypatch, source_selector, name, dialed, update_name
+    wire_lab, monkeypatch, hass_admin_user, source_selector, name, dialed, update_name
 ):
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
     from .test_sip_capabilities_ha import wait_until
 
     wire, lab = wire_lab, wire_lab.lab
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", roster_from_peers)
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", roster_from_peers)
     monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     phone = PhoneEndpoint(endpoint_id="sip:outbound-phone", device_id="cb3c03b0289b4348aa939d83c9324dfd",
         kind=EndpointKind.SIP_ACCOUNT, username="outbound-phone", name=name, extension="204")
     source = PhoneEndpoint(endpoint_id="browser-account", device_id="5b8d0533e81d442e9c46e40b043406ad",
         kind=EndpointKind.SIP_ACCOUNT, username="browser-account-user", name="Banco@Hotel",
-        extension="205", availability="available")
+        extension="205")
     lab.runtime.endpoints.register(phone)
     lab.runtime.endpoints.register(source)
-    await register_phone(wire, outbound=False, discover=False)
-    respond = wire.a.respond
-    pending = asyncio.Queue()
+    async with AsyncExitStack() as resources:
+        context = await resources.enter_async_context(document_contact(
+            lab, source, hass_admin_user, "card-test"))
+        await register_phone(wire, outbound=False, discover=False)
+        respond = wire.a.respond
+        pending = asyncio.Queue()
 
-    def ring(request, address, *, body=b"", headers=()):
-        if request.method != "INVITE":
-            return respond(request, address, body=body, headers=headers)
-        pending.put_nowait((request, address, body, headers))
-        provisional = sip.build_uas_response(request, 180, "Ringing", to_tag="wire-phone")
-        wire.a.transport.sendto(provisional, address)
-        return provisional
+        def ring(request, address, *, body=b"", headers=()):
+            if request.method != "INVITE":
+                return respond(request, address, body=body, headers=headers)
+            pending.put_nowait((request, address, body, headers))
+            provisional = sip.build_uas_response(request, 180, "Ringing", to_tag="wire-phone")
+            wire.a.transport.sendto(provisional, address)
+            return provisional
 
-    def snapshot():
-        return _ha_softphone_state(lab.hass, source.endpoint_id)
+        def snapshot():
+            return _ha_softphone_state(lab.hass, source.endpoint_id)
 
-    monkeypatch.setattr(wire.a, "respond", ring)
-    await lab.hass.services.async_call("voip_stack", "call",
-        {"device_id": source_selector, "destination": dialed, "media_client_id": "card-test"}, blocking=True)
-    invite, address, body, headers = await asyncio.wait_for(pending.get(), 2)
-    identity = invite.header("Call-ID")
-    assert sip.name_addr_display_name(invite.header("To")) == dialed
-    assert lab.calls.get_session(identity).callee == dialed
-    # The configured label is presentation; the typed SIP target stays intact.
-    assert snapshot()["peer_name"] == name
-    assert snapshot()["dialed_target"] == dialed
-    target_uri = sip.name_addr_uri(invite.header("To"))
-    response_headers = tuple((key, f'"Reception" <{target_uri}>' if key == "To" else value)
-        for key, value in invite.headers)
-    respond(replace(invite, headers=response_headers), address, body=body,
-        headers=(*headers, ("Supported", "from-change")))
-    ack, listener = await wire.b.receive("ACK")
-    await wait_until(lambda: snapshot()["peer_name"] == "Reception")
-    expected = "Reception"
-    if update_name is not None:
-        from_tag = sip.extract_tag(ack.header("To"))
-        from_value = f'{update_name} <sip:207@127.0.0.1>;tag={from_tag}'
-        update = sip.build_request("UPDATE", sip.name_addr_uri(invite.header("Contact")), [
-            ("Via", f"SIP/2.0/UDP 127.0.0.1:{wire.b.address[1]};branch=z9hG4bK-identity"),
-            ("From", from_value), ("To", invite.header("From")), ("Call-ID", identity), ("CSeq", "5 UPDATE"),
-        ])
-        wire.b.transport.sendto(update, listener)
-        response, _ = await wire.b.receive(status=200)
-        assert response.header("CSeq") == "5 UPDATE"
-        expected = update_name or "207"
-        assert snapshot()["peer_name"] == expected
-    await lab.hass.services.async_call("voip_stack", "hangup",
-        {"device_id": source_selector, "call_id": identity}, blocking=True)
-    await wire.b.receive("BYE")
-    terminal = snapshot()
-    assert (terminal["state"], terminal["peer_name"]) == ("idle", expected)
+        monkeypatch.setattr(wire.a, "respond", ring)
+        document = await call_from_document(lab, source, "card-test", context, resources,
+            {"device_id": source_selector, "destination": dialed})
+        invite, address, body, headers = await asyncio.wait_for(pending.get(), 2)
+        identity = invite.header("Call-ID")
+        call_id = document.media.call_id
+        assert lab.calls.resolve_session_id(identity) == call_id
+        assert sip.name_addr_display_name(invite.header("To")) == dialed
+        assert lab.calls.get_session(call_id).callee == dialed
+        assert snapshot()["call_id"] == call_id
+        # The configured label is presentation; the typed SIP target stays intact.
+        assert snapshot()["peer_name"] == name
+        assert snapshot()["dialed_target"] == dialed
+        target_uri = sip.name_addr_uri(invite.header("To"))
+        response_headers = tuple((key, f'"Reception" <{target_uri}>' if key == "To" else value)
+            for key, value in invite.headers)
+        respond(replace(invite, headers=response_headers), address, body=body,
+            headers=(*headers, ("Supported", "from-change")))
+        ack, listener = await wire.b.receive("ACK")
+        await wait_until(lambda: snapshot()["peer_name"] == "Reception")
+        expected = "Reception"
+        if update_name is not None:
+            from_tag = sip.extract_tag(ack.header("To"))
+            from_value = f'{update_name} <sip:207@127.0.0.1>;tag={from_tag}'
+            update = sip.build_request("UPDATE", sip.name_addr_uri(invite.header("Contact")), [
+                ("Via", f"SIP/2.0/UDP 127.0.0.1:{wire.b.address[1]};branch=z9hG4bK-identity"),
+                ("From", from_value), ("To", invite.header("From")), ("Call-ID", identity), ("CSeq", "5 UPDATE"),
+            ])
+            wire.b.transport.sendto(update, listener)
+            response, _ = await wire.b.receive(status=200)
+            assert response.header("CSeq") == "5 UPDATE"
+            expected = update_name or "207"
+            assert snapshot()["peer_name"] == expected
+        await lab.hass.services.async_call("voip_stack", "hangup",
+            {"device_id": source_selector, "call_id": call_id}, blocking=True, context=context)
+        await wire.b.receive("BYE")
+        terminal = snapshot()
+        assert (terminal["state"], terminal["peer_name"]) == ("idle", expected)
 
 
 @pytest.mark.parametrize("outbound", [False, True], ids=["ordinary-contact-moves", "authenticated-outbound-flow"])
@@ -538,7 +611,7 @@ async def test_public_call_service_keeps_selected_outbound_flow_but_ordinary_con
     assert ack.uri == str(sip.SipUri("wire", *wire.b.address))
     assert address == wire.listener
     assert not [request for request in (wire.b if outbound else wire.a).requests if request.method == "ACK"]
-    client = wire.lab.calls.sip_client_for(token["call_id"])
+    client = sip_calls.sip_client_for(wire.lab.calls, token["call_id"])
     assert await client.send_dtmf_info("5", timeout=1)
     info, info_address = await destination.receive("INFO")
     assert info.uri == ack.uri and info_address == wire.listener
@@ -565,17 +638,18 @@ async def test_public_call_service_keeps_selected_outbound_flow_but_ordinary_con
     assert wire.manager.udp_server.transport is not None
 
 
-async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cancel(wire_lab, monkeypatch):
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.roster import dump_roster_json
+async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cancel(wire_lab, monkeypatch, hass_admin_user):
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from .document_media_test_inputs import connected_document
 
     wire = wire_lab
     await register_phone(wire, outbound=False)
-    wire.lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="browser", name="Browser",
-        device_id="device-browser", kind=EndpointKind.BROWSER, availability="available"))
+    browser = PhoneEndpoint(endpoint_id="browser", name="Browser",
+        device_id="device-browser", kind=EndpointKind.BROWSER)
+    wire.lab.runtime.endpoints.register(browser)
     wire.lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(wire.lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     original = wire.a.datagram_received
     pending = None
@@ -606,92 +680,105 @@ async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cance
             respond(pending, 487, "Request Terminated")
 
     monkeypatch.setattr(wire.a, "datagram_received", receive)
-    context = Context()
-    calling = asyncio.create_task(wire.lab.hass.services.async_call("voip_stack", "call", {
-        "device_id": "device-browser", "destination": "outbound-phone",
-    }, blocking=True, context=context))
-    try:
-        invite, address = await wire.a.receive("INVITE")
-        await asyncio.wait_for(asyncio.shield(calling), 2)
-        client = wire.lab.calls.sip_client_for(invite.header("Call-ID"))
-        assert client._received_provisional and client.last_sip_status_code == 180
-        assert set(client.early_dialogs) == {"fixed-registrar-peer"}
-        assert address == wire.listener
-        assert sip.parse_via(invite.header("Via")).port == wire.listener[1]
-        assert not wire.registrar.registered_contacts("outbound-phone")[0].outbound
-        await wire.lab.hass.services.async_call("voip_stack", "hangup", {
-            "device_id": "device-browser", "call_id": invite.header("Call-ID"),
-        }, blocking=True, context=context)
-        cancel, _ = await wire.a.receive("CANCEL")
-        await wire.a.receive("ACK")
-        assert cancel.header("Via") == invite.header("Via")
-        assert not wire.lab.calls.sessions
-        assert not wire.manager.udp_server.endpoint._dialog_queues
-        assert set(wire.lab.runtime.rtp_port_pool.get("used", ())) == wire.idle_ports
-        assert wire.manager.udp_server.transport is not None
-    finally:
-        for session in tuple(wire.lab.calls.sessions.values()):
-            await wire.lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
-        if not calling.done():
-            calling.cancel()
-        await asyncio.gather(calling, return_exceptions=True)
+    async with AsyncExitStack() as resources:
+        context = await resources.enter_async_context(document_contact(
+            wire.lab, browser, hass_admin_user, "provisional-document"))
+        calling = asyncio.create_task(wire.lab.hass.services.async_call("voip_stack", "call", {
+            "device_id": "device-browser", "destination": "outbound-phone",
+            "media_client_id": "provisional-document",
+        }, blocking=True, context=context))
+        try:
+            document = await resources.enter_async_context(connected_document(wire.lab, browser.endpoint_id,
+                "provisional-document", command=calling))
+            invite, address = await wire.a.receive("INVITE")
+            assert wire.lab.calls.resolve_session_id(invite.header("Call-ID")) == document.media.call_id
+            client = sip_calls.sip_client_for(wire.lab.calls, invite.header("Call-ID"))
+            # Service admission is not reception of 180. Keep the original
+            # two-second budget and wait for the real accepted transaction.
+            async with asyncio.timeout(2):
+                await asyncio.shield(calling)
+                while not client._received_provisional or client.last_sip_status_code != 180:
+                    await asyncio.sleep(0)
+            assert client._received_provisional and client.last_sip_status_code == 180
+            assert set(client.early_dialogs) == {"fixed-registrar-peer"}
+            assert address == wire.listener
+            assert sip.parse_via(invite.header("Via")).port == wire.listener[1]
+            assert not wire.registrar.registered_contacts("outbound-phone")[0].outbound
+            await wire.lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": "device-browser", "call_id": document.media.call_id,
+            }, blocking=True, context=context)
+            cancel, _ = await wire.a.receive("CANCEL")
+            await wire.a.receive("ACK")
+            assert cancel.header("Via") == invite.header("Via")
+            assert not wire.lab.calls.sessions
+            assert not wire.manager.udp_server.endpoint._dialog_queues
+            assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
+            assert wire.manager.udp_server.transport is not None
+        finally:
+            for session in tuple(wire.lab.calls.sessions.values()):
+                await wire.lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+            if not calling.done():
+                calling.cancel()
+            await asyncio.gather(calling, return_exceptions=True)
 
 
 @pytest.mark.parametrize("ingress", ["browser", "inbound-bridge"])
-async def test_selected_outbound_binding_reaches_browser_and_inbound_factories(wire_lab, monkeypatch, ingress):
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.roster import dump_roster_json
+async def test_selected_outbound_binding_reaches_browser_and_inbound_factories(wire_lab, monkeypatch, hass_admin_user, ingress):
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 
     wire = wire_lab
     await register_phone(wire)
     context = Context()
     caller = None
-    try:
-        if ingress == "browser":
-            browser = PhoneEndpoint(endpoint_id="browser", name="Browser", device_id="device-browser",
-                kind=EndpointKind.BROWSER, availability="available")
-            wire.lab.runtime.endpoints.register(browser)
-            wire.lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(wire.lab.roster)})
-            monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-            monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-            await wire.lab.hass.services.async_call("voip_stack", "call", {
-                "device_id": browser.device_id, "destination": "outbound-phone",
-            }, blocking=True, context=context)
-        else:
-            account = sip_test_account(wire.lab, "bedroom1")
-            caller = SipCallClient(local_ip="127.0.0.2", local_name="Direct incoming caller",
-                username=account.username, password=account.password,
-                local_sip_port=5060, local_rtp_port=40010,
-                supported_formats=[AudioFormat(16000, frame_ms=20)])
-            caller.transport, caller.protocol = await wire.lab.hass.loop.create_datagram_endpoint(
-                lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.2", 0))
-            caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
-            result = await caller.invite(target="outbound-phone", remote_host=wire.listener[0],
-                remote_sip_port=wire.listener[1], timeout=3)
-            if result == "ringing":
-                result = await caller.wait_for_final(timeout=3)
-            assert result == "in_call"
-        request, _ = await wire.a.receive("INVITE")
-        ack, _ = await wire.a.receive("ACK")
-        assert ack.uri == str(sip.SipUri("wire", *wire.b.address))
-        assert wire.b.requests == []
-        call_id = request.header("Call-ID")
-        if caller is not None:
-            await caller.terminate(timeout=2)
-        else:
-            await wire.lab.hass.services.async_call("voip_stack", "hangup", {
-                "device_id": "device-browser", "call_id": call_id,
-            }, blocking=True, context=context)
-        await wire.a.receive("BYE")
-        async with asyncio.timeout(2):
-            while wire.lab.calls.sessions:
-                await asyncio.sleep(.01)
-        assert not wire.manager.udp_server.endpoint._dialog_queues
-        assert set(wire.lab.runtime.rtp_port_pool.get("used", ())) == wire.idle_ports
-    finally:
-        if caller is not None:
-            await caller.close()
+    async with AsyncExitStack() as resources:
+        try:
+            if ingress == "browser":
+                browser = PhoneEndpoint(endpoint_id="browser", name="Browser", device_id="device-browser",
+                    kind=EndpointKind.BROWSER)
+                wire.lab.runtime.endpoints.register(browser)
+                wire.lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(wire.lab.roster)})
+                monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+                context = await resources.enter_async_context(document_contact(
+                    wire.lab, browser, hass_admin_user, "outbound-flow-document"))
+                document = await call_from_document(wire.lab, browser, "outbound-flow-document", context, resources,
+                    {"device_id": browser.device_id, "destination": "outbound-phone"})
+            else:
+                account = sip_test_account(wire.lab, "bedroom1")
+                caller = SipCallClient(local_ip="127.0.0.2", local_name="Direct incoming caller",
+                    username=account.username, password=account.password,
+                    local_sip_port=5060, local_rtp_port=40010,
+                    supported_formats=[AudioFormat(16000, frame_ms=20)])
+                caller.transport, caller.protocol = await wire.lab.hass.loop.create_datagram_endpoint(
+                    lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.2", 0))
+                caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
+                result = await caller.invite(target="outbound-phone", remote_host=wire.listener[0],
+                    remote_sip_port=wire.listener[1], timeout=3)
+                if result == "ringing":
+                    result = await caller.wait_for_final(timeout=3)
+                assert result == "in_call"
+            request, _ = await wire.a.receive("INVITE")
+            ack, _ = await wire.a.receive("ACK")
+            assert ack.uri == str(sip.SipUri("wire", *wire.b.address))
+            assert wire.b.requests == []
+            call_id = request.header("Call-ID")
+            if caller is not None:
+                await caller.terminate(timeout=2)
+            else:
+                assert wire.lab.calls.resolve_session_id(call_id) == document.media.call_id
+                await wire.lab.hass.services.async_call("voip_stack", "hangup", {
+                    "device_id": "device-browser", "call_id": document.media.call_id,
+                }, blocking=True, context=context)
+            await wire.a.receive("BYE")
+            async with asyncio.timeout(2):
+                while wire.lab.calls.sessions:
+                    await asyncio.sleep(.01)
+            assert not wire.manager.udp_server.endpoint._dialog_queues
+            assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
+        finally:
+            if caller is not None:
+                await caller.close()
 
 
 @pytest.mark.parametrize("invalid", ["binding-removed", "registrar-replaced", "wrong-contact", "wrong-account", "account-revoked",
@@ -718,9 +805,9 @@ async def test_stale_or_mismatched_outbound_selection_cannot_borrow_listener(wir
         wire.registrar.update_accounts([replace(account, enabled=False)
             for account in wire.registrar.accounts.values()])
     elif invalid == "registrar-replaced":
-        assert wire.lab.calls.release_component("registrar", wire.registrar)
+        assert _integration_services(wire.lab.hass).release("registrar", wire.registrar)
         replacement = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[], local_ip="127.0.0.1", local_sip_port=5060)
-        wire.lab.calls.adopt_component("registrar", replacement)
+        _integration_services(wire.lab.hass).adopt("registrar", replacement)
     elif invalid == "wrong-contact":
         uri = sip.SipUri(uri.user, *wire.b.address)
     else:
@@ -752,8 +839,8 @@ async def test_replaced_owner_cannot_send_through_an_existing_outbound_lease(wir
         assert sip_runtime.enable_reused_signaling_flow(wire.lab.hass, client, uri,
             target=binding.username, default_sip_port=wire.listener[1], selected_flow=selected)
         previous = wire.registrar if owner == "registrar" else wire.manager
-        assert wire.lab.calls.release_component(owner, previous)
-        wire.lab.calls.adopt_component(owner, object())
+        assert _integration_services(wire.lab.hass).release(owner, previous)
+        _integration_services(wire.lab.hass).adopt(owner, object())
         raw = sip.build_request("OPTIONS", str(uri), [("Call-ID", client.dialog_ids.call_id)])
         with pytest.raises(ConnectionError, match="not writable"):
             await client._send_raw(raw, *wire.a.address)
@@ -762,9 +849,9 @@ async def test_replaced_owner_cannot_send_through_an_existing_outbound_lease(wir
         assert (wire.b.address, client.dialog_ids.call_id) not in wire.manager.udp_server.endpoint._dialog_queues
     finally:
         await client.close()
-        replacement = wire.lab.calls.component(owner)
-        wire.lab.calls.release_component(owner, replacement)
-        wire.lab.calls.adopt_component(owner, previous,
+        replacement = _integration_services(wire.lab.hass).get(owner)
+        _integration_services(wire.lab.hass).release(owner, replacement)
+        _integration_services(wire.lab.hass).adopt(owner, previous,
             closer=wire.manager.stop if owner == "udp_listener" else None)
     assert not wire.manager.udp_server.endpoint._dialog_queues
 
@@ -832,7 +919,7 @@ async def test_outbound_flow_keeps_fork_and_retransmission_targets_without_redir
     context = Context()
     token = await dial(wire.lab, context, destination="outbound-phone", answer_timeout=2)
     await wire.a.receive("ACK")
-    client = wire.lab.calls.sip_client_for(token["call_id"])
+    client = sip_calls.sip_client_for(wire.lab.calls, token["call_id"])
     winner = client.dialog
     resolve = AsyncMock(side_effect=AssertionError("Selected outbound flow must not resolve the Contact"))
     monkeypatch.setattr(client.target_resolver, "resolve", resolve)
@@ -950,7 +1037,7 @@ async def test_authenticated_udp_outbound_stun_uses_same_socket_without_mutating
     assert endpoint.dropped_datagrams == dropped_before
     assert set(endpoint._request_tasks) == pending_before
     assert not endpoint._dialog_queues and not wire.lab.calls.sessions
-    assert set(wire.lab.runtime.rtp_port_pool.get("used", ())) == wire.idle_ports
+    assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
     # Ordinary SIP remains parseable/routable after binary keep-alives.
     uri = f"sip:127.0.0.1:{wire.listener[1]}"
     headers = [("Via", f"SIP/2.0/UDP {wire.a.address[0]}:{wire.a.address[1]};branch=z9hG4bK-stun-options;rport"),

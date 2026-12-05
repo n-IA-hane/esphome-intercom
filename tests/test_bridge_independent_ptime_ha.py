@@ -1,4 +1,9 @@
 """Captured Native audio shapes keep destination packet-time preferences."""
+
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
+from custom_components.voip_stack.drivers.sip import peer_capabilities
+
+from tests import media_negotiation_inputs as media_inputs
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,10 +11,10 @@ from xml.etree import ElementTree as E
 
 import pytest
 
-from custom_components.voip_stack import endpoint_routing
+from custom_components.voip_stack.ha.composition.routing import endpoint_routing
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
-from custom_components.voip_stack.dialog_info import DialogState, document
+from custom_components.voip_stack.drivers.sip.dialog_info import DialogState, document
 
 pytestmark = pytest.mark.ha
 FIXTURES = Path(__file__).parent / "fixtures/sdp"
@@ -21,23 +26,23 @@ def test_standard_contact_receiver_envelope_retains_bridge_preferences(maximum, 
         "c=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 40000 RTP/AVP 96 97\r\n"
         "a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\n"
         f"a=ptime:10\r\na=maxptime:{maximum}\r\na=sendrecv\r\n")
-    selected = sdp.negotiate_directional(caller, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS))
+    selected = media_inputs.negotiate_directional(caller, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS))
     assert selected is not None
     assert (selected.send.sample_rate, selected.send.frame_ms) == (48000, 10)
     assert (selected.recv.sample_rate, selected.recv.frame_ms) == (16000, 20)
     metadata = {"sip_capabilities_known": True,
         **sdp.options_capabilities(caller.replace("m=audio 40000", "m=audio 0"))}
-    profile = endpoint_routing.sip_target_rtp_audio_profile(SimpleNamespace(metadata=metadata))
+    profile = peer_capabilities.sip_target_rtp_audio_profile(ContactEntry("contact", metadata=metadata))
     assert all(not capability.times.fixed for capability in profile.evidence.sends)
     invite = SimpleNamespace(send_format=selected.send, recv_format=selected.recv)
-    bridge = endpoint_routing.bridge_audio_profile(invite, profile)
+    bridge = peer_capabilities.bridge_audio_profile(invite, profile)
     assert set(bridge.send_rtp_formats) == set(profile.send_rtp_formats)
     assert set(bridge.recv_rtp_formats) == set(profile.recv_rtp_formats)
     # Retain the receiver's preferred geometry even when16k could bypass SRC.
     assert (bridge.send_rtp_formats[0].sample_rate, bridge.send_rtp_formats[0].frame_ms) == (48000, 10)
     assert any((fmt.sample_rate, fmt.frame_ms) == (16000, expected_send_ms)
                for fmt in bridge.send_rtp_formats)
-    body = sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 40020,
+    body = media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 40020,
         list(bridge.send_formats), list(bridge.recv_formats), send_rtp_formats=bridge.send_rtp_formats,
         recv_rtp_formats=bridge.recv_rtp_formats)
     assert "a=ptime:20\r\n" in body
@@ -51,7 +56,7 @@ def test_historical_unknown_attributes_cannot_change_standard_media(fixture):
     standard = "\r\n".join(line for line in captured.splitlines()
         if not line.startswith("a=x-")) + "\r\n"
     args = (list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS))
-    assert sdp.negotiate_directional(captured, *args) == sdp.negotiate_directional(standard, *args)
+    assert media_inputs.negotiate_directional(captured, *args) == media_inputs.negotiate_directional(standard, *args)
 
 
 def _document_dialog(item, version=0):
@@ -79,16 +84,16 @@ def test_dialog_identifier_separates_long_shared_prefix_generation_and_wire():
 
 
 def test_bridge_preserves_destination_geometry_without_copying_source_packet_time():
-    entry = SimpleNamespace(metadata={
+    entry = ContactEntry("contact", metadata={
         "sip_capabilities_known": True,
         "sip_audio_receiver_maxptime": 10,
         "sip_audio_tx_formats": ["L16/16000/1/10"],
         "sip_audio_rx_formats": ["L16/48000/1/10", "L16/16000/1/10"],
     })
-    profile = endpoint_routing.sip_target_rtp_audio_profile(entry)
+    profile = peer_capabilities.sip_target_rtp_audio_profile(entry)
     invite = SimpleNamespace(send_format=sdp.RtpPcmFormat(96, "L16", 48000, 1, 10),
                              recv_format=sdp.RtpPcmFormat(97, "L16", 16000, 1, 20))
-    bridge = endpoint_routing.bridge_audio_profile(invite, profile)
+    bridge = peer_capabilities.bridge_audio_profile(invite, profile)
     assert (bridge.send_rtp_formats[0].sample_rate, bridge.send_rtp_formats[0].frame_ms) == (48000, 10)
     assert set(bridge.send_rtp_formats) == set(profile.send_rtp_formats)
     assert bridge.recv_rtp_formats == profile.recv_rtp_formats

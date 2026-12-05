@@ -23,8 +23,8 @@ def native_user(hass, grants):
 
 
 async def test_logical_phone_permissions_are_scoped_per_endpoint(hass, monkeypatch):
-    from custom_components.voip_stack import authorization
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.web import authorization
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     entities = er.async_get(hass)
     own = entities.async_get_or_create('sensor', 'voip_stack', 'scope_kitchen')
     other = entities.async_get_or_create('sensor', 'voip_stack', 'scope_hall')
@@ -44,8 +44,8 @@ async def test_logical_phone_permissions_are_scoped_per_endpoint(hass, monkeypat
 
 
 async def test_read_only_websocket_cannot_advertise_phone_presence(hass):
-    from custom_components.voip_stack import authorization
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.web import authorization
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     state = er.async_get(hass).async_get_or_create('sensor', 'voip_stack', 'scope_presence')
     endpoint = PhoneEndpoint('kitchen', 'Kitchen', 'sip_account', username='kitchen', entity_ids={state.entity_id})
     reader = native_user(hass, {state.entity_id: {'read': True}})
@@ -55,8 +55,8 @@ async def test_read_only_websocket_cannot_advertise_phone_presence(hass):
 
 
 async def test_esp_phone_permission_does_not_expand_to_unrelated_device_entities(hass):
-    from custom_components.voip_stack import authorization
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.web import authorization
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     native = MockConfigEntry(domain='esphome')
     native.add_to_hass(hass)
     account = MockConfigEntry(domain='voip_stack')

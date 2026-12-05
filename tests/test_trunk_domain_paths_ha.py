@@ -17,7 +17,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("path", ["automation", "forward", "browser", "sip"])
-async def test_trunk_logical_domain_remains_independent_of_transport_for_each_path(trunks, monkeypatch, path):
+async def test_trunk_logical_domain_remains_independent_of_transport_for_each_path(trunks, monkeypatch, hass_admin_user, path):
     lab = trunks
     for identity, config in tuple(lab.runtime.trunk_configs.items()):
         lab.runtime.trunk_configs[identity] = {**config, "trunk_domain": f"{identity}.voice.example.invalid"}
@@ -27,7 +27,7 @@ async def test_trunk_logical_domain_remains_independent_of_transport_for_each_pa
     elif path == "forward":
         await _forward(lab, monkeypatch)
     elif path == "browser":
-        await _browser(lab, monkeypatch, "", 1)
+        await _browser(lab, hass_admin_user, "", 1)
     else:
         await _sip(lab, False)
     observed = []

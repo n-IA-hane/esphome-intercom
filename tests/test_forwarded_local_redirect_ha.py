@@ -1,5 +1,11 @@
 """A forwarded local 302 stays inside the existing call and fork owner."""
 
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -8,13 +14,13 @@ import asyncio
 import pytest
 from homeassistant.config_entries import ConfigSubentry
 
-from custom_components.voip_stack.group_config import group_roster_entries, normalize_group_data
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries, normalize_group_data
+from custom_components.voip_stack.ha.configuration.store import config_entry
 
 from .test_automation_originate_ha import assert_call_resources_released
 from .test_local_redirect_ha import _redirect_phone, _sip_pcm, _source
 from .test_trunk_route_outcomes_ha import (
-    initial_ha_account,
+    initial_ha_account, answer_route_document, connect_route_document,
     lab as lab,
     route_outcome_runtime as route_outcome_runtime,
 )
@@ -48,15 +54,12 @@ async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, 
         call_id = caller.dialog_ids.call_id
         session = lab.calls.get_session(call_id)
         if answered:
-            await lab.hass.services.async_call("voip_stack", "answer", {
-                "device_id": initial.device_id, "call_id": call_id,
-                "media_client_id": "original-browser",
-            }, blocking=True)
+            await answer_route_document(lab, initial, call_id)
             assert await caller.wait_for_final(timeout=3) == "in_call"
             source_leg = session.legs[caller.dialog_ids.call_id]
             assert source_leg.role == "caller" and source_leg.dialog is None
             assert source_leg.media is lab.calls.get_leg_media(call_id, caller.dialog_ids.call_id)
-        task = await lab.calls.forward_call(call_id=call_id,
+        task = await lab.runtime.forwarding.forward(call_id=call_id,
             destination="Redirect team" if group else "bedroom0", on_failure="terminate")
         await task
         if not answered:
@@ -78,13 +81,14 @@ async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, 
 
 
 async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, monkeypatch):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
 
     await initial_ha_account(lab)
     target = lab.runtime.endpoints.require("bedroom1")
-    await lab.runtime.ha_bindings.async_set_popup_binding("fixture-user", "redirect-target-card", target.endpoint_id, True)
-    registrar = lab.calls.component("registrar")
+    await lab.runtime.ha_bindings.async_set_popup_binding(lab.route_user.id, "redirect-target-card", target.endpoint_id, True)
+    await connect_route_document(lab, target)
+    registrar = _integration_services(lab.hass).get("registrar")
     for contact in registrar.registered_contacts(target.username):
         assert registrar.remove_contact(contact.flow_key)
     recompute_account_availability(lab.hass)
@@ -98,13 +102,11 @@ async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, 
             remote_sip_port=port, timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
         session = lab.calls.get_session(call_id)
-        task = await lab.calls.forward_call(call_id=call_id, destination="bedroom0", on_failure="terminate")
+        task = await lab.runtime.forwarding.forward(call_id=call_id, destination="bedroom0", on_failure="terminate")
         async with asyncio.timeout(3):
             while lab.runtime.softphones.get(target.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
-        await lab.hass.services.async_call("voip_stack", "answer", {
-            "device_id": target.device_id, "call_id": call_id, "media_client_id": "redirect-browser",
-        }, blocking=True)
+        await answer_route_document(lab, target, call_id)
         await task
         assert await caller.wait_for_final(timeout=3) == "in_call"
         assert lab.calls.get_session(call_id) is session
@@ -123,15 +125,16 @@ async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, 
 
 @pytest.mark.parametrize("route", ["browser-account", "browser-group", "redirect-account", "redirect-group"])
 async def test_selected_browser_offer_keeps_scope_through_sip_pickup(lab, monkeypatch, route):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.routing_selection import DestinationSelection
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
 
     await initial_ha_account(lab)
     target = lab.runtime.endpoints.require("bedroom1")
     await lab.runtime.ha_bindings.async_set_popup_binding(
-        "fixture-user", "selected-browser", target.endpoint_id, True)
-    registrar = lab.calls.component("registrar")
+        lab.route_user.id, "selected-browser", target.endpoint_id, True)
+    await connect_route_document(lab, target)
+    registrar = _integration_services(lab.hass).get("registrar")
     for contact in registrar.registered_contacts(target.username):
         assert registrar.remove_contact(contact.flow_key)
     recompute_account_availability(lab.hass)
@@ -154,13 +157,13 @@ async def test_selected_browser_offer_keeps_scope_through_sip_pickup(lab, monkey
         call_id = caller.dialog_ids.call_id
         session = lab.calls.get_session(call_id)
         origin, permissions = session.routing_origin, session.routing_permissions
-        task = await lab.calls.forward_call(call_id=call_id, destination=destination,
+        task = await lab.runtime.forwarding.forward(call_id=call_id, destination=destination,
             on_failure="terminate", selection=selected)
         async with asyncio.timeout(3):
-            while (session.browser_participant(target.endpoint_id) is None
-                    or session.browser_participant(target.endpoint_id).state != "ringing"):
+            while (find_document_participant(session, target.endpoint_id) is None
+                    or find_document_participant(session, target.endpoint_id).state != "ringing"):
                 await asyncio.sleep(.005)
-        offered = session.browser_participant(target.endpoint_id)
+        offered = find_document_participant(session, target.endpoint_id)
         assert offered.selection is not None, "The selected HA offer lost its destination authority"
         assert offered.selection.scope is selected.scope
         assert offered.selection.source is selected.source
@@ -181,7 +184,9 @@ async def test_selected_browser_offer_keeps_scope_through_sip_pickup(lab, monkey
         assert session.routing_permissions.endpoint_ids >= permissions.endpoint_ids
         assert not target.active_call_id
         assert not lab.phones[1].invites
+        picker_ended = asyncio.create_task(picker.wait_for_dialog_termination(timeout=3))
         await caller.terminate(timeout=1)
+        assert await picker_ended == "remote_hangup"
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.005)
@@ -211,15 +216,23 @@ async def test_failed_forward_reclaims_original_account_before_resuming(lab, mon
             remote_sip_port=port, timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
         session = lab.calls.get_session(call_id)
-        task = await lab.calls.forward_call(call_id=call_id, destination="bedroom0", on_failure="resume")
-        result = await task
+        original_dial = session.artifacts.dial_attempt
+        task = await lab.runtime.forwarding.forward(call_id=call_id, destination="bedroom0", on_failure="resume")
+        async with asyncio.timeout(3):
+            while (session.artifacts.dial_attempt in {None, original_dial}
+                    or initial.endpoint_id not in session.endpoint_claims
+                    or lab.runtime.softphones[initial.endpoint_id]["state"] != "ringing"):
+                await asyncio.sleep(.005)
         assert len(lab.phones[1].invites) == int(redirect)
-        assert result.status == "failed_resumed"
         assert lab.calls.get_session(call_id) is session and session.live
         assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         assert not lab.runtime.endpoints.require("bedroom1").active_call_id
         assert lab.runtime.endpoints.require(initial.endpoint_id).active_call_id == call_id
         assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
+        await answer_route_document(lab, initial, call_id)
+        assert await caller.wait_for_final(timeout=3) == "in_call"
+        result = await asyncio.wait_for(task, 3)
+        assert result.status == "failed_resumed" and result.receipt.current
     finally:
         await caller.terminate(timeout=1)
         await caller.close()
@@ -238,8 +251,10 @@ async def test_failed_forward_does_not_resume_an_ineligible_original_receiver(la
         assert await caller.invite(target="default", remote_host="127.0.0.1",
             remote_sip_port=port, timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
-        task = await lab.calls.forward_call(call_id=call_id, destination="bedroom0", on_failure="resume")
+        previous_dial = lab.calls.get_session(call_id).artifacts.dial_attempt
+        task = await lab.runtime.forwarding.forward(call_id=call_id, destination="bedroom0", on_failure="resume")
         await asyncio.wait_for(phone.invited.wait(), 3)
+        await asyncio.wait_for(previous_dial.route_retirement.wait(), 3)
         assert not lab.runtime.endpoints.require(initial.endpoint_id).active_call_id
         if blocked == "busy":
             competing = lab.calls.upsert("competing-call", state="ringing", owner="ha_softphone")
@@ -248,7 +263,8 @@ async def test_failed_forward_does_not_resume_an_ineligible_original_receiver(la
             lab.runtime.endpoints.update(initial.endpoint_id, dnd=True)
         else:
             await lab.runtime.ha_bindings.async_set_popup_binding(
-                "fixture-user", "ha-account-default", initial.endpoint_id, False)
+                lab.route_user.id, "ha-account-default", initial.endpoint_id, False)
+            assert lab.runtime.browser_documents.withdraw(lab.route_documents[initial.endpoint_id])
         phone.respond(phone.last_request, phone.remote, 486)
         result = await task
         assert result.status == "ended"
@@ -271,7 +287,7 @@ async def test_failed_forward_does_not_resume_an_ineligible_original_receiver(la
 
 
 async def test_cancelling_forwarded_redirect_acknowledges_and_closes_late_answer(lab, monkeypatch):
-    from custom_components.voip_stack.local_redirect import LocalAccountRedirect
+    from custom_components.voip_stack.ha.composition.routing.local_redirect import LocalAccountRedirect
 
     release = LocalAccountRedirect.release_closed_account
     cleanup_failures = []
@@ -294,7 +310,7 @@ async def test_cancelling_forwarded_redirect_acknowledges_and_closes_late_answer
         assert await caller.invite(target="default", remote_host="127.0.0.1",
             remote_sip_port=port, timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
-        task = await lab.calls.forward_call(call_id=call_id, destination="bedroom0", on_failure="terminate")
+        task = await lab.runtime.forwarding.forward(call_id=call_id, destination="bedroom0", on_failure="terminate")
         await asyncio.wait_for(lab.phones[1].invited.wait(), 3)
         await caller.terminate(timeout=1)
         await asyncio.gather(task, return_exceptions=True)
@@ -311,12 +327,13 @@ async def test_cancelling_forwarded_redirect_acknowledges_and_closes_late_answer
 
 
 async def test_failed_redirect_releases_target_while_an_original_group_offer_continues(lab, monkeypatch):
-    from custom_components.voip_stack import local_redirect, ring_group_fork
+    from custom_components.voip_stack.ha.composition.routing import local_redirect
+    from custom_components.voip_stack.drivers.sip import dial_participant
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from .test_automation_originate_ha import PHONE_PASSWORD
 
-    close = ring_group_fork.async_close_outbound_leg
+    close = dial_participant.async_close_outbound_leg
     follow = local_redirect.LocalAccountRedirect.follow
     cleanup_started = asyncio.Event()
     allow_cleanup = asyncio.Event()
@@ -334,7 +351,7 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
         finally:
             finished.set()
 
-    monkeypatch.setattr(ring_group_fork, "async_close_outbound_leg", observed_close)
+    monkeypatch.setattr(dial_participant, "async_close_outbound_leg", observed_close)
     monkeypatch.setattr(local_redirect.LocalAccountRedirect, "follow", observed_follow)
     initial = await initial_ha_account(lab)
     port = lab.runtime.transport_config["sip_port"]
@@ -350,14 +367,15 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
         call_id = caller.dialog_ids.call_id
         session = lab.calls.get_session(call_id)
         await asyncio.wait_for(cleanup_started.wait(), 3)
-        # The physical leg can disappear before its cleanup finishes. Its
-        # absence is not the redirect owner's completion barrier.
-        assert not any(leg.endpoint_id == "bedroom1" for leg in session.legs.values())
+        from custom_components.voip_stack.pbx.call.phases import LegPhase
+        (closing,) = [leg for leg in session.legs.values() if leg.endpoint_id == "bedroom1"]
+        assert closing.phase is LegPhase.CLOSING
         assert lab.runtime.endpoints.require("bedroom1").active_call_id == call_id
         assert not finished.is_set()
         allow_cleanup.set()
         await asyncio.wait_for(finished.wait(), 3)
         assert session.live
+        assert closing.closed and closing.leg_id not in session.legs
         assert not lab.runtime.endpoints.require("bedroom1").active_call_id
         assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
         # A real second INVITE proves that the failed target is reusable while
@@ -376,10 +394,7 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
         assert lab.calls.get_session(call_id) is session and session.live
         assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
         await retry.terminate(timeout=1)
-        await lab.hass.services.async_call("voip_stack", "answer", {
-            "device_id": initial.device_id, "call_id": call_id,
-            "media_client_id": "original-group-browser",
-        }, blocking=True)
+        await answer_route_document(lab, initial, call_id)
         assert await caller.wait_for_final(timeout=3) == "in_call"
         assert lab.calls.get_session(call_id) is session
     finally:
@@ -396,7 +411,8 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
     ("bedroom1", True), ("bedroom0", False)],
     ids=["close-error", "cancelled-cleanup", "redirector-close-error"])
 async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypatch, failed_endpoint, cancel_cleanup):
-    from custom_components.voip_stack import local_redirect, ring_group_fork
+    from custom_components.voip_stack.ha.composition.routing import local_redirect
+    from custom_components.voip_stack.drivers.sip import dial_participant
 
     initial = await initial_ha_account(lab)
     port = lab.runtime.transport_config["sip_port"]
@@ -409,7 +425,7 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
     finished = asyncio.Event()
     follow_tasks = []
     follow_errors = []
-    close = ring_group_fork.async_close_outbound_leg
+    close = dial_participant.async_close_outbound_leg
     close_candidate = local_redirect.LocalAccountRedirect.close_candidate
     follow = local_redirect.LocalAccountRedirect.follow
 
@@ -443,7 +459,7 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
         finally:
             finished.set()
 
-    monkeypatch.setattr(ring_group_fork, "async_close_outbound_leg", observed_close)
+    monkeypatch.setattr(dial_participant, "async_close_outbound_leg", observed_close)
     monkeypatch.setattr(local_redirect.LocalAccountRedirect, "close_candidate", observed_retirement)
     monkeypatch.setattr(local_redirect.LocalAccountRedirect, "follow", observed_follow)
     caller, audio = await _source(lab)
@@ -475,10 +491,7 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
         else:
             assert not [error for error in follow_errors if not isinstance(error, asyncio.CancelledError)]
             assert bool(follow_errors) is cancel_cleanup
-        await lab.hass.services.async_call("voip_stack", "answer", {
-            "device_id": initial.device_id, "call_id": call_id,
-            "media_client_id": "surviving-original-browser",
-        }, blocking=True)
+        await answer_route_document(lab, initial, call_id)
         assert await caller.wait_for_final(timeout=3) == "in_call"
         assert lab.calls.get_session(call_id) is session
     finally:
@@ -491,18 +504,19 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
 @pytest.mark.parametrize("forwarded", [False, True], ids=["initial-group", "forwarded-group"])
 async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypatch, forwarded):
     from homeassistant.core import callback
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.automation_routing import automation_event_type
-    from custom_components.voip_stack.const import CALL_EVENT
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.route_decisions import set_pending_route_decision
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.automation.automation_routing import automation_event_type
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from .document_media_test_inputs import document_context
 
     await initial_ha_account(lab)
     declined = await initial_ha_account(lab, "card-a")
     waiting = await initial_ha_account(lab, "card-b")
     target = lab.runtime.endpoints.require("bedroom1")
-    await lab.runtime.ha_bindings.async_set_popup_binding("fixture-user", "redirect-target-card", target.endpoint_id, True)
-    registrar = lab.calls.component("registrar")
+    await lab.runtime.ha_bindings.async_set_popup_binding(lab.route_user.id, "redirect-target-card", target.endpoint_id, True)
+    await connect_route_document(lab, target)
+    registrar = _integration_services(lab.hass).get("registrar")
     for contact in registrar.registered_contacts(target.username):
         assert registrar.remove_contact(contact.flow_key)
     recompute_account_availability(lab.hass)
@@ -518,14 +532,22 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
             remote_host="127.0.0.1", remote_sip_port=port, timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
         if forwarded:
-            task = await lab.calls.forward_call(call_id=call_id, destination="Redirect team", on_failure="terminate")
+            task = await lab.runtime.forwarding.forward(call_id=call_id, destination="Redirect team", on_failure="terminate")
         await asyncio.wait_for(lab.phones[0].invited.wait(), 3)
         lab.phones[0].last_request = lab.phones[0].invites[-1]
         async with asyncio.timeout(3):
             while lab.runtime.softphones.get(waiting.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
         assert lab.runtime.softphones[declined.endpoint_id]["state"] == "ringing"
-        set_pending_route_decision(lab.hass, {"call_id": call_id, "action": "decline", "endpoint_id": declined.endpoint_id})
+        document = lab.route_documents[declined.endpoint_id]
+        session = lab.calls.get_session(call_id)
+        await lab.hass.services.async_call("voip_stack", "decline", {
+            "device_id": declined.device_id, "call_id": call_id, "media_client_id": document.document_id,
+            "expected_generation": session.generation, "dial_id": session.artifacts.dial_attempt.operation.operation_id,
+        }, context=document_context(lab.runtime, declined.endpoint_id, document.document_id), blocking=True)
+        async with asyncio.timeout(3):
+            while lab.runtime.softphones[declined.endpoint_id]["state"] == "ringing":
+                await asyncio.sleep(.005)
         assert lab.runtime.softphones[declined.endpoint_id]["state"] != "ringing"
         assert not lab.runtime.endpoints.require(declined.endpoint_id).active_call_id
         await lab.hass.async_block_till_done()
@@ -552,9 +574,7 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
         assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == call_id
         session = lab.calls.get_session(call_id)
         assert {waiting.endpoint_id, target.endpoint_id} <= set(session.metadata["ring_endpoint_ids"])
-        await lab.hass.services.async_call("voip_stack", "answer", {
-            "device_id": waiting.device_id, "call_id": call_id, "media_client_id": "original-waiting-browser",
-        }, blocking=True)
+        await answer_route_document(lab, waiting, call_id)
         assert await caller.wait_for_final(timeout=3) == "in_call"
         assert lab.calls.get_session(call_id) is session
     finally:

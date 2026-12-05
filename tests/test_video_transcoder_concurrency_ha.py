@@ -5,8 +5,9 @@ import socket
 
 import pytest
 
+from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
 from custom_components.voip_stack.core.sdp import RtpVideoFormat
-from custom_components.voip_stack.video_transcoder import FfmpegVideoTranscoder
+from custom_components.voip_stack.drivers.ws.video_transcoder import FfmpegVideoTranscoder
 from tests.test_automation_originate_ha import lab as lab
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
@@ -19,7 +20,7 @@ async def test_real_converters_remain_independent_after_one_call_closes(lab):
         for index, target in enumerate(sockets):
             target.bind(("127.0.0.1", 0))
             workers.append(FfmpegVideoTranscoder(
-                hass=lab.hass, call_id=f"concurrent-call-{index}",
+                host=RelayCodecs(lab.hass), call_id=f"concurrent-call-{index}",
                 input_format=RtpVideoFormat(payload_type=96, encoding="H264", packetization_mode=1,
                                              profile_level_id="42e01f"),
                 output_port=target.getsockname()[1],
@@ -44,7 +45,7 @@ async def test_real_converters_remain_independent_after_one_call_closes(lab):
 
 
 async def test_entry_shutdown_joins_all_real_video_workers(lab):
-    from custom_components.voip_stack.browser_phone_runtime import _async_shutdown_all
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_shutdown_all
 
     targets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
     workers = []
@@ -52,7 +53,7 @@ async def test_entry_shutdown_joins_all_real_video_workers(lab):
         for index, target in enumerate(targets):
             target.bind(("127.0.0.1", 0))
             workers.append(FfmpegVideoTranscoder(
-                hass=lab.hass, call_id=f"shutdown-video-{index}",
+                host=RelayCodecs(lab.hass), call_id=f"shutdown-video-{index}",
                 input_format=RtpVideoFormat(payload_type=96, encoding="H264", packetization_mode=1,
                                              profile_level_id="42e01f"),
                 output_port=target.getsockname()[1],

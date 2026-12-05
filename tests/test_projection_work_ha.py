@@ -8,10 +8,11 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
 pytestmark = pytest.mark.ha
 
@@ -32,7 +33,7 @@ def prepare(hass, count):
             account_device_id=f"account-{i}", device_id=f"device-{i}",
             entity_ids={f"sensor.phone_{i}"}, availability="available"))
         registry.subentry_ids[identity] = child.subentry_id
-    owner = SipEndpointRuntime(allow_dark_sessions=True)
+    owner = CallRegistry(allow_dark_sessions=True)
     owner.activate()
     owner.bind_endpoint_registry(registry)
     runtime = entry.runtime_data = VoipStackRuntime(transport_config={},
@@ -42,11 +43,12 @@ def prepare(hass, count):
 
 @pytest.mark.parametrize("count", [20, 100, 256])
 async def test_full_phone_projection_reads_each_canonical_subentry_once(hass, monkeypatch, count):
-    from custom_components.voip_stack import phone_config, phone_state
+    from custom_components.voip_stack.ha.configuration import account_records
+    from custom_components.voip_stack.ha.presentation import phone_state
 
     entry, _runtime, registry, owner = prepare(hass, count)
     try:
-        original = phone_config.phone_endpoint_id
+        original = account_records.phone_endpoint_id
         visits = []
 
         def counted(row):
@@ -54,7 +56,7 @@ async def test_full_phone_projection_reads_each_canonical_subentry_once(hass, mo
             return original(row)
 
         with monkeypatch.context() as ctx:
-            ctx.setattr(phone_config, "phone_endpoint_id", counted)
+            ctx.setattr(account_records, "phone_endpoint_id", counted)
             indexed = phone_state.phone_states(hass, dialogs={})
         assert len(visits) == count
         assert len(set(visits)) == count
@@ -68,8 +70,8 @@ async def test_full_phone_projection_reads_each_canonical_subentry_once(hass, mo
 
 
 async def test_subentry_index_reads_current_config_and_supports_staged_changes(hass):
-    from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id
-    from custom_components.voip_stack.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
 
     entry, _runtime, registry, owner = prepare(hass, 2)
     try:
@@ -127,7 +129,8 @@ async def test_runtime_claims_keep_identity_indexes_and_current_lookup_objects(h
 
 @pytest.mark.parametrize("phase", ["calling", "connecting", "ringing", "in_call", "held"])
 async def test_selected_phone_matches_full_projection_from_current_legs(hass, monkeypatch, phase):
-    from custom_components.voip_stack import phone_state, dialog_info
+    from custom_components.voip_stack.ha.presentation import phone_state
+    from custom_components.voip_stack.ha.presentation import dialog_info
 
     _entry, runtime, registry, owner = prepare(hass, 4)
     try:
@@ -135,23 +138,23 @@ async def test_selected_phone_matches_full_projection_from_current_legs(hass, mo
             caller="Phone 1", callee="Phone 0", source_endpoint_id="p001", dest_endpoint_id="p000")
         owner.claim_endpoint(session.call_id, "p001", role="source")
         owner.claim_endpoint(session.call_id, "p000", role="destination")
-        owner.observe_leg(session.call_id, "source", role="caller", endpoint_id="p001", state=phase)
-        owner.observe_leg(session.call_id, "destination", role="callee", endpoint_id="p000", state=phase)
+        owner.observe_leg(session.call_id, "source", kind=LegKind.SIP, role="caller", endpoint_id="p001", state=phase)
+        owner.observe_leg(session.call_id, "destination", kind=LegKind.SIP, role="callee", endpoint_id="p000", state=phase)
         other = owner.upsert("unrelated", owner="router", state="ringing",
             caller="Phone 3", callee="Phone 2", source_endpoint_id="p003", dest_endpoint_id="p002")
-        owner.observe_leg(other.call_id, "other", role="callee", endpoint_id="p002", state="ringing")
+        owner.observe_leg(other.call_id, "other", kind=LegKind.SIP, role="callee", endpoint_id="p002", state="ringing")
         expected = phone_state.phone_states(hass)["p000"]
         all_dialogs = dialog_info.snapshot_all(runtime)
         projected = []
-        display = dialog_info.counterpart_display
+        project = dialog_info.projection_details
 
-        def counted(*args, **kwargs):
-            projected.append(True)
-            return display(*args, **kwargs)
+        def counted(runtime, session, endpoint_id):
+            projected.append((session.call_id, endpoint_id))
+            return project(runtime, session, endpoint_id)
 
-        monkeypatch.setattr(dialog_info, "counterpart_display", counted)
+        monkeypatch.setattr(dialog_info, "projection_details", counted)
         assert phone_state.phone_state(hass, "P000") == expected
-        assert len(projected) == 1
+        assert projected == [(session.call_id, "p000")]
         assert dialog_info.snapshot(runtime, "p000") == all_dialogs["p000"]
         assert phone_state.phone_state(hass, "missing") is None
         registry.update("p000", dnd=True)
@@ -162,10 +165,13 @@ async def test_selected_phone_matches_full_projection_from_current_legs(hass, mo
 
 @pytest.mark.parametrize("clients", [1, 4])
 async def test_dnd_fanout_builds_one_roster_and_one_selected_phone_per_client(hass, monkeypatch, clients):
-    from custom_components.voip_stack import phone_state, websocket_api as api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.ha.composition.call_views import bind_web_phone_views
+    from custom_components.voip_stack.ha.presentation import phone_state
+    from custom_components.voip_stack.ha.web import websocket_api as api
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
 
-    _entry, _runtime, registry, owner = prepare(hass, 20)
+    _entry, runtime, registry, owner = prepare(hass, 20)
+    bind_web_phone_views(hass, runtime.services)
     er.async_get(hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event")
     shared_entity_ids(hass)
     connections = []

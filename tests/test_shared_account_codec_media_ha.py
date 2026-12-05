@@ -1,5 +1,13 @@
 """Shared-account winners retain independent duplex media and real card ownership."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import json
 from pathlib import Path
@@ -7,10 +15,10 @@ from pathlib import Path
 import pytest
 
 from custom_components.voip_stack.core.codec_capabilities import codec_directions
-from custom_components.voip_stack.codec_settings import effective_codec_policy
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.configuration.codec_settings import effective_codec_policy
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from tests.test_canonical_account_calls_ha import (
     canonical_browser as canonical_browser,
     logical_browser as logical_browser,
@@ -149,7 +157,7 @@ async def test_shared_account_codec_winner_media_and_reuse(
     else:
         assert effective.audio == (case.name,)
     lab.runtime.endpoints.update(endpoint_id, name="Home reception")
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     shared = lab.browser_subentry.data
     registrar.update_accounts(
         [
@@ -206,12 +214,12 @@ async def test_shared_account_codec_winner_media_and_reuse(
         }
         await card.start(lab, hass_ws_client, tmp_path / "chromium", hass_admin_user)
         assert lab.runtime.sip is lab.calls
-        await until(lambda: lab.calls.component("phone_state") is not None)
-        observer = lab.calls.component("phone_state")
+        await until(lambda: _integration_services(lab.hass).get("phone_state") is not None)
+        observer = _integration_services(lab.hass).get("phone_state")
         assert (
             observer is not None and observer._committed in lab.calls._state_listeners
         )
-        from custom_components.voip_stack.browser_phone_projection import (
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import (
             _ha_softphone_state,
         )
 
@@ -306,7 +314,7 @@ async def test_shared_account_codec_winner_media_and_reuse(
                         "committed_state": repr(session.committed_state),
                         "sip_clients": {
                             key: client.snapshot()
-                            for key, client in lab.calls.sip_clients_snapshot().items()
+                            for key, client in sip_calls.sip_clients_snapshot(lab.calls).items()
                         },
                         "commit_views": commits,
                     },
@@ -421,7 +429,7 @@ async def test_shared_account_codec_winner_media_and_reuse(
         (tmp_path / "result.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent.from_external("test_done")
+                session.call_id, legacy_intent_from(TerminationIntent, "test_done")
             )
             if barrier is not None:
                 await barrier

@@ -5,16 +5,20 @@ test_account_paging_broadcast_ha.py. Historical first-winner paging receipts
 belong to commit 27497afa and do not describe the broadcast contract.
 """
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from .browser_document_test_inputs import connect_browser
 import asyncio
 import os
 from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack import audio_ws_view, paging
-from custom_components.voip_stack.account_runtime import recompute_account_availability
-from custom_components.voip_stack.browser_paging import async_originate_browser_paging
-from custom_components.voip_stack.ha_bindings import HaCardBindings
+from custom_components.voip_stack.ha.web import audio_ws_view
+from custom_components.voip_stack.ha.services import paging
+from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
 
 from .test_automation_originate_ha import (
     assert_call_resources_released, lab as lab, tts_fixture,
@@ -39,9 +43,8 @@ def _socket_fds():
 
 
 @pytest.fixture
-async def account_lab(lab, monkeypatch):
-    owner = manager(lab, monkeypatch)
-    owner.browser_originate = async_originate_browser_paging
+async def account_lab(lab):
+    owner = manager(lab)
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     subentry = next(value for value in entry.subentries.values()
                     if value.subentry_type == "phone" and value.data.get("username") == "bedroom0")
@@ -49,9 +52,9 @@ async def account_lab(lab, monkeypatch):
         "ha_bindings": [{"source": "migration", "reference": "legacy_ha_phone:mixed-paging"}]})
     bindings = lab.runtime.ha_bindings = HaCardBindings(lab.hass, entry, lab.runtime, lambda _changed: None)
     await bindings.async_start()
-    lab.runtime.softphone_presence["bedroom0"] = 1
+    connect_browser(lab.runtime, "bedroom0", document_id="browser-client-identity")
     recompute_account_availability(lab.hass)
-    assert lab.calls.component("registrar").registered_contacts("bedroom0")
+    assert _integration_services(lab.hass).get("registrar").registered_contacts("bedroom0")
     phone = lab.runtime.endpoints.require("bedroom0")
     assert phone.supports_ha_client
     try:
@@ -92,14 +95,15 @@ async def _staged(account):
 
 
 async def _playback(account, session):
-    application = await _answer(account.lab, account.phone, session)
+    handle = await _answer(account.lab, account.phone, session)
     browser = Browser()
-    application.playback.attach(browser)
-    media_session = audio_ws_view._active_softphone_media_session(account.lab.hass, "bedroom0")
-    assert media_session.local_audio_direction == "recvonly"
-    assert media_session.local_rtp_port == 0
+    handle.playback.attach(browser)
+    media_session = audio_ws_view._active_softphone_media_session(account.lab.hass, "bedroom0", document_id="browser-client-identity")
+    assert media_session.frame_audio is None and media_session.application_playback is handle.media
+    assert not hasattr(media_session, "local_rtp_port")
+    assert handle.application.output_for("browser-client-identity") is handle.output
     worker = asyncio.create_task(audio_ws_view._run_audio_session(account.lab.hass, browser, media_session,
-        endpoint_id="bedroom0", playback=application.playback))
+        endpoint_id="bedroom0", playback=handle.playback))
     await asyncio.sleep(0)
     return browser, worker
 
@@ -120,7 +124,9 @@ async def test_second_paging_job_cannot_claim_an_account_with_a_pending_fork(acc
     second = await paging.async_announce(announce(lab, targets=["bedroom0"]))
     assert second["state"] == "no_recipients", second
     assert second["targets"] == [{"endpoint_id": "bedroom0", "status": "skipped", "reason": "busy"}]
-    assert session.live and not application.media.closed.is_set()
+    assert session.live and session.control.application is application
+    assert application.commit_receipt.current and not application.outputs
+    assert application.dial_attempt.operation.current
     assert lab.runtime.endpoints.require("bedroom0").active_call_id == session.call_id
     assert len(lab.phones[0].invites) == 1 and not stream.calls
     await account.owner.jobs[first["announcement_id"]].stop()
@@ -137,12 +143,15 @@ async def test_unready_ha_and_unanswered_sip_expire_without_consuming_tts(accoun
     try:
         session, application = await _staged(account)
         browser, worker = await _playback(account, session)
+        output = application.output_for("browser-client-identity")
+        assert output is not None and not output.media.closed.is_set()
         report = await _finished(account, result)
         await asyncio.wait_for(worker, 2)
         assert report["state"] == "no_recipients", report
         assert report["targets"][0]["status"] == "skipped"
         assert not stream.calls and not browser.frames
-        assert browser.closed and application.media.closed.is_set()
+        assert browser.closed and output.media.closed.is_set()
+        assert output.retired and not application.outputs
         assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
         assert_call_resources_released(lab)
     finally:
@@ -154,9 +163,9 @@ async def test_unready_ha_and_unanswered_sip_expire_without_consuming_tts(accoun
 
 @pytest.mark.parametrize("failure", ["second_preparation", "claim", "browser_staging"])
 async def test_partial_account_admission_releases_locally_prepared_attempts(account_lab, monkeypatch, failure):
-    from custom_components.voip_stack import group_candidates
-    from custom_components.voip_stack.endpoint_dialing import EndpointDialer
-    from custom_components.voip_stack.runtime_diagnostics import runtime_resource_snapshot
+    from custom_components.voip_stack.ha.composition.routing import group_candidates
+    from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer
+    from custom_components.voip_stack.ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
 
     lab = account_lab.lab
     stream = tts_fixture(monkeypatch, lab)
@@ -235,29 +244,36 @@ async def test_partial_account_admission_releases_locally_prepared_attempts(acco
 
 
 async def test_shared_browser_close_reports_an_unconfirmed_media_lease(account_lab, monkeypatch):
-    from custom_components.voip_stack import browser_playback
-    from custom_components.voip_stack.browser_paging import close_browser_paging
-    from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner, async_release_media_owner
+    from custom_components.voip_stack.drivers.ws import browser_playback
+    from custom_components.voip_stack.ha.web.websocket_owner import (
+        MediaWebSocketOwner, async_claim_call_media_owner, async_release_media_owner,
+    )
 
     account, lab = account_lab, account_lab.lab
     stream = tts_fixture(monkeypatch, lab)
     lab.phones[0].auto_answer = False
-    monkeypatch.setattr(browser_playback, "BROWSER_MEDIA_START_TIMEOUT", .03)
     await _start(account)
     session, application = await _staged(account)
-    owner = MediaWebSocketOwner(websocket=Browser(), user_id="fixture", client_id="stuck-browser")
-    owners = lab.runtime.media.owners_for("audio")
-    key = f"bedroom0|{session.call_id}"
-    owners[key] = owner
+    handle = await _answer(lab, account.phone, session)
+    document = next(row for row in lab.runtime.browser_documents.documents_for("bedroom0")
+        if row.document_id == "browser-client-identity")
+    owner = MediaWebSocketOwner(websocket=Browser(), user_id=document.user_id,
+        client_id=document.document_id)
+    owners, lock, key = await async_claim_call_media_owner(lab.runtime.media, lab.calls,
+        session.call_id, "bedroom0", owner, channel="audio", timeout=1)
+    monkeypatch.setattr(browser_playback, "BROWSER_MEDIA_START_TIMEOUT", .03)
     try:
         with pytest.raises(ConnectionError, match="did not release"):
-            await asyncio.wait_for(close_browser_paging(application, "test_output_close"), .5)
+            await asyncio.wait_for(handle.output.close("test_output_close"), .5)
         assert owner.handoff_requested.is_set() and not owner.released.is_set()
-        assert session.live and not application.media.closed.is_set()
+        assert session.live and session.control.application is application
+        assert handle.media.closed.is_set() and handle.output.retired
+        assert not application.outputs
         assert not stream.calls
     finally:
-        await async_release_media_owner(owners, lab.runtime.media.owner_lock_for("audio"), key, owner)
+        await async_release_media_owner(owners, lock, key, owner)
         await account.owner.close()
-    assert application.media.closed.is_set()
+        await asyncio.gather(handle.answer_task, return_exceptions=True)
+    assert handle.media.closed.is_set()
     assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
     assert_call_resources_released(lab)

@@ -1,0 +1,18 @@
+"""Read the configured account mailbox and current message counts."""
+
+from __future__ import annotations
+
+from ..configuration.mailbox_config import mailbox_settings
+from ..configuration.voicemail_config import mailbox_routes_available
+from ..runtime.entry import runtime_data
+
+
+def mailbox_snapshot(hass, endpoint_id):
+    """One mailbox state projected to HA phones and standard SIP MWI."""
+    runtime = runtime_data(hass)
+    owner = runtime.sip if runtime is not None else None
+    archive = runtime.services.get("media_archive") if owner is not None else None
+    new, old = archive.counts(endpoint_id) if archive is not None else (0, 0)
+    available = mailbox_routes_available(hass)
+    return {"available": available, "enabled": bool(available and mailbox_settings(hass, endpoint_id).get("enabled")),
+            "new": new, "old": old, "total": new + old}

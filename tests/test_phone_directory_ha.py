@@ -10,17 +10,29 @@ import pytest
 from .test_managed_phones_ha import (
     custom_integration_path as custom_integration_path,
     phone_lab as phone_lab,
-    managed as managed,
+    managed as managed_phone,
     phone_record,
 )
 
 pytestmark = pytest.mark.ha
 
 
+@pytest.fixture
+async def managed(managed_phone):
+    """Use the same directory coordinator that the native entry owns."""
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+
+    coordinator = entry_phonebook(managed_phone.hass, managed_phone.runtime)
+    try:
+        yield managed_phone
+    finally:
+        await coordinator.async_close()
+
+
 @pytest.mark.parametrize("username", ["Meeting room", "réception", "接待", "desk+night"])
 async def test_public_account_directory_preserves_literal_dial_identity(phone_lab, username):
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 
     add_phone(phone_lab, username=username, name="Studio")
     await async_refresh_directory(phone_lab.hass, peers=[], registered=[])
@@ -35,7 +47,7 @@ async def test_public_account_directory_preserves_literal_dial_identity(phone_la
 @pytest.mark.parametrize("sensor_present", [False, True])
 async def test_phonebook_export_uses_backend_directory_without_reading_sensor(managed, sensor_present):
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack.phonebook_services import build_phonebook_service_handlers
+    from custom_components.voip_stack.ha.services.phonebook_services import build_phonebook_service_handlers
 
     lab = managed
     await lab.controller.async_sync()
@@ -61,10 +73,10 @@ async def test_phonebook_export_uses_backend_directory_without_reading_sensor(ma
 
 
 async def test_phone_key_validation_uses_current_contacts_without_mutating_the_directory(managed):
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.physical_phone_validation import physical_validation_runtime
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.store import store_manual_roster_entries
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import physical_validation_runtime
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
 
     lab = managed
     store_manual_roster_entries(lab.hass, [RosterEntry("New action", name="New action", ha_bridge=True,
@@ -91,7 +103,7 @@ async def test_phone_key_validation_uses_current_contacts_without_mutating_the_d
 @pytest.mark.parametrize("resolution", ["rename", "remove", "ineligible"])
 async def test_hardware_caption_changes_leave_sip_account_identity_and_label_stable(managed, resolution):
     from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
 
     lab = managed
     await lab.controller.async_sync()
@@ -131,7 +143,7 @@ async def test_hardware_caption_changes_leave_sip_account_identity_and_label_sta
 async def test_duplicate_esp_name_does_not_block_other_directory_identities(managed, resolution):
     from homeassistant.helpers import device_registry as dr
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
 
     lab = managed
     await lab.controller.async_sync()
@@ -161,8 +173,8 @@ async def test_duplicate_esp_name_does_not_block_other_directory_identities(mana
 
 async def test_esp_restore_collision_never_reassigns_a_stable_endpoint_owner(managed):
     from homeassistant.helpers import device_registry as dr, issue_registry as ir
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
 
     lab = managed
     other = dr.async_get(lab.hass).async_get_or_create(config_entry_id=lab.native.entry_id,
@@ -182,8 +194,8 @@ async def test_esp_restore_collision_never_reassigns_a_stable_endpoint_owner(man
 
 
 async def test_cold_reload_publishes_managed_identity_without_api_or_binding(managed):
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     from custom_components.voip_stack.sensor import VoipPhonebookSensor
 
     lab = managed
@@ -208,7 +220,7 @@ async def test_cold_reload_publishes_managed_identity_without_api_or_binding(man
 
 
 def add_phone(lab, *, username, name, extension="", group=""):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
     subentry = _add_phone_subentry(lab.hass, lab.entry, data={"kind": "sip_account", "username": username,
         "name": name, "password": "synthetic-phone-secret", "username_source": "user",
         "extension": extension, "ring_group": group, "enabled": True}, title=name)
@@ -222,13 +234,13 @@ async def test_public_ha_sensor_and_native_json_share_offline_phones_groups_and_
     from datetime import timedelta
     from homeassistant.helpers import entity_registry as er
     from homeassistant.helpers.entity_platform import EntityPlatform
-    from custom_components.voip_stack.store import store_manual_roster_entries
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     from custom_components.voip_stack.sensor import VoipPhonebookSensor
-    from custom_components.voip_stack.directory_runtime import directory_uri
-    from custom_components.voip_stack.config_entry_runtime import async_refresh_directory
-    from custom_components.voip_stack.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
+    from custom_components.voip_stack.ha.directory.directory_runtime import directory_uri
+    from custom_components.voip_stack.ha.runtime.phonebook import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
     from .test_phone_services_lifecycle_ha import start
     from .test_ldap_directory_ha import bind, response, receive, search, collect
 
@@ -269,7 +281,7 @@ async def test_public_ha_sensor_and_native_json_share_offline_phones_groups_and_
         for name, kind in (("Ingresso", "sip_account"), ("Casa", "sip_account"), ("QA", "sip_account"),
                            ("Family", "group"), ("Assist", "service"), ("Door action", "service"), ("External", "contact")):
             assert rows[name]["metadata"]["endpoint_kind"] == kind
-        assert rows["Casa"]["metadata"]["availability"] == "offline" and not lab.runtime.softphone_presence
+        assert rows["Casa"]["metadata"]["availability"] == "offline" and not lab.runtime.browser_documents.counts
         assert rows["QA"]["metadata"]["availability"] == "offline"
         assert rows["Family"]["metadata"]["members"] == ["Casa", "qa"]
         directory = lab.runtime.directory
@@ -315,8 +327,8 @@ async def test_public_ha_sensor_and_native_json_share_offline_phones_groups_and_
 
 
 async def test_directory_snapshot_owns_metadata_and_rejects_ambiguous_aliases(phone_lab):
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.roster import RosterEntry, RosterError
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, RosterError
     first = RosterEntry("phone", name="Phone", extension="100", metadata={
         "endpoint_id": "stable-phone", "members": ["original"], "password": "fixture-only"})
     directory = PhoneDirectory([first])
@@ -339,8 +351,8 @@ async def test_directory_snapshot_owns_metadata_and_rejects_ambiguous_aliases(ph
 async def test_routing_uses_current_contact_and_instance_after_directory_publication(managed):
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -385,9 +397,9 @@ async def test_routing_uses_current_contact_and_instance_after_directory_publica
 
 @pytest.mark.parametrize("retired", ["runtime", "directory", "later-refresh", "close"])
 async def test_directory_await_does_not_publish_for_retired_owner(managed, monkeypatch, retired):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
     lab = managed
     await lab.controller.async_sync()
     original = lab.runtime.directory
@@ -419,8 +431,8 @@ async def test_directory_await_does_not_publish_for_retired_owner(managed, monke
 
 
 async def test_stale_coordinator_refresh_cannot_deliver_into_new_runtime(managed, monkeypatch):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     lab = managed
     await lab.controller.async_sync()
     coordinator = entry_phonebook(lab.hass, lab.runtime)
@@ -443,8 +455,8 @@ async def test_stale_coordinator_refresh_cannot_deliver_into_new_runtime(managed
 @pytest.mark.parametrize("legacy_record", [False, True])
 async def test_offline_hardware_references_do_not_restore_privileged_esp_routes(managed, legacy_record):
     from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
     lab = managed
     phone = None
     if legacy_record:
@@ -472,8 +484,8 @@ async def test_offline_hardware_references_do_not_restore_privileged_esp_routes(
 
 async def test_native_account_settings_update_directory_while_hardware_text_does_not(managed):
     from homeassistant.helpers import entity_registry as er, device_registry as dr
-    from custom_components.voip_stack.phone_config import update_phone_subentry
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)
@@ -504,8 +516,8 @@ async def test_native_account_settings_update_directory_while_hardware_text_does
 
 
 async def test_assist_service_keeps_identity_when_display_name_changes(managed):
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
     lab = managed
     lab.runtime.assist_config.update({CONF_ASSIST_ENDPOINT_ENABLED: True, CONF_ASSIST_EXTENSION: "777", "name": "Assist"})
     await async_refresh_directory(lab.hass)
@@ -518,9 +530,9 @@ async def test_assist_service_keeps_identity_when_display_name_changes(managed):
 
 
 async def test_contacts_and_virtual_destinations_never_gain_phone_kind_from_uri_or_label(managed):
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.store import store_manual_roster_entries
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     lab = managed
     store_manual_roster_entries(lab.hass, [
         RosterEntry("looks-like-phone", name="Browser phone", sip_uri="sip:browser@127.0.0.1:5060"),
@@ -536,7 +548,7 @@ async def test_contacts_and_virtual_destinations_never_gain_phone_kind_from_uri_
 async def test_ldap_refresh_does_not_mark_stale_generation_as_delivered(managed, socket_enabled):
     import hashlib
     from .test_phone_services_lifecycle_ha import start
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     lab = managed
     owner = await start(lab)
     phone = phone_record(lab)
@@ -568,9 +580,9 @@ async def test_ldap_refresh_does_not_mark_stale_generation_as_delivered(managed,
 
 
 async def test_cold_legacy_record_without_optional_name_uses_existing_ha_name(managed):
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
     lab = managed
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
         "managed_esphome_phones": {lab.device.id: dict(device_id=lab.device.id,
@@ -589,7 +601,7 @@ async def test_cold_legacy_record_without_optional_name_uses_existing_ha_name(ma
 
 
 async def test_call_state_without_directory_change_does_not_notify_subscribers(managed):
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
     lab = managed
     await lab.controller.async_sync()
     phone = phone_record(lab)

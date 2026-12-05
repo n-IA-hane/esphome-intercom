@@ -127,39 +127,40 @@ const ACTIVE_CALL_STATES = new Set([
   "calling", "remote_ringing", "ringing", "answering", "connecting", "in_call", "held",
 ]);
 const TERMINAL_CALL_STATES = new Set([
-  "idle", "busy", "declined", "cancelled", "media_incompatible",
+  "idle", "ended", "failed", "timeout", "busy", "declined", "cancelled", "terminated", "media_incompatible",
   "transport_unreachable", "auth_required_unsupported", "protocol_error", "error",
 ]);
 
 export function softphoneSnapshotSupersedes(current, next) {
   if (!current) return true;
+  if (next?.kind === "closed") return true;
+  if (current.kind === "closed") return false;
   const currentCallId = String(current.call_id || "");
   const nextCallId = String(next.call_id || "");
   const currentState = String(current.state || "").toLowerCase();
   const nextState = String(next.state || "").toLowerCase();
-  const terminal = TERMINAL_CALL_STATES.has(nextState);
+  const terminal = TERMINAL_CALL_STATES.has(nextState) || nextState === "terminated";
+  const currentTerminal = TERMINAL_CALL_STATES.has(currentState) || currentState === "terminated";
   const currentGeneration = Number(current.generation || 0);
   const nextGeneration = Number(next.generation || 0);
   if (currentCallId === nextCallId && currentGeneration > 0 && nextGeneration > 0 && currentGeneration !== nextGeneration) {
     return nextGeneration > currentGeneration;
   }
-  if (
-    currentCallId
-    && ACTIVE_CALL_STATES.has(currentState)
-    && terminal
-    && nextCallId !== currentCallId
-  ) return false;
-  if (!nextCallId || currentCallId !== nextCallId || terminal) return true;
+  if (currentCallId && ACTIVE_CALL_STATES.has(currentState) && terminal && nextCallId !== currentCallId) return false;
+  if (!nextCallId || currentCallId !== nextCallId) return true;
   const currentSequence = Number(current.sequence || 0);
   const nextSequence = Number(next.sequence || 0);
-  if (nextSequence > 0 && currentSequence > 0 && nextSequence < currentSequence) {
-    return false;
+  if (nextSequence > 0 && currentSequence > 0 && nextSequence < currentSequence) return false;
+  if (nextSequence === currentSequence && Number(next.revision || 0) > 0 &&
+      Number(current.revision || 0) > Number(next.revision || 0)) return false;
+  // An endpoint can leave and later rejoin a retained call (for example after
+  // parking). That requires newer authoritative ordering; an old or unordered
+  // active snapshot cannot undo its terminal observation.
+  if (currentTerminal && !terminal && currentGeneration === nextGeneration) {
+    return nextSequence > currentSequence || nextSequence === currentSequence &&
+      Number(next.revision || 0) > Number(current.revision || 0);
   }
-  return !(
-    nextSequence === currentSequence
-    && Number(next.revision || 0) > 0
-    && Number(current.revision || 0) > Number(next.revision || 0)
-  );
+  return true;
 }
 
 export function normaliseTransport(value) {
@@ -305,6 +306,13 @@ export function normaliseCardConfig(rawConfig = {}) {
 /** Media can be negotiated before the SIP INVITE is answered. */
 export function hasAttachableCallMedia(snapshot = {}) {
   return isEstablishedCallState(snapshot.state) || (
+    // The leg can commit before the call's answered snapshot is published.
+    // Its exact attached document keeps that socket during this transition;
+    // the end of preparation is not revocation of its existing media owner.
+    (snapshot.media_prepared === true || (snapshot.owns_media === true && snapshot.media_owner === "self")) &&
+    snapshot.can_attach_media === true &&
+    ["new", "routing", "calling", "ringing", "connecting", "remote_ringing"].includes(String(snapshot.state || "").toLowerCase())
+  ) || (
     snapshot.early_media === true && snapshot.can_attach_media === true &&
     snapshot.direction === "outgoing" &&
     ["calling", "connecting", "remote_ringing"].includes(String(snapshot.state || "").toLowerCase())

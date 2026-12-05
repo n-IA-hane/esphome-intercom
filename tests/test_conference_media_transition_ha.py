@@ -1,5 +1,8 @@
 """Full accepted contracts on permanent conference participants, over real SIP/UDP."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import json
 import os
@@ -10,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.voip_stack.conference import conference_manager
+from custom_components.voip_stack.ha.composition.conference import conference_manager
 from custom_components.voip_stack.core import rtp, sip
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from .test_automation_originate_ha import assert_call_resources_released
 from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks, wait_for_bridge
 from .test_sip_capabilities_ha import wait_until
@@ -101,7 +104,7 @@ async def test_compatible_audio_hold_uses_live_media_owner(queue_lab, route, tmp
             assert caller.commit_prepared_reinvite(previous, candidate)
             # A following offer must not race the UAS's asynchronous media commit.
             # Synchronize on that real owner, not on an artificial sleep.
-            listener = runtime.calls.component("udp_listener").udp_server.endpoint
+            listener = _integration_services(runtime.hass).get("udp_listener").udp_server.endpoint
             await wait_until(lambda: listener.active_dialogs[caller.dialog_ids.call_id].renegotiations >= 1)
             resume = await caller.async_prepare_video_reinvite(local_video_rtp_port=0,
                 video_formats=(), video_direction="inactive", session_refresh=True,
@@ -129,7 +132,7 @@ async def test_compatible_audio_hold_uses_live_media_owner(queue_lab, route, tmp
 async def test_conference_reoffer_applies_audio_endpoint_clock_dtmf_rtcp_and_duplex_pcm(queue_lab, tmp_path, monkeypatch, changed_leg):
     """A real 200 changes every audio field before any new peer packet arrives."""
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+    from custom_components.voip_stack.ha.configuration.const import SIP_DTMF_EVENT
     from .sip_peer_sockets import bind_media_pair
 
     runtime = queue_lab
@@ -160,9 +163,14 @@ async def test_conference_reoffer_applies_audio_endpoint_clock_dtmf_rtcp_and_dup
         phone = runtime.phones[0]
         member = (room.legs[caller.dialog_ids.call_id] if changed_leg == "incoming"
             else next(item for item in room.legs.values()
-                if runtime.calls.sip_client_for(item.call_id) is not None))
+                if item.control.application.driver.client is not None))
         leg = member.media
-        client = runtime.calls.sip_client_for(member.call_id)
+        driver = member.control.application.driver
+        client = driver.client
+        assert driver.leg.media.audio is leg
+        assert member.control.application.commit_receipt.current
+        if client is not None:
+            assert member.session.legs[client.dialog_ids.call_id] is driver.leg
         transport = leg.transport
         binding = (leg, leg.stream, leg.stream.rtp_socket.fileno(),
             leg.stream.rtcp_socket.fileno(), leg.stream.rtcp_transport, leg.stream.lease, leg.sender)

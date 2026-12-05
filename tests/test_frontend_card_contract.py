@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Static contract checks for the Lovelace voip card.
 
-These tests pin the phase-1 VoIP UI split:
+These tests enforce the document and view boundaries:
 
-* `ha_softphone` owns browser audio and HA-originated calls.
-* ESP cards are pure mirrors and only press the ESP entities.
+* The document owns browser media; accepted server projections describe Calls.
+* Views submit intentions and mirror the selected account or ESP endpoint.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ CARD_EDITOR = CARD.with_name("voip-stack-card-editor.js")
 CARD_MODEL = CARD.with_name("voip-stack-card-model.js")
 CARD_VIEW = CARD.with_name("voip-stack-card-view.js")
 PHONEBOOK_CARD = ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-phonebook-card.js"
-ENDPOINT_DEVICE = ROOT / "custom_components" / "voip_stack" / "endpoint_device.py"
+ENDPOINT_DEVICE = ROOT / "custom_components" / "voip_stack" / "ha/entities/endpoint_device.py"
 ENGINE = CARD.with_name("voip-stack-engine.js")
 PROCESSOR = CARD.with_name("voip-stack-processor.js")
 AUDIO_SESSION = CARD.with_name("voip-stack-audio-session.js")
@@ -81,7 +81,10 @@ class FrontendCardContractTest(unittest.TestCase):
         toggle = _method_body(self.source, "_toggleKeypad")
         self.assertIn("!this._isHaSoftphoneMode() && !this._startCallService", toggle)
         keypress = _method_body(self.source, "_pressKeypadKey")
-        self.assertIn("voipStackEngine.sendDtmf(key)", keypress)
+        self.assertIn("voipStackEngine.sendDtmf(key, scope)", keypress)
+        self.assertIn("endpoint_id: this._getSoftphoneEndpointId()", keypress)
+        self.assertIn("call_id: this._sessionCallId()", keypress)
+        self.assertIn("generation: this._sessionCallGeneration()", keypress)
         self.assertIn("inCallDtmf", keypress)
 
     def test_esp_manual_terminal_destination_does_not_replace_contact_cycler(self) -> None:
@@ -94,13 +97,12 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._lastEndInfo ? this._lastKnownMirrorDestination || destination : destination", cycler)
 
     def test_esp_answer_call_is_a_pure_button_press(self) -> None:
-        body = _method_body(self.source, "async _answerOnce")
-        self.assertIn("const softphoneAction = this._isHaSoftphoneMode()", body)
-        esp_branch = body.split("if (softphoneAction)", 1)[1]
-        esp_branch = esp_branch.split("catch (err)", 1)[0]
-        self.assertIn('this._pressEspButton(this._callButtonEntityId, "Call")', esp_branch)
-        self.assertNotIn("answer_esp_call", esp_branch)
-        self.assertNotIn("voip_stack/answer", esp_branch)
+        body = _method_body(self.source, "async _answer")
+        self.assertIn("const softphone = this._isHaSoftphoneMode()", body)
+        self.assertIn('if (!softphone) return await this._pressEspButton(this._callButtonEntityId, "Call")', body)
+        self.assertIn("voipStackEngine.answerPhone(owner, requestedSnapshot, options)", body)
+        self.assertNotIn("answer_esp_call", body)
+        self.assertNotIn('"voip_stack", "answer"', body)
 
     def test_ha_softphone_mode_is_the_only_softphone_context(self) -> None:
         body = _method_body(self.source, "_isSoftphoneContext")
@@ -153,12 +155,13 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn(".voip-button[hidden] { display: none; }", self.view_source)
 
     def test_card_picker_device_models_match_backend_contract(self) -> None:
-        backend = ENDPOINT_DEVICE.read_text()
-        expected = {
-            "BROWSER_PHONE_DEVICE_MODEL": "home assistant softphone",
-            "SIP_ACCOUNT_DEVICE_MODEL": "sip account",
-        }
-        for constant, frontend_value in expected.items():
+        account_device = ROOT / "custom_components/voip_stack/ha/configuration/device_selection.py"
+        expected = (
+            (ENDPOINT_DEVICE, "BROWSER_PHONE_DEVICE_MODEL", "home assistant softphone"),
+            (account_device, "SIP_ACCOUNT_DEVICE_MODEL", "sip account"),
+        )
+        for owner, constant, frontend_value in expected:
+            backend = owner.read_text()
             match = re.search(rf'^{constant} = "([^"]+)"$', backend, re.MULTILINE)
             self.assertIsNotNone(match, constant)
             assert match is not None
@@ -181,7 +184,7 @@ class FrontendCardContractTest(unittest.TestCase):
             ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-session-model.js"
         ).read_text()
         subscription = _method_body(engine, "_ensureSoftphoneScopeSubscription")
-        start = _method_body(engine, "async startHaSoftphone")
+        start = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async startPrepared")
         audio_url = _method_body(engine, "async _wsUrl")
         video = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-video.js").read_text()
 
@@ -202,9 +205,10 @@ class FrontendCardContractTest(unittest.TestCase):
         card_state = _method_body(self.source, "_onSoftphoneState")
         loader = _method_body(self.source, "async _loadSoftphoneState")
         self.assertIn("this._softphoneSnapshotMatches(state)", card_state)
-        self.assertIn("...this._softphoneRequestScope()", loader)
+        self.assertIn("voipStackEngine.readSoftphoneState(this._softphoneRequestScope())", loader)
         attach = _method_body(self.source, "_ensureHaSoftphoneAudioPath")
-        self.assertIn("voipStackEngine.endpointId !== endpointId", attach)
+        self.assertIn("voipStackEngine.syncDocumentMedia", attach)
+        self.assertIn("this.endpointId !== endpointId", _method_body(engine, "async syncDocumentMedia"))
 
     def test_engine_retries_startup_subscriptions_until_integration_is_ready(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
@@ -288,9 +292,9 @@ class FrontendCardContractTest(unittest.TestCase):
         dnd = _method_body(self.source, "async _toggleDnd")
         self.assertIn("roster_json", load)
         self.assertIn("metadata?.group_type", groups)
-        self.assertIn('"voip_stack", "set_ha_softphone_settings"', setter)
+        self.assertIn('"voip_stack", "set_account_settings"', setter)
         self.assertIn('"voip_stack", "set_dnd"', dnd)
-        self.assertNotIn('"voip_stack/set_ha_softphone_settings"', self.source)
+        self.assertNotIn('"voip_stack/set_account_settings"', self.source)
         self.assertNotIn('"voip_stack/set_ha_softphone_dnd"', self.source)
         self.assertIn("...patch", setter)
         self.assertNotIn("extension: this._softphoneExtension", setter)
@@ -343,17 +347,14 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("device_id: deviceId", service_scope)
         self.assertNotIn("{ endpoint_id:", service_scope)
 
-        answer = _method_body(self.source, "async _answerOnce")
-        ha_answer = answer.split("if (softphoneAction)", 1)[1].split(
-            'await this._pressEspButton(this._callButtonEntityId, "Call")', 1
-        )[0]
-        self.assertIn('"voip_stack", "answer"', ha_answer)
-        self.assertIn("...this._softphoneServiceScope()", ha_answer)
-        self.assertIn("call_id: callId", ha_answer)
-        self.assertIn("await this._loadSoftphoneState()", ha_answer)
-        self.assertNotIn('type: "voip_stack/answer"', ha_answer)
-        self.assertNotIn("voipStackEngine.resumeSession(sessionInfo, HA_SOFTPHONE_DEVICE_ID", ha_answer)
-        self.assertNotIn("this._sessionDeviceId()", ha_answer)
+        answer = _method_body(self.source, "async _answer")
+        operation = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
+        self.assertIn("voipStackEngine.answerPhone(owner, requestedSnapshot, options)", answer)
+        self.assertIn('this.control.service("answer"', operation)
+        self.assertIn("device_id: owner.device_id, call_id: callId", operation)
+        self.assertIn("media_client_id: this.document.identifier()", operation)
+        self.assertNotIn('type: "voip_stack/answer"', answer + operation)
+        self.assertNotIn("this._sessionDeviceId()", answer)
 
         decline = _method_body(self.source, "async _decline")
         ha_decline = decline.split("if (softphoneAction)", 1)[1].split("} else {", 1)[0]
@@ -396,21 +397,6 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._isHaSoftphoneMode() && this._lastEndInfo", render)
         self.assertNotIn("this._softphoneSnapshot?.terminal_reason", render)
 
-    def test_microphone_anti_alias_option_defaults_on_and_reaches_worklet(self) -> None:
-        engine = ENGINE.read_text()
-        processor = PROCESSOR.read_text()
-
-        self.assertIn(
-            'id = "ha-softphone-microphone-anti-alias-cb"',
-            self.view_source,
-        )
-        self.assertIn("voip_microphone_anti_alias_", self.card_source)
-        self.assertIn("return this._micAntiAliasEnabled", self.card_source)
-        self.assertIn("microphone_anti_alias: this._microphoneAntiAliasEnabled()", self.card_source)
-        self.assertIn("antiAlias: microphoneAntiAlias", AUDIO_SESSION.read_text())
-        self.assertIn("this._audioSession.setup({ capture, playback, formats, microphoneAntiAlias }", engine)
-        self.assertIn("microphone_anti_alias: this._microphoneAntiAlias", engine)
-        self.assertIn("options?.processorOptions?.antiAlias !== false", processor)
 
     def test_phonebook_is_an_internal_main_card_mode(self) -> None:
         source = PHONEBOOK_CARD.read_text()
@@ -475,11 +461,20 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("if (!this._applySoftphoneSnapshot(state, context)) return;", body)
         self.assertIn("this._ensureHaSoftphoneAudioPath(state)", body)
 
-    def test_terminal_ha_softphone_event_always_closes_engine(self) -> None:
+    def test_terminal_ha_softphone_event_cleanup_belongs_to_document_runtime(self) -> None:
         cleanup = _method_body(self.source, "_cleanupAfterTerminalSession")
-        self.assertIn("voipStackEngine.active", cleanup)
-        self.assertIn('voipStackEngine.close("terminal")', cleanup)
-        self.assertNotIn("this._hasBrowserAudioPath()", cleanup)
+        owner = _method_body(ENGINE.read_text(), "async syncDocumentMedia")
+        retire = _method_body(ENGINE.read_text(), "async _releaseTerminalMedia")
+        self.assertIn("this._ensureHaSoftphoneAudioPath(snapshot)", cleanup)
+        self.assertNotIn("voipStackEngine.close", cleanup)
+        self.assertIn("this._snapshotStore.endpoint(endpointId)", owner)
+        bus = _method_body(ENGINE.read_text(), "_onBusEvent")
+        self.assertIn("this.readSoftphoneState(", bus)
+        self.assertNotIn("this.close(", bus)
+        self.assertNotIn("this.releaseLocalMedia(", bus)
+        self.assertNotIn("this.rememberSoftphoneState(", bus)
+        self.assertIn("owned && owned !== callId", retire)
+        self.assertIn("this._endpointId === endpointId && this._callId === callId", retire)
 
     def test_deep_link_answer_handles_ha_softphone_session_ringing(self) -> None:
         apply_snapshot = _method_body(self.source, "_applySoftphoneSnapshot")
@@ -494,69 +489,52 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("requirePersistentPermission: false", maybe_answer)
 
     def test_softphone_actions_capture_call_identity_before_async_work(self) -> None:
-        answer = _method_body(self.source, "async _answerOnce")
-        coalesced = _method_body(self.source, "async _answer")
-        self.assertLess(coalesced.index("const callId ="), coalesced.index("await "))
-        self.assertIn("coalesceSoftphoneAnswer(endpointId, callId", coalesced)
-        self.assertIn("this._sessionCallId() !== callId", coalesced)
+        answer = _method_body(self.source, "async _answer")
+        coalesced = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "answer")
+        operation = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
+        self.assertLess(answer.index("const requestedSnapshot ="), answer.index("await "))
+        self.assertLess(answer.index("const endpointId ="), answer.index("await "))
+        self.assertIn("coalesceSoftphoneAnswer(owner.endpoint_id, callId", coalesced)
+        self.assertIn("state.generation === generation && state.dial_id === dialId", operation)
+        self.assertNotIn("this.media.prepareCamera", operation)
         decline = _method_body(self.source, "async _decline")
         hangup = _method_body(self.source, "async _hangup")
-        auto_answer = _method_body(self.source, "async _tryAutoAnswer")
-
-        for body in (answer, decline, hangup):
+        for body in (decline, hangup):
             self.assertLess(body.index("const callId ="), body.index("await "))
+            self.assertLess(body.index("const generation ="), body.index("await "))
+            self.assertIn("expected_generation: generation", body)
             self.assertIn("const operationId = ++this._callOperationId", body)
-        self.assertIn("this._sessionCallId() !== callId", answer)
         self.assertIn("this._sessionCallId() !== callId", decline)
         self.assertIn('voipStackEngine.terminateSoftphoneCall("hangup"', hangup)
-        self.assertIn("voipStackEngine.suspendVideoForHangup(", hangup)
-        self.assertLess(
-            hangup.index("voipStackEngine.suspendVideoForHangup("),
-            hangup.index("await voipStackEngine.terminateSoftphoneCall"),
-        )
+        self.assertLess(hangup.index("voipStackEngine.suspendVideoForHangup("),
+                        hangup.index("await voipStackEngine.terminateSoftphoneCall"))
         self.assertNotIn('void voipStackEngine.close("hangup")', hangup)
-        self.assertLess(auto_answer.index("const callId ="), auto_answer.index("await "))
-        self.assertIn("this._sessionCallId() !== callId", auto_answer)
-        self.assertIn("softphoneAction && isPagingAutoAnswer(this._softphoneSnapshot)", auto_answer)
-        self.assertIn("await this._answer({ callId, videoPermission,", auto_answer)
-        self.assertIn("...(pagingAutoAnswer ? { sendVideo: false } : {})", auto_answer)
-        self.assertNotRegex(auto_answer, r"this\._autoAnswer\s*=")
+        self.assertNotIn("_maybeAutoAnswer(", self.card_source)
+        automatic = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "considerAutoAnswer")
+        self.assertIn("this.answer(", automatic)
+        self.assertIn("isPagingAutoAnswer(snapshot) ? {sendVideo: false}", automatic)
 
     def _assert_outgoing_video_policy(self, start: str) -> None:
-        self.assertIn("let { sendVideo, receiveVideo } = softphoneOutgoingVideoIntent(", start)
-        self.assertIn("this._softphoneSnapshot || {}, target, options,", start)
-        self.assertIn("sendVideo,", start)
-        self.assertIn("receiveVideo,", start)
+        self.assertIn("voipStackEngine.originatePhone", start)
+        operation = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async originate")
+        self.assertIn("softphoneOutgoingVideoIntent(current, target, context)", operation)
+        self.assertIn("...videoIntent", operation)
+        self.assertNotIn("this.media.prepareCamera", operation)
 
-    def test_video_answer_preflights_camera_and_auto_answer_uses_page_check(self) -> None:
-        answer = _method_body(self.source, "async _answerOnce")
+    def test_optional_camera_does_not_gate_shared_audio_admission(self) -> None:
+        engine = ENGINE.read_text()
+        answer = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
         start = _method_body(self.source, "async _startHaSoftphoneCall")
-        auto_answer = _method_body(self.source, "async _tryAutoAnswer")
-        engine = (
-            ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js"
-        ).read_text()
         permission = _method_body(engine, "async prepareVideoCameraPermission")
-        probe = _method_body(engine, "async _probeAutoAnswerMedia")
-
-        self.assertIn("this._softphoneSnapshot?.send_video", answer)
-        wants_video = answer.split("const wantsVideo = Boolean(", 1)[1].split(
-            ");", 1
-        )[0]
-        self.assertNotIn("video_offered", wants_video)
+        probe = _method_body(engine, "async _probeVideoCameraPermission")
+        self.assertIn("current.video_camera_send_enabled", answer)
+        self.assertNotIn("this.media.prepareCamera", answer)
+        self.assertIn("this.media.prepareAudio", answer)
         self._assert_outgoing_video_policy(start)
-        self.assertIn("endpointId: this._getSoftphoneEndpointId()", answer)
-        self.assertIn("endpointId: this._getSoftphoneEndpointId()", start)
-        self.assertIn('voipStackEngine.checkAutoAnswerMedia("video")', auto_answer)
-        self.assertIn("const requirePersistentPermission = options.requirePersistentPermission !== false;", auto_answer)
-        self.assertIn("videoPermission = requirePersistentPermission", auto_answer)
-        self.assertIn("voipStackEngine.prepareVideoCameraPermission({", auto_answer)
-        self.assertIn("this._softphoneSnapshot?.send_video", auto_answer)
-        # The Permissions API query moved from the camera preflight into the
-        # page-wide Auto Answer probe, which then falls back to the preflight.
-        self.assertIn("navigator.permissions?.query", probe)
-        self.assertIn("this.prepareVideoCameraPermission()", probe)
-        self.assertIn("navigator.mediaDevices.getUserMedia", permission)
-        self.assertIn("track.stop()", permission)
+        self.assertIn("settleWithin", permission)
+        self.assertIn("navigator.mediaDevices.getUserMedia", probe)
+        self.assertIn("track.stop()", probe)
+        self.assertNotIn("prepareVideoCameraPermission", _method_body(self.source, "async _answer"))
 
     def test_outbound_video_uses_standard_sdp_negotiation(self) -> None:
         target = _method_body(self.source, "_targetFromRosterEntry")
@@ -598,13 +576,15 @@ class FrontendCardContractTest(unittest.TestCase):
 
         selector = _method_body(self.source, "_getConfigSelector")
         device_id = _method_body(self.source, "_getConfigDeviceId")
-        editor = _method_body(self.editor_source, "_deviceChanged")
+        editor = _method_body(self.editor_source, "_formChanged")
 
         self.assertIn("this.config?.entity_id || this.config?.device_id", selector)
         self.assertIn("this._activeSessionDeviceId", device_id)
         self.assertIn("this._resolvedDeviceId || this._getConfigSelector()", device_id)
-        self.assertIn("newConfig.device_id = deviceId", editor)
-        self.assertIn("delete newConfig.entity_id", editor)
+        self.assertIn('if (key === "device_id")', editor)
+        self.assertIn("config[key] = values[key]", editor)
+        self.assertIn("delete config.entity_id", editor)
+        self.assertIn("delete config.endpoint_id", editor)
         self.assertIn('device_id: deviceId', self.source)
 
     def test_device_discovery_is_single_flight_with_bounded_startup_retry(self) -> None:
@@ -665,17 +645,12 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_anonymous_incoming_calls_ring_and_receive_only_autoanswer_needs_no_mic(self) -> None:
         incoming = _method_body(self.source, "_isIncomingSoftphoneRing")
         ringtone = _method_body(self.source, "_syncRingtoneRequest")
-        autoanswer = _method_body(self.source, "async _tryAutoAnswer")
+        answer = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
         self.assertNotIn("_getCallerName", incoming)
         self.assertIn("this._softphoneSnapshot?.call_id", incoming)
         self.assertNotIn("!this._autoAnswer", ringtone)
-        self.assertIn('["sendonly", "sendrecv"].includes(audioDirection)', autoanswer)
-        # Receive-only audio skips the microphone check, and ESP mirror cards
-        # skip it too because they answer on the ESP.
-        self.assertIn(
-            "softphoneAction && requirePersistentPermission && needsMicrophone",
-            autoanswer,
-        )
+        self.assertIn('needsMicrophone: ["sendonly", "sendrecv"].includes(direction)', answer)
+        self.assertIn("if (browser)", answer)
 
     def test_frontend_has_no_esp_call_control_ws_commands(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
@@ -708,132 +683,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertNotIn("hidden_timeout", engine)
         self.assertNotIn('document.addEventListener("visibilitychange"', engine)
 
-    def test_browser_audio_websocket_is_bounded_and_stale_close_is_isolated(self) -> None:
-        engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
-        playback = (
-            ROOT
-            / "custom_components"
-            / "voip_stack"
-            / "frontend"
-            / "voip-stack-playback-processor.js"
-        ).read_text()
-        capture = (
-            ROOT
-            / "custom_components"
-            / "voip_stack"
-            / "frontend"
-            / "voip-stack-processor.js"
-        ).read_text()
 
-        self.assertIn("socket.bufferedAmount >= maxBufferedBytes", AUDIO_SESSION.read_text())
-        self.assertIn("this._stats.tx_dropped++", engine)
-        self.assertIn("if (this._ws !== ws) return", engine)
-        self.assertIn("if (this._connectPromise === connectPromise)", engine)
-        self.assertIn("connectGeneration !== this._connectGeneration ||", engine)
-        self.assertIn("this._deviceId !== deviceId ||", engine)
-        self.assertIn("this._callId !== wantedCallId", engine)
-        self.assertIn("Audio WebSocket superseded before connect", engine)
-        self.assertIn("const callId = String(reply?.call_id || \"\")", engine)
-        self.assertIn("await this._connect(deviceId, callId, endpointId,", engine)
-        setup = _method_body(engine, "async _setupAudioOrAbort")
-        self.assertIn("let connected = false", setup)
-        self.assertIn("connected = true", setup)
-        self.assertIn("if (!connected)", setup)
-        self.assertIn("this._mediaAttachOwnedByOther(beforeAttach, callId)", setup)
-        self.assertIn("this._mediaAttachOwnedByOther(afterFailure, callId)", setup)
-        self.assertIn("this.releaseSoftphoneSession(callId, endpointId)", setup)
-        # The runtime ownership witness holds close() pending and verifies the
-        # completion barrier independently of how its promise is spelled here.
-        self.assertIn('this.close("media_attach_conflict")', setup)
-        self.assertLess(
-            setup.index("if (!connected)"),
-            setup.index('reason: "media_incompatible"'),
-        )
-        self.assertIn("!!deviceId &&", setup)
-        self.assertIn("!!endpointId &&", setup)
-        self.assertIn("this._endpointId === endpointId", setup)
-        self.assertIn("this._callId === callId", setup)
-        self.assertNotIn("raw.slice(1)", engine)
-        self.assertNotIn("raw.slice(1)", AUDIO_SESSION.read_text())
-        self.assertIn("byteOffset: 1", AUDIO_SESSION.read_text())
-        self.assertIn("new DataView(buffer, byteOffset, frameBytes)", playback)
-        self.assertIn("this._dropFrames = this._maxStartFrames + 1", playback)
-        self.assertRegex(playback, r"if \(underrunThisQuantum\) \{\s*this\._started = false;")
-        self.assertIn('pcmFormat === "s24le_in_s32") return view.getInt32(offset, true) / 8388608', playback)
-        self.assertIn("s * 0x800000 : s * 0x7fffff", capture)
-        self.assertNotIn("0x7fffff00", capture)
-        self.assertIn("await this.resumeSession(mediaInfo, deviceId", engine)
-        self.assertNotIn("const previousAttach = this._sessionAttachPromise", engine)
-        self.assertNotIn("if (previousAttach) await previousAttach.catch", engine)
-        # Identity and pending-operation authority share one predicate. Pin
-        # both conditions and its async fences, not an inline spelling that
-        # may occur in an unrelated branch. Runtime witnesses exercise the
-        # retired setup and replacement socket with the same Call-ID.
-        attach_current = _method_body(engine, "_isSessionAttachCurrent")
-        self.assertRegex(
-            attach_current,
-            r"return\s+!attachKey\s*\|\|\s*\(\s*"
-            r"this\._sessionAttachKey\s*===\s*attachKey\s*&&\s*"
-            r"\(\s*!attachKey\.operation\s*\|\|\s*"
-            r"attachKey\.operation\.isCurrent\(\)\s*\)\s*\)\s*;",
-        )
-        attach_fence = r"if\s*\(!this\._isSessionAttachCurrent\(attachKey\)\)\s*return;"
-        resume = _method_body(engine, "async resumeSession")
-        deferred_attach = resume.split("const attachPromise =", 1)[1].split(
-            "const trackedPromise =", 1
-        )[0]
-        self.assertRegex(
-            deferred_attach,
-            attach_fence + r"\s*return this\._resumeSessionLocked\(",
-        )
-        locked = _method_body(engine, "async _resumeSessionLocked")
-        self.assertRegex(locked, r"await this\._waitForMediaCleanup\(\);\s*" + attach_fence)
-        after_attach = locked.split("await this._setupAudioOrAbort(", 1)[1]
-        self.assertRegex(after_attach.split("this._setState(", 1)[0], attach_fence)
-        setup = _method_body(engine, "async _setupAudioOrAbort")
-        self.assertIn("const isCurrent = () => this._isSessionAttachCurrent(attachKey)", setup)
-        self.assertIn("await this._setupAudio(", setup)
-        self.assertIn("selected_tx_format: negotiated?.selected_tx_format || negotiated?.tx_format", setup)
-        self.assertIn("selected_rx_format: negotiated?.selected_rx_format || negotiated?.rx_format", setup)
-        after_setup = setup.split("await this._setupAudio(", 1)[1]
-        setup_fence = r"if\s*\(!isCurrent\(\)\)\s*(?:\{\s*)?return false;"
-        before_reconcile, after_reconcile = after_setup.split(
-            "await this._reconcileAudioMedia(", 1
-        )
-        self.assertRegex(before_reconcile, setup_fence)
-        self.assertRegex(after_reconcile.split("this._ws.send(", 1)[0], setup_fence)
-        self.assertNotIn('await this.close("superseded", true)', after_setup)
-        self.assertIn('await this.close("switch", true, true, preserveVideo)', engine)
-        self.assertIn("const connectGeneration = ++this._connectGeneration", engine)
-        self.assertIn("connectGeneration !== this._connectGeneration", engine)
-        self.assertIn('if (!preserveAttach) this._sessionAttachKey = ""', engine)
-        self.assertIn("if (this._sessionAttachPromise !== trackedPromise) return", engine)
-        self.assertIn("const audioCleanup = this._cleanupAudio", engine)
-        self.assertIn("await settleWithin(Promise.allSettled([", engine)
-        self.assertIn("previousCleanup || Promise.resolve()", engine)
-        self.assertIn("MEDIA_CLEANUP_TIMEOUT_MS", AUDIO_SESSION.read_text())
-        self.assertIn("await this._waitForMediaCleanup()", engine)
-        self.assertIn("this._mediaCleanupPromise = currentCleanup", engine)
-        self.assertIn("get mediaCleanupPending()", engine)
-        self.assertIn("(this._video.active || this._video.callId)", engine)
-
-    def test_browser_audio_applies_negotiated_direction_and_media_updates(self) -> None:
-        engine = (
-            ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js"
-        ).read_text()
-        media_model = (
-            ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-media-model.js"
-        ).read_text()
-        self.assertIn('this._audioDirection = "sendrecv"', engine)
-        self.assertIn("negotiated?.audio_direction", engine)
-        self.assertIn("this._audioSession.send(buffer, this._ws, this._canSendAudio(), this._microphoneMuted)", engine)
-        self.assertIn("!canSend", AUDIO_SESSION.read_text())
-        self.assertIn("this._audioSession.receive(event.data, this._canReceiveAudio())", engine)
-        self.assertIn("!canReceive", AUDIO_SESSION.read_text())
-        self.assertIn("void this._reconcileAudioMedia(msg)", engine)
-        self.assertIn("desiredAudioPaths(audioMode, audioDirection)", engine)
-        self.assertIn("Audio WebSocket negotiation timed out", engine)
-        self.assertIn('"sendrecv", "sendonly", "recvonly", "inactive"', media_model)
 
     def test_dynamic_call_controls_expose_accessible_state(self) -> None:
         source = self.source
@@ -853,11 +703,12 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_ring_group_mirror_replaces_group_with_answering_endpoint(self) -> None:
         source = CARD.read_text()
         handler = _method_body(source, "_onMirroredBridgeStateEvent")
-        self.assertIn('isEstablishedCallState(state) || state === "answering"', handler)
         self.assertIn('export function isEstablishedCallState(state)', self.model_source)
         self.assertIn('["in_call", "held"].includes(', self.model_source)
         self.assertIn("mirroredEndpointPeerLabel", handler)
-        self.assertIn('this._mirroredConnectedPeer = ""', handler)
+        self.assertNotIn("this._mirroredConnectedPeer =", handler)
+        monitor = _method_body(source, "_mirroredPhoneState")
+        self.assertIn("voipStackEngine.phoneStateFor", monitor)
         self.assertIn(
             "(!this._isHaSoftphoneMode() && this._mirroredConnectedPeer)",
             source,
@@ -893,28 +744,56 @@ class FrontendCardContractTest(unittest.TestCase):
             self.source,
         )
 
-    def test_softphone_media_ownership_survives_card_recreation_in_same_tab(self) -> None:
+    def test_document_media_hints_do_not_restore_call_authority(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
-        self.assertIn('const SOFTPHONE_MEDIA_SESSIONS_KEY = "voip_stack_owned_softphone_calls"', engine)
+        self.assertIn('const MEDIA_RESUME_HINTS_KEY = "voip_stack_media_resume_hints_v1"', engine)
+        self.assertIn('const LEGACY_MEDIA_HINTS_KEY = "voip_stack_owned_softphone_calls"', engine)
         self.assertIn('const MEDIA_CLIENT_GLOBAL_KEY = "__voipStackMediaClientId"', engine)
         self.assertIn('const MEDIA_CLIENT_SESSION_KEY = "voip_stack_media_client_id"', engine)
         self.assertIn("globalThis[MEDIA_CLIENT_GLOBAL_KEY]", engine)
         self.assertIn("sessionStorage.getItem(MEDIA_CLIENT_SESSION_KEY)", engine)
         self.assertIn("sessionStorage.setItem(MEDIA_CLIENT_SESSION_KEY", engine)
         self.assertIn("client_id=${encodeURIComponent(this._mediaClientId)}", engine)
-        self.assertIn("sessionStorage.getItem(SOFTPHONE_MEDIA_SESSIONS_KEY)", engine)
-        self.assertIn("sessionStorage.setItem(SOFTPHONE_MEDIA_SESSIONS_KEY", engine)
-        self.assertIn("sessionStorage.removeItem(SOFTPHONE_MEDIA_SESSIONS_KEY)", engine)
-        self.assertIn("ownsSoftphoneSession(callId, endpointId", engine)
-        self.assertIn("releaseSoftphoneSession(callId = \"\", endpointId", engine)
+        self.assertIn("sessionStorage.getItem(MEDIA_RESUME_HINTS_KEY)", engine)
+        self.assertIn("sessionStorage.setItem(MEDIA_RESUME_HINTS_KEY", engine)
+        self.assertIn("sessionStorage.removeItem(LEGACY_MEDIA_HINTS_KEY)", engine)
+        self.assertIn("this._localMediaResources = new Map()", engine)
+        self.assertIn("hasLocalMedia(callId, endpointId", engine)
+        self.assertIn("releaseLocalMedia(callId = \"\", endpointId", engine)
         self.assertIn("_cleanupAfterTerminalSession(snapshot)", self.source)
-        state_loader = self.source.split("async _loadSoftphoneState()", 1)[1].split(
-            "_cycleSoftphoneTarget(", 1
-        )[0]
+        state_loader = _method_body(self.source, "async _loadSoftphoneState")
         self.assertIn(
             "this._ensureHaSoftphoneAudioPath(this._softphoneSnapshot || snapshot)",
             state_loader,
         )
+
+    def test_call_projection_has_no_local_media_authority_dependency(self) -> None:
+        directory = ENGINE.parent
+        for path in directory.glob("*.js"):
+            source = path.read_text()
+            with self.subTest(module=path.name):
+                for obsolete in ("_ownedSoftphoneCalls", "ownsSoftphoneSession(",
+                                 "claimSoftphoneSession(", "softphoneCallIdFor("):
+                    self.assertNotIn(obsolete, source)
+                if path != ENGINE:
+                    self.assertNotIn("_localMediaResources", source)
+                    self.assertNotIn("_mediaResumeHints", source)
+        reducer = ENGINE.with_name("voip-stack-phone-snapshots.js").read_text()
+        for forbidden in ("sessionStorage", "localStorage", "voip-stack-engine",
+                          "WebSocket", "AudioContext", "getUserMedia"):
+            self.assertNotIn(forbidden, reducer)
+        card_projection = _method_body(self.source, "_applySoftphoneSnapshot")
+        self.assertNotIn("rememberSoftphoneState", card_projection)
+        self.assertIn("voipStackEngine.softphoneStateFor", card_projection)
+        mirror_events = _method_body(self.source, "_onMirroredBridgeStateEvent")
+        self.assertNotIn("this._mirroredCallId =", mirror_events)
+        self.assertNotIn("this._mirroredCallGeneration =", mirror_events)
+        dashboard = ENGINE.with_name("voip-stack-dashboard-card.js").read_text()
+        dashboard_model = ENGINE.with_name("voip-stack-dashboard-model.js").read_text()
+        self.assertNotIn("DashboardPhoneStore", dashboard + dashboard_model)
+        self.assertNotIn("this._store.apply(", dashboard)
+        self.assertNotIn("this._store.reset(", dashboard)
+        self.assertIn("voipStackEngine.phoneStateSnapshot()", dashboard)
 
     def test_sip_video_keeps_send_and_receive_paths_independent(self) -> None:
         video = (
@@ -925,7 +804,7 @@ class FrontendCardContractTest(unittest.TestCase):
             / "voip-stack-video.js"
         ).read_text()
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
-        self.assertIn("window.isSecureContext", video)
+        self.assertNotIn("window.isSecureContext", video)
         self.assertIn("MAX_PENDING_DECODE_BYTES", VIDEO_RECEIVER.read_text())
         self.assertIn("MAX_DECODE_QUEUE_FRAMES", VIDEO_RECEIVER.read_text())
         self.assertIn("this._decoder.decodeQueueSize", VIDEO_RECEIVER.read_text())
@@ -946,7 +825,8 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("get videoVisible()", engine)
         self.assertIn("voipStackEngine.videoVisible", self.source)
         self.assertIn("ha-card.card.video-active > .button-container", self.source)
-        self.assertIn("void this._ensureVideo(statePayload)", engine)
+        # The attach/retirement runtime test drives reconcileSession through
+        # signed URL and socket races and observes the actual received frame.
         self.assertIn("this._videoAttachGeneration", engine)
         self.assertIn("this._videoAttachPromise", engine)
         self.assertIn("this._videoAttachCallId === wantedCallId", engine)

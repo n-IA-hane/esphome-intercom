@@ -1,0 +1,118 @@
+"""Read logical-phone subentries and enforce their canonical account identity."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from ...pbx.account.phone_endpoint import EndpointKind
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+
+PHONE_SUBENTRY_TYPE = "phone"
+CONF_PHONE_ENDPOINT_ID = "endpoint_id"
+
+
+class PhoneIdentityConflict(ValueError):
+    """Keep inconsistent persisted identities unchanged for explicit repair."""
+
+    def __init__(self, phone: str, canonical: str, legacy: str, *, subentry_id: str = ""):
+        super().__init__("phone_identity_conflict")
+        self.phone, self.canonical, self.legacy = phone, canonical, legacy
+        self.subentry_id = subentry_id
+
+
+class PhoneRouteConflict(ValueError):
+    """An account would take a route that is already in use."""
+
+    def __init__(self, phone: str, route: str):
+        self.phone, self.route = phone, route
+        super().__init__(f"SIP account {phone!r} conflicts with route {route!r}. "
+                         "Assign distinct names, SIP usernames or extensions and retry.")
+
+
+def legacy_account_source(subentry: ConfigSubentry) -> EndpointKind | None:
+    """Identify native declarations that predate a dedicated SIP account record."""
+    kind = subentry.data.get("kind")
+    if kind == EndpointKind.BROWSER.value:
+        return EndpointKind.BROWSER
+    if kind == EndpointKind.ESPHOME.value:
+        return EndpointKind.ESPHOME
+    return None
+
+
+def ha_reference_origins(data) -> tuple[str, ...]:
+    return tuple(binding['reference'].removeprefix('legacy_ha_phone:')
+        for binding in data.get('ha_bindings') or () if isinstance(binding, Mapping)
+        and binding.get('source') == 'migration' and isinstance(binding.get('reference'), str)
+        and binding['reference'].startswith('legacy_ha_phone:'))
+
+
+def phone_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
+    """Return every logical-phone subentry owned by the integration entry."""
+    return [
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == PHONE_SUBENTRY_TYPE and subentry.data.get("kind") != EndpointKind.ESPHOME.value
+    ]
+
+
+def phone_endpoint_id(subentry: ConfigSubentry) -> str:
+    """Read the native unique identity, with compatibility for legacy records."""
+    unique_id = str(getattr(subentry, "unique_id", None) or "")
+    legacy = str(subentry.data.get(CONF_PHONE_ENDPOINT_ID) or "").strip()
+    if unique_id:
+        identity = unique_id.removeprefix("phone:").strip()
+        if not identity or (legacy and legacy != identity):
+            raise PhoneIdentityConflict(subentry.title, identity, legacy, subentry_id=getattr(subentry, "subentry_id", ""))
+        return identity
+    if not legacy:
+        raise PhoneIdentityConflict(subentry.title, unique_id, legacy, subentry_id=getattr(subentry, "subentry_id", ""))
+    return legacy
+
+
+def phone_subentry_data(subentry: ConfigSubentry) -> dict[str, Any]:
+    """Project the canonical identity into the existing public data contract."""
+    return {**subentry.data, CONF_PHONE_ENDPOINT_ID: phone_endpoint_id(subentry)}
+
+
+def phone_subentry_storage_data(subentry: ConfigSubentry, data: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep compatibility IDs in DTOs, not duplicated in canonical storage."""
+    identity = phone_endpoint_id(subentry)
+    result = dict(data)
+    supplied = str(result.get(CONF_PHONE_ENDPOINT_ID) or "").strip()
+    if supplied and supplied != identity:
+        raise PhoneIdentityConflict(subentry.title, identity, supplied, subentry_id=getattr(subentry, "subentry_id", ""))
+    if getattr(subentry, "unique_id", None):
+        result.pop(CONF_PHONE_ENDPOINT_ID, None)
+    return result
+
+
+def phone_subentry_by_endpoint_id(
+    entry: ConfigEntry, endpoint_id: str
+) -> ConfigSubentry | None:
+    wanted = str(endpoint_id or "").strip().casefold()
+    runtime = getattr(entry, "runtime_data", None)
+    registry = getattr(runtime, "endpoints", None)
+    if registry is not None:
+        endpoint = registry.get(endpoint_id)
+        canonical_id = endpoint.endpoint_id if endpoint is not None else endpoint_id
+        subentry_id = registry.subentry_ids.get(canonical_id)
+        subentry = entry.subentries.get(subentry_id)
+        if (
+            subentry is not None
+            and subentry.subentry_type == PHONE_SUBENTRY_TYPE
+            and phone_endpoint_id(subentry).casefold() == wanted
+        ):
+            return subentry
+    # Draft configuration and setup can precede the runtime index. Read the
+    # canonical subentries in that case, including edits awaiting registry sync.
+    return next(
+        (
+            subentry
+            for subentry in phone_subentries(entry)
+            if phone_endpoint_id(subentry).casefold() == wanted
+        ),
+        None,
+    )

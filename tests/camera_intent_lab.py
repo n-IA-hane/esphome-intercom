@@ -1,7 +1,24 @@
 """Independent UDP peer and real browser media owners for camera intentions."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 import struct
 from types import SimpleNamespace
@@ -10,8 +27,8 @@ from unittest.mock import Mock
 from aiohttp import WSMsgType
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack import audio_ws_view, video_ws_view
-from custom_components.voip_stack.audio_ws import decode_audio_frame, encode_audio_frame
+from custom_components.voip_stack.ha.web import video_ws_view
+from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame, encode_audio_frame
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from .sip_peer_sockets import bind_media_pair
@@ -95,22 +112,22 @@ class CameraPeer(asyncio.DatagramProtocol):
         if reply is not None:
             reply()
 
-    async def offer(self, lab, *, codec="JPEG", direction="sendrecv", video=True):
+    async def offer(self, lab, *, codec="JPEG", direction="sendrecv", video=True, framerate=None):
         """An independent in-dialog offer, using the peer's own SIP identity."""
-        assert lab.client is not None
         self.cseq += 1
-        body = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", self.audio.getsockname()[1],
+        formats = tuple(replace(fmt, max_framerate=framerate) for fmt in sdp.DEFAULT_VIDEO_FORMATS if fmt.encoding == codec)
+        body = media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", self.audio.getsockname()[1],
             [AudioFormat(16000, frame_ms=10)], [AudioFormat(16000, frame_ms=10)],
             video_port=self.video.getsockname()[1] if video else 0,
-            video_formats=tuple(fmt for fmt in sdp.DEFAULT_VIDEO_FORMATS if fmt.encoding == codec) if video else (),
+            video_formats=formats if video else (),
             video_direction=direction)
         port = self.transport.get_extra_info("sockname")[1]
         headers = [("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-camera-{self.cseq};rport"),
             ("From", f"<sip:peer@127.0.0.1:{port}>;tag=camera-peer"),
-            ("To", self.invites[0].header("From")), ("Call-ID", lab.call_id),
+            ("To", self.initial_response.header("To") if self.originated else self.invites[0].header("From")), ("Call-ID", lab.call_id),
             ("CSeq", f"{self.cseq} INVITE"), ("Content-Type", "application/sdp"),
             ("Contact", f"<sip:peer@127.0.0.1:{port}>")]
-        uri = lab.current.local_uri
+        uri = str(lab.current.request_uri) if self.originated else lab.current.local_uri
         self.transport.sendto(sip.build_request("INVITE", uri, headers, body.encode()), self.client_address)
         async with asyncio.timeout(2):
             while True:
@@ -140,33 +157,64 @@ async def ready(worker, event):
         await asyncio.gather(waiter, return_exceptions=True)
 
 
+def local_description(lab):
+    if lab.client is not None:
+        return lab.current.local_sdp_body
+    dialog = lab.server.active_dialogs[lab.call_id]
+    return dialog.local_sdp_body or dialog.answer_sdp
+
+
 class CameraContext(SimpleNamespace):
     @property
     def current(self):
         return self.client.dialog if self.client is not None else self.server.active_dialogs[self.call_id].invite
 
     async def choose(self, enabled):
-        from custom_components.voip_stack.softphone_video_intent import async_apply_send_video_intent
+        from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
         self.store["send_video"] = enabled
         result = await async_apply_send_video_intent(self.hass, "phone", enabled)
-        if self.video is not None and not self.video.removed:
+        if (self.video is not None and not self.video.removed
+                and find_document_participant(self.session, "phone", media_client_id=self.document_id) is not None
+                and "phone" in self.session.endpoint_claims and not self.tasks[-1].done()):
             await self.wait_video_applied()
         return result
 
+    @property
+    def video_contracts(self):
+        return [message for message in self.video_ws.json if "media_generation" in message]
+
     async def wait_video_applied(self):
         async with asyncio.timeout(3):
-            while (not self.video_ws.json or
-                    self.video_ws.json[-1]["media_generation"] != self.video.media_generation):
+            while (not self.video_contracts or
+                    self.video_contracts[-1].get("media_generation") != self.video_port.media_generation):
                 await asyncio.sleep(0)
 
     async def attach_video(self):
-        session = video_ws_view._active_video_session(self.hass, "phone")
-        assert session is not None
-        video_ws_view._bind_video_stream(self.hass, session)
-        self.video = session
+        from custom_components.voip_stack.ha.web.websocket_owner import (
+            MediaWebSocketOwner, async_claim_call_media_owner, async_release_media_owner,
+        )
+
+        async with asyncio.timeout(3):
+            while (session := video_ws_view._active_video_session(
+                self.hass, "phone", document_id=self.document_id, call_id=self.call_id
+            )) is None:
+                await asyncio.sleep(0)
+        self.video = session.relation.component.codec
+        self.video_port = session.port
         self.video_ws = BrowserBoundary()
-        worker = asyncio.create_task(video_ws_view._run_video_session(self.hass, self.video_ws, session,
-                                                                     endpoint_id="phone"))
+        owner = MediaWebSocketOwner(websocket=self.video_ws, client_id=self.document_id,
+                                    user_id=self.user_id)
+        owners, lock, key = await async_claim_call_media_owner(
+            self.runtime.media, self.registry, self.call_id, "phone", owner, channel="video", timeout=2)
+
+        async def serve():
+            try:
+                await video_ws_view._run_frame_video_session(
+                    self.hass, owner.websocket, session, document_owner=owner)
+            finally:
+                await async_release_media_owner(owners, lock, key, owner)
+
+        worker = asyncio.create_task(serve())
         self.tasks.append(worker)
         await ready(worker, self.video_ws.ready)
         await self.wait_video_applied()
@@ -187,7 +235,7 @@ class CameraContext(SimpleNamespace):
             packet = rtp.RtpPacket(self.current.recv_format.payload_type, self.sequence,
                 self.sequence * count, 0x1234567, payload)
             await self.hass.loop.sock_sendto(self.peer.audio, rtp.build_packet(packet),
-                ("127.0.0.1", self.audio.local_rtp_port))
+                ("127.0.0.1", self.sip_audio.local_port))
             self.audio_ws.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
                 data=encode_audio_frame(struct.pack("<480h", *([-2345] * 480)))))
         async with asyncio.timeout(2):
@@ -246,18 +294,21 @@ class CameraContext(SimpleNamespace):
 @asynccontextmanager
 async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True, attach_video=True,
                          initial_video_formats=None, peer_codec=None, initial_camera_enabled=None,
-                         peer_video_formats=None):
-    from custom_components.voip_stack.call_projection import bind_state_publisher, project_session_termination
-    from custom_components.voip_stack.const import CALL_EVENT, DOMAIN
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_endpoint import SipEndpointManager
-    from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
+                         peer_video_formats=None, before_completion=None):
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    from custom_components.voip_stack.ha.media.document import create_browser_application_source
+    from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
+    from .browser_document_test_inputs import connect_browser
+    from .document_media_test_inputs import connected_document
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT, DOMAIN
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult, SipUdpEndpoint
 
     if peer_video_formats is not None:
         if initial_video_formats is not None:
@@ -282,10 +333,11 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
     entry.runtime_data = runtime
     runtime.endpoints.register(PhoneEndpoint(endpoint_id="phone", name="Phone", kind="browser",
         device_id="phone-device", capabilities=frozenset({"audio", "video", "dtmf"})))
-    registry = runtime.sip = SipEndpointRuntime(allow_dark_sessions=True)
-    registry._bind_endpoint_registry(runtime.endpoints)
-    registry.bind_termination_observer(lambda session, intent: project_session_termination(hass, session, intent))
-    bind_state_publisher(hass, registry)
+    registry = runtime.sip = CallRegistry(allow_dark_sessions=True)
+    compose_call_runtime(hass, runtime)
+    document_id, user_id = "camera-intent-owner", "camera-test-user"
+    connect_browser(runtime, "phone", document_id=document_id, user_id=user_id)
+    documents = AsyncExitStack()
     peer = CameraPeer()
     peer.initial_video = initial_video
     if peer_codec is not None:
@@ -295,8 +347,7 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
     video, video_control = bind_media_pair()
     ports = (audio.getsockname()[1], video.getsockname()[1])
     allocated_ports = ports if initial_video else ports[:1]
-    runtime.rtp_port_pool["used"] = set(allocated_ports)
-    original = RtpPortReservation(hass, allocated_ports)
+    original = runtime.rtp_port_pool.admit(allocated_ports)
     client = server = transport = None
     tasks = []
     media = None
@@ -333,12 +384,16 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
                     video_direction=initial_direction)
                 return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=invite)
 
+            from custom_components.voip_stack.ha.media.media_renegotiation import async_prepare_media_update
+            async def remote_update(previous, updated, method):
+                return await async_prepare_media_update(hass, "127.0.0.1", previous, updated, method)
+
             server = SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=0,
                 local_rtp_port=ports[0], supported_formats=[AudioFormat(16000, frame_ms=10)],
-                enable_video=True, on_invite=initial)
+                enable_video=True, on_invite=initial, on_media_update=remote_update)
             transport, _ = await hass.loop.create_datagram_endpoint(lambda: server, local_addr=("127.0.0.1", 0))
             remote = transport.get_extra_info("sockname")
-            body = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", peer.audio.getsockname()[1],
+            body = media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", peer.audio.getsockname()[1],
                 [AudioFormat(16000, frame_ms=10)], [AudioFormat(16000, frame_ms=10)],
                 video_port=peer.video.getsockname()[1] if initial_video else 0,
                 video_formats=((sdp.DEFAULT_VIDEO_FORMATS[3],) if initial_video_formats is None
@@ -353,17 +408,26 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
                 while (response := await peer.responses.get()).status_code < 200:
                     pass
             assert response.status_code == 200, response
+            peer.initial_response = response
+            peer.client_address = remote
             ack = [(name, response.header(name)) for name in ("Via", "From", "To", "Call-ID")]
             peer.transport.sendto(sip.build_request("ACK", "sip:phone@127.0.0.1", [*ack, ("CSeq", "1 ACK")]), remote)
             manager = SipEndpointManager.__new__(SipEndpointManager)
             manager.udp_server = manager.tcp_server = None
             manager._attached_dialog_endpoints = {server}
-            registry.adopt_component("udp_listener", manager)
+            _integration_services(hass).adopt("udp_listener", manager)
         session = registry.upsert(call_id, owner="ha_softphone", state="in_call", endpoint_id="phone")
         assert registry.claim_endpoint(call_id, "phone", role="source")
-        registry.observe_leg(call_id, "browser:phone", role="ha_softphone", endpoint_id="phone", state="in_call")
+        if server is not None:
+            # This fixture adopts a dialog after the independent UAC has
+            # received and acknowledged its 200. Import that wire fact once.
+            assert session.claim_answer(session.token, lambda: response.status_code == 200)
+        source = create_browser_application_source(
+            hass, session, runtime.endpoints.require("phone"), document_id,
+            send_video=camera_enabled, accept_video=True,
+        )
         if client is not None:
-            registry.attach_sip_client(call_id, call_id, client, role="caller", state="in_call")
+            sip_calls.attach_sip_client(registry, call_id, call_id, client, role="caller", state="in_call")
             current = client.dialog
         else:
             current = server.active_dialogs[call_id].invite
@@ -373,33 +437,46 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
                 "video_rtcp_socket": video_control if initial_video else None,
                 "video_direction": initial_direction,
                 "camera_send_authorized": camera_enabled, "video_receive_allowed": True}
-            registry.attach_media(call_id, media)
+            registry.attach_media(call_id, media, provisional=True)
         store = runtime.softphones["phone"]
         store["send_video"] = camera_enabled
-        from custom_components.voip_stack.audio_media_leg import acquire_audio_leg, acquire_client_audio
-        from custom_components.voip_stack.media_ports import attach_leg_media
-        from custom_components.voip_stack.sip_bridge import acquire_leg_video
+        from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg, acquire_client_audio
+        from custom_components.voip_stack.ha.media.media_ports import attach_leg_media
+        from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_video
         if client is not None:
             audio_leg = acquire_client_audio(hass, client, call_id=call_id)
         else:
-            registry.observe_leg(call_id, call_id, role="caller", state="in_call", sip_call_id=call_id)
+            registry.observe_leg(call_id, call_id, kind=LegKind.SIP, role="caller", state="in_call", sip_call_id=call_id)
             audio_leg = acquire_audio_leg(hass, current, ports[0], reservation=original,
                 rtp_socket=audio, rtcp_socket=audio_control)
             attach_leg_media(hass, call_id, call_id, "audio", audio_leg)
             media["audio_leg"] = audio_leg
+            session.legs[call_id].driver.bind_incoming_contract(current)
         if initial_video:
             acquire_leg_video(hass, call_id, call_id)
         original.release()
-        audio_session = audio_ws_view._active_softphone_media_session(hass, "phone")
-        assert audio_session is not None and audio_session.audio_leg is audio_leg
+        sip_driver = session.legs[call_id].driver
+        left, right = (source.leg.driver, sip_driver) if outgoing else (sip_driver, source.leg.driver)
+        candidate = asyncio.create_task(prepare_participant_connection(session, left, right))
+        tasks.append(candidate)
         audio_ws = BrowserBoundary()
-        worker = asyncio.create_task(audio_ws_view._run_audio_session(hass, audio_ws, audio_session, endpoint_id="phone"))
-        tasks.append(worker)
-        await ready(worker, audio_ws.ready)
+        document = await documents.enter_async_context(connected_document(
+            SimpleNamespace(hass=hass, runtime=runtime, calls=registry), "phone", document_id,
+            call_id=call_id, boundary=audio_ws, command=candidate))
+        prepared = await asyncio.wait_for(candidate, 2)
+        connection = prepared.commit()
+        if before_completion is not None:
+            await before_completion(session, connection, peer)
+        await prepared.complete()
+        assert prepared.receipt.current
+        assert document_audio_port(source.leg) is document.media.frame_audio
+        assert session.legs[call_id].media.audio is audio_leg
+        if connection.video_upgrade.task is not None:
+            await asyncio.wait_for(asyncio.shield(connection.video_upgrade.task), 2)
         context = CameraContext(hass=hass, runtime=runtime, registry=registry, session=session,
             client=client, server=server, call_id=call_id, peer=peer, store=store, media=media,
             original_reservation=original, original_sockets=(audio, audio_control, video, video_control),
-            audio=audio_session, audio_ws=audio_ws, video=None, video_ws=None, tasks=tasks, events=events,
+            sip_audio=audio_leg, document_id=document_id, user_id=user_id, audio_ws=audio_ws, video=None, video_ws=None, tasks=tasks, events=events,
             sequence=100, video_sequence=100)
         if initial_video and attach_video:
             await context.attach_video()
@@ -410,11 +487,12 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
     finally:
         unsub_events()
         peer.release()
+        await documents.aclose()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         for active in tuple(registry.sessions.values()):
-            await registry.request_termination(active.call_id, TerminationIntent.from_external("test_cleanup"))
+            await registry.request_termination(active.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         if client is not None:
             await client.close()
         if transport is not None:
@@ -424,4 +502,4 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
         for sock in (audio, audio_control, video, video_control):
             sock.close()
         original.release()
-        assert not runtime.rtp_port_pool["used"], "The completed camera call leaked an RTP reservation"
+        assert not runtime.rtp_port_pool.snapshot().used_ports, "The completed camera call leaked an RTP reservation"

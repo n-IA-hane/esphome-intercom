@@ -1,5 +1,7 @@
 """Retained RTP mappings keep auxiliary receive clocks consistent on reoffers."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import replace
 
 import pytest
@@ -8,9 +10,9 @@ from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_FORMATS
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_bridge import invite_rtp_peer
-from custom_components.voip_stack.sip_listener import SipInvite
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.bridge_contract import invite_rtp_peer
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
 
 
 pytestmark = pytest.mark.ha
@@ -30,7 +32,7 @@ def test_retained_opus_receive_mapping_rejects_preliminary_pcmu_cn_clock():
     )
 
     def negotiate(description, *, established=None):
-        return sdp.negotiate_directional(
+        return media_inputs.negotiate_directional(
             description, HA_SIP_PCM_FORMATS, HA_SIP_PCM_FORMATS,
             codec_policy=policy, local_capabilities=HA_AUDIO_CAPABILITIES,
             established=established,
@@ -90,7 +92,7 @@ def test_retained_pcmu_packet_time_owns_the_existing_cn_receive_quantum():
     )
     reoffer = offer.replace("ptime:20", "ptime:10")
     previous = sdp.RtpPcmDirection(primary, primary, recv_formats=(primary, cn))
-    negotiated = sdp.negotiate_directional(reoffer, [primary.audio_format],
+    negotiated = media_inputs.negotiate_directional(reoffer, [primary.audio_format],
         [primary.audio_format], codec_policy=invite.codec_policy,
         established=previous)
     assert negotiated is not None

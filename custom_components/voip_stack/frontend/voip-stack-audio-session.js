@@ -7,9 +7,6 @@ const MODULE_VERSION = (() => {
   }
 })();
 const { exactDeviceConstraint } = await import(`./voip-stack-media-devices.js?v=${encodeURIComponent(MODULE_VERSION)}`);
-const WS_AUDIO = 1;
-const MAX_AUDIO_WS_BUFFER_MS = 120;
-const MIN_AUDIO_WS_BUFFER_FRAMES = 4;
 const MEDIA_CLEANUP_TIMEOUT_MS = 750;
 
 export class AudioSetupSupersededError extends Error {
@@ -34,10 +31,10 @@ export function settleWithin(promise, timeoutMs = MEDIA_CLEANUP_TIMEOUT_MS) {
 }
 
 export class BrowserAudioSession {
-  constructor({ getPreference, captureEnabled, onCapture, onPlaybackStats, onLevel }) {
+  constructor({ getPreference, captureEnabled, getTransportPolicy, onPlaybackStats, onLevel }) {
     this._getPreference = getPreference;
     this._captureEnabled = captureEnabled;
-    this._onCapture = onCapture;
+    this._getTransportPolicy = getTransportPolicy;
     this._onPlaybackStats = onPlaybackStats;
     this._onLevel = onLevel;
     this.ready = false;
@@ -56,7 +53,9 @@ export class BrowserAudioSession {
     this.rxFormat = null;
     this.level = 0;
     this._levelFrame = 0;
-    this._frameBuffer = null;
+    this._transport = null;
+    this._transportGraph = null;
+    this._transportAgreement = null;
   }
 
   supportsOutputSelection(context = this.audioContext) {
@@ -179,9 +178,6 @@ export class BrowserAudioSession {
   }
 
   async prepare({ needsMicrophone = true } = {}) {
-    if (window.isSecureContext === false) {
-      throw new Error("Browser audio requires Home Assistant over HTTPS or another secure context.");
-    }
     const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextCtor || typeof globalThis.AudioWorkletNode !== "function") {
       throw new Error("This browser does not provide the Web Audio features required for calls.");
@@ -289,44 +285,6 @@ export class BrowserAudioSession {
     return new Ctor();
   }
 
-  send(buffer, socket, canSend, muted) {
-    if (!socket || socket.readyState !== WebSocket.OPEN || !canSend) return 0;
-    const bytes = new Uint8Array(buffer);
-    if (!bytes.byteLength) return 0;
-    const bytesPerSample = this.txFormat?.pcmFormat === "s16le" ? 2 :
-      this.txFormat?.pcmFormat === "s24le" ? 3 : 4;
-    const bytesPerSecond = Number(this.txFormat?.sampleRate || 0) *
-      Number(this.txFormat?.channels || 0) * bytesPerSample;
-    const maxBufferedBytes = Math.max(
-      bytes.byteLength * MIN_AUDIO_WS_BUFFER_FRAMES,
-      Math.ceil(bytesPerSecond * MAX_AUDIO_WS_BUFFER_MS / 1000),
-    );
-    if (socket.bufferedAmount >= maxBufferedBytes) {
-      return -1;
-    }
-    if (!this._frameBuffer || this._frameBuffer.byteLength !== bytes.byteLength + 1) {
-      this._frameBuffer = new Uint8Array(bytes.byteLength + 1);
-    }
-    const frame = this._frameBuffer;
-    frame[0] = WS_AUDIO;
-    // Keep the PCM clock while silencing frames queued before the user muted.
-    if (muted) frame.fill(0, 1);
-    else frame.set(bytes, 1);
-    socket.send(frame);
-    return 1;
-  }
-
-  receive(buffer, canReceive) {
-    const raw = new Uint8Array(buffer);
-    if (raw[0] !== WS_AUDIO || raw.byteLength < 2 || !this.playbackNode || !canReceive) return false;
-    this.playbackNode.port.postMessage({ type: "audio", buffer, byteOffset: 1 }, [buffer]);
-    return true;
-  }
-
-  resumeRemoteSilence() {
-    this.playbackNode?.port.postMessage({ type: "remote_silence_resume" });
-  }
-
   _emitAudioLevel(level) {
     const next = Math.max(0, Math.min(1, Number(level) || 0));
     if (Math.abs(next - this.level) < 0.005) return;
@@ -373,7 +331,7 @@ export class BrowserAudioSession {
     this._emitAudioLevel(0);
   }
 
-  async setup({ capture, playback, formats, microphoneAntiAlias }, {
+  async setup({ capture, playback, formats, microphoneAntiAlias, transport, agreement }, {
     assertCurrent: assertOwnerCurrent, activate,
   }) {
     const setupGeneration = ++this._setupGeneration;
@@ -388,6 +346,9 @@ export class BrowserAudioSession {
       playbackNode: null,
       playbackAnalyser: null,
       readinessNode: prepared?.readinessNode || null,
+      transport,
+      transportGraph: null,
+      transportAgreement: agreement,
     };
     const assertCurrent = () => {
       if (setupGeneration !== this._setupGeneration) {
@@ -447,12 +408,6 @@ export class BrowserAudioSession {
             antiAlias: microphoneAntiAlias,
           },
         });
-        resources.captureNode.port.onmessage = (event) => {
-          if (
-            this.captureNode === resources.captureNode &&
-            event.data?.type === "audio"
-          ) this._onCapture(event.data.buffer);
-        };
         resources.source.connect(resources.captureNode);
         resources.captureSink ||= resources.audioContext.createGain();
         resources.captureSink.gain.value = 0;
@@ -492,6 +447,18 @@ export class BrowserAudioSession {
         }
       }
       assertCurrent();
+      const tx = capture ? new MessageChannel() : null;
+      const rx = playback ? new MessageChannel() : null;
+      if (tx) resources.captureNode.port.postMessage(
+        { type: "attach_transport", port: tx.port1 }, [tx.port1],
+      );
+      if (rx) resources.playbackNode.port.postMessage(
+        { type: "attach_transport", port: rx.port1 }, [rx.port1],
+      );
+      resources.transportGraph = await transport.bind({
+        txPort: tx?.port2, rxPort: rx?.port2, txFormat: formats.tx, rxFormat: formats.rx, agreement,
+      });
+      assertCurrent();
       // Keep preparation's graph alive until both negotiated paths are wired.
       if (resources.readinessNode) {
         resources.readinessNode.port.postMessage({ type: "stop" });
@@ -509,13 +476,24 @@ export class BrowserAudioSession {
       this.source = resources.source;
       this.playbackNode = resources.playbackNode;
       this.playbackAnalyser = resources.playbackAnalyser;
+      this._transport = resources.transport;
+      this._transportGraph = resources.transportGraph;
+      this._transportAgreement = resources.transportAgreement;
       this.ready = true;
       // The engine publishes its selected policy before capture can run.
       activate();
       this._startAudioLevel(resources.playbackAnalyser);
       await this.dispose(previous);
+      assertCurrent();
+      this.notifyReceiveReady();
     } catch (err) {
       await this.dispose(resources);
+      if (["audio_agreement_superseded", "audio_setup_superseded"].includes(err.code)) {
+        const superseded = new AudioSetupSupersededError();
+        superseded.audioAgreementChanged = err.code === "audio_agreement_superseded" &&
+          setupGeneration === this._setupGeneration;
+        throw superseded;
+      }
       throw err;
     }
   }
@@ -529,7 +507,22 @@ export class BrowserAudioSession {
         changed = true;
       }
     }
+    if (this._transport && this._transportGraph !== null) {
+      const policy = this._getTransportPolicy();
+      this._transport.policy(this._transportGraph, {
+        send: Boolean(this.captureNode) && policy.send,
+        receive: Boolean(this.playbackNode) && policy.receive,
+        muted: policy.muted,
+        agreement: this._transportAgreement,
+      });
+    }
     return changed;
+  }
+
+  notifyReceiveReady() {
+    if (this.ready && this.playbackNode && this.audioContext?.state === "running") {
+      this._transport?.audioReady(this._transportGraph, this._transportAgreement);
+    }
   }
 
   detach() {
@@ -550,6 +543,9 @@ export class BrowserAudioSession {
       playbackNode: this.playbackNode,
       playbackAnalyser: this.playbackAnalyser,
       audioContext: this.audioContext,
+      transport: this._transport,
+      transportGraph: this._transportGraph,
+      transportAgreement: this._transportAgreement,
     };
     this.captureNode = null;
     this.captureSink = null;
@@ -558,7 +554,9 @@ export class BrowserAudioSession {
     this.playbackNode = null;
     this.playbackAnalyser = null;
     this.audioContext = null;
-    this._frameBuffer = null;
+    this._transport = null;
+    this._transportGraph = null;
+    this._transportAgreement = null;
     return resources;
   }
 
@@ -569,10 +567,13 @@ export class BrowserAudioSession {
       try { resources.readinessNode.port.postMessage({ type: "stop" }); } catch (_) {}
       try { resources.readinessNode.disconnect(); } catch (_) {}
     }
+    try { resources.mediaStream?.getTracks?.().forEach((track) => track.stop()); } catch (_) {}
+    if (resources.transport && resources.transportGraph !== null) {
+      await settleWithin(resources.transport.release(resources.transportGraph));
+    }
     try { resources.captureNode?.disconnect(); } catch (_) {}
     try { resources.captureSink?.disconnect(); } catch (_) {}
     try { resources.source?.disconnect(); } catch (_) {}
-    try { resources.mediaStream?.getTracks?.().forEach((track) => track.stop()); } catch (_) {}
     try { resources.playbackNode?.disconnect(); } catch (_) {}
     try { resources.playbackAnalyser?.disconnect(); } catch (_) {}
     if (resources.audioContext) {

@@ -5,20 +5,21 @@ from tests.terminal_test_inputs import legacy_intent_for
 
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
+
+from aiohttp import WSMsgType
 
 import pytest
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 
-from custom_components import voip_stack
-from custom_components.voip_stack import audio_ws_view
-from custom_components.voip_stack.browser_phone_runtime import _set_ha_softphone_call_state
+from custom_components.voip_stack.ha.composition.native_services import register_native_services
 from custom_components.voip_stack.core import rtp, sdp, sip
-from custom_components.voip_stack.dtmf import RtpDtmfDecoder
-from custom_components.voip_stack.dtmf_events import attach_dtmf_event_bridge
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.core.dtmf import RtpDtmfDecoder
+from custom_components.voip_stack.ha.sip.in_dialog import call_digits
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from .test_automation_originate_ha import lab as lab
-from .test_browser_pcm_edge_ha import WebSocketBoundary
+from .native_pcm_peer_test_inputs import connected_pcm_peer
 from .test_media_rtp_audit_ha import audio_path, receive_datagram, udp_socket
 
 pytestmark = pytest.mark.ha
@@ -39,7 +40,7 @@ def active_call(lab, *, identity="keypad-call", role="source", phone=0):
 
 @pytest.mark.parametrize("role,rate", [("source", 8000), ("destination", 48000)])
 async def test_service_uses_selected_phone_direction_and_negotiated_rtp_clock(lab, role, rate):
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab, role=role)
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     async with audio_path(fmt, events=True) as (relay, left, right, _observed):
@@ -70,7 +71,7 @@ async def test_service_uses_selected_phone_direction_and_negotiated_rtp_clock(la
 
 @pytest.mark.parametrize("failure", ["other_phone", "generation", "not_connected", "no_owner", "multiple_calls"])
 async def test_service_rejects_an_ambiguous_or_unowned_call_without_sending(lab, failure):
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab)
     data = {"call_id": session.call_id}
     if failure == "other_phone":
@@ -87,7 +88,7 @@ async def test_service_rejects_an_ambiguous_or_unowned_call_without_sending(lab,
 
 
 async def test_authenticated_user_still_needs_native_control_permission(lab, hass_read_only_user):
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab)
     with pytest.raises(Unauthorized):
         await lab.hass.services.async_call("voip_stack", "send_dtmf",
@@ -95,55 +96,66 @@ async def test_authenticated_user_still_needs_native_control_permission(lab, has
             blocking=True, context=Context(user_id=hass_read_only_user.id))
 
 
-async def test_browser_and_service_share_one_sender_and_teardown_retires_the_command(lab, monkeypatch):
-    await voip_stack._async_register_services(lab.hass)
-    endpoint, session = active_call(lab)
-    lab.calls.observe_leg(session.call_id, f"browser:{endpoint.endpoint_id}", role="ha_softphone",
-                          endpoint_id=endpoint.endpoint_id, state="in_call")
-    _set_ha_softphone_call_state(lab.hass, "in_call", call_id=session.call_id,
-        endpoint_id=endpoint.endpoint_id, direction="outgoing")
-    peer, bound = udp_socket(), udp_socket()
+async def test_browser_and_service_share_one_sender_and_teardown_retires_the_command(lab, hass_admin_user):
+    await register_native_services(lab.hass)
+    endpoint = lab.runtime.endpoints.by_username("bedroom0")
     fmt = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
-    media = audio_ws_view._SoftphoneMediaSession(call_id=session.call_id,
-        local_rtp_port=bound.getsockname()[1], rtp_socket=bound,
-        remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
-        send_format=fmt, recv_format=fmt,
-        send_dtmf_payload_type=111, send_dtmf_clock_rate=48000,
-        send_dtmf_events=frozenset(range(16)),
-        send_dtmf_formats=(sdp.RtpDtmfFormat(111, 48000),), call_token=session.token)
-    ws = WebSocketBoundary()
-    monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
-    worker = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, ws, media,
-        endpoint_id=endpoint.endpoint_id))
-    try:
-        await asyncio.wait_for(ws.ready.wait(), 2)
-        assert media.prepared_attachment.attachment.current
-        assert media.audio_leg.transport is not None
-        queued = media.schedule_dtmf("1", duration_ms=80)
-        assert queued is not None
-        action = asyncio.create_task(call_action(lab, endpoint, digits="2"))
-        events = []
-        async with asyncio.timeout(2):
-            while len(events) < 6:
-                packet = rtp.parse_packet(await receive_datagram(peer))
-                if packet.payload_type == 111 and packet.payload[1] & 128:
-                    events.append(packet)
-        assert await queued
-        assert (await action)["sent"] == 1
-        assert [packet.payload[0] for packet in events] == [1] * 3 + [2] * 3
-        assert len({packet.ssrc for packet in events}) == 1
-        assert {int.from_bytes(packet.payload[2:4], "big") for packet in events} == {3840}
-    finally:
-        ws.messages.put_nowait(None)
-        await asyncio.wait_for(worker, 2)
-        peer.close()
-    assert media.schedule_dtmf is None
-    with pytest.raises(ServiceValidationError, match="media owner"):
-        await call_action(lab, endpoint)
+    event = sdp.RtpDtmfFormat(111, 48000)
+    with udp_socket() as peer:
+        async with connected_pcm_peer(lab, hass_admin_user, peer, call_id="keypad-call",
+                send=fmt, receive=fmt, send_events=event, ready_timeout=2) as graph:
+            ws, port = graph.document.socket, graph.source.audio_leg
+            lease, attachment = port.document, graph.sip.audio.attachment
+            assert attachment.current and graph.sip.audio.transport is not None
+            ws.messages.put_nowait(SimpleNamespace(type=WSMsgType.TEXT,
+                data='{"type":"dtmf","digit":"1","duration_ms":80}'))
+            async with asyncio.timeout(2):
+                while True:
+                    first = rtp.parse_packet(await receive_datagram(peer))
+                    if first.payload_type == event.payload_type:
+                        assert first.payload[0] == 1 and not first.payload[1] & 128
+                        break
+                # First packet is on the wire, digit one still owns its sender.
+                action = asyncio.create_task(call_action(lab, endpoint, digits="2"))
+                try:
+                    final = []
+                    while len(final) < 6:
+                        if action.done():
+                            await action
+                        packet = rtp.parse_packet(await receive_datagram(peer))
+                        if packet.payload_type == event.payload_type and packet.payload[1] & 128:
+                            final.append(packet)
+                    assert (await action)["sent"] == 1
+                finally:
+                    if not action.done():
+                        action.cancel()
+                    await asyncio.gather(action, return_exceptions=True)
+            assert [packet.payload[0] for packet in final] == [1] * 3 + [2] * 3
+            assert len({packet.ssrc for packet in [first, *final]}) == 1
+            assert {int.from_bytes(packet.payload[2:4], "big") for packet in final} == {3840}
+            ws.force_close()
+            await asyncio.wait_for(graph.document.worker, 2)
+            assert not lease.current and not lease.send_dtmf("4")
+            assert graph.receipt.current and graph.sip.audio.attachment is attachment
+            # Disconnect retires only the document. An authorized service still
+            # uses the same participant, attachment, negotiated event and SSRC.
+            assert (await call_action(lab, endpoint, digits="3"))["sent"] == 1
+            async with asyncio.timeout(2):
+                remaining = []
+                while len(remaining) < 3:
+                    packet = rtp.parse_packet(await receive_datagram(peer))
+                    if packet.payload_type == event.payload_type and packet.payload[1] & 128:
+                        remaining.append(packet)
+                assert all(packet.payload[0] == 3 and packet.ssrc == first.ssrc
+                    and int.from_bytes(packet.payload[2:4], "big") == 3840 for packet in remaining)
+        assert not graph.receipt.current and not attachment.current and graph.sip.audio.closed
+        assert graph.connection.schedule_dtmf("right", "5") is None
+        with pytest.raises(ServiceValidationError, match="established call"):
+            await call_action(lab, endpoint, call_id=graph.session.call_id)
 
 
 async def test_failed_info_fallback_is_an_action_error_and_stops_the_sequence(lab):
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab)
     fmt = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
     async with audio_path(fmt) as (relay, _left, _right, _observed):
@@ -159,7 +171,7 @@ async def test_failed_info_fallback_is_an_action_error_and_stops_the_sequence(la
 
 
 async def test_info_action_reuses_the_established_sip_dialog_and_requested_duration(lab):
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab)
     phone = lab.phones[1]
     received = []
@@ -184,7 +196,7 @@ async def test_info_action_reuses_the_established_sip_dialog_and_requested_durat
             assert progress in {"ringing", "in_call"}
             assert await client.wait_for_final(timeout=2) == "in_call"
             lab.calls.attach_relay(session.call_id, relay)
-            attach_dtmf_event_bridge(lab.hass, relay, call_id=session.call_id,
+            call_digits(lab.hass).bind_bridge(relay, call_id=session.call_id,
                 dest_call_id=client.dialog.call_id, caller="bedroom0", callee="bedroom1", client=client)
             result = await call_action(lab, endpoint, digits="5#", duration_ms=320, gap_ms=50)
             assert result["sent"] == 2
@@ -198,7 +210,7 @@ async def test_info_action_reuses_the_established_sip_dialog_and_requested_durat
 
 
 async def test_call_termination_cancels_the_owned_sequence_before_another_digit(lab):
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab)
     fmt = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
     async with audio_path(fmt, events=True) as (relay, _left, right, _observed):
@@ -224,7 +236,7 @@ async def test_automation_originates_then_sends_info_on_its_actual_dialog(lab, e
     """Issue 149: an Automation contact is the caller, not a phone selector."""
     from .test_automation_originate_ha import dial
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     phone = lab.phones[0]
     received = []
     previous = phone.datagram_received
@@ -278,9 +290,9 @@ def negotiate_phone_events(phone, monkeypatch, rate):
 @pytest.mark.parametrize("rate", [8000, 16000, 48000])
 async def test_outgoing_automation_shares_audio_owner_and_receives_reply_after_rtp_digits(lab, monkeypatch, rate):
     from .test_automation_originate_ha import dial, tts_fixture
-    from custom_components.voip_stack.dtmf import build_telephone_event_payload
+    from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     phone = lab.phones[0]
     negotiate_phone_events(phone, monkeypatch, rate)
     stream = tts_fixture(monkeypatch, lab)
@@ -336,14 +348,14 @@ async def test_outgoing_info_uses_retargeted_dialog_not_the_canonical_call_id(la
     from functools import partial
     from types import SimpleNamespace
     from .test_automation_originate_ha import dial
-    from custom_components.voip_stack.call_forwarder import async_forward_existing_call
-    from custom_components.voip_stack.phone_policy import PhonePolicy
+    from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
         "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": "bedroom1"}}))
-    lab.calls.forward_call = partial(async_forward_existing_call, SimpleNamespace(
-        hass=lab.hass, config=lab.runtime.transport_config, local_ip="127.0.0.1"))
+    lab.runtime.forwarding = bind_forward_admission(SimpleNamespace(
+        hass=lab.hass, config=lab.runtime.transport_config, local_ip="127.0.0.1"), lab.calls)
     first, second = lab.phones
     first.auto_answer = False
     received = []
@@ -373,9 +385,9 @@ async def test_outgoing_info_uses_retargeted_dialog_not_the_canonical_call_id(la
 async def test_incoming_automation_trigger_answers_and_sends_without_phone_selector(lab, mode):
     from .test_automation_originate_ha import PHONE_PASSWORD
     from .support.sip_invite_auth import send_authenticated_invite
-    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     received, infos = asyncio.Queue(), []
     peer_audio = udp_socket()
 
@@ -456,9 +468,9 @@ async def test_incoming_automation_trigger_answers_and_sends_without_phone_selec
 @pytest.mark.parametrize("rejection", ["generation", "controller", "trigger_call", "ambiguous", "user", "phone"])
 async def test_automation_digits_reject_stale_cross_call_or_unauthorized_selection(lab, monkeypatch, hass_read_only_user, rejection):
     from .test_automation_originate_ha import dial
-    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     for phone in lab.phones:
         negotiate_phone_events(phone, monkeypatch, 8000)
     context = Context()
@@ -505,7 +517,7 @@ async def test_automation_digits_reject_stale_cross_call_or_unauthorized_selecti
 async def test_automation_hangup_or_stop_cancels_digits_and_releases_existing_owner(lab, monkeypatch, ending):
     from .test_automation_originate_ha import dial, assert_call_resources_released
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     phone = lab.phones[0]
     negotiate_phone_events(phone, monkeypatch, 8000)
     context = Context()
@@ -532,7 +544,9 @@ async def test_automation_hangup_or_stop_cancels_digits_and_releases_existing_ow
             await action
         await asyncio.wait_for(phone.bye.wait(), 2)
     async with asyncio.timeout(2):
-        await media._cleanup_done.wait()
+        # Consumer cleanup precedes the permanent participant's transport
+        # teardown. The Call completion owns the socket-release assertion.
+        await asyncio.gather(media._cleanup_done.wait(), app.session.terminated.wait())
     assert transport.is_closing() and not media.audio_leg._dtmf_tasks
     assert_call_resources_released(lab)
     while not phone.audio.empty():
@@ -543,7 +557,7 @@ async def test_automation_hangup_or_stop_cancels_digits_and_releases_existing_ow
 async def test_automation_speech_and_digits_use_one_application_operation(lab, monkeypatch):
     from .test_automation_originate_ha import dial, tts_fixture
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     phone = lab.phones[0]
     negotiate_phone_events(phone, monkeypatch, 8000)
     context = Context()
@@ -564,9 +578,9 @@ async def test_automation_speech_and_digits_use_one_application_operation(lab, m
 
 
 async def test_native_phone_trigger_sends_from_its_phone_without_taking_over_an_established_relay(lab):
-    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     endpoint, session = active_call(lab)
     fmt = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
     async with audio_path(fmt, events=True) as (relay, _left, right, _observed):
@@ -586,9 +600,9 @@ async def test_native_phone_trigger_sends_from_its_phone_without_taking_over_an_
 @pytest.mark.parametrize("mode", ["rtp", "info"])
 async def test_outgoing_automation_wait_receives_the_actual_peer_without_a_second_receiver(lab, monkeypatch, mode):
     from .test_automation_originate_ha import dial
-    from custom_components.voip_stack.dtmf import build_telephone_event_payload
+    from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     phone = lab.phones[0]
     if mode == "rtp":
         negotiate_phone_events(phone, monkeypatch, 8000)
@@ -622,7 +636,7 @@ async def test_outgoing_automation_wait_receives_the_actual_peer_without_a_secon
 async def test_failed_automation_info_is_not_reported_as_success_and_stops_following_digits(lab):
     from .test_automation_originate_ha import dial, assert_call_resources_released
 
-    await voip_stack._async_register_services(lab.hass)
+    await register_native_services(lab.hass)
     phone = lab.phones[0]
     infos = []
     previous = phone.datagram_received

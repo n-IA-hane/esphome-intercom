@@ -1,5 +1,7 @@
 """One production negotiator serves every adapter and keeps historical evidence frozen."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import ast
 import hashlib
 from pathlib import Path
@@ -19,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_production_has_no_engine_selector_or_shadow_adapter():
     retired = {"engine_mode", "set_engine_mode", "shadow_answer", "shadow_inbound_offer"}
     for name in (
-        "sip_client.py", "sip_listener.py", "endpoint_routing.py", "local_call_media.py",
-        "core/sdp_composer.py", "core/sdp_audio.py",
+        "drivers/sip/sip_client.py", "drivers/sip/sip_listener.py", "ha/composition/routing/endpoint_routing.py", "ha/media/local_call_media.py",
+        "pbx/bridge/application_pcm.py", "core/sdp_composer.py", "core/media/negotiator.py",
     ):
         path = ROOT / "custom_components/voip_stack" / name
         tree = ast.parse(path.read_text())
@@ -28,6 +30,7 @@ def test_production_has_no_engine_selector_or_shadow_adapter():
         assert not any(isinstance(node, ast.Constant) and node.value == "VOIP_STACK_MEDIA_ENGINE"
                        for node in ast.walk(tree)), name
     assert not (ROOT / "custom_components/voip_stack/core/media/shadow.py").exists()
+    assert not (ROOT / "custom_components/voip_stack/core/sdp_audio.py").exists()
 
 
 @pytest.mark.parametrize("retired_value", ["legacy", "shadow", "active"])
@@ -42,7 +45,7 @@ def test_retired_environment_values_cannot_select_a_second_offer_writer(monkeypa
 
     monkeypatch.setattr(negotiator, "create_offer", record)
     formats = [AudioFormat(8000, "s16le", 1, 20)]
-    body = sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 40000, formats, formats,
+    body = media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 40000, formats, formats,
         include_common_codecs=True, codec_policy=CodecPolicy(audio=("PCMA",)))
     assert calls == [True]
     assert re.search(r"^m=audio 40000 RTP/AVP 8 ", body, re.MULTILINE)

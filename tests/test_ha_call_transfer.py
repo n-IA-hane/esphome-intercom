@@ -1,482 +1,244 @@
-"""Established-call transfer policy with the real Home Assistant imports."""
+"""Transfer targets use the real Plan, with HA translation only at its edge.
 
-from __future__ import annotations
+The former tests expected REFER to the local listener for applications. Those
+routes now execute a registered entry on the retained participation; these
+checks retain precedence, authority, identity and public result invariants.
+"""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack import call_transfer
-from custom_components.voip_stack.phone_directory import PhoneDirectory
-from custom_components.voip_stack.roster import parse_roster_json
-from custom_components.voip_stack.core import sdp, sip_transfer
-from custom_components.voip_stack.sip_client import (
-    SipCallClient,
-    SipDialog,
-    SipTransferResult,
-)
-from .test_automation_originate_ha import lab as lab, dial, assert_call_resources_released
-
+from custom_components.voip_stack.core.sip_transfer import SipReplaces
+from custom_components.voip_stack.drivers.sip import transfer as sip_transfer
+from custom_components.voip_stack.ha.services import transfer as ha_transfer
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.pbx.call.session import CallLeg
+from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
+from custom_components.voip_stack.pbx.transfer import TransferOutcome
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy, PhoneDestination
+from custom_components.voip_stack.pbx.plan.plan import ApplicationDisposition, ApplicationRequest, ApplicationResult, StepKind
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.routing import RouteAction
+from .plan_test_inputs import plan_runtime, resolve_target, close_plan
+from .support.reference_driver import PortDriver
 
 pytestmark = pytest.mark.ha
 
 
-def _unrelated_phone_registry():
-    """Provide the complete endpoint contract without matching directory contacts."""
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-
-    phones = EndpointRegistry()
-    phones.register(PhoneEndpoint("fixture-phone", "Fixture phone", "sip_account", username="fixture-phone"))
-    return phones
-
-
-@pytest.mark.parametrize("destination,policy_kind", [
-    ("Offline target", None), ("Offline target", "contact"), ("Offline target", "voicemail"),
-    ("700", None), ("park.701", None), ("810", None), ("park.811", None),
-], ids=["offline", "offline-forward", "offline-mailbox", "parking-access", "parking-slot",
-        "parking-custom-access", "parking-custom-slot"])
-async def test_public_transfer_service_defers_logical_offline_and_builtin_targets_to_pbx(
-    lab, monkeypatch, destination, policy_kind,
-):
-    from homeassistant.core import Context
-    from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind, DEFAULT_ENDPOINT_ID
-    from custom_components.voip_stack.phone_policy import PhonePolicy, PhoneDestination
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.store import config_entry
-
-    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=DEFAULT_ENDPOINT_ID, name="Operator",
-        device_id="operator-device", kind=EndpointKind.BROWSER, availability="available"))
+@pytest.mark.parametrize("policy_kind", [None, "contact", "voicemail"])
+async def test_offline_transfer_applies_the_same_logical_fallback_before_offering(hass, policy_kind):
     policy = PhonePolicy(unavailable=PhoneDestination(policy_kind,
-        "sip:offline" if policy_kind == "voicemail" else "bedroom1")) if policy_kind else PhonePolicy()
-    offline = PhoneEndpoint(endpoint_id="sip:offline", name="Offline target", username="offline_user",
-        device_id="offline-device", extension="450", kind=EndpointKind.SIP_ACCOUNT, policy=policy)
+        "offline" if policy_kind == "voicemail" else "desk")) if policy_kind else PhonePolicy()
+    lab = plan_runtime(hass)
+    offline = PhoneEndpoint("offline", "Offline target", EndpointKind.SIP_ACCOUNT,
+        username="offline_user", extension="450", policy=policy)
     lab.runtime.endpoints.register(offline)
-    lab.runtime.directory.upsert(RosterEntry("offline_user", name=offline.name, extension="450",
-        metadata={"endpoint_id": offline.endpoint_id, "endpoint_kind": "sip_account", "call_policy": policy.as_data()}))
-    if destination in {"810", "park.811"}:
-        entry = config_entry(lab.hass)
-        lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
-            "parking": {**entry.data["parking"], "access": "810", "slots": ["811"]}})
-    references = []
-    peer = lab.phones[0]
-    original = peer.datagram_received
+    if policy_kind == "voicemail":
+        from homeassistant.config_entries import ConfigSubentry
+        hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(subentry_type="phone",
+            title=offline.name, unique_id="phone:offline", data={"kind": "sip_account",
+                "username": offline.username, "name": offline.name, "voicemail": {"enabled": True}}))
+    lab.runtime.directory.replace([
+        RosterEntry("offline_user", name="Offline target", extension="450",
+            metadata={"endpoint_id": "offline", "endpoint_kind": "sip_account"}),
+        RosterEntry("desk", address="192.0.2.30", port=5070),
+    ])
+    before = lab.runtime.directory.snapshot(), offline.policy
+    lot = lab.runtime.services.get("parking")
+    assert lot is not None
+    target, result = resolve_target(lab, "Offline target")
+    if policy_kind is None:
+        assert result.disposition is ApplicationDisposition.REFUSED
+        assert result.cause is TerminalReason.UNAVAILABLE
+    elif policy_kind == "contact":
+        assert result.step.kind is StepKind.DIAL
+        assert result.step.decision.target == "desk"
+        assert result.step.decision.sip_uri.startswith("sip:desk@192.0.2.30:5070")
+    else:
+        assert result.step.kind is StepKind.APPLICATION
+        assert result.step.application == "voicemail"
+        assert result.step.decision.entry.metadata["mailbox_mode"] == "deposit"
+    assert (lab.runtime.directory.snapshot(), offline.policy) == before
+    assert lab.runtime.services.get("parking") is lot and not lot.calls and not lab.calls.sessions
+    await close_plan(lab)
 
-    def receive(raw, address):
-        request = sip.parse_message(raw)
-        if request.method == "REFER":
-            references.append(sip.parse_sip_uri(request.header("Refer-To")))
-            peer.respond(request, address, 486)
-        else:
-            original(raw, address)
 
-    monkeypatch.setattr(peer, "datagram_received", receive)
-    called = await dial(lab, Context())
-    call_id = called["call_id"]
-    try:
-        result = await lab.hass.services.async_call("voip_stack", "transfer",
-            {"call_id": call_id, "destination": destination}, blocking=True, return_response=True)
-        assert not result["success"] and result["status"] == 486
-        assert len(references) == 1
-        assert (references[0].host, references[0].port) == ("127.0.0.1", lab.runtime.transport_config["sip_port"])
-        assert references[0].user == (offline.username if destination == offline.name else destination)
-        assert lab.calls.get_session(call_id).live
-        assert lab.runtime.endpoints.get(offline.endpoint_id) == offline, "REFER must not execute or rewrite PhonePolicy"
-        assert lab.calls.component("parking") is None, "Target classification must not create a parking application"
-    finally:
-        await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
-    assert_call_resources_released(lab)
+@pytest.mark.parametrize("destination,access,slots", [
+    ("700", "700", ["701"]), ("park.701", "700", ["701"]),
+    ("810", "810", ["811"]), ("park.811", "810", ["811"]),
+])
+async def test_transfer_builtin_addresses_are_plan_steps_without_a_listener_roundtrip(hass, destination, access, slots):
+    lab = plan_runtime(hass)
+    lot = lab.runtime.services.get("parking")
+    assert lot is not None
+    hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "parking": {**lab.entry.data["parking"], "access": access, "slots": slots}})
+    _target, resolved = resolve_target(lab, destination)
+    assert resolved.step.kind in {StepKind.APPLICATION, StepKind.PICKUP}
+    assert resolved.step.decision.action is RouteAction.PARKING
+    assert not resolved.step.decision.sip_uri
+    assert lab.runtime.services.get("parking") is lot and not lot.calls and not lab.calls.sessions
+    await close_plan(lab)
 
 
 @pytest.mark.parametrize("invalid", ["disabled", "unavailable", "mislinked", "missing"])
-def test_offline_transfer_exception_never_overrides_invalid_or_disabled_identity(invalid):
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.roster import RosterEntry
-
-    endpoints = EndpointRegistry()
-    endpoint = PhoneEndpoint(endpoint_id="offline", name="Offline", username="offline_user",
-        extension="450", kind=EndpointKind.SIP_ACCOUNT,
+async def test_transfer_never_overrides_an_invalid_or_disabled_account(hass, invalid):
+    lab = plan_runtime(hass)
+    endpoint = PhoneEndpoint("offline", "Offline", EndpointKind.SIP_ACCOUNT,
+        username="offline_user", extension="450",
         availability="unavailable" if invalid == "unavailable" else "offline")
     if invalid != "missing":
-        endpoints.register(endpoint)
-    entry = RosterEntry(endpoint.username, name=endpoint.name, extension="450", enabled=invalid != "disabled",
-        metadata={"endpoint_kind": "sip_account", "endpoint_id": "wrong-link" if invalid == "mislinked" else endpoint.endpoint_id})
-    runtime = SimpleNamespace(endpoints=endpoints, directory=PhoneDirectory([entry]))
-    with pytest.raises(ValueError):
-        call_transfer._blind_target(runtime, "sip:remote@192.0.2.20:5080", endpoint.name)
+        lab.runtime.endpoints.register(endpoint)
+    lab.runtime.directory.replace([RosterEntry("offline_user", name="Offline", extension="450",
+        enabled=invalid != "disabled", metadata={"endpoint_kind": "sip_account",
+            "endpoint_id": "wrong-link" if invalid == "mislinked" else "offline"})])
+    _target, result = resolve_target(lab, "Offline")
+    if hasattr(result, "step"):
+        assert result.step.kind is StepKind.REFUSE
+    else:
+        assert result.disposition is ApplicationDisposition.REFUSED
+    assert not lab.calls.sessions
+    await close_plan(lab)
 
 
-def test_offline_transfer_exception_preserves_ambiguous_and_explicit_uri_contracts():
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.roster import RosterEntry
-
-    runtime = SimpleNamespace(endpoints=EndpointRegistry(), directory=PhoneDirectory([
-        RosterEntry("first", extension="450"), RosterEntry("second", extension="450")]))
-    with pytest.raises(ValueError):
-        call_transfer._blind_target(runtime, "sip:remote@192.0.2.20:5080", "450")
+async def test_ambiguous_extension_and_explicit_secure_uri_keep_distinct_admission(hass):
+    lab = plan_runtime(hass, [RosterEntry("first", extension="450"), RosterEntry("second", extension="450")])
+    _, ambiguous = resolve_target(lab, "450")
+    assert ambiguous.step.kind is StepKind.REFUSE
+    session = lab.calls.upsert("ambiguity", state="in_call")
+    result = await lab.plan.execute(ambiguous, ApplicationRequest(session, None, ambiguous.step.decision))
+    assert result.cause is TerminalReason.AMBIGUOUS_DESTINATION
     explicit = "sips:park.701@explicit.example:5061;transport=tls"
-    assert call_transfer._blind_target(runtime, "sip:remote@192.0.2.20:5080", explicit).uri == explicit
-    with pytest.raises(ValueError):
-        call_transfer._blind_target(runtime, "sip:remote@192.0.2.20:5080", "sip:bad@")
+    _, resolved = resolve_target(lab, explicit)
+    assert resolved.step.kind is StepKind.DIAL and resolved.step.decision.sip_uri == explicit
+    with pytest.raises(PlanAdmissionError) as malformed:
+        resolve_target(lab, "sip:bad@")
+    assert malformed.value.cause is TerminalReason.INVALID_INPUT
+    await close_plan(lab)
 
 
 @pytest.mark.parametrize("kind,identity,extension", [
-    ("queue", "queue:help-desk", ""),
-    ("queue", "queue:help-desk", "701"),
-    ("paging", "paging:all-rooms", ""),
-    ("paging", "paging:all-rooms", "702"),
-    ("ring", "Family Ring", ""),
-    ("ring", "Family Ring", "703"),
-], ids=["queue-id", "queue-extension", "paging-id", "paging-extension", "ring-id", "ring-extension"])
-async def test_public_transfer_to_local_application_addresses_pbx_on_real_sip_peer(
-    lab, monkeypatch, kind, identity, extension,
-):
-    from homeassistant.core import Context
-    from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.store import config_entry
-    from custom_components.voip_stack.config_entry_runtime import async_refresh_directory
-    from custom_components.voip_stack.group_config import normalize_group_data
-    from custom_components.voip_stack.paging_config import normalize_paging_group
-
-    entry = config_entry(lab.hass)
-    queue_manager = None
-    if kind == "paging":
-        data = normalize_paging_group({"name": "Local destination", "extension": extension,
-            "members": ["bedroom0"], "timeout": 120}, identity=identity.removeprefix("paging:"))
-        item = ConfigSubentry(subentry_type="paging", title=data["name"],
-            unique_id="paging:" + data["paging_group_id"], data=data)
+    ("queue", "queue:help-desk", ""), ("queue", "queue:help-desk", "701"),
+    ("paging", "paging:all-rooms", ""), ("paging", "paging:all-rooms", "702"),
+    ("ring", "Family Ring", ""), ("ring", "Family Ring", "703"),
+    ("automation", "Wakeup-Caller", ""), ("automation", "Wakeup-Caller", "666"),
+])
+async def test_local_service_plan_entry_retains_authority_and_avoids_sip_loopback(hass, kind, identity, extension):
+    captured = []
+    async def start(request):
+        captured.append(request)
+        return ApplicationResult.refused(TerminalReason.BUSY, "controlled_application_refusal")
+    metadata = {"group_type": "ring", "members": ["desk"]} if kind == "ring" else {"virtual_endpoint": kind}
+    lab = plan_runtime(hass, [RosterEntry(identity, extension=extension, metadata=metadata)],
+        applications={kind: start}, blocked=True)
+    destination = extension or identity
+    _, resolved = resolve_target(lab, destination)
+    assert resolved.origin is lab.origin and resolved.permissions is lab.permissions
+    assert not resolved.step.decision.sip_uri
+    session = lab.calls.upsert("retained", state="in_call")
+    session.set_routing(origin=lab.origin, permissions=lab.permissions)
+    leg = CallLeg(leg_id="source", kind=LegKind.SIP, role="caller")
+    driver = leg.bind_driver(PortDriver(lab.calls, session, leg))
+    session.add_leg(leg)
+    lab.calls.observe_leg(session.call_id, leg.leg_id, kind=LegKind.SIP, role="caller", state="in_call")
+    lab.calls.attach_leg_media(session.call_id, leg.leg_id, "audio", driver.port)
+    before = (session.control, session.phase, session.routing_origin, session.routing_permissions, dict(session.legs))
+    if kind == "ring":
+        assert resolved.step.kind is StepKind.DIAL
     else:
-        data = normalize_group_data({"kind": kind,
-            "name": identity if kind == "ring" else "Local destination",
-            "extension": extension, "members": ["bedroom0"]},
-            identity=identity.removeprefix("queue:") if kind == "queue" else "transfer-ring")
-        item = ConfigSubentry(subentry_type="group", title=data["name"],
-            unique_id="group:" + data["group_id"], data=data)
-    lab.hass.config_entries.async_add_subentry(entry, item)
-    if kind == "queue":
-        from custom_components.voip_stack.call_queues import QueueManager
-        queue_manager = QueueManager(lab.hass, entry)
-        lab.runtime.queues = queue_manager
-    await async_refresh_directory(lab.hass)
-    row = next(row for row in lab.runtime.directory.snapshot() if row.id == identity)
-    references = []
-    peer = lab.phones[0]
-    receive = peer.datagram_received
-
-    def reject_refer(raw, address):
-        message = sip.parse_message(raw)
-        if message.method == "REFER":
-            references.append(sip.parse_sip_uri(message.header("Refer-To")))
-            peer.respond(message, address, 486)
-        else:
-            receive(raw, address)
-
-    monkeypatch.setattr(peer, "datagram_received", reject_refer)
-    called = await dial(lab, Context())
-    call_id = called["call_id"]
-    try:
-        result = await call_transfer.async_transfer_call(
-            lab.runtime, call_transfer.CallTransferRequest(call_id, row.name), hass=lab.hass)
-        assert not result.accepted and result.status == 486
-        assert len(references) == 1
-        assert references[0].host == "127.0.0.1"
-        assert references[0].port == lab.runtime.transport_config["sip_port"]
-        assert references[0].user == (extension or identity)
-        assert lab.calls.get_session(call_id).live, "Rejected REFER must retain the original conversation"
-    finally:
-        await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
-        if queue_manager is not None:
-            await queue_manager.close()
-            lab.runtime.queues = None
-    assert_call_resources_released(lab)
+        assert resolved.step.kind is StepKind.APPLICATION and resolved.step.application == kind
+        # Only the external application's boundary is controlled. Resolution,
+        # admission, executor and operation ownership are real production code.
+        result = await lab.plan.execute(resolved,
+            ApplicationRequest(session, None, resolved.step.decision, source_driver=driver))
+        assert result.cause is TerminalReason.BUSY and len(captured) == 1
+        assert captured[0].session is session and captured[0].operation is not None
+        assert captured[0].source_driver is driver
+    assert driver.indications == ([] if kind == "ring" else ["ringing"])
+    assert session.legs[leg.leg_id] is leg and leg.driver is driver
+    assert (session.control, session.phase, session.routing_origin, session.routing_permissions, dict(session.legs)) == before
+    assert lab.calls.sessions == {session.call_id: session}
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+    await close_plan(lab)
+    assert driver.port.closed and driver.port.closes == 1
+    assert not session.tasks and not session.cleanup_tasks
 
 
-def test_blind_transfer_routes_from_directory_when_sensor_projection_is_absent():
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.roster import RosterEntry
-
+@pytest.mark.parametrize("destination", ["Room speaker", "321"])
+async def test_directory_route_does_not_depend_on_sensor_projection_or_current_peer(hass, destination):
     class UnreadableProjection:
         @property
         def extra_state_attributes(self):
             raise AssertionError("A display sensor cannot own routing")
-
-    # A resolve-only fake omits the endpoint model's get contract.
-    endpoints = EndpointRegistry()
-    endpoints.register(PhoneEndpoint("another-phone", "Other phone", "sip_account", username="other"))
-    runtime = SimpleNamespace(
-        endpoints=endpoints,
-        directory=PhoneDirectory([
-            RosterEntry("room-speaker", name="Room speaker", address="192.0.2.30", port=5070,
-                        extension="321", metadata={"sip_transport": "udp"}),
-        ]),
-        phonebook_sensor=UnreadableProjection(),
-    )
-    target = call_transfer._blind_target(runtime, "sip:old@192.0.2.20:5060", "321")
-    assert target.uri == "sip:room-speaker@192.0.2.30:5070;transport=udp"
-
-
-@pytest.mark.parametrize("blocked", [False, True])
-async def test_callee_refer_uses_inbound_dialog_and_shared_trunk_policy(blocked):
-    from .test_trunk_transfer_access import _inbound_runtime
-
-    runtime, source, session = _inbound_runtime(blocked=blocked)
-    runtime.sip.add_leg(session.call_id, "outbound", role="callee", state="in_call")
-    assert runtime.sip.observe_leg(session.call_id, "outbound", role="callee", state="in_call",
-                                   dialog=source, generation=session.generation)
-    assert runtime.sip.resolve_session_id("outbound") == session.call_id
-    server = SimpleNamespace(
-        remote_uri_for_call=lambda call_id: "sip:caller@192.0.2.20" if call_id == "inbound" else "",
-        local_ip="192.0.2.1", port=5060,
-        async_refer=AsyncMock(return_value=SipTransferResult(True, 200, "completed")),
-    )
-    runtime.sip.attach_component("udp_listener", server)
-    target = sip_transfer.SipReferTarget("sip:441234567890@provider.example")
-    try:
-        result = await call_transfer.async_transfer_target(runtime, "outbound", target, source_client=source)
-        assert result.status == (403 if blocked else 200)
-        source.refer.assert_not_awaited()
-        if blocked:
-            server.async_refer.assert_not_awaited()
-        else:
-            server.async_refer.assert_awaited_once_with("inbound", target)
-        assert session.live and list(runtime.sip.sessions.values()) == [session]
-        assert set(session.legs) == {"inbound", "outbound"}
-        assert session.legs["outbound"].dialog is source
-    finally:
-        await runtime.sip.shutdown()
-
-
-def _established(call_id: str, remote_tag: str, user: str) -> SipCallClient:
-    pcm = sdp.RtpPcmFormat(96, "L16", 16000, 1, 32)
-    client = SipCallClient(
-        local_ip="127.0.0.1",
-        local_name="HA",
-        local_sip_port=5060,
-        local_rtp_port=41000,
-    )
-    client.dialog_ids.call_id = call_id
-    client.dialog_ids.remote_tag = remote_tag
-    client.dialog = SipDialog(
-        target=user,
-        remote_host="127.0.0.2",
-        remote_sip_port=5060,
-        remote_rtp_host="127.0.0.2",
-        remote_rtp_port=42000,
-        local_rtp_port=41000,
-        call_id=call_id,
-        remote_tag=remote_tag,
-        local_uri="sip:HA@127.0.0.1:5060",
-        remote_uri=f"sip:{user}@127.0.0.2:5060",
-        send_format=pcm,
-        recv_format=pcm,
-    )
-    return client
-
-
-def _dialog_registry(*clients):
-    """Observe the unstarted test dialogs through the real PBX owner."""
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
-    for client in clients:
-        call_id = client.dialog_ids.call_id
-        session = calls.upsert(call_id, state="in_call", owner="ha_softphone")
-        assert calls.observe_leg(call_id, call_id, role="callee", state="in_call",
-                                 sip_call_id=call_id, dialog=client, generation=session.generation)
-    return calls
-
-
-async def test_attended_transfer_uses_the_consultation_dialog_identity() -> None:
-    source = _established("source", "source-remote", "source")
-    consultation = _established("consult", "consult-remote", "desk")
-    observed: list[sip_transfer.SipReferTarget] = []
-
-    async def refer(target: sip_transfer.SipReferTarget) -> SipTransferResult:
-        observed.append(target)
-        return SipTransferResult(True, 200, "completed")
-
-    source.refer = refer  # type: ignore[method-assign]
-    calls = _dialog_registry(source, consultation)
-    runtime = SimpleNamespace(
-        sip=calls,
-        endpoints=_unrelated_phone_registry(),
-    )
-
-    result = await call_transfer.async_transfer_call(
-        runtime,
-        call_transfer.CallTransferRequest(
-            call_id="source",
-            destination="",
-            replaces_call_id="consult",
-        ),
-    )
-
-    assert result.accepted
-    assert observed == [
-        sip_transfer.SipReferTarget(
-            "sip:desk@127.0.0.2:5060",
-            sip_transfer.SipReplaces(
-                "consult",
-                to_tag="consult-remote",
-                from_tag=consultation.dialog_ids.local_tag,
-            ),
-        )
-    ]
-    await calls.shutdown()
-
-
-def test_blind_transfer_preserves_secure_sip_uri() -> None:
-    source = _established("source", "source-remote", "source")
-    runtime = SimpleNamespace(endpoints=_unrelated_phone_registry())
-
-    assert call_transfer._blind_target(
-        runtime,
-        source.dialog.remote_uri,
-        "sips:desk@pbx.example:5061;transport=tls",
-    ) == sip_transfer.SipReferTarget(
-        "sips:desk@pbx.example:5061;transport=tls"
-    )
-
-
-@pytest.mark.parametrize("accepted,current", [(True, True), (False, True), (True, False)])
-async def test_transfer_service_closes_only_the_successful_current_call(
-    monkeypatch, accepted, current,
-) -> None:
-    import custom_components.voip_stack as integration
-    from custom_components.voip_stack import endpoint_termination
-
-    session = SimpleNamespace(generation=7)
-    registry = SimpleNamespace(
-        absorbed_into_call_id=lambda _call_id: "",
-        control_session=lambda _call_id: session,
-        resolve_session_id=lambda call_id: call_id,
-        get_session=lambda _call_id: session,
-        is_generation_current=lambda _call_id, generation: current and generation == 7,
-    )
-    runtime = SimpleNamespace(phones=SimpleNamespace(resolve_source=AsyncMock()))
-    monkeypatch.setattr(integration, "_runtime_data", lambda _hass: runtime)
-    monkeypatch.setattr(integration, "_call_registry", lambda _hass: registry)
-    monkeypatch.setattr(call_transfer, "async_transfer_call", AsyncMock(
-        return_value=SipTransferResult(accepted, 200 if accepted else 486, "completed" if accepted else "failed"),
-    ))
-    terminate = AsyncMock()
-    monkeypatch.setattr(
-        endpoint_termination, "EndpointTerminationHandler",
-        lambda _hass: SimpleNamespace(terminate_reason=terminate),
-    )
-    result = await integration._handle_sip_transfer_service(SimpleNamespace(
-        hass=object(), data={"call_id": "original", "destination": "Reception"},
-    ))
-    assert result["success"] is accepted
-    assert terminate.await_count == int(accepted and current)
-    if accepted and current:
-        assert terminate.await_args.args[:2] == ("original", "forwarded")
-
-
-@pytest.mark.parametrize("destination", ["Wakeup-Caller", "666"])
-async def test_automation_transfer_targets_ha_listener_not_remote_phone(destination):
-    import json
-    source = _established("source", "remote", "bedroom")
-    source.refer = AsyncMock(return_value=SipTransferResult(True, 200, "completed"))
-    calls = _dialog_registry(source)
-    runtime = SimpleNamespace(
-        sip=calls,
-        endpoints=_unrelated_phone_registry(),
-        directory=PhoneDirectory(parse_roster_json(json.dumps([
-            {"id": "HA", "address": "192.0.2.1", "port": 5070,
-             "metadata": {"local_ha": True, "sip_transport": "tcp"}},
-            {"id": "Wakeup-Caller", "extension": "666", "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}},
-        ]))),
-    )
-    original_directory = runtime.directory.snapshot()
-    result = await call_transfer.async_transfer_call(
-        runtime, call_transfer.CallTransferRequest("source", destination)
-    )
-    assert result.accepted
-    expected = sip_transfer.SipReferTarget("sip:666@192.0.2.1:5070;transport=tcp")
-    source.refer.assert_awaited_once_with(expected)
-    assert "127.0.0.2" not in expected.uri
-    assert runtime.directory.snapshot() == original_directory
-    await calls.shutdown()
-
-
-def test_automation_transfer_without_extension_uses_listener_fallback():
-    import json
-    listener = SimpleNamespace(local_ip="192.0.2.1", local_sip_port=5060)
-    runtime = SimpleNamespace(
-        transport_config={"advertise_host": "ha.example.test", "sip_port": 5080},
-        sip=SimpleNamespace(component=lambda name: listener if name == "udp_listener" else None),
-        directory=PhoneDirectory(parse_roster_json(json.dumps([
-            {"id": "Wakeup-Caller", "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}},
-        ]))),
-    )
-    original_directory = runtime.directory.snapshot()
-    target = call_transfer._blind_target(runtime, "sip:bedroom@192.0.2.20", "Wakeup-Caller")
-    assert target.uri == "sip:Wakeup-Caller@ha.example.test:5080"
-    assert runtime.directory.snapshot() == original_directory
-
-
-def test_automation_transfer_without_reachable_ha_address_fails_explicitly():
-    import json
-    from custom_components.voip_stack.core import sip
-    runtime = SimpleNamespace(
-        transport_config={}, sip=SimpleNamespace(component=lambda _: None),
-        directory=PhoneDirectory(parse_roster_json(json.dumps([
-            {"id": "Wakeup", "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}},
-        ]))),
-    )
-    with pytest.raises(sip.SipError, match="Home Assistant SIP address is unavailable"):
-        call_transfer._blind_target(runtime, "sip:bedroom@192.0.2.20", "Wakeup")
-
-
-@pytest.mark.parametrize("destination", ["Room speaker", "321"])
-def test_transfer_uses_address_contact_route_not_current_peer(destination):
-    import json
-    runtime = SimpleNamespace(
-        endpoints=_unrelated_phone_registry(),
-        directory=PhoneDirectory(parse_roster_json(json.dumps([
-            {"id": "room-speaker", "name": "Room speaker", "address": "192.0.2.30",
-             "port": 5070, "extension": "321", "metadata": {"sip_transport": "udp"}},
-        ]))),
-    )
-    target = call_transfer._blind_target(runtime, "sip:old@192.0.2.20:5060", destination)
-    assert target.uri == "sip:room-speaker@192.0.2.30:5070;transport=udp"
-
-
-def test_attended_transfer_addresses_the_known_gruu_instance():
-    consultation = _established("consult", "remote", "desk")
-    consultation.dialog.remote_target_uri = "sip:desk@pbx.example;gr=instance-a"
-    from custom_components.voip_stack.sip_leg_control import attended_target
-    target = attended_target(consultation)
-    assert target.uri == "sip:desk@pbx.example;gr=instance-a"
-    assert target.replaces.call_id == "consult"
+    lab = plan_runtime(hass, [RosterEntry("room-speaker", name="Room speaker", address="192.0.2.30",
+        port=5070, extension="321", metadata={"sip_transport": "udp"})])
+    lab.runtime.services.attach("phonebook_sensor", UnreadableProjection())
+    _, resolved = resolve_target(lab, destination)
+    assert resolved.step.decision.sip_uri == "sip:room-speaker@192.0.2.30:5070;transport=udp"
+    await close_plan(lab)
 
 
 @pytest.mark.parametrize("kind", ["esphome", "sip_account", "browser"])
-def test_named_phone_transfer_retains_local_dialplan_over_current_contact(kind):
-    import json
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    phones = EndpointRegistry()
-    phones.register(PhoneEndpoint(endpoint_id="logical-desk", device_id="managed-desk",
-        name="Logical desk", username="physical-user", extension="223", kind=EndpointKind(kind)))
-    runtime = SimpleNamespace(endpoints=phones,
-        sip=SimpleNamespace(component=lambda _: None),
-        transport_config={"advertise_host": "127.0.0.1", "sip_port": 5090},
-        directory=PhoneDirectory(parse_roster_json(json.dumps([
-            {"id": "physical-user", "name": "Logical desk", "extension": "223",
-             "sip_uri": "sip:physical-user@127.0.0.2:5080;transport=tcp",
-             "metadata": {"endpoint_id": "logical-desk", "endpoint_kind": kind, "registered": True}},
-        ]))))
-    target = call_transfer._blind_target(runtime, "sip:original-peer@127.0.0.3:5070", "Logical desk")
-    assert target.uri == "sip:physical-user@127.0.0.1:5090"
-    assert call_transfer._blind_target(runtime, "sip:original-peer@127.0.0.3:5070",
-        "sip:explicit-contact@127.0.0.2:5080;transport=tcp").uri == "sip:explicit-contact@127.0.0.2:5080;transport=tcp"
+async def test_named_account_preserves_logical_identity_and_explicit_uri_stays_explicit(hass, kind):
+    endpoint = PhoneEndpoint("logical-desk", "Logical desk", EndpointKind(kind),
+        username="physical-user", extension="223", availability="available")
+    lab = plan_runtime(hass, [RosterEntry("physical-user", name="Logical desk", extension="223",
+        sip_uri="sip:physical-user@127.0.0.2:5080;transport=tcp",
+        metadata={"endpoint_id": endpoint.endpoint_id, "endpoint_kind": kind, "registered": True})])
+    lab.runtime.endpoints.register(endpoint)
+    _, selected = resolve_target(lab, "Logical desk")
+    assert selected.step.decision.entry.metadata["endpoint_id"] == endpoint.endpoint_id
+    assert selected.step.decision.target == endpoint.username
+    explicit = "sip:explicit-contact@127.0.0.2:5080;transport=tcp"
+    _, direct = resolve_target(lab, explicit)
+    assert direct.step.decision.sip_uri == explicit and direct.step.decision.entry is None
+    await close_plan(lab)
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_transfer_service_translates_outcome_and_preserves_retained_call(monkeypatch, accepted):
+    from custom_components.voip_stack.ha.services import service_handlers as integration
+    from custom_components.voip_stack.ha.sip import endpoint_termination
+    session = SimpleNamespace(call_id="retained", generation=7)
+    registry = SimpleNamespace(absorbed_into_call_id=lambda _: "", control_session=lambda _: session,
+        is_generation_current=lambda *_: True)
+    phone = SimpleNamespace(endpoint_id="operator", name="Operator")
+    runtime = SimpleNamespace(phones=SimpleNamespace(resolve_source=AsyncMock(return_value=phone)))
+    monkeypatch.setattr(integration, "_runtime_data", lambda _: runtime)
+    monkeypatch.setattr(integration, "_call_registry", lambda _: registry)
+    outcome = TransferOutcome(accepted, TerminalReason.FORWARDED if accepted else TerminalReason.FORBIDDEN)
+    operation = AsyncMock(return_value=outcome)
+    monkeypatch.setattr(ha_transfer, "async_transfer_call", operation)
+    terminate = AsyncMock()
+    monkeypatch.setattr(endpoint_termination, "EndpointTerminationHandler",
+        lambda _: SimpleNamespace(terminate_reason=terminate))
+    result = await integration._handle_sip_transfer_service(SimpleNamespace(hass=object(),
+        data={"call_id": "retained", "destination": "Reception"}))
+    assert result["success"] is accepted and result["status"] == (200 if accepted else 403)
+    assert operation.await_args.args[1] == ha_transfer.CallTransferRequest("retained", "Reception", endpoint_id="operator")
+    terminate.assert_not_awaited()
+
+
+async def test_local_consultation_requires_exact_dialog_tags_and_preserves_gruu(hass):
+    from custom_components.voip_stack.drivers.sip import calls as sip_calls
+    from custom_components.voip_stack.drivers.sip.replaces import ReplacementRejected
+    from .test_trunk_transfer_access import established_client
+    lab = plan_runtime(hass)
+    client = established_client("consult", "desk", "sip:desk@pbx.example;gr=instance-a")
+    session = lab.calls.upsert("consult", state="in_call")
+    sip_calls.attach_sip_client(lab.calls, session.call_id, "consult", client, role="callee", state="in_call")
+    accepted_dialog = client.dialog
+    assert accepted_dialog.remote_target_uri == "sip:desk@pbx.example;gr=instance-a"
+    exact = SipReplaces("consult", to_tag=client.dialog_ids.local_tag, from_tag=client.dialog_ids.remote_tag)
+    assert sip_transfer.consultation_for_replaces(lab.runtime.sip, (), exact) is session
+    with pytest.raises(ReplacementRejected):
+        sip_transfer.consultation_for_replaces(lab.runtime.sip, (),
+            SipReplaces("consult", to_tag="stale", from_tag=client.dialog_ids.remote_tag))
+    assert session.live and client.dialog is accepted_dialog
+    assert client.dialog.remote_target_uri == "sip:desk@pbx.example;gr=instance-a"
+    client.refer.assert_not_awaited()
+    await close_plan(lab)

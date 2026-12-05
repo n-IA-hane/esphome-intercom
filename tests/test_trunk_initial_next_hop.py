@@ -4,7 +4,7 @@ import pytest
 
 from .voip_phase1_support import _load_intercom_module, sip_client, sip_trunk, sip_resolution
 
-trunk_signaling = _load_intercom_module("trunk_signaling")
+trunk_signaling = _load_intercom_module("drivers.sip.trunk_signaling")
 
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP", "TLS"])

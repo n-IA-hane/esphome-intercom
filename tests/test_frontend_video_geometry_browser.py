@@ -1,9 +1,9 @@
 """The shared production video surface fits its actual card or dashboard slot."""
 
 import json
+from pathlib import Path
 
 import numpy as np
-from PIL import Image
 import pytest
 
 from .test_frontend_popup_browser import BOOTSTRAP, popup_page as popup_page
@@ -16,6 +16,8 @@ def video_page(popup_page):
     # Match the standards-mode HA document, including percentage auto heights.
     popup_page.route("http://phone.test/video-geometry", lambda route: route.fulfill(
         content_type="text/html", body="<!doctype html><html><body></body></html>"))
+    popup_page.route("**/audio_worker_platform.mjs", lambda route: route.fulfill(
+        content_type="text/javascript", body=(Path(__file__).parent / "support/audio_worker_platform.mjs").read_text()))
     popup_page.goto("http://phone.test/video-geometry")
     popup_page.evaluate(BOOTSTRAP)
     assert popup_page.evaluate("document.compatMode") == "CSS1Compat"
@@ -25,16 +27,18 @@ def video_page(popup_page):
 SHOW_VIDEO = r"""async ({mode,width,height,frameWidth,frameHeight,padded})=>{
  document.body.style.cssText='margin:0;background:#000;font-family:Arial;color:white';
  phone={...phone,kind:'sip_account',endpoint_id:'browser:desk',name:'Desk',available:true,availability:'available'};
- current={...current,state:'in_call',call_id:'pixel-call',endpoint_id:phone.endpoint_id,
+ current={...current,state:'in_call',call_id:'pixel-call',generation:7,endpoint_id:phone.endpoint_id,
   direction:'outgoing',role:'caller',caller:'Desk',callee:'Pattern',peer_name:'Pattern',
-  can_control:true,can_attach_media:false,can_answer:false,parking:{enabled:true}};
- const ownerPhone={...phone,state:'in_call',calls:[{id:'pixel-call',state:'confirmed',direction:'outgoing',peer_name:'Pattern'}]};
+  can_control:true,can_attach_media:false,media_owner:'other',can_answer:false,
+  video_active:true,parking:{enabled:true,video_supported:true}};
+ const ownerPhone={...phone,state:'in_call',calls:[{id:'pixel-call',generation:7,state:'confirmed',direction:'outgoing',peer_name:'Pattern'}]};
  const send=hass.connection.sendMessagePromise;
  hass.connection.sendMessagePromise=async request=>request.type==='voip_stack/resolve_device'?phone:send(request);
+ const subscribe=hass.connection.subscribeMessage;
  hass.connection.subscribeMessage=async(callback,request)=>{
+   if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
    const item={callback,request,active:true};streams.push(item);
-   queueMicrotask(()=>callback(request.type==='voip_stack/subscribe_phone_states'
-    ?{kind:'snapshot',revision:1,phones:[ownerPhone]}:current));
+   queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[ownerPhone]}));
    return()=>{item.active=false;};
  };
  hass.states['sensor.voip_phonebook']={state:'ready',attributes:{roster_json:'[]'}};
@@ -57,9 +61,25 @@ SHOW_VIDEO = r"""async ({mode,width,height,frameWidth,frameHeight,padded})=>{
    for(let i=0;i<40&&!card._softphoneSnapshot?.call_id;i++)await new Promise(r=>setTimeout(r,10));
  }
  const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
- window.engine=engine;engine._endpointId=phone.endpoint_id;engine._deviceId=phone.device_id;engine._callId='pixel-call';
- engine.claimSoftphoneSession('pixel-call',phone.endpoint_id);engine._state='ACTIVE';
- const video=await engine._loadVideo();video._callId='pixel-call';video._endpointId=phone.endpoint_id;video._active=true;video._canReceive=true;
+ window.engine=engine;
+ const video=await engine._loadVideo();
+ // Only media I/O is inert: the production AudioSession is already prepared,
+ // and decoded frames below still enter the real receiver/canvas pipeline.
+ // Server snapshots, their ordered reducer and both presenters remain real.
+ const {resolveSessionFormats}=await import('/voip-stack-media-model.js?v=dev');
+ const {installAudioWorkerPlatform,createAudioTransport}=await import('/audio_worker_platform.mjs');
+ installAudioWorkerPlatform(globalThis,{nativePorts:true});
+ const payload={tx_format:'16000:s16le:1:20',rx_format:'16000:s16le:1:20'};
+ const transport=await createAudioTransport({send(){},close(){}},payload);
+ await engine._audioSession.setup({capture:false,playback:false,
+   transport,agreement:transport.agreement,formats:resolveSessionFormats(payload),
+   microphoneAntiAlias:true},{assertCurrent(){},activate(){}});
+ engine._endpointId=phone.endpoint_id;engine._deviceId=phone.device_id;
+ engine._callId='pixel-call';engine._callGeneration=7;
+ engine._ws=transport;
+ engine.retainLocalMedia('pixel-call',phone.endpoint_id,7);engine._state='ACTIVE';
+ video._callId='pixel-call';video._endpointId=phone.endpoint_id;video._active=true;video._canReceive=true;
+ push({can_attach_media:true,media_owner:'self'});
  card._render();
  const source=document.createElement('canvas');source.width=frameWidth;source.height=frameHeight;
  const ctx=source.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,frameWidth,frameHeight);
@@ -91,11 +111,19 @@ def show_video(page, presenter, slot, frame, *, padded=False):
     page.evaluate(SHOW_VIDEO, {"mode": presenter, "width": slot[0], "height": slot[1],
         "frameWidth": frame[0], "frameHeight": frame[1], "padded": padded})
     page.wait_for_function("card?._els.card.classList.contains('video-active') && engine._video.visible")
+    assert page.evaluate("""() => {
+      const state=engine.softphoneStateFor({endpoint_id:phone.endpoint_id});
+      return state.call_id==='pixel-call' && state.generation===7 &&
+        state.can_attach_media===true && state.media_owner==='self' &&
+        card._softphoneSnapshot.call_id===state.call_id &&
+        engine.documentMediaAuthorized(state.call_id,state.endpoint_id);
+    }""")
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     return page.evaluate(GEOMETRY)
 
 
 def media_pixels(page, path):
+    from PIL import Image
     page.locator("voip-stack-card canvas.video-canvas").screenshot(path=str(path),
         style=".video-shade,.card > :not(.video-canvas){visibility:hidden!important}")
     pixels = np.asarray(Image.open(path).convert("RGB"))
@@ -250,7 +278,7 @@ def test_small_video_slot_keeps_only_the_left_handset_as_hangup(video_page, pres
         assert page.evaluate("services.filter(item=>item.service==='hangup').length") == 0
     assert page.evaluate("parks.length") == 1
     assert page.evaluate("parks[0].service_data") == {
-        "device_id": "desk-device", "call_id": "pixel-call"}
+        "device_id": "desk-device", "call_id": "pixel-call", "expected_generation": 7}
     phone.get_by_role("button", name="Hang up call", exact=True).click()
     assert page.evaluate("hangups") == 1
     assert geometry["hangup"]["width"] == 48

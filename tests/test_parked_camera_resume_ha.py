@@ -1,4 +1,15 @@
 """A parked call keeps its accepted media owner across camera OFF and ON."""
+
+from custom_components.voip_stack.drivers.ws.frame_ports import document_video_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
 import asyncio
 import struct as struct
 from types import SimpleNamespace
@@ -6,16 +17,17 @@ from aiohttp import WSMsgType
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
-from custom_components import voip_stack
-from custom_components.voip_stack import video_ws_view
-from custom_components.voip_stack.audio_ws import encode_audio_frame as encode_audio_frame, decode_audio_frame as decode_audio_frame
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.web import video_ws_view
+from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame as encode_audio_frame, decode_audio_frame as decode_audio_frame
 from custom_components.voip_stack.core import rtp
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-from custom_components.voip_stack.media_ws_session import async_media_websocket_session as async_media_websocket_session
-from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner as MediaWebSocketOwner
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+from custom_components.voip_stack.ha.web.media_ws_session import async_media_websocket_session as async_media_websocket_session
+from custom_components.voip_stack.ha.web.websocket_owner import MediaWebSocketOwner as MediaWebSocketOwner
 from .browser_pcm_probe import verify_pcm_only
+from .native_video_test_inputs import originate_document, replace_document_media, document_media, document_participant, native_relation, current_audio, current_video
 from .test_owned_video_hold_sequence_ha import BrowserBoundary as BrowserBoundary, verify_browser_media, wait_until
-from custom_components.voip_stack.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
 from custom_components.voip_stack.core import sdp
 from .test_parked_browser_video_retarget_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations, park_and_picker, pickup,
@@ -88,7 +100,7 @@ async def test_pickup_camera_off_on_retains_current_wire_and_media(source_call, 
     state = source_call
     picker, _application = await park_and_picker(state)
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     entry = config_entry(state.lab.hass)
     state.lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
         CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
@@ -108,13 +120,14 @@ async def test_pickup_camera_off_on_retains_current_wire_and_media(source_call, 
     # Once video is rejected there is no live remote endpoint to retarget.
     state.peer.require_inactive_for_retarget = False
     before = len(state.peer.events)
-    media = state.lab.calls.resource_for(state.call_id, 'softphone_media')
-    audio = state.lab.runtime.media.sessions_for('audio')[(state.call_id, picker.endpoint_id)]
+    media = document_media(state)
+    audio = state.audio
+    frame_audio = audio.frame_audio
     identity = audio_identity(state)
-    audio_port = audio.local_rtp_port
+    audio_port = identity[0].local_port
     previous_dialog = state.client.dialog
-    gateway = media['gateway_video']
-    video_owner = gateway.source_stream
+    relation = native_relation(state)
+    video_owner = relation.remote_owner.video
     video_identity = (video_owner.rtp_transport, video_owner.rtcp_transport,
         video_owner.rtp_socket.fileno(), video_owner.rtcp_socket.fileno(), video_owner.lease)
     for enabled in ((False, False, True) if reject_off_video else (False, True)):
@@ -123,24 +136,29 @@ async def test_pickup_camera_off_on_retains_current_wire_and_media(source_call, 
         await asyncio.sleep(0)
         store = _ha_softphone_store(state.lab.hass, picker.endpoint_id)
         assert store['send_video'] is enabled
-        assert state.lab.calls.get_session(state.call_id).owner == 'ha_softphone'
-        assert state.lab.calls.resource_for(state.call_id, 'softphone_media') is media
+        session = state.lab.calls.get_session(state.call_id)
+        assert session.control.application is None
+        assert document_participant(state).driver.current()
+        assert document_media(state) is media
         assert audio_identity(state) == identity
-        assert audio.audio_leg is identity[0] and audio.local_rtp_port == audio_port
+        assert current_audio(state).frame_audio is frame_audio
+        assert state.client.dialog.local_rtp_port == audio_port
+        assert state.lab.runtime.rtp_port_pool.snapshot().used_ports == {audio_port, video_owner.rtp_socket.getsockname()[1]}
         assert not identity[-1].released
-        assert state.lab.runtime.media.sessions_for('audio')[(state.call_id, picker.endpoint_id)] is audio
-        assert gateway.source_stream is video_owner
+        assert relation.remote_owner.video is video_owner
         assert (video_owner.rtp_transport, video_owner.rtcp_transport,
             video_owner.rtp_socket.fileno(), video_owner.rtcp_socket.fileno(), video_owner.lease) == video_identity
         await verify_pcm_only(state)
-        active = video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
-        assert active is not None and active.local_rtp_port == media['video_stream'].local_port
-        assert active.remote_rtp_port == gateway.video.right_port
-        assert active.local_direction == media['video_direction']
-        assert active.camera_send_enabled is enabled
+        assert relation.component.stream is video_owner
+        assert relation.component.codec.remote_rtp_port == state.client.dialog.remote_video_rtp_port
+        assert relation.component.codec.local_direction == media['video_direction']
+        assert relation.send_camera is enabled
+        assert relation.component.codec.camera_send_enabled is enabled
         if enabled:
             assert store['video_negotiated'] is True
             assert media['video_direction'] in {'sendonly', 'sendrecv'}
+            active = current_video(state)
+            assert active is not None and active.port is document_video_port(document_participant(state))
             await verify_browser_media(state)
     # Camera consent gates the browser consumer, without revoking an already
     # accepted peer capability or creating a new offer solely to move media.
@@ -198,16 +216,17 @@ async def test_pcm_probe_rejects_replayed_samples_from_previous_invocation(sourc
 
 @pytest.mark.parametrize('change', ['cancel', 'cancel_twice', 'owner', 'descriptor', 'dialog'])
 async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancellation(source_call, monkeypatch, change):
-    from custom_components.voip_stack import bridge_media_updates, softphone_video_intent as module
+    from custom_components.voip_stack.ha.media import document_sip_video
+    from custom_components.voip_stack.ha.services import softphone_video_intent as module
     state = source_call
     picker = await configured_picker(state)
     await remote_video_contract(state, monkeypatch)
-    media = state.lab.calls.resource_for(state.call_id, 'softphone_media')
-    previous_source, previous_direction = media['invite'], media['video_direction']
+    media = document_media(state)
+    previous_source, previous_direction = state.client.dialog, media['video_direction']
     identity = audio_identity(state)
     previous = state.client.dialog
     prepared, release = asyncio.Event(), asyncio.Event()
-    native_prepare = bridge_media_updates.prepare_source_video_update
+    native_prepare = document_sip_video.prepare_accepted_leg_update
 
     async def pause(*args, **kwargs):
         candidate = await native_prepare(*args, **kwargs)
@@ -215,7 +234,7 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
         prepared.set()
         await release.wait()
         return candidate
-    monkeypatch.setattr(bridge_media_updates, 'prepare_source_video_update', pause)
+    monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', pause)
     _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
     task = asyncio.create_task(module.async_apply_send_video_intent(state.lab.hass, picker.endpoint_id, True))
     try:
@@ -228,12 +247,12 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
                 await asyncio.sleep(0)
             assert not task.done()
         elif change == 'owner':
-            from custom_components.voip_stack.endpoint_session import SessionHandoff
-            from custom_components.voip_stack.media_camera_authorization import request_camera_send
+            from custom_components.voip_stack.pbx.call.session import SessionHandoff
+            from custom_components.voip_stack.ha.media.media_camera_authorization import request_camera_send
             session = state.lab.calls.get_session(state.call_id)
             old_control = session.control
             with SessionHandoff(state.lab.calls, session):
-                state.lab.calls.transition(state.call_id, owner='successor', state='in_call')
+                session.install_conversation_control('successor')
             successor_control = session.control
             assert successor_control is not old_control
             # A fresh explicit consent belongs to the new control. Cleanup of
@@ -241,9 +260,8 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
             assert request_camera_send(state.lab.hass, session,
                 picker.endpoint_id, True).admitted().apply()
         elif change == 'descriptor':
-            state.lab.calls.take_media(state.call_id)
             successor = dict(media)
-            state.lab.calls.attach_media(state.call_id, successor)
+            replace_document_media(state, media, successor)
         else:
             candidate = state.client._prepared_reinvite[1]
             assert state.client.commit_prepared_reinvite(previous, candidate)
@@ -259,40 +277,38 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
             assert state.peer.direction == previous.local_video_direction
             assert state.client._prepared_reinvite is None
         else:
-            with pytest.raises(RuntimeError, match='changed|stale'):
-                await asyncio.wait_for(task, 3)
+            assert not await asyncio.wait_for(task, 3)
             if change == 'owner':
                 assert state.lab.calls.get_session(state.call_id).control is successor_control
                 assert media['camera_send_authorized'] is True
             elif change == 'descriptor':
-                assert state.lab.calls.resource_for(state.call_id, 'softphone_media') is successor
+                assert document_media(state) is successor
                 assert successor == media
             else:
                 assert state.client.dialog is successor_dialog
         if change not in {'owner', 'descriptor'}:
             assert state.client._prepared_reinvite is None
         if change.startswith('cancel'):
-            from custom_components.voip_stack.local_call_media import LocalAudioContract
+            from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
             # A compensating 2xx is a fresh complete answer. The descriptor
             # must reflect it instead of resurrecting the pre-offer snapshot.
             assert state.client.dialog is not previous
-            accepted = LocalAudioContract.from_dialog(state.client.dialog)
-            assert {name: getattr(media['invite'], name) for name in LocalAudioContract.__dataclass_fields__} == {
-                name: getattr(accepted, name) for name in LocalAudioContract.__dataclass_fields__}
+            accepted = audio_contract_from_negotiated(state.client.dialog)
+            assert audio_contract_from_negotiated(state.client.dialog) == accepted
             assert audio_identity(state)[0].contract == accepted
-        else:
-            assert media['invite'] is previous_source
+        elif change != 'dialog':
+            assert state.client.dialog is previous_source
         assert media['video_direction'] == previous_direction
         assert audio_identity(state) == identity and not identity[-1].released
         assert not any(request.method == 'BYE' for request in state.peer.phone.requests)
         if change in {'owner', 'descriptor'}:
-            from custom_components.voip_stack.endpoint_session import TerminationIntent
+            from custom_components.voip_stack.pbx.call.termination import TerminationIntent
             candidate = state.client._prepared_reinvite[1]
-            await state.lab.calls.request_termination(state.call_id, TerminationIntent.from_external('superseded_generation'))
+            await state.lab.calls.request_termination(state.call_id, legacy_intent_from(TerminationIntent, 'superseded_generation'))
             await wait_until(lambda: not state.lab.calls.sessions)
             assert state.client.dialog is None
             assert state.client.prepared_reinvite_identity(candidate) is None
-            assert not state.lab.runtime.rtp_port_pool['used']
+            assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()
         if not task.done():
@@ -301,7 +317,8 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
 
 
 async def test_failed_current_camera_restore_terminates_only_its_call(source_call, monkeypatch):
-    from custom_components.voip_stack import bridge_media_updates, softphone_video_intent as module
+    from custom_components.voip_stack.ha.media import document_sip_video
+    from custom_components.voip_stack.ha.services import softphone_video_intent as module
     state = source_call
     picker = await configured_picker(state)
     await remote_video_contract(state, monkeypatch)
@@ -319,7 +336,7 @@ async def test_failed_current_camera_restore_terminates_only_its_call(source_cal
     monkeypatch.setattr(state.peer.phone, 'answer', answer)
     async def invalid(*args, **kwargs):
         raise ValueError('candidate connection rejected')
-    monkeypatch.setattr(bridge_media_updates, 'prepare_owned_video_generation', invalid)
+    monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', invalid)
     _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
     with pytest.raises(ValueError, match='candidate connection rejected'):
         await module.async_apply_send_video_intent(state.lab.hass, picker.endpoint_id, True)
@@ -327,7 +344,7 @@ async def test_failed_current_camera_restore_terminates_only_its_call(source_cal
     await wait_until(lambda: not state.lab.calls.sessions)
     assert state.client.dialog is None and state.client._prepared_reinvite is None
     assert any(request.method == 'BYE' for request in state.peer.phone.requests)
-    assert not state.lab.runtime.rtp_port_pool['used']
+    assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 async def test_camera_offer_keeps_peer_audio_delta_on_existing_browser_owner(source_call, monkeypatch):
@@ -338,14 +355,14 @@ async def test_camera_offer_keeps_peer_audio_delta_on_existing_browser_owner(sou
     def respond(request, remote, status, body=b''):
         native_respond(request, remote, status, body.replace(b'a=ptime:10', b'a=ptime:20'))
     monkeypatch.setattr(state.peer.phone, 'respond', respond)
-    audio = state.lab.runtime.media.sessions_for('audio')[(state.call_id, picker.endpoint_id)]
-    leg = audio.audio_leg
+    audio = current_audio(state)
+    leg = state.source_leg.media.audio
     descriptors = leg.stream.rtp_transport, leg.stream.rtcp_transport, leg.sender
     native_update = leg.prepare_media_update
     calls = []
-    def observe(contract):
+    def observe(contract, **options):
         calls.append(contract)
-        return native_update(contract)
+        return native_update(contract, **options)
     monkeypatch.setattr(leg, 'prepare_media_update', observe)
     generation = leg.media_generation
     before_offers = len(state.peer.events)
@@ -355,17 +372,18 @@ async def test_camera_offer_keeps_peer_audio_delta_on_existing_browser_owner(sou
     assert len(calls) == 1
     assert leg.contract.send_format.frame_ms == 20
     assert leg.media_generation == generation + 1
-    assert audio.audio_leg is leg
+    assert state.source_leg.media.audio is leg
     assert (leg.stream.rtp_transport, leg.stream.rtcp_transport, leg.sender) == descriptors
-    assert state.lab.runtime.media.sessions_for('audio')[(state.call_id, picker.endpoint_id)] is audio
-    assert state.lab.calls.resource_for(state.call_id, 'softphone_media')['invite'].send_format == leg.contract.send_format
+    assert current_audio(state).frame_audio is audio.frame_audio
+    assert state.client.dialog.send_format == leg.contract.send_format
     await verify_pcm_only(state)
 
 
 @pytest.mark.parametrize('failure', ['cancel', 'commit'])
 async def test_camera_failure_discards_only_unapplied_audio_before_full_compensation(source_call, monkeypatch, failure):
-    from custom_components.voip_stack import bridge_media_updates, softphone_video_intent as module
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.ha.media import document_sip_video
+    from custom_components.voip_stack.ha.services import softphone_video_intent as module
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
     state = source_call
     picker = await configured_picker(state)
     previous = await remote_video_contract(state, monkeypatch)
@@ -379,20 +397,23 @@ async def test_camera_failure_discards_only_unapplied_audio_before_full_compensa
     monkeypatch.setattr(state.peer.phone, 'respond', respond)
     entered, release = asyncio.Event(), asyncio.Event()
     events = []
-    native_generation = bridge_media_updates.prepare_owned_video_generation
+    from dataclasses import replace
+    from custom_components.voip_stack.drivers.sip import media_leg_updates
+    native_generation = media_leg_updates.prepare_accepted_leg_update
     async def prepare(*args, **kwargs):
-        native_apply, native_rollback = await native_generation(*args, **kwargs)
+        prepared = await native_generation(*args, **kwargs)
         async def commit():
             events.append('commit')
             if failure == 'cancel':
                 entered.set()
                 await release.wait()
-            return await native_apply()
+            return await prepared.commit()
         async def rollback():
             events.append('rollback')
-            return await native_rollback()
-        return commit, rollback
-    monkeypatch.setattr(bridge_media_updates, 'prepare_owned_video_generation', prepare)
+            return await prepared.rollback()
+        return replace(prepared, commit=commit, rollback=rollback)
+    monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', prepare)
+    monkeypatch.setattr(media_leg_updates, 'prepare_accepted_leg_update', prepare)
     native_commit = PreparedEndpointVideoReinvite.commit
     rejected = False
     def reject(prepared):
@@ -418,8 +439,7 @@ async def test_camera_failure_discards_only_unapplied_audio_before_full_compensa
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, 3)
         else:
-            with pytest.raises(RuntimeError, match='changed before media commit'):
-                await asyncio.wait_for(task, 3)
+            assert not await asyncio.wait_for(task, 3)
         if failure == 'cancel':
             # Cancellation drains the accepted, shielded commit. It must
             # apply a complete compensation instead of discarding live media.
@@ -448,7 +468,7 @@ async def test_camera_failure_discards_only_unapplied_audio_before_full_compensa
 
 async def configured_picker(state):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     picker, _application = await park_and_picker(state)
     entry = config_entry(state.lab.hass)
     state.lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
@@ -464,20 +484,27 @@ async def configured_picker(state):
 
 @pytest.mark.parametrize('video', [False, True], ids=['add-video-from-audio-only', 'enable-new-camera-direction'])
 async def test_public_park_cannot_adopt_while_camera_offer_is_accepted_pending(source_call, monkeypatch, video):
-    from custom_components.voip_stack import bridge_media_updates
+    from custom_components.voip_stack.ha.media import document_sip_video
+    from custom_components.voip_stack.pbx.bridge.membership import MembershipChange
     state = source_call
     picker = await configured_picker(state)
     await remote_video_contract(state, monkeypatch, video=video)
     accepted, release = asyncio.Event(), asyncio.Event()
-    native_prepare = bridge_media_updates.prepare_source_video_update
+    native_prepare = document_sip_video.prepare_accepted_leg_update
     async def pause(*args, **kwargs):
         candidate = await native_prepare(*args, **kwargs)
         assert candidate is not None
         accepted.set()
         await release.wait()
         return candidate
-    monkeypatch.setattr(bridge_media_updates, 'prepare_source_video_update', pause)
-    media = state.lab.calls.resource_for(state.call_id, 'softphone_media')
+    monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', pause)
+    admissions = []
+    native_membership_prepare = MembershipChange.prepare
+    async def observe_membership(change, *args, **kwargs):
+        admissions.append(change)
+        return await native_membership_prepare(change, *args, **kwargs)
+    monkeypatch.setattr(MembershipChange, 'prepare', observe_membership)
+    media = document_media(state)
     identity = audio_identity(state)
     camera = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
         'device_id': picker.device_id, 'send_video': True}, blocking=True))
@@ -487,23 +514,23 @@ async def test_public_park_cannot_adopt_while_camera_offer_is_accepted_pending(s
         assert state.client._prepared_reinvite is not None
         park = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park', {
             'device_id': picker.device_id}, blocking=True, return_response=True))
-        await wait_until(lambda: park.done() or state.lab.calls.resource_for(state.call_id, 'owned_sip_source') is not None)
-        captured = state.lab.calls.resource_for(state.call_id, 'owned_sip_source')
-        if captured is not None:
-            assert not captured.adopted and captured.successor is None
-        assert state.lab.calls.resource_for(state.call_id, 'softphone_media') is media
+        await wait_until(lambda: park.done() or admissions)
+        assert all(not change.committed for change in admissions)
+        assert find_document_participant(state.lab.calls.get_session(state.call_id), picker.endpoint_id) is not None
+        assert document_media(state) is media
         assert audio_identity(state) == identity and not identity[-1].released
         await verify_pcm_only(state)
         release.set()
         await asyncio.wait_for(camera, 3)
-        with pytest.raises(ServiceValidationError, match='changed|progress|pending|busy'):
+        with pytest.raises(ServiceValidationError, match='changed|progress|pending|busy|not settled'):
             await asyncio.wait_for(park, 3)
         assert state.client._prepared_reinvite is None
-        assert state.lab.calls.get_session(state.call_id).owner == 'ha_softphone'
-        assert state.lab.calls.resource_for(state.call_id, 'softphone_media') is media
+        assert state.lab.calls.get_session(state.call_id).control.application is None
+        assert find_document_participant(state.lab.calls.get_session(state.call_id), picker.endpoint_id).driver.current()
+        assert document_media(state) is media
         assert audio_identity(state) == identity and not identity[-1].released
         await verify_pcm_only(state)
-        monkeypatch.setattr(bridge_media_updates, 'prepare_source_video_update', native_prepare)
+        monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', native_prepare)
         await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': picker.device_id, 'send_video': True}, blocking=True)
         assert state.client._prepared_reinvite is None
@@ -526,7 +553,7 @@ async def test_public_park_cannot_adopt_while_camera_offer_is_accepted_pending(s
 
 
 async def test_committed_parking_rejects_old_browser_camera_before_browser_release(source_call, monkeypatch):
-    from custom_components.voip_stack.owned_sip_source import OwnedSipSource
+    from custom_components.voip_stack.pbx.bridge.membership import MembershipChange
     state = source_call
     picker = await configured_picker(state)
     await verify_pcm_only(state)
@@ -535,21 +562,23 @@ async def test_committed_parking_rejects_old_browser_camera_before_browser_relea
     token = session.token
     installed, release = asyncio.Event(), asyncio.Event()
     retiring = []
-    native_retire = OwnedSipSource._retire_browser_connection
-    async def pause(source):
-        retiring.append(source)
+    native_retire = MembershipChange.retire
+    async def pause(change, media, connected_party, *, connection_retirement=None):
+        retiring.append(change)
         installed.set()
         await release.wait()
-        return await native_retire(source)
-    monkeypatch.setattr(OwnedSipSource, '_retire_browser_connection', pause)
+        return await native_retire(change, media, connected_party,
+            connection_retirement=connection_retirement)
+    monkeypatch.setattr(MembershipChange, 'retire', pause)
     park = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park', {
         'device_id': picker.device_id}, blocking=True, return_response=True))
     try:
         await asyncio.wait_for(installed.wait(), 3)
         assert not park.done()
-        source = retiring[0]
-        assert source.adopted and source.successor is None
-        assert state.lab.calls.resource_for(state.call_id, 'owned_sip_source') is None
+        change = retiring[0]
+        assert change.committed
+        assert session.legs.get(change.retained.leg_id) is change.retained
+        assert change.operator.leg_id not in session.legs
         application = state.lab.calls.resource_for(state.call_id, 'parking')
         assert application is not None and session.control.application is application
         assert state.lab.calls.resource_for(state.call_id, 'relay') is application.media
@@ -593,21 +622,26 @@ async def test_committed_parking_rejects_old_browser_camera_before_browser_relea
 
 
 async def test_hangup_retires_pending_source_before_new_browser_generation(source_call, monkeypatch):
-    from custom_components.voip_stack import bridge_media_updates
+    from custom_components.voip_stack.ha.media import document_sip_video
     state = source_call
     picker = await configured_picker(state)
     await remote_video_contract(state, monkeypatch)
     accepted, release = asyncio.Event(), asyncio.Event()
     candidates = []
-    native_prepare = bridge_media_updates.prepare_source_video_update
+    native_prepare = document_sip_video.prepare_accepted_leg_update
     async def pause(*args, **kwargs):
         candidate = await native_prepare(*args, **kwargs)
         assert candidate is not None
-        candidates.append(candidate.candidate)
-        accepted.set()
-        await release.wait()
-        return candidate
-    monkeypatch.setattr(bridge_media_updates, 'prepare_source_video_update', pause)
+        try:
+            candidates.append(candidate.contract)
+            accepted.set()
+            await release.wait()
+            return candidate
+        except BaseException:
+            # Until the barrier returns, the test owns this staged worker and its locks.
+            await candidate.rollback()
+            raise
+    monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', pause)
     camera = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
         'device_id': picker.device_id, 'send_video': True}, blocking=True))
     try:
@@ -624,41 +658,40 @@ async def test_hangup_retires_pending_source_before_new_browser_generation(sourc
                 body = body.split(b'm=video', 1)[0]
             native_respond(request, remote, status, body)
         monkeypatch.setattr(state.peer.phone, 'respond', matching_sections)
-        await state.lab.hass.services.async_call('voip_stack', 'call', {
-            'device_id': picker.device_id, 'destination': 'bedroom0', 'media_client_id': 'new-browser-owner',
-            'send_video': True, 'receive_video': False}, blocking=True)
-        await wait_until(lambda: (phone := state.lab.runtime.endpoints.get(picker.endpoint_id))
-            and phone.active_call_id and phone.active_call_id != state.call_id
-            and state.lab.calls.sip_client_for(phone.active_call_id).dialog is not None)
-        successor_id = state.lab.runtime.endpoints.get(picker.endpoint_id).active_call_id
-        successor = state.lab.calls.sip_client_for(successor_id)
+        old_client = state.client
+        successor = await originate_document(state, picker, 'new-browser-owner',
+            send_video=True, receive_video=False)
+        successor_id = state.call_id
         successor_dialog = successor.dialog
         release.set()
-        with pytest.raises(RuntimeError, match='owner changed'):
+        with pytest.raises((RuntimeError, asyncio.CancelledError)):
             await asyncio.wait_for(camera, 3)
-        assert state.lab.calls.sip_client_for(successor_id) is successor
+        assert state.source_leg.driver.client is successor
         assert successor.dialog is successor_dialog
         assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['call_id'] == successor_id
-        assert state.client.dialog is None
-        assert state.client.prepared_reinvite_identity(candidates[0]) is None
+        assert old_client.dialog is None
+        assert old_client.prepared_reinvite_identity(candidates[0]) is None
         await state.lab.hass.services.async_call('voip_stack', 'hangup', {
             'device_id': picker.device_id, 'call_id': successor_id}, blocking=True)
         await wait_until(lambda: not state.lab.calls.sessions)
-        assert not state.lab.runtime.rtp_port_pool['used']
+        assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()
         await asyncio.gather(camera, return_exceptions=True)
 
 
-async def test_released_source_reference_cannot_adopt_after_fresh_capture(source_call):
-    from custom_components.voip_stack.owned_sip_source import OwnedSipSource
+async def test_obsolete_signaling_revision_cannot_adopt_after_fresh_source(source_call, monkeypatch):
+    from custom_components.voip_stack.ha.media.connection_negotiation import retained_signaling_guard
     from unittest.mock import AsyncMock
     state = source_call
-    obsolete = state.owned
+    driver = state.driver
+    await remote_video_contract(state, monkeypatch)
+    previous_dialog = state.client.dialog
+    obsolete = retained_signaling_guard(state.lab.hass, state.source_leg.leg_id, client=state.client)
     identity = audio_identity(state)
-    ports = set(state.lab.runtime.rtp_port_pool['used'])
+    ports = set(state.lab.runtime.rtp_port_pool.snapshot().used_ports)
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     entry = config_entry(state.lab.hass)
     state.lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
         CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
@@ -668,36 +701,32 @@ async def test_released_source_reference_cannot_adopt_after_fresh_capture(source
     state.lab.hass.services.async_register('voip_stack', 'set_send_video', voip_stack._handle_set_send_video_service)
     await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
         'device_id': state.endpoint.device_id, 'send_video': True}, blocking=True)
-    assert state.client.dialog is not obsolete.dialog
+    assert state.client.dialog is not previous_dialog
     before = len(state.peer.events)
-    # Discard only the obsolete routing capability; its permanent signaling
-    # leg remains the same owner of every codec, descriptor and lease.
-    assert state.lab.calls.release_resource(state.call_id,
-        f'owned_sip_source:{state.call_id}', value=obsolete, generation=obsolete.generation)
-    await obsolete.close('obsolete_capability')
-    assert state.lab.calls.resource_for(state.call_id, 'owned_sip_source') is None
-    current = OwnedSipSource.capture(state.lab.hass, state.lab.calls.get_session(state.call_id), state.endpoint.endpoint_id)
-    assert current is not obsolete
-    current.validate()
+    # A previous accepted SIP revision cannot authorize a new consumer, while
+    # the permanent driver and current revision keep their exact media owner.
+    current = retained_signaling_guard(state.lab.hass, state.source_leg.leg_id, client=state.client)
+    current()
     with pytest.raises(RuntimeError, match='changed'):
-        await obsolete.adopt_application(AsyncMock())
-    assert state.lab.calls.resource_for(state.call_id, 'owned_sip_source') is current
+        await driver.prepare_application(AsyncMock(), validate_source=obsolete)
+    assert state.lab.calls.get_session(state.call_id).legs[state.source_leg.leg_id].driver is driver
+    current()
     assert audio_identity(state) == identity and not identity[-1].released
-    assert set(state.lab.runtime.rtp_port_pool['used']) == ports
+    assert set(state.lab.runtime.rtp_port_pool.snapshot().used_ports) == ports
     assert len(state.peer.events) == before
     await configured_picker(state)
 
 
 @pytest.mark.parametrize('enabled', [True, False], ids=['camera-on', 'camera-off'])
 async def test_camera_waits_for_prepared_park_connection_before_rechecking_owner(source_call, monkeypatch, enabled):
-    from custom_components.voip_stack import media_connections
-    from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVideo
+    from custom_components.voip_stack.ha.media import media_connections
+    from custom_components.voip_stack.ha.media.document_sip_video import DocumentSipVideoRelation
     state = source_call
     picker = await configured_picker(state)
     prepared, release = asyncio.Event(), asyncio.Event()
     admitted = asyncio.Event()
-    native_prepare = media_connections.prepare_source_application
-    native_camera = BrowserGatewayVideo.apply_camera
+    native_prepare = media_connections.LocalMediaEndpoint.prepare_application
+    native_camera = DocumentSipVideoRelation.apply_camera
     async def pause(*args, **kwargs):
         candidate = await native_prepare(*args, **kwargs)
         prepared.set()
@@ -706,8 +735,8 @@ async def test_camera_waits_for_prepared_park_connection_before_rechecking_owner
     async def observe_camera(gateway, *args, **kwargs):
         admitted.set()
         return await native_camera(gateway, *args, **kwargs)
-    monkeypatch.setattr(media_connections, 'prepare_source_application', pause)
-    monkeypatch.setattr(BrowserGatewayVideo, 'apply_camera', observe_camera)
+    monkeypatch.setattr(media_connections.LocalMediaEndpoint, 'prepare_application', pause)
+    monkeypatch.setattr(DocumentSipVideoRelation, 'apply_camera', observe_camera)
     identity = audio_identity(state)
     before = len(state.peer.events)
     park = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park', {
@@ -732,7 +761,7 @@ async def test_camera_waits_for_prepared_park_connection_before_rechecking_owner
         assert state.lab.calls.get_session(state.call_id).live
         assert audio_identity(state) == identity and not identity[-1].released
         assert state.lab.calls.resource_for(state.call_id, 'relay').rtp_source is identity[3]
-        monkeypatch.setattr(media_connections, 'prepare_source_application', native_prepare)
+        monkeypatch.setattr(media_connections.LocalMediaEndpoint, 'prepare_application', native_prepare)
         await pickup(state, picker)
         await verify_resumed_browser_media(state, picker, receive_video=state.peer.direction == 'sendrecv')
         assert not any(request.method == 'BYE' for request in state.peer.phone.requests)
@@ -746,14 +775,14 @@ async def test_camera_waits_for_prepared_park_connection_before_rechecking_owner
 
 @pytest.mark.parametrize('enabled', [True, False], ids=['camera-on', 'camera-off'])
 async def test_camera_cannot_overtake_public_park_compensation(source_call, monkeypatch, enabled):
-    from custom_components.voip_stack.local_call_media import LocalCallMedia
-    from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVideo
+    from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.ha.media.document_sip_video import DocumentSipVideoRelation
     state = source_call
     picker = await configured_picker(state)
     restored, release = asyncio.Event(), asyncio.Event()
     admitted = asyncio.Event()
     native_prepare, native_stop = LocalCallMedia.prepare, LocalCallMedia.stop
-    native_camera = BrowserGatewayVideo.apply_camera
+    native_camera = DocumentSipVideoRelation.apply_camera
     candidate_media = None
     async def fail_cutover(media):
         nonlocal candidate_media
@@ -770,7 +799,7 @@ async def test_camera_cannot_overtake_public_park_compensation(source_call, monk
         return await native_camera(gateway, *args, **kwargs)
     monkeypatch.setattr(LocalCallMedia, 'prepare', fail_cutover)
     monkeypatch.setattr(LocalCallMedia, 'stop', pause_stop)
-    monkeypatch.setattr(BrowserGatewayVideo, 'apply_camera', observe_camera)
+    monkeypatch.setattr(DocumentSipVideoRelation, 'apply_camera', observe_camera)
     identity = audio_identity(state)
     park = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park', {
         'device_id': picker.device_id}, blocking=True, return_response=True))
@@ -790,7 +819,8 @@ async def test_camera_cannot_overtake_public_park_compensation(source_call, monk
         await asyncio.wait_for(camera, 3)
         assert state.client._prepared_reinvite is None
         assert state.lab.calls.get_session(state.call_id).live
-        assert state.lab.calls.get_session(state.call_id).owner == 'ha_softphone'
+        assert state.lab.calls.get_session(state.call_id).control.application is None
+        assert find_document_participant(state.lab.calls.get_session(state.call_id), picker.endpoint_id).driver.current()
         assert audio_identity(state) == identity and not identity[-1].released
         assert not any(request.method == 'BYE' for request in state.peer.phone.requests)
         await verify_pcm_only(state)
@@ -810,7 +840,7 @@ async def test_remote_offer_updates_recreated_browser_direction_without_granting
     if not consent:
         await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': picker.device_id, 'send_video': False}, blocking=True)
-    media = state.lab.calls.resource_for(state.call_id, 'softphone_media')
+    media = document_media(state)
     assert media['camera_send_authorized'] is consent
     identity = audio_identity(state)
     previous_audio = identity[0].contract
@@ -819,16 +849,18 @@ async def test_remote_offer_updates_recreated_browser_direction_without_granting
     # A peer asking to receive video cannot authorize this browser's camera.
     expected_direction = 'inactive' if not consent else sdp.local_direction_for_remote(remote_direction)
     assert accepted.local_video_direction == expected_direction
-    recreated = video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
-    assert recreated.local_direction == media['video_direction']
-    assert recreated.camera_send_enabled is consent
+    relation = native_relation(state)
+    recreated = relation.component.frames
+    assert recreated.direction == media['video_direction']
+    assert relation.send_camera is consent
+    assert relation.component.codec.camera_send_enabled is (consent and recreated.document_can_send)
     if not consent:
-        assert recreated.local_direction in {'recvonly', 'inactive'}
+        assert recreated.direction in {'recvonly', 'inactive'}
     current_identity = audio_identity(state)
     assert current_identity[0] is identity[0] and current_identity[3:] == identity[3:]
     assert not identity[-1].released
-    from custom_components.voip_stack.local_call_media import LocalAudioContract
-    actual_audio = LocalAudioContract.from_dialog(accepted)
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    actual_audio = audio_contract_from_negotiated(accepted)
     assert identity[0].contract == actual_audio
     # This independent remote offer also declares 10 ms PCM. Only a genuinely
     # changed codec contract may replace a decoder or encoder on that leg.

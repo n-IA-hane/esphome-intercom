@@ -2,7 +2,7 @@
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_client import SipCallClient, SipDialog
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDialog
 from dataclasses import replace
 import pytest
 

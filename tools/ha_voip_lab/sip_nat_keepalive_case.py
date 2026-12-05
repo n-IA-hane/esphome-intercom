@@ -141,11 +141,12 @@ async def run_peer(output, mode, username):
 
 @pytest.mark.parametrize("mode", ["expired", "enabled", "rebind"])
 async def test_real_kernel_nat_expiry_keepalive_and_authenticated_rebind(lab, monkeypatch, mode):
-    from custom_components.voip_stack import endpoint_runtime, peer_snapshot
-    from custom_components.voip_stack.const import CONF_REGISTRAR_ENABLED
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.configuration.const import CONF_REGISTRAR_ENABLED
     from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.runtime_data import sip_endpoint_manager
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     output = Path(os.environ["SIP_NAT_OUTPUT"]) / mode
     output.mkdir(parents=True, mode=0o700)

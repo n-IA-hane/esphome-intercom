@@ -203,8 +203,9 @@ async def test_shared_setup_reload_refreshes_assets_without_recreating_services(
     monkeypatch.setattr(custom_components, "__path__", [
         *custom_components.__path__, str(ROOT / "custom_components"),
     ])
-    from custom_components import voip_stack as integration
-    from custom_components.voip_stack import audio_ws_view, mailbox_api, sip_capture_service
+    from custom_components.voip_stack.ha.composition import integration as integration
+    from custom_components.voip_stack.ha.web import audio_ws_view, mailbox_api
+    from custom_components.voip_stack.ha.composition import sip_capture as sip_capture_service
     from custom_components.voip_stack import frontend as assets
     from .support.ha_frontend import prepare_frontend_dependency
 

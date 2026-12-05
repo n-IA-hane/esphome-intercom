@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
+sip_calls = _load_sip_adapter("drivers.sip.calls")
+
+
 import asyncio
 import types
 
@@ -12,8 +17,8 @@ from .voip_phase1_support import _load_intercom_module
 
 SDP = _load_intercom_module("core.sdp")
 SIP = _load_intercom_module("core.sip")
-WIRE = _load_intercom_module("sip_server_state")
-CLIENT = _load_intercom_module("sip_client")
+WIRE = _load_intercom_module("drivers.sip.sip_server_state")
+CLIENT = _load_intercom_module("drivers.sip.sip_client")
 AUDIO_SEND = SDP.RtpPcmFormat(111, "L16", 16000, 1, 20)
 AUDIO_RECEIVE = AUDIO_SEND
 OPUS_SEND = SDP.RtpPcmFormat(112, "OPUS", 48000, 2, 20)
@@ -103,14 +108,18 @@ from contextlib import asynccontextmanager  # noqa: E402 - load fixture modules 
 from dataclasses import replace  # noqa: E402 - load fixture modules before production imports
 from unittest.mock import AsyncMock  # noqa: E402 - load fixture modules before production imports
 
-from custom_components.voip_stack import media_renegotiation as module, sip_bridge  # noqa: E402 - load fixture modules before production imports
+from custom_components.voip_stack.core.media.bridge_video import video_bridge_offer_formats
+from custom_components.voip_stack.drivers.sip import bridge_contract  # noqa: E402
+from custom_components.voip_stack.ha.media import application_offer, bridge_offer, bridge_video_offer  # noqa: E402
+from custom_components.voip_stack.ha.media import media_renegotiation as module
+from custom_components.voip_stack.ha.media import sip_bridge  # noqa: E402 - load fixture modules before production imports
 from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.local_call_media import LocalCallMedia  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.media_leg import MediaStream  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.video_media_leg import video_leg  # noqa: E402 - load fixture modules before production imports
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING  # noqa: E402 - load fixture modules before production imports
+from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry  # noqa: E402 - load fixture modules before production imports
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay  # noqa: E402 - load fixture modules before production imports
+from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg  # noqa: E402 - load fixture modules before production imports
 from .permanent_media_support import attach_runtime, make_relay, close_relay, make_audio_leg, publish_relay_strategies  # noqa: E402 - load fixture modules before production imports
 from .sip_peer_sockets import bind_media_pair  # noqa: E402 - load fixture modules before production imports
 
@@ -175,34 +184,38 @@ def _video_stream():
 
 @asynccontextmanager
 async def _bridge(monkeypatch, previous, destination, *, existing_video=True):
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     hass = types.SimpleNamespace(data={}, loop=asyncio.get_running_loop(),
         async_create_task=lambda coro, **_: asyncio.create_task(coro))
-    from custom_components.voip_stack import call_projection
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
     monkeypatch.setattr(call_projection, "publish_bridge_projection", lambda *_args, **_kwargs: None)
-    runtime = attach_runtime(hass, registry)
+    runtime = attach_runtime(hass, registry, compose_drivers=True)
     runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_TRANSCODING: True})
     session = registry.upsert(previous.call_id, owner="sip_bridge", state="in_call")
-    relay = make_relay(sip_bridge.invite_rtp_peer(previous), sip_bridge.dialog_rtp_peer(destination))
+    relay = make_relay(bridge_contract.invite_rtp_peer(previous), bridge_contract.dialog_rtp_peer(destination))
     relay.left_media.prepare_media_update(previous).commit()
     relay.right_media.prepare_media_update(destination).commit()
     registry.attach_leg_media(session.call_id, previous.call_id, "audio", relay.left_media)
     registry.attach_leg_media(session.call_id, destination.call_id, "audio", relay.right_media)
-    registry.add_leg(session.call_id, previous.call_id, role="caller", state="in_call")
-    registry.add_leg(session.call_id, destination.call_id, role="callee", state="in_call")
+    registry.add_leg(session.call_id, previous.call_id, kind=LegKind.SIP, role="caller", state="in_call")
+    registry.add_leg(session.call_id, destination.call_id, kind=LegKind.SIP, role="callee", state="in_call")
+    session.legs[previous.call_id].driver.bind_incoming_contract(
+        replace(previous, initial_response_sent=True))
     registry.attach_relay(session.call_id, relay)
     monkeypatch.setattr(registry, "bridge_for", lambda _: (previous.call_id, destination.call_id))
     monkeypatch.setattr(module, "_call_registry", lambda _: registry)
     streams = []
     video = None
-    relay.prepare_signaling(hass, session.call_id, previous.call_id, destination.call_id)
+    from custom_components.voip_stack.ha.media.media_signaling import prepare_bridge_audio_strategies
+    relay.prepare_signaling(lambda prepared: prepare_bridge_audio_strategies(
+        hass, session.call_id, prepared, previous.call_id, destination.call_id))
     await relay.start()
     if existing_video:
         streams = [_video_stream(), _video_stream()]
         for wire_id, stream in zip((previous.call_id, destination.call_id), streams):
             registry.attach_leg_media(session.call_id, wire_id, "video", stream)
-        video = SipVideoRtpRelay(left=sip_bridge.invite_video_rtp_peer(previous),
-            right=sip_bridge.dialog_video_rtp_peer(destination),
+        video = SipVideoRtpRelay(left=bridge_contract.invite_video_rtp_peer(previous),
+            right=bridge_contract.dialog_video_rtp_peer(destination),
             left_stream=streams[0], right_stream=streams[1])
         await video.start()
         # This policy suite keeps the converter process boundary idle. Its
@@ -221,7 +234,7 @@ async def _bridge(monkeypatch, previous, destination, *, existing_video=True):
 
 def _bind_client(monkeypatch, scope, previous, candidate):
     client = AcceptedDialogPeer(previous, candidate)
-    scope.registry.attach_sip_client(scope.session.call_id, previous.call_id, client,
+    sip_calls.attach_sip_client(scope.registry, scope.session.call_id, previous.call_id, client,
         role="caller" if previous.call_id == scope.session.call_id else "callee", state="in_call")
     return client
 
@@ -231,8 +244,8 @@ def _stage_video(monkeypatch, scope, updated, candidate):
     scope.streams.extend(streams)
     for wire_id, stream in zip((updated.call_id, candidate.call_id), streams):
         scope.registry.attach_leg_media(scope.session.call_id, wire_id, "video", stream)
-    staged = SipVideoRtpRelay(left=sip_bridge.invite_video_rtp_peer(updated),
-        right=sip_bridge.dialog_video_rtp_peer(candidate),
+    staged = SipVideoRtpRelay(left=bridge_contract.invite_video_rtp_peer(updated),
+        right=bridge_contract.dialog_video_rtp_peer(candidate),
         left_stream=streams[0], right_stream=streams[1])
     monkeypatch.setattr(sip_bridge, "prepare_pending_video_connection", lambda *_args, **_kwargs: staged)
     return staged
@@ -240,25 +253,31 @@ def _stage_video(monkeypatch, scope, updated, candidate):
 
 @pytest.mark.parametrize("generic", [False, True])
 async def test_assist_reinvite_returns_audio_answer_and_declines_video(monkeypatch, generic):
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     hass = types.SimpleNamespace(data={}, async_create_task=lambda coro, **_: asyncio.create_task(coro))
-    attach_runtime(hass, registry)
+    attach_runtime(hass, registry, compose_drivers=True)
     session = registry.upsert("call", owner="local_application" if generic else "assist", state="in_call")
     video = _video("recvonly")
     invite = _invite(send_format=OPUS_SEND, recv_format=OPUS_RECEIVE,
         video_format=video, local_video_format=video, video_answer_format=video)
-    owner = make_audio_leg(sip_bridge.invite_rtp_peer(invite))
+    owner = make_audio_leg(bridge_contract.invite_rtp_peer(invite))
+    owner.prepare_media_update(invite).commit()
+    registry.add_leg(session.call_id, invite.call_id, kind=LegKind.SIP, role="caller", state="in_call")
     registry.attach_leg_media(session.call_id, invite.call_id, "audio", owner)
-    media = LocalCallMedia(hass, invite=invite, local_rtp_port=owner.local_port,
-        reservation=None, audio_leg=owner, on_complete=lambda _: None)
+    session.legs[invite.call_id].driver.bind_incoming_contract(
+        replace(invite, initial_response_sent=True))
+    media = bind_local_call_media(
+        hass, invite=invite, port=owner, reservation=None,
+        session_id=invite.call_id, leg_id=invite.call_id, on_complete=lambda _: None,
+    )
     registry.attach_relay(session.call_id, media)
     monkeypatch.setattr(module, "_call_registry", lambda _: registry)
     answer_calls = []
-    native_answer = module.build_answer_directional
+    native_answer = application_offer.build_answer_directional
     def answer(*args, **kwargs):
         answer_calls.append(kwargs)
         return native_answer(*args, **kwargs)
-    monkeypatch.setattr(module, "build_answer_directional", answer)
+    monkeypatch.setattr(application_offer, "build_answer_directional", answer)
     try:
         await media.start()
         contract, generation = owner.contract, owner.media_generation
@@ -271,11 +290,12 @@ async def test_assist_reinvite_returns_audio_answer_and_declines_video(monkeypat
         assert owner.contract is contract and owner.media_generation == generation
         result.validate()
         await result.commit()
+        result.commit_accepted(result.media_contract)
         assert owner.media_generation == generation + 1 and owner.contract.send_format == OPUS_SEND
         assert media.invite == result.media_contract
         assert media.invite.video_format is None and media.invite.remote_video_rtp_port == 0
         assert media.invite.remote_rtp_port == invite.remote_rtp_port
-        result.on_committed(result.media_contract)
+        assert session.legs[invite.call_id].accepted_media_receipt.current
         assert not session.video_intent_lock.locked()
     finally:
         await media.stop()
@@ -291,11 +311,12 @@ async def test_bridged_audio_refresh_preserves_owned_video_transcoding(monkeypat
     async with _bridge(monkeypatch, previous, destination) as scope:
         relay, owned_video = scope.relay, scope.video
         validation = {}
-        native_validate = module.validate_bridged_video_reoffer
+        from custom_components.voip_stack.core.media import media_offer_answer
+        native_validate = media_offer_answer.validate_bridged_video_reoffer
         def validate(*args, **kwargs):
             validation.update(kwargs)
             return native_validate(*args, **kwargs)
-        monkeypatch.setattr(module, "validate_bridged_video_reoffer", validate)
+        monkeypatch.setattr(media_offer_answer, "validate_bridged_video_reoffer", validate)
         # Both codec directions remain provisioned across an audio refresh.
         monkeypatch.setattr(owned_video, "transcodes_from", lambda side: side in {"left", "right"})
         old_audio, old_video = relay.left_media.contract, owned_video.left
@@ -336,7 +357,7 @@ async def test_bridge_video_addition_cancellation_releases_staged_media(monkeypa
             await asyncio.Event().wait()
         monkeypatch.setattr(staged, "prepare", pending_prepare)
         old = scope.relay.left_media.contract, scope.relay.right_media.contract
-        task = asyncio.create_task(module._prepare_bridge_video_contract_change(
+        task = asyncio.create_task(bridge_video_offer.prepare_bridge_video_change(
             scope.hass, "192.0.2.10", previous, updated, scope.relay))
         await asyncio.wait_for(entered.wait(), 1)
         task.cancel()
@@ -361,7 +382,7 @@ async def test_bridge_activates_video_when_initial_offer_was_recvonly(monkeypatc
         result = await module.async_prepare_media_update(scope.hass, "192.0.2.10", previous, updated, "INVITE")
         assert result.status == 200
         assert client.prepared == {"local_video_rtp_port": staged.right_port,
-            "video_formats": sip_bridge.video_bridge_offer_formats(JPEG, enable_transcoding=True),
+            "video_formats": video_bridge_offer_formats(JPEG, enable_transcoding=True),
             "video_direction": "sendrecv", "expected_dialog": destination}
         assert not staged.started and scope.relay.video_relay is None
         assert scope.relay.left_media.contract is old[0] and scope.relay.right_media.contract is old[1]
@@ -392,7 +413,9 @@ async def test_bridge_video_removal_updates_both_dialogs_and_stops_media(monkeyp
         client = _bind_client(monkeypatch, scope, destination, candidate)
         old_video = scope.video
         fds = tuple(stream.rtp_socket.fileno() for stream in scope.streams)
-        result = await module._prepare_bridge_video_contract_change(scope.hass, "192.0.2.10", previous, updated, scope.relay)
+        from custom_components.voip_stack.drivers.sip.media_update import incoming_media_result
+        preparation = await bridge_video_offer.prepare_bridge_video_change(scope.hass, "192.0.2.10", previous, updated, scope.relay)
+        result = await incoming_media_result(preparation)
         assert result.status == 200
         assert client.prepared == {"local_video_rtp_port": 0, "video_formats": (JPEG,),
             "video_direction": "inactive", "expected_dialog": destination}
@@ -458,7 +481,7 @@ async def test_bridge_video_inactive_updates_both_video_legs_atomically(monkeypa
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("remove_video", [False, True])
 async def test_accepted_local_answer_applies_only_its_leg_without_opposite_sip(monkeypatch, side, remove_video):
-    from custom_components.voip_stack import bridge_media_updates
+    from custom_components.voip_stack.ha.media import bridge_media_updates
     previous, destination = _invite(video_format=JPEG), _dialog(JPEG)
     event = SDP.RtpDtmfFormat(118, 16000, frozenset({1, 5}))
     fmt = SDP.RtpPcmFormat(8, "PCMA", 8000, 1, 40)
@@ -481,8 +504,9 @@ async def test_accepted_local_answer_applies_only_its_leg_without_opposite_sip(m
                 send_dtmf_events=event.events, recv_dtmf_formats=(event,), send_dtmf_formats=(event,))
         candidate = replace(original, **values)
         opposite_sip = AsyncMock(side_effect=AssertionError("An accepted local answer must not offer to the other leg"))
-        monkeypatch.setattr(bridge_media_updates, "prepare_source_video_update", opposite_sip)
-        monkeypatch.setattr(module, "_prepare_bridge_video_contract_change", opposite_sip)
+        from custom_components.voip_stack.ha.media import source_offer
+        monkeypatch.setattr(source_offer, "prepare_source_video_update", opposite_sip)
+        monkeypatch.setattr(bridge_offer, "prepare_bridge_video_change", opposite_sip)
         leg = getattr(scope.relay, side + "_media")
         other_side = "right" if side == "left" else "left"
         other = getattr(scope.relay, other_side + "_media")
@@ -496,7 +520,7 @@ async def test_accepted_local_answer_applies_only_its_leg_without_opposite_sip(m
             stream.rtp_transport, stream.rtcp_transport) for stream in streams]
         sender, other_codecs = leg.sender, (other.receiver, other.encoder, other.sender)
         observed = []
-        leg._revision_listeners.add(lambda: observed.append((
+        leg.observe_revision(lambda: observed.append((
             leg.contract, video_leg(scope.streams[0 if side == "left" else 1]).peer)))
         if side == "left":
             result = await module.async_prepare_media_update(scope.hass, "192.0.2.10", original, candidate, "LOCAL_OFFER")
@@ -505,7 +529,7 @@ async def test_accepted_local_answer_applies_only_its_leg_without_opposite_sip(m
             client = _bind_client(monkeypatch, scope, original, candidate)
             client.on_connected_identity = None
             monkeypatch.setattr(bridge_media_updates, "sip_endpoint_manager", lambda _: None)
-            strategy = bridge_media_updates.BridgeMediaUpdateBinder(scope.hass).prepare_pair(
+            strategy = bridge_media_updates.bridge_media_binder(scope.hass).prepare_pair(
                 client, scope.relay, source_call_id=scope.session.call_id)
             await publish_relay_strategies(scope.hass, scope.relay,
                 {"left": (None, scope.relay.left_media.attachment.signaling),
@@ -514,6 +538,11 @@ async def test_accepted_local_answer_applies_only_its_leg_without_opposite_sip(m
         assert leg.contract is old_contract and getattr(scope.video, side) is old_video
         result.validate()
         await result.commit()
+        assert observed == []
+        if side == "right":
+            client.dialog = candidate
+        result.commit_accepted(candidate)
+        assert scope.session.legs[candidate.call_id].accepted_media_receipt.current
         opposite_sip.assert_not_awaited()
         assert other.contract is other_contract and (other.receiver, other.encoder, other.sender) == other_codecs
         assert leg.sender is sender and leg.contract.send_format == leg.contract.recv_format == fmt
@@ -537,8 +566,8 @@ async def test_accepted_local_answer_applies_only_its_leg_without_opposite_sip(m
 
 @pytest.mark.parametrize("superseded", [False, True])
 async def test_accepted_unattached_video_uses_same_stream_and_stale_prepare_is_inert(monkeypatch, superseded):
-    from custom_components.voip_stack.media_leg_updates import prepare_accepted_leg_update
-    from custom_components.voip_stack.video_media_leg import VideoHoldConnection
+    from custom_components.voip_stack.drivers.sip.media_leg_updates import prepare_accepted_leg_update
+    from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection
     previous, destination = _invite(), _dialog()
     candidate = replace(previous, video_format=JPEG, local_video_format=JPEG, video_answer_format=JPEG,
         remote_video_rtp_host="198.51.100.20", remote_video_rtp_port=42002,
@@ -550,7 +579,7 @@ async def test_accepted_unattached_video_uses_same_stream_and_stale_prepare_is_i
         leg = scope.relay.left_media
         old_audio = leg.contract
         fds = stream.rtp_socket.fileno(), stream.rtcp_socket.fileno()
-        result = await prepare_accepted_leg_update(scope.hass, scope.session.call_id, previous, candidate)
+        result = await prepare_accepted_leg_update(scope.registry, scope.session.call_id, previous, candidate)
         assert leg.contract is old_audio and stream.attachment is None and video_leg(stream).peer is None
         if superseded:
             successor = leg.connect_pcm("successor", lambda *_: None)
@@ -566,7 +595,7 @@ async def test_accepted_unattached_video_uses_same_stream_and_stale_prepare_is_i
             assert video_leg(stream).peer.port == 42002
             removed = replace(candidate, video_format=None, local_video_format=None,
                 video_answer_format=None, remote_video_rtp_port=0, remote_video_rtcp_port=0)
-            update = await prepare_accepted_leg_update(scope.hass, scope.session.call_id, candidate, removed)
+            update = await prepare_accepted_leg_update(scope.registry, scope.session.call_id, candidate, removed)
             await update.commit()
             assert stream.attachment is attachment and attachment.current
             assert video_leg(stream).peer is None
@@ -576,7 +605,7 @@ async def test_accepted_unattached_video_uses_same_stream_and_stale_prepare_is_i
 
 @pytest.mark.parametrize("side", ["left", "right"])
 async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optional_video(monkeypatch, side):
-    from custom_components.voip_stack import bridge_media_updates
+    from custom_components.voip_stack.ha.media import bridge_media_updates
     previous = _invite(video_format=_video("inactive"))
     destination = _dialog(_video("inactive"))
     async with _bridge(monkeypatch, previous, destination) as scope:
@@ -595,9 +624,9 @@ async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optiona
             client = _bind_client(monkeypatch, scope, original, candidate)
             client.on_connected_identity = None
             other_client = AcceptedDialogPeer(_dialog(_video("inactive"), call_id=previous.call_id), None)
-            scope.registry.attach_sip_client(scope.session.call_id, previous.call_id,
+            sip_calls.attach_sip_client(scope.registry, scope.session.call_id, previous.call_id,
                 other_client, role="caller", state="in_call")
-            strategy = bridge_media_updates.BridgeMediaUpdateBinder(scope.hass).prepare_pair(
+            strategy = bridge_media_updates.bridge_media_binder(scope.hass).prepare_pair(
                 client, scope.relay, source_call_id=scope.session.call_id, source_client=other_client)
             await publish_relay_strategies(scope.hass, scope.relay,
                 {"left": (None, scope.relay.left_media.attachment.signaling),

@@ -1,5 +1,8 @@
 """Caller cancellation owns the pending legacy direct-URI trunk attempt."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import socket
 import struct
@@ -7,14 +10,14 @@ import re
 
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_browser_logical_availability_ha import resources
 
@@ -22,7 +25,7 @@ pytestmark = pytest.mark.ha
 
 
 async def _register_target(lab, target, monkeypatch, username="bedroom0"):
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     from .test_sip_capabilities_ha import register_peer
     target.messages = asyncio.Queue()
     receive = target.datagram_received
@@ -33,7 +36,7 @@ async def _register_target(lab, target, monkeypatch, username="bedroom0"):
         else:
             receive(raw, address)
     monkeypatch.setattr(target, "datagram_received", receive_registration)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount(username, username, "fixture-only")])
     await register_peer(lab, target, username)
@@ -50,8 +53,8 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
     target.auto_answer = end in {"answer", "busy", "decline", "failure"}
     target.final_status = {"busy": 486, "decline": 603, "failure": 503}.get(end, 200)
     port = target.transport.get_extra_info('sockname')[1]
-    from custom_components.voip_stack.contact_config import replace_contacts
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     replace_contacts(lab.hass, config_entry(lab.hass), [{"id": "External contact", "name": "External contact",
         "sip_uri": f"sip:external-contact@127.0.0.1:{port}", "ha_bridge": True}])
     lab.roster.append(RosterEntry('External contact', name='External contact',
@@ -65,10 +68,10 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
         destination = "bedroom0"
     elif target_kind == "mobility":
         from homeassistant.config_entries import ConfigSubentry
-        from custom_components.voip_stack.contact_config import contact_dicts
-        from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-        from custom_components.voip_stack.phone_policy import PhonePolicy
-        from custom_components.voip_stack.sip_registrar import SipAccount
+        from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+        from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+        from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+        from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
         destination = "Unregistered office line"
         policy = {"unavailable": {"kind": "contact", "target": "External"}}
@@ -85,13 +88,13 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
             "away", destination, EndpointKind.SIP_ACCOUNT, username="away",
             policy=PhonePolicy.from_data(policy),
         ))
-        registrar = lab.calls.component("registrar")
+        registrar = _integration_services(lab.hass).get("registrar")
         registrar.enabled = True
         registrar.update_accounts([
             *registrar.accounts.values(), SipAccount("away", destination, "fixture-only"),
         ])
         assert not registrar.registered_contacts("away")
-        from custom_components.voip_stack.directory_runtime import compose_directory_entries
+        from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
         automation = [row for row in lab.roster if row.metadata.get("virtual_endpoint") == "automation"]
         lab.roster[:] = [*compose_directory_entries(lab.hass, [], registrar.registered_roster_entries()), *automation]
         lab.runtime.directory.replace(lab.roster)
@@ -103,7 +106,7 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip=listener[0],
         local_sip_port=listener[1], trunk_id='direct-provider')
     lab.runtime.trunk_configs['direct-provider'] = config
-    lab.calls.adopt_component('trunk:direct-provider', provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt('trunk:direct-provider', provider, closer=provider.stop)
     clients, readers = [], []
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media.bind(("127.0.0.42", 0))
@@ -203,8 +206,8 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
 async def test_answered_ivr_contact_failure_sends_bye_and_reuses_the_next_call(
     trunks, monkeypatch, unused_udp_port_factory, tmp_path, status, target_kind,
 ):
-    from custom_components.voip_stack.contact_config import replace_contacts
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     from .test_shared_account_fork_ha import no_digits_trunk
 
     lab = trunks
@@ -221,8 +224,10 @@ async def test_answered_ivr_contact_failure_sends_bye_and_reuses_the_next_call(
     # trunk digit collection no longer answers every incoming call.
     from homeassistant.helpers.script import Script
     from homeassistant.helpers.trigger import TriggerConfig
-    from custom_components import voip_stack
-    from custom_components.voip_stack import automation_call, services, trigger
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+    from custom_components.voip_stack.ha.automation import automation_call
+    from custom_components.voip_stack import trigger
+    from custom_components.voip_stack.ha.services import services
     await services.async_register_services(lab.hass, {"wait_for_dtmf": automation_call.async_wait_for_dtmf,
         "forward": voip_stack._handle_sip_forward_service})
     lab.roster.append(RosterEntry("Welcome", metadata={"virtual_endpoint": "automation", "automation_timeout": 30}))

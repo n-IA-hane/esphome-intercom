@@ -37,12 +37,37 @@ def card_page():
           card.style.cssText='display:block;width:340px';
           card.config={mode:'ha_softphone',device_id:'desk-device',name:'Ingresso'};
           card._activeDeviceInfo={device_id:'desk-device',endpoint_id:'desk',name:'Ingresso'};
-          card._softphoneSnapshot={state:'idle',enabled:true,call_id:'',device_id:'desk-device'};
+          card._softphoneSnapshot={state:'idle',enabled:true,call_id:'',device_id:'desk-device',endpoint_id:'desk',can_control:true};
           card._voipStateEntityId='sensor.desk_state';
           card._destinationEntityId='sensor.desk_destination';
           card._hass={language:'it',user:{is_admin:true},config:{location_name:'Casa'},states:{
             'sensor.desk_state':{state:'idle'},'sensor.desk_destination':{state:'Cucina'}}};
           document.body.append(card);
+          let stateHostConfigured=false;
+          window.queryCardState=async snapshot=>{
+            const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+            const previousSend=card._hass.callWS;
+            card._hass.callWS=async request=>{
+              if(request.type==='voip_stack/ha_softphone_state')return {...snapshot};
+              if(previousSend)return previousSend(request);
+              throw Error('Unexpected request '+request.type);
+            };
+            if(!stateHostConfigured){
+              engine.configure(card._hass);
+              stateHostConfigured=true;
+            }
+            // This layout fixture controls the HA query and media presentation
+            // boundaries. The production reducer still admits every Call fact;
+            // inspecting it does not start a separate microphone/socket flow.
+            const accepted=await engine.readSoftphoneState({endpoint_id:snapshot.endpoint_id,
+              device_id:snapshot.device_id},{forMedia:true});
+            if(!accepted||!card._applySoftphoneSnapshot(accepted)){
+              throw Error('The runtime did not admit the supplied server state');
+            }
+            card._softphoneStateLoaded=true;
+            card._render();
+            return accepted;
+          };
         }""")
         try:
             yield page
@@ -258,27 +283,48 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
     from playwright.sync_api import expect
 
     page = card_page
+    page.route("**/audio_worker_platform.mjs", lambda route: route.fulfill(
+        content_type="text/javascript", body=(Path(__file__).parent / "support/audio_worker_platform.mjs").read_text()))
     page.evaluate("""async () => {
       const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
       const id = 'video-toolbar';
-      engine._endpointId = 'desk';
-      engine._callId = id;
-      engine.claimSoftphoneSession(id, 'desk');
       window.actions = [];
       card._hangup = () => actions.push('hangup');
       card._hass.callWS = async request => { actions.push(request.service); return {}; };
+      card.config.name = 'VoIP Stack';
+      const state={...card._softphoneSnapshot,state:'in_call',call_id:id,
+        generation:7,sequence:1,revision:1,endpoint_id:'desk',direction:'outgoing',
+        peer_name:'Portone',can_control:true,can_attach_media:false,media_owner:'other',
+        video_active:true,parking:{enabled:true,video_supported:true},
+        connected_at:Date.now()/1000-12};
+      await queryCardState(state);
+      engine._endpointId = 'desk';
+      engine._callId = id;
+      engine._callGeneration = 7;
+      engine.retainLocalMedia(id, 'desk', 7);
+      window.deniedMute=engine.setMicrophoneMuted(true,{call_id:id,endpoint_id:'desk'});
+      // The media I/O boundary is inert in this layout test. Give the real
+      // AudioSession a completed inactive setup and an open transport so a
+      // state notification does not begin a second, unrelated media recovery.
+      // PCM delivery and microphone capture are qualified by the native peers.
+      const {resolveSessionFormats}=await import('/voip-stack-media-model.js?v=dev');
+      const {installAudioWorkerPlatform,createAudioTransport}=await import('/audio_worker_platform.mjs');
+      installAudioWorkerPlatform(globalThis,{nativePorts:true});
+      const payload={tx_format:'16000:s16le:1:20',rx_format:'16000:s16le:1:20'};
+      const transport=await createAudioTransport({send(){},close(){}},payload);
+      await engine._audioSession.setup({capture:false,playback:false,
+        transport,agreement:transport.agreement,formats:resolveSessionFormats(payload),
+        microphoneAntiAlias:true},{assertCurrent(){},activate(){}});
+      engine._ws=transport;
       const video = await engine._loadVideo();
       video._callId = id;
+      video._endpointId = 'desk';
       video._active = true;
       video._canReceive = true;
-      card.config.name = 'VoIP Stack';
-      card._softphoneStateLoaded = true;
-      card._softphoneSnapshot = {...card._softphoneSnapshot, state:'in_call', call_id:id,
-        endpoint_id:'desk', direction:'outgoing', peer_name:'Portone', can_attach_media:false,
-        parking:{enabled:true},
-        connected_at:Date.now()/1000-12};
-      card._render();
+      await queryCardState({...state,sequence:2,revision:2,
+        can_attach_media:true,media_owner:'self'});
     }""")
+    assert page.evaluate("deniedMute") is False
     header = page.locator(".header")
     status = page.get_by_role("status")
     audio_time = page.locator(".audio-call-summary")
@@ -347,7 +393,10 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
     park = page.get_by_role("button", name="Parcheggia chiamata", exact=True)
     park.click()
     assert page.evaluate("actions") == ["park"]
-    page.evaluate("card._softphoneSnapshot.video_active = true; card._render()")
+    page.evaluate("""async () => {
+      await queryCardState({...card._softphoneSnapshot,sequence:3,revision:3,
+        parking:{enabled:true,video_supported:false}});
+    }""")
     expect(park).to_be_disabled()
     box = park.bounding_box()
     page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -357,6 +406,7 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
 
     page.evaluate("""async () => {
       const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      await queryCardState({...card._softphoneSnapshot,sequence:4,revision:4,video_active:false});
       engine._video._active = false;
       engine._video._emit();
     }""")
@@ -393,11 +443,19 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
       card._loadSoftphoneTargetPreference();
       updateRoster(contacts);
       engine.prepareAudioCall = async () => {};
-      engine.startHaSoftphone = async destination => { calls.push(destination); };
       card._hass.callWS = async request => {
-        if (request.service === 'transfer') transfers.push(request.service_data);
-        return {response:{success:true}};
+        if(request.type==='voip_stack/ha_softphone_state')return {...card._softphoneSnapshot};
+        if(request.type==='call_service'&&request.service==='call'){
+          calls.push(request.service_data.destination);
+          return {response:{schema_version:2,phone:{device_id:'desk-device',endpoint_id:'desk'},
+            call:{state:'idle',call_id:'',endpoint_id:'desk'}}};
+        }
+        if (request.service === 'transfer') {
+          transfers.push(request.service_data); return {response:{success:true}};
+        }
+        throw Error(`Unexpected control request ${request.type}`);
       };
+      engine.configure(card._hass);
     }""")
     picker = page.locator(".destination-select")
     expect(picker).to_have_value("426")

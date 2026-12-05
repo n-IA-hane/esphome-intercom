@@ -15,8 +15,9 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.physical_phone import physical_phone_records
-from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery, dhcp_identity
+from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_records
+from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+from custom_components.voip_stack.ha.configuration.phone_enrollment import dhcp_identity
 
 from .test_managed_phones_ha import phone_lab as phone_lab, custom_integration_path as custom_integration_path
 from .test_physical_phone_pnp_ha import adopt_candidate
@@ -38,7 +39,7 @@ async def discovery_lab(phone_lab, monkeypatch):
     prepare_frontend_dependency(lab.hass)
     collector = lab.runtime.phone_discovery = PhoneDiscovery(lab.hass, lab.entry)
     catalog = Mock(side_effect=AssertionError("DHCP discovery constructed the catalog"))
-    monkeypatch.setattr("custom_components.voip_stack.phone_profile_catalog.PhoneProfileCatalog", catalog)
+    monkeypatch.setattr("custom_components.voip_stack.ha.runtime.phone_profile_catalog.PhoneProfileCatalog", catalog)
     lab.collector, lab.catalog_guard = collector, catalog
     yield lab
     if lab.runtime.phone_discovery is not None:
@@ -79,7 +80,7 @@ def test_dhcp_identity_rejects_nonmatching_or_unsafe_hints(updates):
     (SimpleNamespace(macaddress=MAC), ""), (info(hostname="unknown"), ""),
 ])
 def test_native_address_requires_an_unambiguous_model_mac_and_ip(monkeypatch, other, expected):
-    from custom_components.voip_stack.physical_phone_enrollment import phone_dhcp_host
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_dhcp_host
 
     hass = SimpleNamespace(config=SimpleNamespace(components={"dhcp"}))
     monkeypatch.setattr(dhcp, "async_discovered_service_info", lambda _hass: [info(), other])
@@ -221,7 +222,7 @@ async def test_dhcp_never_grants_pnp_delivery_without_an_actual_pre_adoption_req
 async def test_admin_enrollment_follows_unique_dhcp_within_same_lan_and_rechecks_after_render(
         discovery_lab, monkeypatch):
     from homeassistant.components import network
-    from custom_components.voip_stack.physical_phone_enrollment import arm_dhcp_enrollment
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import arm_dhcp_enrollment
     from .test_physical_phone_runtime_ha import add, phone
 
     lab = discovery_lab
@@ -279,7 +280,7 @@ async def test_pnp_socket_failure_preserves_dhcp_collector_and_its_owned_flow(di
     watcher.async_process_client(HOST, "snom360-000001", MAC)
     partial = lab.collector._transport = Mock()
     monkeypatch.setattr(lab.collector, "_async_start_owned", AsyncMock(side_effect=OSError("bind occupied")))
-    from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
+    from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
     await async_reconcile_physical_phone_runtime(lab.hass, lab.entry)
     await lab.hass.async_block_till_done()
     assert lab.runtime.phone_discovery is lab.collector and lab.collector.owned()

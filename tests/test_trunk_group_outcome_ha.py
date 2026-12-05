@@ -6,10 +6,10 @@ import pytest
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components import voip_stack
-from custom_components.voip_stack import services
-from custom_components.voip_stack.group_config import group_roster_entries, normalize_group_data
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries, normalize_group_data
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.trigger import VoipCallTrigger
 
 from .test_automation_originate_ha import lab as lab

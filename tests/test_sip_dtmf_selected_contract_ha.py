@@ -6,7 +6,7 @@ import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat, PcmFormat
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 pytestmark = pytest.mark.ha
 PCM = AudioFormat(8000, PcmFormat.S16LE, 1, 20)

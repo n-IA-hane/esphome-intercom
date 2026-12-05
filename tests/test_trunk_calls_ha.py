@@ -1,5 +1,19 @@
 """Named line selection sends real SIP and announcement RTP to the chosen peer."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import re
 import socket
@@ -10,11 +24,11 @@ import pytest
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import rtp, sip
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.runtime_data import sip_trunk, sip_trunks
-from custom_components.voip_stack.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.ha.runtime.entry import sip_trunk, sip_trunks
+from custom_components.voip_stack.ha.sip.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
 
 from .test_automation_originate_ha import lab as lab, dial, tts_fixture, register_shared_phone
 from .support.sip_invite_auth import send_authenticated_invite
@@ -24,10 +38,10 @@ pytestmark = pytest.mark.ha
 
 def sip_test_account(lab, endpoint_id):
     """Give this specific fixture phone credentials for the ordinary INVITE challenge."""
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     phone = lab.runtime.endpoints.require(endpoint_id)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     account = SipAccount(phone.username, phone.name, "isolated-test-only")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), account])
@@ -39,11 +53,24 @@ async def trunks(lab, monkeypatch, request):
     full_runtime = bool(getattr(request, "param", False))
     if full_runtime:
         from unittest.mock import AsyncMock
-        from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot
-        from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+        from custom_components.voip_stack.ha.composition import endpoint_runtime
+        from custom_components.voip_stack.ha.sip import invite_router
+        from custom_components.voip_stack.ha.directory import peer_snapshot
 
-        await lab.calls.shutdown()
-        lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
+        if request.param == "video":
+            from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
+            from custom_components.voip_stack.ha.configuration.store import config_entry
+
+            entry = config_entry(lab.hass)
+            lab.hass.config_entries.async_update_entry(entry,
+                data={**entry.data, CONF_SIP_VIDEO: True})
+            lab.runtime.transport_config[CONF_SIP_VIDEO] = True
+
+        # A listener reload replaces both its Calls and the composed services.
+        # Stop the existing endpoint before publishing a replacement; assigning
+        # only runtime.sip leaves the old manager alive and lets its shutdown
+        # clear the newly assigned registry while this fixture retains it.
+        await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         # The listener needs the same port on UDP and TCP. Keep it outside
         # peer media and OS ephemeral ranges to avoid cross-transport collisions.
         for _ in range(128):
@@ -61,9 +88,10 @@ async def trunks(lab, monkeypatch, request):
         # Import before patching, then restore both lookup namespaces on teardown.
         snapshot = AsyncMock(return_value=[])
         monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", snapshot)
-        monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
+        monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
         monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
         assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+        lab.calls = lab.runtime.sip
     configs = {}
     for index, identity in enumerate(("home", "work")):
         phone = lab.phones[index]
@@ -87,8 +115,9 @@ async def trunks(lab, monkeypatch, request):
     lab.runtime.trunk_configs = configs
     lab.runtime.default_trunk_id = "home"
     lab.runtime.trunk_config = configs["home"]
-    from custom_components.voip_stack.contact_config import contact_dicts, replace_contacts
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     entry = config_entry(lab.hass)
     replace_contacts(lab.hass, entry, [
@@ -103,12 +132,13 @@ async def trunks(lab, monkeypatch, request):
         if full_runtime:
             for index in range(2):
                 await register_shared_phone(lab, index, network=True)
-            from custom_components.voip_stack.directory_runtime import compose_directory_entries
+            from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
             automation = [row for row in lab.roster if row.metadata.get('virtual_endpoint') == 'automation']
-            lab.roster[:] = [*compose_directory_entries(lab.hass, [], lab.calls.component('registrar').registered_roster_entries()), *automation]
+            lab.roster[:] = [*compose_directory_entries(lab.hass, [], _integration_services(lab.hass).get('registrar').registered_roster_entries()), *automation]
             lab.runtime.directory.replace(lab.roster)
         yield lab
     finally:
+        lab.runtime.browser_documents.close()
         await async_stop_sip_trunk(lab.hass)
         if full_runtime:
             await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
@@ -144,7 +174,7 @@ async def test_automation_announcement_uses_selected_trunk_and_preserves_registr
 
 async def test_pending_announcement_forward_uses_explicit_trunk(trunks, monkeypatch):
     from types import SimpleNamespace
-    from custom_components.voip_stack.call_forwarder import async_forward_existing_call
+    from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
 
     lab = trunks
     first, second = lab.phones
@@ -155,9 +185,9 @@ async def test_pending_announcement_forward_uses_explicit_trunk(trunks, monkeypa
     try:
         await asyncio.wait_for(first.invited.wait(), 2)
         call_id = first.invites[0].header("Call-ID")
-        await async_forward_existing_call(SimpleNamespace(
+        await bind_forward_admission(SimpleNamespace(
             hass=lab.hass, config=lab.runtime.transport_config, local_ip="127.0.0.1",
-        ), call_id=call_id, destination="External", trunk_id="work", on_failure="terminate")
+        ), lab.calls).forward(call_id=call_id, destination="External", trunk_id="work", on_failure="terminate")
         result = await asyncio.wait_for(task, 5)
         assert result["call_id"] == call_id
         assert len(first.invites) == len(second.invites) == 1
@@ -181,6 +211,17 @@ async def test_pending_announcement_forward_uses_explicit_trunk(trunks, monkeypa
         await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.parametrize("requested", ["missing", "work"])
+async def test_explicit_missing_or_disabled_trunk_keeps_the_healthy_default_idle(trunks, requested):
+    lab = trunks
+    lab.runtime.trunk_configs["work"]["trunk_enabled"] = False
+    assert sip_trunk(lab.hass, "home").ready
+    with pytest.raises(ServiceValidationError):
+        await dial(lab, Context(), destination="External", trunk_id=requested)
+    assert not any(phone.invites for phone in lab.phones)
+    assert not lab.calls.sessions
+
+
 async def test_unavailable_selected_trunk_never_dials_the_healthy_default(trunks):
     lab = trunks
     await sip_trunk(lab.hass, "work").stop()
@@ -192,24 +233,29 @@ async def test_unavailable_selected_trunk_never_dials_the_healthy_default(trunks
 
 
 @pytest.mark.parametrize("override,index", [("", 1), ("home", 0)])
-async def test_browser_phone_preference_and_explicit_override_dial_the_selected_line(trunks, monkeypatch, override, index):
-    from unittest.mock import AsyncMock
-    from homeassistant.core import ServiceCall, callback
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_control import CallControlRequest, PhoneOperation
-    from custom_components.voip_stack.roster import dump_roster_json
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+async def test_browser_phone_preference_and_explicit_override_dial_the_selected_line(
+    trunks, hass_admin_user, override, index,
+):
+    await dial_browser_trunk(trunks, hass_admin_user, override, index, preferred="work")
 
-    lab = trunks
+
+async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred):
+    """Use the card's native call service with a registered browser document."""
+    from homeassistant.core import ServiceCall, callback
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+    from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, PhoneOperation
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
+    from .native_document_test_inputs import register_documents, ready_audio, drain_tasks
+
     phone = PhoneEndpoint(endpoint_id="browser", name="Browser", kind=EndpointKind.BROWSER,
                           device_id="browser-device", availability="available",
-                          policy=PhonePolicy(outbound_trunk_id="work"))
+                          policy=PhonePolicy(outbound_trunk_id=preferred))
     lab.runtime.endpoints.register(phone)
     lab.hass.states.async_set("sensor.voip_phonebook", "3", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    context = await register_documents(lab, (phone,), hass_admin_user, ("trunk-owner",))
+    tasks = []
     connected = asyncio.Event()
 
     @callback
@@ -219,24 +265,112 @@ async def test_browser_phone_preference_and_explicit_override_dial_the_selected_
 
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, observe)
     try:
-        call = ServiceCall(lab.hass, "voip_stack", "call", {
+        command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
             "device_id": "browser-device", "destination": "External", "trunk_id": override,
-        })
-        await softphone_originate.async_originate_browser_call(call, endpoint_id="browser", browser_endpoint=phone)
+            "media_client_id": "trunk-owner",
+        }, blocking=True, context=context))
+        tasks.append(command)
+        document = await ready_audio(lab, phone.endpoint_id, "trunk-owner", tasks, command=command)
+        await command
         await asyncio.wait_for(connected.wait(), 2)
         assert len(lab.phones[index].invites) == 1
         assert not lab.phones[1 - index].invites
-        call_id = lab.phones[index].invites[0].header("Call-ID")
+        wire_id = lab.phones[index].invites[0].header("Call-ID")
+        call_id = document.media.call_id
         session = lab.calls.get_session(call_id)
+        assert session is not None
+        assert any(leg.dialog is not None and leg.dialog.dialog_ids.call_id == wire_id
+            for leg in session.legs.values())
         assert session.metadata["outbound_trunk_id"] == ("home" if index == 0 else "work")
+        assert document_audio_port(find_document_participant(session, phone.endpoint_id)) is document.media.frame_audio
+        assert document.media.frame_audio.attachment.current
         await lab.runtime.phones.control(
-            ServiceCall(lab.hass, "voip_stack", "hangup", {"device_id": "browser-device", "call_id": call_id}),
+            ServiceCall(lab.hass, "voip_stack", "hangup", {
+                "device_id": "browser-device", "call_id": call_id}, context=context),
             PhoneOperation.HANGUP, CallControlRequest(call_id=call_id),
         )
         assert not lab.calls.sessions
         assert all(client.ready for client in sip_trunks(lab.hass).values())
     finally:
         unsubscribe()
+        await drain_tasks(tasks)
+
+
+@pytest.mark.parametrize("initially_large", [False, True], ids=["407-growth", "large-initial"])
+async def test_browser_default_trunk_keeps_registered_udp_on_large_invite(
+    trunks, hass_admin_user, monkeypatch, initially_large,
+):
+    from custom_components.voip_stack.core import sdp
+    from custom_components.voip_stack.core.sip_auth import verify_digest_authorization
+
+    lab = trunks
+    provider = lab.phones[0]
+    await async_stop_sip_trunk(lab.hass)
+    config = lab.runtime.trunk_configs["home"]
+    config.update(trunk_audio_codecs=["G722", "PCMU", "PCMA"], trunk_video_codecs=[])
+    if initially_large:
+        # A long, valid logical provider domain grows the request independently of Digest.
+        config["trunk_domain"] = ".".join(["provider" * 7] * 4)
+    lab.runtime.trunk_config = config
+    previous_receive = provider.datagram_received
+    registered_sources, requests = [], []
+    nonce = "n" * 420
+
+    def receive(raw, address):
+        msg = sip.parse_message(raw)
+        if msg.method in {"REGISTER", "INVITE"}:
+            registering = msg.method == "REGISTER"
+            header = "Authorization" if registering else "Proxy-Authorization"
+            if msg.method == "INVITE":
+                requests.append((msg, address, len(raw)))
+            if not msg.header(header):
+                status, reason = (401, "Unauthorized") if registering else (407, "Proxy Authentication Required")
+                challenge = "WWW-Authenticate" if registering else "Proxy-Authenticate"
+                provider.transport.sendto(sip.build_uas_response(msg, status, reason, to_tag="provider",
+                    extra_headers=((challenge, f'Digest realm="provider", nonce="{nonce}", qop="auth"'),)), address)
+                return
+            verify_digest_authorization(authorization_header=msg.header(header), username="home",
+                password="test-only", method=msg.method, uri=msg.uri, realm="provider", nonce=nonce,
+                body=msg.body)
+            if registering:
+                registered_sources.append(address)
+        previous_receive(raw, address)
+
+    def answer():
+        request = provider.last_request
+        selected = next(fmt for fmt in sdp.offered_pcm_formats(request.body) if fmt.encoding == "PCMU")
+        body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", provider.rtp_socket.getsockname()[1],
+            selected, selected, remote_sdp=request.body)
+        provider.respond(request, provider.remote, 200, body.encode())
+        provider.answered.set()
+
+    monkeypatch.setattr(provider, "datagram_received", receive)
+    monkeypatch.setattr(provider, "answer", answer)
+    # A provider may expose TCP but reject calls arriving outside the registered flow.
+    tcp_connections = []
+    def reject_tcp(_reader, writer):
+        tcp_connections.append(writer)
+        writer.close()
+
+    port = provider.transport.get_extra_info("sockname")[1]
+    async with await asyncio.start_server(reject_tcp, "127.0.0.1", port):
+        await async_start_sip_trunk(lab.hass, local_ip="127.0.0.1")
+        trunk = sip_trunks(lab.hass)["home"]
+        assert await trunk.wait_for_registration(timeout=2)
+        registration = trunk.transport
+        await dial_browser_trunk(lab, hass_admin_user, "", 0, preferred="")
+        assert not tcp_connections
+        assert len(requests) == 2 and registered_sources
+        initial, retry = requests
+        assert (initial[2] > 1300) is initially_large
+        assert retry[2] > 1300
+        assert registered_sources[-1] == initial[1] == retry[1]
+        assert initial[0].header("Call-ID") == retry[0].header("Call-ID")
+        assert sip.parse_cseq(retry[0].header("CSeq")).number == sip.parse_cseq(initial[0].header("CSeq")).number + 1
+        assert sip.parse_via(retry[0].header("Via")).branch != sip.parse_via(initial[0].header("Via")).branch
+        assert provider.bye.is_set() and not trunk._outbound_dialogs
+        assert trunk.ready and trunk.transport is registration
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -245,16 +379,18 @@ async def test_registrar_only_phone_keeps_local_call_and_cannot_dial_or_forward_
     from types import SimpleNamespace
     from .test_automation_originate_ha import Phone
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     from .test_udp_outbound_flow_ha import PASSWORD, WirePhone, register_phone
-    from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+    from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
 
     pytest_socket.socket_allow_hosts(["127.0.0.1", "127.0.0.7", "127.0.0.8"], allow_unix_socket=True)
     lab = trunks
     origin = "registered-legacy"
     assert lab.runtime.endpoints.by_username(origin) is None
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount(origin, "Legacy", PASSWORD)])
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
@@ -266,8 +402,9 @@ async def test_registrar_only_phone_keeps_local_call_and_cannot_dial_or_forward_
         local_addr=("127.0.0.8", 0))
     local_phone.auto_answer = False
     local_port = local_transport.get_extra_info("sockname")[1]
-    from custom_components.voip_stack.contact_config import contact_dicts, replace_contacts
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     entry = config_entry(lab.hass)
     replace_contacts(lab.hass, entry, [*contact_dicts(entry),
@@ -327,14 +464,16 @@ async def test_registrar_only_phone_keeps_local_call_and_cannot_dial_or_forward_
             session = lab.calls.get_session(active.dialog_ids.call_id)
             assert session.metadata["registration_only_caller"] == origin
             assert not session.metadata.get("source_endpoint_id") and not session.metadata.get("inbound_trunk_id")
-            with pytest.raises(ServiceValidationError, match="External calls are disabled"):
-                await lab.calls.forward_call(call_id=session.call_id, destination="+12025550123", on_failure="resume")
+            with pytest.raises(PlanAdmissionError, match="External calls are disabled") as refused:
+                await lab.runtime.forwarding.forward(call_id=session.call_id, destination="+12025550123", on_failure="resume")
+            assert refused.value.cause is TerminalReason.FORBIDDEN
+            assert refused.value.code == "external_calls_disabled"
             assert session.live and len(local_phone.invites) == 1 and not any(trunk.invites for trunk in lab.phones)
         await active.terminate()
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.005)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert lab.runtime.endpoints.by_username(origin) is None
     finally:
         if active is not None:
@@ -353,10 +492,10 @@ async def test_registrar_only_phone_keeps_local_call_and_cannot_dial_or_forward_
 @pytest.mark.parametrize("rename", [False, True])
 async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_duplex_rtp(trunks, rename):
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
     lab = trunks
     lab.runtime.endpoints.register(PhoneEndpoint(
@@ -470,9 +609,9 @@ async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_d
 async def test_external_call_distinguishes_no_line_selection_from_unavailable_line(trunks,monkeypatch,source,missing):
     from unittest.mock import AsyncMock
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint,EndpointKind
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint,EndpointKind
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     lab=trunks
     if missing:
         lab.runtime.default_trunk_id=''
@@ -495,28 +634,39 @@ async def test_external_call_distinguishes_no_line_selection_from_unavailable_li
     assert not lab.calls.sessions
 
 
-@pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("with_sdp", [False, True], ids=["bare-183", "183-with-early-pcma"])
+@pytest.mark.parametrize(("trunks", "with_sdp"), [(True, False), (True, True), ("video", True)],
+    indirect=["trunks"], ids=["bare-183", "183-with-early-pcma", "183-with-optional-video"])
 async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, monkeypatch, with_sdp):
     from types import SimpleNamespace
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.runtime_data import sip_registrar
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     from .test_udp_outbound_flow_ha import PASSWORD, WirePhone, register_phone
 
     lab = trunks
+    with_video = bool(lab.runtime.transport_config.get(CONF_SIP_VIDEO))
     registrar = sip_registrar(lab.hass)
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("early-source", "Early source", PASSWORD)])
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="sip:early-source", name="Early source",
-        username="early-source", kind=EndpointKind.SIP_ACCOUNT, availability="available"))
+        username="early-source", kind=EndpointKind.SIP_ACCOUNT, availability="available",
+        capabilities=frozenset({"audio", "video", "dtmf"}) if with_video else frozenset({"audio", "dtmf"}),
+        send_video=with_video))
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     transport, caller = await lab.hass.loop.create_datagram_endpoint(WirePhone, local_addr=("127.0.0.2", 0))
     caller.contact = caller
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
+    videos = []
+    if with_video:
+        for host in ("127.0.0.2", "127.0.0.1"):
+            video = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            video.bind((host, 0))
+            video.setblocking(False)
+            videos.append(video)
     provider = lab.phones[0]
     original = provider.datagram_received
     emitted = asyncio.Event()
@@ -548,6 +698,9 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
                 "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
                 f"m=audio {provider.rtp_socket.getsockname()[1]} RTP/AVP 8\r\n"
                 "a=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
+            if with_video:
+                body += (f"m=video {videos[1].getsockname()[1]} RTP/AVP 26\r\n"
+                    "a=rtpmap:26 JPEG/90000\r\na=sendrecv\r\n").encode()
         provider.transport.sendto(sip.build_response(183, "Session Progress", headers, body), address)
         provider.invited.set()
         if with_sdp:
@@ -563,6 +716,9 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
             "c=IN IP4 127.0.0.2\r\nt=0 0\r\n"
             f"m=audio {audio.getsockname()[1]} RTP/AVP 8\r\n"
             "a=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
+        if with_video:
+            offer += (f"m=video {videos[0].getsockname()[1]} RTP/AVP 26\r\n"
+                "a=rtpmap:26 JPEG/90000\r\na=sendrecv\r\n").encode()
         headers = sip.dialog_headers(request_uri=target, local_uri=local, remote_uri=target,
             contact_uri=local, dialog=ids, method="INVITE", content_type="application/sdp")
         await send_authenticated_invite(transport, listener, sip.build_request("INVITE", target, headers, offer),
@@ -581,12 +737,25 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
             assert progress.status_code == 183 and progress.body, "Trunk early SDP was replaced by local ringback"
             packet = rtp.parse_packet(await asyncio.wait_for(lab.hass.loop.sock_recv(audio, 2048), 1))
             assert packet.payload_type == 8 and packet.payload == payload
+            if with_video:
+                from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
+
+                assert int(re.search(rb"m=video (\d+)", provider.invites[0].body)[1]) > 0
+                client = sip_calls.sip_client_for(lab.calls, provider.invites[0].header("Call-ID"))
+                assert client.early_dialogs["bedroom"].video_format.encoding == "JPEG"
+                relay = lab.calls.resource_for(ids.call_id, "relay")
+                assert relay.connected and relay.video_relay is None
+                for leg in session.legs.values():
+                    owner = lab.calls.get_leg_media(session.call_id, leg.leg_id)
+                    if owner is not None and owner.video is not None:
+                        assert video_leg(owner.video).peer is None and owner.video.attachment is None
+                assert not re.search(rb"m=video [1-9]\d*", progress.body)
         else:
             assert progress.status_code == 180 and not progress.body
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(lab.hass.loop.sock_recv(audio, 2048), .1)
     finally:
-        barrier = lab.calls.request_termination(ids.call_id, TerminationIntent.from_external("test_done"))
+        barrier = lab.calls.request_termination(ids.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         if barrier is not None:
             await barrier
         for task in media_tasks:
@@ -594,20 +763,22 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
         await asyncio.gather(*media_tasks, return_exceptions=True)
         transport.close()
         audio.close()
+        for video in videos:
+            video.close()
         assert not lab.calls.sessions
         assert all(client.ready and not client._outbound_dialogs for client in sip_trunks(lab.hass).values())
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("mode", ["cancel", "final", "bodyless", "changed", "late-reliable", "late-queued-final", "forward", "forward-bare", "forward-group", "forward-late", "forward-cancel", "forward-resume", "forward-denied", "forward-stage-failure", "forward-queue", "forward-browser", "guard-stale"])
-async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(trunks, monkeypatch, mode):
+async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(trunks, monkeypatch, mode, hass_admin_user):
     """A provider behind symmetric RTP withholds its announcement until HA sends."""
     from dataclasses import replace
     from types import SimpleNamespace
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.runtime_data import sip_registrar
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     from .test_udp_outbound_flow_ha import PASSWORD, WirePhone, register_phone
 
     lab = trunks
@@ -645,11 +816,11 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
     local = str(sip.SipUri("early-nat", *caller.address))
     current_request = None
     media_task = None
-    browser_task = None
+    browser_tasks = []
     nat_opened = asyncio.Event()
     final_ack = asyncio.Event()
     priming = []
-    baseline_ports = set(lab.runtime.rtp_port_pool.get("used", ()))
+    baseline_ports = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
 
     def answer_sdp(port):
         return ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Provider\r\n"
@@ -741,8 +912,8 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
         await register_phone(SimpleNamespace(lab=lab, registrar=registrar, listener=listener, a=caller),
             username="early-nat", outbound=False)
         if mode.startswith("forward"):
-            from custom_components.voip_stack import call_forwarder
-            from custom_components.voip_stack.endpoint_routing import roster_from_peers
+            from custom_components.voip_stack.ha.composition.routing import call_forwarder
+            from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
             projected = roster_from_peers(lab.hass, [], registrar.registered_roster_entries())
             source = next(row for row in projected if (row.metadata or {}).get("endpoint_id") == "sip:early-nat")
             lab.roster[:] = [row for row in lab.roster if row.id != "early-nat"] + [source]
@@ -790,7 +961,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             assert packet.payload_type == 8 and packet.payload == tone
             assert struct.unpack("<160h", __import__("audioop").alaw2lin(packet.payload, 2)) == (32256,) * 160
         session = lab.calls.get_session(ids.call_id)
-        client = lab.calls.sip_client_for(current_request.header("Call-ID"))
+        client = sip_calls.sip_client_for(lab.calls, current_request.header("Call-ID"))
         relay = lab.calls.resource_for(ids.call_id, "relay")
         assert (relay is not None) == (mode != "forward-bare")
         if mode != "late-queued-final":
@@ -803,13 +974,13 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             source_media.stream.rtcp_socket.fileno()) if source_media is not None else None
         generation = session.generation
         if mode == "guard-stale":
-            from custom_components.voip_stack.connection_negotiation import retained_signaling_guard
-            from custom_components.voip_stack.endpoint_session import LegPhase
+            from custom_components.voip_stack.ha.media.connection_negotiation import retained_signaling_guard
+            from custom_components.voip_stack.pbx.call.phases import LegPhase
 
             # Capture the actual 183 candidate and permanent leg admitted by
             # the native SIP path. Each race invalidates the captured guard;
             # none may change the existing relay, contract or transport.
-            leg = lab.calls.client_leg_for(client)
+            leg = sip_calls.client_leg_for(lab.calls, client)
             candidate = client.early_dialogs["bedroom"]
             validate = retained_signaling_guard(lab.hass, leg.leg_id,
                 client=client, provisional_candidate=candidate)
@@ -822,7 +993,6 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 lambda edit: edit.setattr(client, "dialog", candidate),
                 lambda edit: edit.setitem(session.legs, leg.leg_id, replace(leg)),
                 lambda edit: edit.setattr(leg, "dialog", None),
-                lambda edit: edit.setattr(session, "generation", generation + 1),
                 lambda edit: edit.setattr(leg, "phase", LegPhase.CLOSING),
                 lambda edit: edit.setattr(client, "_closing", True),
                 lambda edit: edit.setattr(client, "_dialog_termination_task", object()),
@@ -882,9 +1052,11 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             monkeypatch.setattr(replacement, "datagram_received", receive_replacement)
             destination = "bedroom1"
             if mode == "forward-queue":
-                from custom_components.voip_stack.call_queues import QueueManager, QueueDefinition, QueuePolicy
-                from custom_components.voip_stack.queue_config import initial_queue_policy
-                from custom_components.voip_stack.group_config import normalize_group_data
+                from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+                from custom_components.voip_stack.apps.queue.coordinator import QueueDefinition
+                from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+                from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
+                from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
                 from homeassistant.config_entries import ConfigSubentry
                 entry = lab.hass.config_entries.async_entries("voip_stack")[0]
                 queue_id = "fd8aba0b247840e898892f90ff83be4b"
@@ -902,36 +1074,64 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 lab.roster.extend(manager.roster_entries())
                 destination = "Media queue"
             if mode == "forward-browser":
-                endpoint = PhoneEndpoint(endpoint_id="early-browser", name="Early browser", device_id="early-browser-device",
+                from .native_document_test_inputs import register_documents
+                endpoint = PhoneEndpoint(endpoint_id="early-browser", name="Early browser", username="early_browser",
+                    device_id="early-browser-device",
                     kind=EndpointKind.BROWSER, availability="available", capabilities=frozenset({"audio", "dtmf"}))
-                lab.runtime.endpoints.register(endpoint)
-                lab.roster.append(RosterEntry(endpoint.name, ha_bridge=True,
-                    metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id}))
+                browser_context = await register_documents(lab, (endpoint,), hass_admin_user,
+                    ("early-browser-owner",))
                 destination = endpoint.name
             if mode == "forward-group":
-                from custom_components.voip_stack.group_config import materialize_ring_step
+                from custom_components.voip_stack.ha.configuration.group_config import materialize_ring_step
                 lab.roster.append(RosterEntry("Replacement group", ha_bridge=True,
                     metadata={"group_type": "ring", "members": ["bedroom1"],
                               "ring_policy": materialize_ring_step({})}))
                 destination = "Replacement group"
             if mode == "forward-stage-failure":
-                original_add = session.add_resource
+                from custom_components.voip_stack.pbx.call.activity import CallActivityKind
+                original_snapshot = lab.calls._prepare_state
                 previous_link = lab.calls.bridge_link_for(ids.call_id)
-                previous_reservation = next(resource.value for resource in session.resources
-                    if resource.name.startswith("pending_bridge_media:"))
-                def fail_retirement(name, *args, **kwargs):
-                    if name.startswith("retired_destination:"):
+                previous_leg = sip_calls.client_leg_for(lab.calls, client)
+                previous_audio = lab.calls.get_leg_media(ids.call_id, previous_leg.leg_id).audio
+                previous_state = session.owner, session.state, session.route_kind, session.control
+                previous_claim = session.artifacts.forward_claim
+                previous_activities = session.call_activities
+                previous_route = session.event_context.route_history, session.event_context.route_hops
+                previous_dial = session.artifacts.dial_attempt
+                previous_decision = session.artifacts.pending_route.future
+                previous_transport = (previous_audio.stream.rtp_transport, previous_audio.stream.rtcp_transport,
+                    previous_audio.stream.rtp_socket.fileno(), previous_audio.stream.rtcp_socket.fileno(),
+                    previous_audio.sender, previous_audio.encoder)
+                previous_ports = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
+                failed = []
+                def fail_retirement(changed):
+                    snapshot = original_snapshot(changed)
+                    if (changed is session and not failed and any(activity.kind is CallActivityKind.FORWARDING
+                            and activity.destination == destination for activity in changed.call_activities)):
+                        failed.append(snapshot)
                         raise RuntimeError("injected retirement failure")
-                    return original_add(name, *args, **kwargs)
-                monkeypatch.setattr(session, "add_resource", fail_retirement)
+                    return snapshot
+                monkeypatch.setattr(lab.calls, "_prepare_state", fail_retirement)
                 with pytest.raises(RuntimeError, match="injected retirement failure"):
                     await lab.hass.services.async_call("voip_stack", "forward", {
                         "device_id": "sip:early-nat", "call_id": ids.call_id,
                         "destination": destination, "on_failure": "resume",
                     }, blocking=True)
-                assert session.live and session.owner == "bridge" and session.state == "remote_ringing"
+                assert failed and session.live
+                assert (session.owner, session.state, session.route_kind, session.control) == previous_state
+                assert session.artifacts.forward_claim is previous_claim
+                assert session.call_activities == previous_activities
+                assert (session.event_context.route_history, session.event_context.route_hops) == previous_route
+                assert session.artifacts.dial_attempt is previous_dial and previous_dial.accepting
+                assert session.artifacts.pending_route.future is previous_decision and not previous_decision.done()
                 assert lab.calls.bridge_link_for(ids.call_id) == previous_link
-                assert lab.calls.sip_client_for(previous_link) is client and not previous_reservation.released
+                assert sip_calls.client_leg_for(lab.calls, client) is previous_leg
+                assert lab.calls.get_leg_media(ids.call_id, previous_leg.leg_id).audio is previous_audio
+                assert client.audio_media is previous_audio and not previous_audio.closed
+                assert previous_transport == (previous_audio.stream.rtp_transport, previous_audio.stream.rtcp_transport,
+                    previous_audio.stream.rtp_socket.fileno(), previous_audio.stream.rtcp_socket.fileno(),
+                    previous_audio.sender, previous_audio.encoder)
+                assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == previous_ports
                 assert lab.calls.resource_for(ids.call_id, "relay") is relay
                 assert lab.calls.resource_for(ids.call_id, "preanswered") is None
                 assert not any(request.method == "CANCEL" for request in provider.requests)
@@ -941,7 +1141,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 assert after.payload == next_tone and after.ssrc == packet.ssrc
                 return
             if mode == "forward-denied":
-                from custom_components.voip_stack.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
+                from custom_components.voip_stack.pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
                 lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ["sip:early-nat"]
                 with pytest.raises(ServiceValidationError):
                     await lab.hass.services.async_call("voip_stack", "forward", {
@@ -961,70 +1161,85 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 "destination": destination, "on_failure": "resume" if mode == "forward-resume" else "terminate",
             }, blocking=True)
             if mode == "forward-browser":
+                ports_before_answer = lab.runtime.rtp_port_pool.snapshot().used_ports
                 from aiohttp import WSMsgType
-                from custom_components.voip_stack import audio_ws, audio_ws_view
-                from custom_components.voip_stack.core.media.bridge import plan_browser_audio
+                from custom_components.voip_stack.core.media import audio_ws
+                from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+                from custom_components.voip_stack.pbx.bridge.pcm_connection import PcmDuplexConnection
+                from .native_document_test_inputs import answer_call
                 async with asyncio.timeout(2):
-                    while session.metadata.get("endpoint_id") != endpoint.endpoint_id:
+                    while lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") != "ringing":
                         await asyncio.sleep(0)
-                await lab.hass.services.async_call("voip_stack", "answer", {
-                    "device_id": endpoint.device_id, "call_id": ids.call_id,
-                    "media_client_id": "early-browser-owner"}, blocking=True)
+                document = await answer_call(lab, session, endpoint, "early-browser-owner",
+                    browser_context, browser_tasks)
                 final = await source_response(200)
                 assert final.body == early.body
                 transport.sendto(sip.build_request("ACK", target, sip.dialog_headers(
                     request_uri=target, local_uri=local, remote_uri=target, contact_uri=local,
                     dialog=replace(ids, remote_tag=sip.extract_tag(final.header("To"))), method="ACK")), listener)
-                active = audio_ws_view._active_softphone_media_session(lab.hass, endpoint.endpoint_id)
-                assert active.local_rtp_port == ports[0] and active.rtp_source.ssrc == packet.ssrc
-                from custom_components.voip_stack.media_connections import DirectBrowserConnection
-                direct = lab.calls.resource_for(ids.call_id, "relay")
-                assert isinstance(direct, DirectBrowserConnection) and direct.audio_leg is source_media
+                active, browser = document.media, document.socket
+                assert active.frame_audio is document_audio_port(find_document_participant(session, endpoint.endpoint_id))
+                assert lab.runtime.rtp_port_pool.snapshot().used_ports <= ports_before_answer
+                assert active.frame_audio.document.owner is document.owner
+                assert active.frame_audio.document.current and not document.worker.done()
+                assert source_media.local_port == ports[0] and source_media.sender.ssrc == packet.ssrc
+                connected = lab.calls.resource_for(ids.call_id, "relay")
+                assert isinstance(connected, PcmDuplexConnection) and connected.connected
+                assert connected.left_media is source_media and connected.right_media is active.frame_audio
                 assert relay._stop_requested and not source_media.closed
                 assert source_identity == (source_media.sender, source_media.encoder, source_media.receiver,
                     source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
                     source_media.stream.rtcp_socket.fileno())
                 assert session.generation == generation and session.owner == "ha_softphone" and not replacement.invites
-                class Browser:
-                    def __init__(self):
-                        self.audio, self.messages = asyncio.Queue(), asyncio.Queue()
-                        self.ready = asyncio.Event()
-                    def force_close(self): pass
-                    def __aiter__(self): return self
-                    async def __anext__(self): return await self.messages.get()
-                    async def send_json(self, _value): self.ready.set()
-                    async def send_bytes(self, value): await self.audio.put(value)
-                browser = Browser()
-                browser_task = asyncio.create_task(audio_ws_view._run_audio_session(
-                    lab.hass, browser, active, endpoint_id=endpoint.endpoint_id))
-                await asyncio.wait_for(browser.ready.wait(), 2)
-                browser_plan = plan_browser_audio(active.send_format, active.recv_format)
-                capture = browser_plan.microphone
-                speaker = browser_plan.speaker
+                assert find_document_participant(session, endpoint.endpoint_id).driver.current()
+                capture = parse_audio_format_token(browser.contracts[-1]["tx_format"])
+                speaker = parse_audio_format_token(browser.contracts[-1]["rx_format"])
                 assert (capture.sample_rate, capture.channels, capture.frame_ms) == (48000, 1, 10)
                 assert (speaker.sample_rate, speaker.channels, speaker.frame_ms) == (48000, 1, 20)
                 frame = struct.pack(f"<{capture.nominal_frame_samples}h", *([4096] * capture.nominal_frame_samples))
-                for _ in range(5):
-                    browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=audio_ws.encode_audio_frame(frame)))
-                async with asyncio.timeout(2):
+                async def capture_document():
                     while True:
-                        after = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 2048))
-                        pcm = struct.unpack("<160h", __import__("audioop").alaw2lin(after.payload, 2))
-                        if set(pcm) == {4224}:
-                            break
+                        browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                            data=audio_ws.encode_audio_frame(frame)))
+                        await asyncio.sleep(capture.frame_ms / 1000)
+                capture_task = asyncio.create_task(capture_document())
+                try:
+                    async with asyncio.timeout(2):
+                        while True:
+                            after = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 2048))
+                            pcm = struct.unpack("<160h", __import__("audioop").alaw2lin(after.payload, 2))
+                            if set(pcm) == {4224}:
+                                break
+                finally:
+                    capture_task.cancel()
+                    await asyncio.gather(capture_task, return_exceptions=True)
                 assert after.ssrc == packet.ssrc
                 # Both directions still use the caller's original SDP contract.
-                for offset in range(2):
-                    await lab.hass.loop.sock_sendto(audio,
-                        rtp.build_packet(rtp.RtpPacket(8, 30 + offset,
-                            4800 + offset * active.recv_format.rtp_timestamp_step,
-                            0xABCDEF99, tone)), ("127.0.0.1", ports[0]))
-                received = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 2))
-                assert len(received) == speaker.nominal_frame_bytes
-                samples = struct.unpack(f"<{speaker.nominal_frame_samples}h", received)
-                # The first half includes the 8-to-48 kHz filter startup;
-                # the independent decoded PCMA plateau keeps its 1% bound.
-                assert max(abs(value - 32256) for value in samples[len(samples) // 2:]) <= 32256 * .01
+                while not browser.frames.empty():
+                    browser.frames.get_nowait()
+                async def capture_sip():
+                    offset = 0
+                    while True:
+                        await lab.hass.loop.sock_sendto(audio,
+                            rtp.build_packet(rtp.RtpPacket(8, 30 + offset,
+                                4800 + offset * source_media.contract.recv_format.rtp_timestamp_step,
+                                0xABCDEF99, tone)), ("127.0.0.1", ports[0]))
+                        offset += 1
+                        await asyncio.sleep(.02)
+                capture_task = asyncio.create_task(capture_sip())
+                try:
+                    async with asyncio.timeout(2):
+                        while True:
+                            received = audio_ws.decode_audio_frame(await browser.frames.get())
+                            assert len(received) == speaker.nominal_frame_bytes
+                            samples = struct.unpack(f"<{speaker.nominal_frame_samples}h", received)
+                            # The first half includes the 8-to-48 kHz filter
+                            # startup; the PCMA plateau retains its 1% bound.
+                            if max(abs(value - 32256) for value in samples[len(samples) // 2:]) <= 32256 * .01:
+                                break
+                finally:
+                    capture_task.cancel()
+                    await asyncio.gather(capture_task, return_exceptions=True)
             elif mode == "forward-queue":
                 final = await source_response(200)
                 assert final.body == early.body
@@ -1132,13 +1347,28 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             assert after.payload == next_tone and after.payload_type == 8
             assert after.ssrc == packet.ssrc and after.sequence == rtp.next_sequence(packet.sequence)
             assert any(request.method == "ACK" for request in provider.requests)
+            if mode == "guard-stale":
+                # The lifetime generation is immutable. Revoke its captured
+                # authority through real termination instead of assigning it.
+                token = session.token
+                with pytest.raises(RuntimeError, match="closing or changed"):
+                    validate()
+                current = retained_signaling_guard(lab.hass, leg.leg_id, client=client)
+                current()
+                barrier = lab.calls.request_termination(ids.call_id,
+                    legacy_intent_from(TerminationIntent, "test_done"))
+                if barrier is not None:
+                    await barrier
+                assert not session.owns(token)
+                with pytest.raises(RuntimeError, match="closing or changed"):
+                    current()
     finally:
-        barrier = lab.calls.request_termination(ids.call_id, TerminationIntent.from_external("test_done"))
+        barrier = lab.calls.request_termination(ids.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         if barrier is not None:
             await barrier
-        if browser_task is not None:
-            browser_task.cancel()
-            await asyncio.gather(browser_task, return_exceptions=True)
+        for task in browser_tasks:
+            task.cancel()
+        await asyncio.gather(*browser_tasks, return_exceptions=True)
         if media_task is not None:
             media_task.cancel()
             await asyncio.gather(media_task, return_exceptions=True)
@@ -1148,7 +1378,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
         if mode == "forward-queue" and lab.runtime.queues is not None:
             await lab.runtime.queues.close()
         assert not lab.calls.sessions
-        assert set(lab.runtime.rtp_port_pool.get("used", ())) == baseline_ports
+        assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == baseline_ports
         assert all(client.ready and not client._outbound_dialogs for client in sip_trunks(lab.hass).values())
 
 
@@ -1156,8 +1386,8 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
 async def test_early_media_prime_uses_negotiated_codec_and_owned_rtp_clock(encoding, rate, channels, pt):
     from dataclasses import replace
     from custom_components.voip_stack.core.sdp import RtpPcmFormat
-    from custom_components.voip_stack.sip_client import RtpPayloadDecoder
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from custom_components.voip_stack.drivers.sip.sip_client import RtpPayloadDecoder
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer
     from .permanent_media_support import make_memory_relay, close_relay
 
     fmt = RtpPcmFormat(pt, encoding, rate, channels, 20)

@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 
 from .test_trunk_route_outcomes_ha import (
     incoming,

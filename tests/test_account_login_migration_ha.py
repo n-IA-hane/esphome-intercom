@@ -74,8 +74,8 @@ async def test_absent_login_upgrade_preserves_every_other_account_field(
     hass, version, minor, name
 ):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
 
     entry = MockConfigEntry(domain="voip_stack", version=version, minor_version=minor,
         data={"initial_phone_created": True, "future_parent": {"keep": True}},
@@ -101,7 +101,7 @@ async def test_absent_login_upgrade_preserves_every_other_account_field(
     expected_parent = json.loads(parent)
     expected_parent.update(legacy_phone_references={identity: name}, sip_registrar_enabled=True,
         default_ringing_timeout=120, max_dialog_subscription_expires=60)
-    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     expected_parent = initialize_duration_config(expected_parent)
     assert encoded(dict(entry.data)) == encoded(expected_parent) and encoded(dict(entry.options)) == options
     assert devices.async_get(device.id).identifiers == {("voip_stack", "phone_endpoint:" + name)}
@@ -199,7 +199,7 @@ async def test_saved_logins_are_preserved_regardless_of_shape_or_migration_refer
     assert dict(subentry.data) == {**before, "username": expected, "username_source": source,
         "call_policy": {"ringing_timeout": 25, "no_answer": {"kind": "voicemail", "target": expected}}}
     # A later explicit choice uses the same migration owner, never a raw key edit.
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
     native_id, password = subentry.subentry_id, subentry.data["password"]
     await async_migrate_account_identities(hass, entry, account_updates={native_id: {
         **subentry.data, "username": "ha_browser_legacy", "username_source": "user"}})
@@ -352,11 +352,11 @@ async def test_pre74_native_repair_preserves_previous_login_references(hass, mon
 
 async def test_absent_login_reaches_existing_provisioning_line_without_rebinding(phone_lab):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone, physical_phone_data
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.phone_profile import render_phone_bundle
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone, physical_phone_data
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.phone_profile import render_phone_bundle
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     from .test_physical_phone_runtime_ha import cached_profile
 
     lab = phone_lab

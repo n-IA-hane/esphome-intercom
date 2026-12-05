@@ -6,6 +6,11 @@ preparations, full contracts, media generations and compensation are real.
 
 from __future__ import annotations
 
+
+from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
+sip_calls = _load_sip_adapter("drivers.sip.calls")
+
+
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -14,12 +19,12 @@ from types import SimpleNamespace
 import pytest
 
 from .permanent_media_support import publish_relay_strategies, registered_relay, make_relay, close_relay
-from custom_components.voip_stack import bridge_media_updates as updates
-from custom_components.voip_stack.const import CONF_VIDEO_TRANSCODING
+from custom_components.voip_stack.ha.media import bridge_media_updates as updates
+from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_TRANSCODING
 from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity as PreparedDialogIdentity
-from custom_components.voip_stack.media_leg import StaleMediaConnection as StaleMediaConnection
-from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
-from custom_components.voip_stack.video_media_leg import video_leg
+from custom_components.voip_stack.pbx.bridge.media_leg import StaleMediaConnection as StaleMediaConnection
+from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
+from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 from .test_assist_media_renegotiation import (
     AUDIO_SEND as AUDIO_SEND, JPEG, SDP, AcceptedDialogPeer, _bridge, _dialog, _invite, _video, _video_stream,
 )
@@ -97,21 +102,21 @@ async def connected(monkeypatch, previous, destination, source_candidate, *, exi
         source_send=None, source_receive=None):
     async with _bridge(monkeypatch, previous, destination, existing_video=existing_video) as scope:
         endpoint = SourceEndpoint(previous, source_candidate)
-        scope.registry.attach_component("udp_listener", endpoint)
+        from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
+        require_runtime_data(scope.hass).services.attach("udp_listener", endpoint)
         monkeypatch.setattr(updates, "sip_endpoint_manager", lambda _hass: endpoint)
-        client = SimpleNamespace(dialog=destination, dialog_ids=SimpleNamespace(call_id=destination.call_id),
-            on_media_update=None, on_connected_identity=None, media_endpoints=None,
-            discover_media_sockets=None, video_formats=(), video_offer_formats=())
-        scope.registry.attach_sip_client(scope.session.call_id, destination.call_id, client,
+        from .accepted_sip_test_inputs import accepted_sip_client
+        client = accepted_sip_client(destination.call_id, dialog=destination)
+        sip_calls.attach_sip_client(scope.registry, scope.session.call_id, destination.call_id, client,
             role="callee", state="in_call")
         if not existing_video:
-            from custom_components.voip_stack.runtime_data import require_runtime_data
+            from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
             require_runtime_data(scope.hass).transport_config[CONF_VIDEO_TRANSCODING] = False
             for call_id in (previous.call_id, destination.call_id):
                 stream = _video_stream()
                 scope.streams.append(stream)
                 scope.registry.attach_leg_media(scope.session.call_id, call_id, "video", stream)
-        builder = updates.BridgeMediaUpdateBinder(scope.hass)
+        builder = updates.bridge_media_binder(scope.hass)
         strategy = builder.prepare_pair(client, scope.relay, source_call_id=scope.session.call_id,
             source_video_send_format=source_send, source_video_receive_format=source_receive)
         await publish_relay_strategies(scope.hass, scope.relay,
@@ -127,17 +132,18 @@ def identity(scope):
 
 async def test_connected_identity_survives_accepted_source_revision_and_rejects_successor(monkeypatch):
     """The permanent dispatcher forwards to the current exact source dialog."""
-    from custom_components.voip_stack import call_projection, sip_bridge
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
+    from custom_components.voip_stack.drivers.sip import bridge_contract
     source_dialog, destination = _dialog(call_id="identity-source"), _dialog()
     candidate = replace(source_dialog, remote_rtp_port=source_dialog.remote_rtp_port + 10)
     source = AcceptedDialogPeer(source_dialog, candidate)
     client = AcceptedDialogPeer(destination, destination)
-    relay = make_relay(sip_bridge.dialog_rtp_peer(source_dialog), sip_bridge.dialog_rtp_peer(destination))
+    relay = make_relay(bridge_contract.dialog_rtp_peer(source_dialog), bridge_contract.dialog_rtp_peer(destination))
     scope = registered_relay(relay, (source_dialog, destination), call_id="identity-session",
-        clients=(source, client))
+        clients=(source, client), compose_drivers=True)
     scope.relay = relay
     scope.client = client
-    scope.builder = updates.BridgeMediaUpdateBinder(scope.hass)
+    scope.builder = updates.bridge_media_binder(scope.hass)
     monkeypatch.setattr(call_projection, "publish_bridge_projection", lambda *_args, **_kwargs: None)
     try:
         forwarded = []
@@ -161,7 +167,8 @@ async def test_connected_identity_survives_accepted_source_revision_and_rejects_
         prepared.validate()
         await prepared.commit()
         source.dialog = candidate
-        prepared.on_committed(candidate)
+        prepared.commit_accepted(candidate)
+        assert scope.session.legs[source_dialog.call_id].accepted_media_receipt.current
         assert identity(scope) == owner_state
         scope.client.on_connected_identity("Reception", "sip:205@192.0.2.20")
         pending = scope.session.named_tasks[f"voip-bridge-identity-{destination.call_id}"]
@@ -207,9 +214,10 @@ async def test_audio_update_stays_staged_until_generation_checked(monkeypatch, c
         stale = await scope.client.on_media_update(destination, candidate, "UPDATE")
         captured = scope.session.control
         if cutover == "different_application_kind":
-            scope.session.owner = "terminal"
-        else:
-            scope.session.install_application_control(SimpleNamespace(session=scope.session))
+            scope.session.describe_owner("terminal")
+            assert scope.session.control is captured
+        scope.session.install_application_control(SimpleNamespace(session=scope.session))
+        if cutover == "same_application_kind":
             assert scope.session.owner == captured.name
         assert scope.session.control is not captured
         with pytest.raises(RuntimeError, match="owner changed"):
@@ -236,6 +244,11 @@ async def test_audio_and_video_commit_share_one_owner_check(monkeypatch):
             scope.video.left, scope.video.right) == old
         await prepared.commit()
         assert scope.endpoint.prepared.committed
+        assert observed == []
+        scope.client.dialog = prepared.media_contract
+        prepared.commit_accepted(scope.client.dialog)
+        for wire_id in (previous.call_id, destination.call_id):
+            assert scope.session.legs[wire_id].accepted_media_receipt.current
         assert scope.relay.left_media.contract.send_format == scope.relay.right_media.contract.send_format == fmt
         assert scope.relay.left_media.contract.remote_rtp_port == 48000
         assert scope.relay.right_media.contract.remote_rtp_port == 49000
@@ -254,7 +267,8 @@ async def test_cross_codec_video_direction_change_uses_owned_transcoders(monkeyp
         generation = []
         # Production configures this before starting the transcoder. This
         # test replaces only the independently qualified FFmpeg boundary.
-        scope.video._transcode_hass = scope.hass
+        from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
+        scope.video._codecs = RelayCodecs(scope.hass)
         # The independently tested FFmpeg process boundary returns its ready
         # generation; negotiation and per-leg ownership stay real here.
         async def ready_generation(registry, session, video, *, left, right,
@@ -274,7 +288,8 @@ async def test_cross_codec_video_direction_change_uses_owned_transcoders(monkeyp
                 video.left, video.right = previous_peers
             commit.validate = validate
             return commit, rollback
-        monkeypatch.setattr(updates, "prepare_owned_video_generation", ready_generation)
+        from custom_components.voip_stack.drivers.sip import video_generation
+        monkeypatch.setattr(video_generation, "prepare_owned_video_generation", ready_generation)
         prepared = await scope.client.on_media_update(destination, candidate, "INVITE")
         assert prepared is not None and prepared.answer_video_format is None
         assert not scope.endpoint.calls, "An already compatible transcoded leg needs no peer offer"
@@ -287,7 +302,7 @@ async def test_cross_codec_video_direction_change_uses_owned_transcoders(monkeyp
 
 @pytest.mark.parametrize("nat,outcome", [(False, "commit"), (True, "commit"),
     (False, "rollback"), (True, "rollback"), (False, "restore_failure"), (True, "restore_failure"),
-    (True, "discovery_failure"), (True, "cancel")])
+    (True, "discovery_failure"), (True, "discovery_restore_failure"), (True, "cancel")])
 async def test_destination_reinvite_can_add_video_to_audio_only_bridge(monkeypatch, nat, outcome):
     previous, destination = _invite(), _dialog()
     fmt = SDP.RtpPcmFormat(8, "PCMA", 8000, 1, 40)
@@ -305,7 +320,8 @@ async def test_destination_reinvite_can_add_video_to_audio_only_bridge(monkeypat
             scope.client.media_endpoints = {"audio": object()}
             async def discover(sockets):
                 assert scope.relay.video_relay is None
-                if outcome == "discovery_failure":
+                if outcome in {"discovery_failure", "discovery_restore_failure"}:
+                    scope.endpoint.fail_restore = outcome == "discovery_restore_failure"
                     raise OSError("injected STUN failure")
                 if outcome == "cancel":
                     raise asyncio.CancelledError
@@ -322,6 +338,13 @@ async def test_destination_reinvite_can_add_video_to_audio_only_bridge(monkeypat
                 for stream, rtp_fd, rtcp_fd in streams)
             return
         prepared = await scope.client.on_media_update(destination, candidate, "INVITE")
+        if outcome == "discovery_restore_failure":
+            assert scope.endpoint.restored, "The wire peer already accepted the added video"
+            assert prepared is None or prepared.media_contract is None
+            await asyncio.wait_for(scope.session.terminated.wait(), 2)
+            assert scope.session.termination_intent.detail == "media_contract_restore_failed"
+            assert scope.relay.video_relay is None
+            return
         if outcome == "discovery_failure":
             # Optional video is declined, while the independent audio offer is
             # still usable after the failed source offer has been compensated.
@@ -372,7 +395,8 @@ async def test_destination_reinvite_removes_video_from_both_bridge_legs(monkeypa
         await prepared.commit()
         assert scope.endpoint.prepared.committed and scope.relay.video_relay is None
         scope.client.dialog = prepared.media_contract
-        prepared.on_committed(prepared.media_contract)
+        prepared.commit_accepted(prepared.media_contract)
+        assert scope.session.legs[destination.call_id].accepted_media_receipt.current
         await prepared.finalize()
         assert old_video._stop_requested
         assert all(video_leg(stream).peer is None and not stream.closed for stream in scope.streams)

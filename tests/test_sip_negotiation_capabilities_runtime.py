@@ -1,5 +1,8 @@
 """Runtime audio policy negotiates valid peers beyond its preferred tuples."""
 
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
@@ -8,7 +11,7 @@ import pytest
 
 from custom_components.voip_stack.core import codec_capabilities, rtp, sdp, sip
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.core.media.codecs import CODECS
+from custom_components.voip_stack.core.rtp_codecs import CODECS
 from custom_components.voip_stack.core.audio_capabilities import (
     HA_AUDIO_CAPABILITIES,
     local_rtp_audio_candidates,
@@ -19,20 +22,18 @@ from custom_components.voip_stack.core.audio_format import (
     PcmFormat,
     UDP_SAFE_PAYLOAD_BYTES,
 )
-from custom_components.voip_stack.endpoint_routing import (
-    sip_target_rtp_audio_profile,
-)
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_client import RtpPayloadEncoder
-from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_client import RtpPayloadEncoder
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult, SipUdpEndpoint
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
 pytestmark = pytest.mark.ha
 
 
 def _negotiate(offer, formats=None, **kwargs):
-    return sdp.negotiate_directional(
+    return media_inputs.negotiate_directional(
         offer,
         *(formats if formats is not None else _local_formats()),
         local_capabilities=HA_AUDIO_CAPABILITIES,
@@ -73,7 +74,7 @@ def _local_formats(discovered_sdp=None):
         if discovered_sdp is not None
         else {}
     )
-    entry = SimpleNamespace(metadata=metadata)
+    entry = ContactEntry("contact", metadata=metadata)
     profile = sip_target_rtp_audio_profile(entry)
     return list(profile.send_formats), list(profile.recv_formats)
 
@@ -352,7 +353,7 @@ def test_final_answer_can_select_8000_32ms_from_the_real_local_offer(discovery_k
     local_send, local_recv = _local_formats(
         _peer_sdp(port=0) if discovery_known else None
     )
-    local_offer = sdp.build_offer_directional(
+    local_offer = media_inputs.build_offer_directional(
         "192.0.2.1",
         "192.0.2.1",
         40000,
@@ -366,7 +367,7 @@ def test_final_answer_can_select_8000_32ms_from_the_real_local_offer(discovery_k
         if (fmt.encoding, fmt.sample_rate, fmt.channels) == ("L16", 8000, 1)
     )
     answer = _peer_sdp(payload_type=mapping.payload_type)
-    selected = sdp.negotiate_answer_directional(
+    selected = media_inputs.negotiate_answer_directional(
         answer,
         local_send,
         local_recv,
@@ -430,7 +431,7 @@ def test_offer_maxptime_is_safe_for_every_receivable_mapping():
     hint = sdp.RtpPcmFormat(111, "L16", 192000, 2, 10)
     receive = local_rtp_audio_candidates(preferred, hints=(hint,), receive=True)
     assert any((fmt.sample_rate, fmt.channels) == (192000, 2) for fmt in receive)
-    offer = sdp.build_offer_directional(
+    offer = media_inputs.build_offer_directional(
         "192.0.2.1",
         "192.0.2.1",
         40000,

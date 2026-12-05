@@ -119,7 +119,7 @@ async def test_non_numeric_saved_value_is_blank_editable_and_not_reflected(hass,
     (None, "trunk_dtmf_retired", "Telefono casa"),
 ])
 async def test_retired_menu_notice_matches_actual_destination(hass, destination, kind, display):
-    from custom_components.voip_stack.repairs import async_report_trunk_menu_retired
+    from custom_components.voip_stack.ha.configuration.trunk_config import async_report_trunk_menu_retired
 
     entry = MockConfigEntry(domain="voip_stack", title="Casa", data={})
     entry.add_to_hass(hass)

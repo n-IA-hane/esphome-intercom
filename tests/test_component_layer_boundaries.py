@@ -15,11 +15,10 @@ SDP_DEPENDENCIES = {
     "sdp_document": set(),
     "sdp_types": set(),
     "sdp_parser": {"sdp_document", "sdp_types"},
-    "sdp_audio_facts": {"sdp_parser", "sdp_types"},
-    "sdp_audio": {"sdp_document", "sdp_parser", "sdp_types", "sdp_audio_facts"},
+    "sdp_audio_facts": {"sdp_document", "sdp_parser", "sdp_types"},
     "sdp_video": {"sdp_parser", "sdp_types"},
     "sdp_composer": {
-        "sdp_document", "sdp_parser", "sdp_types", "sdp_audio", "sdp_video",
+        "sdp_document", "sdp_parser", "sdp_types", "sdp_video",
         "sdp_audio_facts",
     },
 }
@@ -44,7 +43,7 @@ def test_audio_facts_transitive_dependencies_remain_acyclic_protocol_leaves():
     prefix = "custom_components.voip_stack.core."
     allowed = {
         "sdp_audio_facts", "sdp_parser", "sdp_document", "sdp_types",
-        "audio_format", "imageattr", "media.codecs", "media.payload_map",
+        "audio_format", "imageattr", "rtp_codecs", "rtp_payload_map",
     }
 
     def module_path(module):
@@ -79,7 +78,7 @@ def test_audio_facts_transitive_dependencies_remain_acyclic_protocol_leaves():
 
 
 def test_shared_call_events_do_not_import_the_websocket_command_adapter():
-    tree = ast.parse((ROOT / "call_events.py").read_text())
+    tree = ast.parse((ROOT / "ha/presentation/call_events.py").read_text())
     assert not any(
         isinstance(node, ast.ImportFrom)
         and node.level == 1
@@ -94,7 +93,7 @@ def test_shared_call_events_do_not_import_the_websocket_command_adapter():
 def test_native_service_execution_is_confined_to_the_esphome_adapter():
     unexpected = []
     for path in ROOT.rglob("*.py"):
-        if path.name == "esphome_native.py":
+        if path == ROOT / "ha/device/esphome_native.py":
             continue
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -106,7 +105,7 @@ def test_native_service_execution_is_confined_to_the_esphome_adapter():
 def test_saved_dashboard_exports_are_confined_to_the_lovelace_adapter():
     unexpected = []
     for path in ROOT.rglob("*.py"):
-        if path.name == "lovelace_adapter.py":
+        if path == ROOT / "ha/web/lovelace_adapter.py":
             continue
         if any(
             isinstance(node, ast.Name) and node.id == "LOVELACE_DATA"

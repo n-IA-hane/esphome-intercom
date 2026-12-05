@@ -1,12 +1,14 @@
 """DID policy follows the configured SIP field after trunk trust is established."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
 from .voip_phase1_support import audio_format, sdp, sip, sip_listener
-from custom_components.voip_stack.inbound_identity import (
+from custom_components.voip_stack.drivers.sip.inbound_identity import (
     apply_inbound_identity, identity_fields, normalized_did_config,
 )
 
@@ -172,7 +174,7 @@ async def test_real_udp_invite_exposes_distinct_to_did_and_quiesces_after_error_
 async def test_delayed_ack_keeps_initial_custom_did_with_contact_ruri_and_changed_header():
     sent, initial_invites, accepted = [], [], []
     pcm = audio_format.AudioFormat(8000, frame_ms=20)
-    local_offer = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", 44000, [pcm], [pcm])
+    local_offer = media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", 44000, [pcm], [pcm])
 
     async def accept_answer(invite):
         accepted.append(invite)

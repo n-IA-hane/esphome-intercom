@@ -1,15 +1,18 @@
 """Pickup and paging inherit the same ringing policy as ordinary phone calls."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import pytest
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack import paging, services
-from custom_components.voip_stack.call_pickup import _pickup_group_phone
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.paging_config import normalize_paging_group
-from custom_components.voip_stack.phone_policy import PhonePolicy
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack.ha.services import paging
+from custom_components.voip_stack.ha.services.pickup import pickup_phone
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
 from .test_automation_originate_ha import lab as lab, tts_fixture
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
@@ -55,55 +58,72 @@ async def test_pickup_override_reaches_the_existing_forward_owner(browser_lab, o
         "device_id": picker.device_id, "target_device_id": target.device_id,
         "answer_timeout": override,
     }, blocking=True, return_response=True))
+    invited = asyncio.create_task(lab.phones[1].invited.wait())
     try:
-        await asyncio.wait_for(lab.phones[1].invited.wait(), 2)
+        async with asyncio.timeout(2):
+            await asyncio.wait((invited, task), return_when=asyncio.FIRST_COMPLETED)
+            if task.done():
+                await task
+            assert invited.done()
         await asyncio.sleep(.2)
         assert not task.done(), "The explicit pickup value must override the account's .1-second limit"
         assert not any(request.method == "CANCEL" for request in lab.phones[1].requests)
         lab.phones[1].answer()
         result = await asyncio.wait_for(task, 3)
         assert result["state"] == "in_call" and result["call_id"] == session.call_id
-        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+        await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
     finally:
+        invited.cancel()
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(invited, task, return_exceptions=True)
 
 
 @pytest.mark.parametrize("override", [None, 0])
-async def test_group_pickup_inherits_or_disables_its_single_callback_limit(lab, monkeypatch, override):
-    from custom_components.voip_stack import softphone_commands
+async def test_group_pickup_inherits_or_disables_its_single_callback_limit(
+    lab, monkeypatch, hass_admin_user, override,
+):
+    async with prepare_browser_group(lab, hass_admin_user) as group:
+        session, route, dial = group.session, group.route, group.dial
+        picker = group.endpoints[2]
+        lab.runtime.transport_config["default_ringing_timeout"] = .05
+        entered = asyncio.Event()
+        prepare_document = dial.offers.prepare
 
-    lab.runtime.transport_config["default_ringing_timeout"] = .05
-    session, route, gate, (_, _, picker) = prepare_browser_group(lab)
-    entered = asyncio.Event()
+        async def pending_preparation(leg, choice):
+            prepared = await prepare_document(leg, choice)
+            if prepared.session is session and leg.endpoint_id == picker.endpoint_id:
+                prepared.validate()
+                assert dial.offers.pending[leg.candidate_id].prepared is prepared
+                entered.set()
+                await asyncio.Event().wait()
+            return prepared
 
-    async def pending_command(*_args, **_kwargs):
-        entered.set()
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(softphone_commands, "async_resolve_browser_call_command", pending_command)
-    data = {"device_id": picker.device_id, "media_client_id": "picker"}
-    if override is not None:
-        data["answer_timeout"] = override
-    task = asyncio.create_task(_pickup_group_phone(ServiceCall(lab.hass, "voip_stack", "pickup", data), picker, session))
-    try:
-        await asyncio.wait_for(entered.wait(), 1)
-        await asyncio.sleep(.15)
-        if override == 0:
-            assert not task.done()
-        else:
-            assert task.done(), "An inherited group pickup must not keep an implicit 30-second limit"
-            with pytest.raises(TimeoutError):
-                await task
-        assert not route["future"].done() and not gate.closed
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        monkeypatch.setattr(dial.offers, "prepare", pending_preparation)
+        data = {"device_id": picker.device_id,
+            "media_client_id": group.documents[picker.endpoint_id]}
+        if override is not None:
+            data["answer_timeout"] = override
+        call = ServiceCall(lab.hass, "voip_stack", "pickup", data, context=group.context)
+        task = asyncio.create_task(pickup_phone(call, picker, session))
+        group.tasks.append(task)
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            await asyncio.sleep(.15)
+            if override == 0:
+                assert not task.done()
+            else:
+                assert task.done(), "An inherited group pickup must not keep an implicit 30-second limit"
+                with pytest.raises(TimeoutError):
+                    await task
+            assert not route.future.done() and not dial.closed and dial.accepting
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.parametrize("override", [None, 0, .5])
 async def test_sip_announcement_inherits_or_overrides_the_account_budget(lab, monkeypatch, override):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     tts_fixture(monkeypatch, lab)
     lab.runtime.transport_config["default_ringing_timeout"] = .1
     phone = lab.phones[0]

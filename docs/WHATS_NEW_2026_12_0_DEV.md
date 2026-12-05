@@ -47,15 +47,17 @@ can use the same account without creating another extension or queue agent.
 The first client to answer owns the media; opening another card observes that
 call without taking over its microphone or speaker.
 
-A saved card association keeps the account callable with every browser closed.
-An HA automation can notify you, then opening the card recovers the current
-ringing call while its configured timeout still allows an answer.
+Account availability now requires a valid SIP registration or a live associated
+HA document. A saved card binding alone does not keep closed browsers online.
+Cards, dashboards and popups share the document's presence, command operation
+and ordered state store. Automatic answer remains active without a mounted
+card; media readiness and HA authorization still govern the answer itself.
 
 An account and a physical phone have separate HA devices. The account owns its
 extension, DND, routing, mailbox and queue state. The physical phone owns its
 model, managed line positions and programmable keys. See
-[accounts and clients](ACCOUNTS_AND_CLIENTS.md) for migration and reception with
-closed browsers.
+[accounts and clients](ACCOUNTS_AND_CLIENTS.md) for migration, live document presence and
+unavailable/no-answer routing.
 
 Managed ESPHome phones now use ordinary SIP REGISTER too. With automatic
 registration enabled, HA provisions its named line through the existing native

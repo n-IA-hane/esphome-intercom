@@ -1,6 +1,9 @@
 """Native HA admission proves notifications, wire refusal and secure-only cleanup."""
 from __future__ import annotations
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from hashlib import md5
 import re
@@ -11,8 +14,8 @@ from homeassistant.components import persistent_notification
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
 from .test_automation_originate_ha import PHONE_PASSWORD, lab as lab
 
 pytestmark = pytest.mark.ha
@@ -32,7 +35,7 @@ def independent_digest(challenge, uri, password, count):
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])
 async def test_invite_block_uses_public_notification_and_does_not_allocate_calls(lab, transport):
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     notifications = []
     unsubscribe = persistent_notification.async_register_callback(lab.hass,
         lambda update, values: notifications.extend(values.values()))
@@ -91,7 +94,7 @@ async def test_invite_block_uses_public_notification_and_does_not_allocate_calls
         assert len(registrar.nonces) == count
         assert len(notifications) == 1 and "127.0.0.1" in notifications[0]["message"]
         assert "300" in notifications[0]["message"]
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not any(phone.invites for phone in lab.phones)
     finally:
         unsubscribe()

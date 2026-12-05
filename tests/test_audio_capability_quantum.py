@@ -1,5 +1,7 @@
 """Generic packetization derives representable source-sample quanta."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import importlib
 
 import pytest
@@ -30,7 +32,7 @@ def test_unknown_11025hz_offer_without_ptime_derives_finite_packetization(bounds
         "a=rtpmap:96 L16/11025/1\r\n" + bounds
     )
 
-    selected = sdp.negotiate_directional(
+    selected = media_inputs.negotiate_directional(
         offer, preferred, preferred, local_capabilities=HA_AUDIO_CAPABILITIES
     )
 

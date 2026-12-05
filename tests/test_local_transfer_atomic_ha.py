@@ -1,20 +1,25 @@
 """Atomic local transfer publication failure preserves both existing calls."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
 import asyncio
+from dataclasses import replace
 import struct
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.sip_stun import is_stun_message
-from custom_components.voip_stack.local_call_media import LocalAudioContract
-from custom_components.voip_stack.local_transfer import try_local_audio_transfer
-from custom_components.voip_stack.sip_client_types import SipDialog
+from custom_components.voip_stack.pbx.bridge.participation import select_participant
+from custom_components.voip_stack.pbx.transfer import attended_transfer
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client_types import SipDialog
 from .test_automation_originate_ha import lab as lab
 from .test_rtp_ownership_stress_ha import _exchange, _new_audio_relay, _peer_socket
 
@@ -35,17 +40,24 @@ def _client(wire_id, audio):
     async def wait_for_dialog_termination():
         await ended.wait()
         return "remote_hangup"
-    return SimpleNamespace(dialog=dialog, close=AsyncMock(),
-        terminate=AsyncMock(side_effect=lambda **_kwargs: ended.set()),
-        wait_for_dialog_termination=wait_for_dialog_termination,
-        async_update_connected_identity=AsyncMock(),
-        _incoming_refer_task=None, incoming_refer_dialog=None, _closing=False,
-        dialog_ids=SimpleNamespace(call_id=wire_id, local_tag="pbx", remote_tag=wire_id),
-        on_refer=None, on_media_update=None, on_connected_identity=None,
-        on_info_dtmf=None, on_info_video=None)
+    client = SipCallClient(local_ip="127.0.0.1", local_name="pbx",
+        local_sip_port=0, local_rtp_port=audio.local_port,
+        call_id=wire_id, video_formats=())
+    client.dialog = dialog
+    # Install this side's complete accepted UAC description before publishing
+    # the client on the already-running permanent RTP participant.
+    audio.prepare_media_update(dialog).commit()
+    client.audio_media = audio
+    # Control only peer signaling completion. Media binding, permanent-owner
+    # retirement and the captured SIP client's close path remain real.
+    client.terminate = AsyncMock(side_effect=lambda **_kwargs: ended.set())
+    client.wait_for_dialog_termination = wait_for_dialog_termination
+    client.async_update_connected_identity = AsyncMock()
+    client.close = AsyncMock(wraps=client.close)
+    return client
 
 
-@pytest.mark.parametrize("failure", ["absorb_consultation", "attach_relay", "register_bridge", "flush"])
+@pytest.mark.parametrize("failure", ["absorb_consultation", "attach_relay", "relationships", "flush"])
 async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeypatch, failure):
     """Faults after DTMF serialization restore exact owners, sockets and PCM."""
     peers = [_peer_socket() for _ in range(4)]
@@ -58,16 +70,15 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
         second = await _new_audio_relay(lab, consultation.call_id, ("consult", "c"), peers[2:], connections)
         for session, wire_id, connection in ((original, "a", first), (consultation, "c", second)):
             client = _client(wire_id, connection.right_media)
-            lab.calls.add_leg(session.call_id, wire_id, role="callee", state="in_call")
-            lab.calls.attach_sip_client(session.call_id, wire_id, client, role="callee", state="in_call")
+            lab.calls.add_leg(session.call_id, wire_id, kind=LegKind.SIP, role="callee", state="in_call")
+            sip_calls.attach_sip_client(lab.calls, session.call_id, wire_id, client, role="callee", state="in_call")
             lab.calls.set_bridge_link(session.call_id, wire_id)
             lab.calls.attach_relay(session.call_id, connection)
         source_client = _client(original.call_id, first.left_media)
-        lab.calls.attach_sip_client(original.call_id, original.call_id, source_client,
+        sip_calls.attach_sip_client(lab.calls, original.call_id, original.call_id, source_client,
                                     role="caller", state="in_call")
         retained = first.right_media
-        retained.prepare_media_update(LocalAudioContract.from_dialog(original.legs["a"].dialog.dialog)).commit()
-        ports = set(lab.runtime.rtp_port_pool["used"])
+        ports = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
         audio_legs = (first.left_media, first.right_media, second.left_media, second.right_media)
         identities = tuple((audio, audio.receiver, audio.encoder, audio.sender,
             audio.stream.rtp_transport, audio.stream.rtcp_transport,
@@ -79,27 +90,32 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
         for index, (connection, source, target, side) in enumerate(routes):
             await _exchange(connection, source, target, side, 1, 1000 + index, 100 + index)
 
-        grant = SimpleNamespace(original=original, consultation=consultation,
-            pending_call_id="", endpoint_id="", current=lambda: True)
+        async def transfer_membership():
+            return await attended_transfer(original,
+                select_participant(original, leg_id=original.call_id), consultation,
+                consultation_operator=select_participant(consultation, leg_id=consultation.call_id),
+                authorize=lambda: True)
         assert lab.calls.bridge_for(original.call_id) == (original.call_id, "a")
         assert lab.calls.bridge_for(consultation.call_id) == (consultation.call_id, "c")
-        assert lab.calls.sip_client_for("a") is original.legs["a"].dialog
-        assert lab.calls.sip_client_for("c") is consultation.legs["c"].dialog
+        assert sip_calls.sip_client_for(lab.calls, "a") is original.legs["a"].dialog
+        assert sip_calls.sip_client_for(lab.calls, "c") is consultation.legs["c"].dialog
         assert {first.left_port, first.right_port, second.left_port, second.right_port} <= ports
         def fail(*_args, **_kwargs):
             raise RuntimeError("injected handoff failure")
 
         with monkeypatch.context() as scoped:
             if failure == "flush":
-                from custom_components.voip_stack.media_leg import MediaConnection
+                from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
                 scoped.setattr(MediaConnection, "flush", fail)
             elif failure == "absorb_consultation":
                 scoped.setattr(original, failure, fail)
+            elif failure == "relationships":
+                scoped.setattr(original, "relate_calls", fail)
             else:
                 scoped.setattr(lab.calls, failure, fail)
             if failure == "absorb_consultation":
                 with pytest.raises(RuntimeError, match="injected handoff failure"):
-                    await try_local_audio_transfer(lab.hass, lab.runtime, grant, None)
+                    await transfer_membership()
             else:
                 digit = retained.schedule_dtmf("5", duration_ms=40, connection=retained.attachment)
                 assert digit is not None
@@ -109,7 +125,7 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
                         raw = await loop.sock_recv(peers[1], 4096)
                         if not is_stun_message(raw) and rtp.parse_packet(raw).payload_type == 101:
                             break
-                transfer = asyncio.create_task(try_local_audio_transfer(lab.hass, lab.runtime, grant, None))
+                transfer = asyncio.create_task(transfer_membership())
                 await asyncio.sleep(0)
                 assert not transfer.done()
                 assert lab.calls.resource_for(original.call_id, "relay") is first
@@ -135,7 +151,7 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
         assert not original.retired_signaling_ids
         assert lab.calls.resource_for(original.call_id, "relay") is first
         assert lab.calls.resource_for(consultation.call_id, "relay") is second
-        assert lab.runtime.rtp_port_pool["used"] == ports
+        assert lab.runtime.rtp_port_pool.snapshot().used_ports == ports
         for audio, receiver, encoder, sender, transport, rtcp, protocol, control, fd, control_fd, attachment in identities:
             assert (audio.receiver, audio.encoder, audio.sender) == (receiver, encoder, sender)
             assert (audio.stream.rtp_transport, audio.stream.rtcp_transport) == (transport, rtcp)
@@ -155,15 +171,15 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
             await connection.stop()
         for peer in peers:
             peer.close()
-    assert not lab.runtime.rtp_port_pool["used"]
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("transferor", ["caller", "callee"])
 async def test_transfer_keeps_original_identity_both_media_legs_and_rejects_stale_control(lab, transferor):
     """Real RTP/RTCP continuity with controlled REFER completion and late BYE."""
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack.call_state import validate_call_snapshot
-    from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
+    from custom_components.voip_stack.ha.runtime.call_guards import validate_call_snapshot
+    from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
 
     peers = [_peer_socket() for _ in range(4)]
     connections = []
@@ -176,7 +192,7 @@ async def test_transfer_keeps_original_identity_both_media_legs_and_rejects_stal
         for session, connection, wire_id in ((original, first, "a"), (consultation, second, "c")):
             for identity, audio, role in ((session.call_id, connection.left_media, "caller"),
                                           (wire_id, connection.right_media, "callee")):
-                lab.calls.attach_sip_client(session.call_id, identity, _client(identity, audio),
+                sip_calls.attach_sip_client(lab.calls, session.call_id, identity, _client(identity, audio),
                                             role=role, state="in_call")
             lab.calls.set_bridge_link(session.call_id, wire_id)
             lab.calls.attach_relay(session.call_id, connection)
@@ -193,9 +209,10 @@ async def test_transfer_keeps_original_identity_both_media_legs_and_rejects_stal
         finished_refer = asyncio.Event()
         transaction = asyncio.create_task(finished_refer.wait())
         retiring.dialog._incoming_refer_task = transaction
-        grant = SimpleNamespace(original=original, consultation=consultation,
-            pending_call_id="", endpoint_id="", current=lambda: True, release=lambda: None)
-        result = await try_local_audio_transfer(lab.hass, lab.runtime, grant, retiring.dialog)
+        result = await attended_transfer(original,
+            select_participant(original, leg_id=retiring_id), consultation,
+            consultation_operator=select_participant(consultation, leg_id=consultation.call_id),
+            authorize=lambda: True, transaction=transaction)
         assert result.accepted and result.retained_call
         assert lab.calls.get_session("original") is original and original.live
         assert original.absorbed_call_ids == ("consultation",)
@@ -236,4 +253,70 @@ async def test_transfer_keeps_original_identity_both_media_legs_and_rejects_stal
             await connection.stop()
         for peer in peers:
             peer.close()
-    assert not lab.runtime.rtp_port_pool["used"]
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+async def test_attended_connection_notifies_both_reused_sip_driver_identities(lab):
+    """The reused destination receives its new peer without replacing either dialog."""
+    peers = [_peer_socket() for _ in range(4)]
+    connections = []
+    original = lab.calls.upsert("identity-original", owner="bridge", state="in_call",
+        caller="Operator", callee="Retained peer")
+    consultation = lab.calls.upsert("identity-consultation", owner="bridge", state="in_call",
+        caller="Operator", callee="Destination peer")
+    clients = {}
+    try:
+        first = await _new_audio_relay(lab, original.call_id, (original.call_id, "retained-peer"), peers[:2], connections)
+        second = await _new_audio_relay(lab, consultation.call_id, (consultation.call_id, "destination-peer"), peers[2:], connections)
+        for session, relay, target in ((original, first, "retained-peer"), (consultation, second, "destination-peer")):
+            for wire, audio, role in ((session.call_id, relay.left_media, "caller"),
+                                      (target, relay.right_media, "callee")):
+                client = _client(wire, audio)
+                user = "retained" if wire == "retained-peer" else "destination" if wire == "destination-peer" else "operator"
+                display = "Retained peer" if user == "retained" else "Destination peer" if user == "destination" else "Operator"
+                client.dialog = replace(client.dialog, remote_uri=f"sip:{user}@192.0.2.20",
+                    peer_supports_from_change=True)
+                client._dialog_remote_display_name = display
+                clients[wire] = client
+                sip_calls.attach_sip_client(lab.calls, session.call_id, wire, client, role=role, state="in_call")
+            lab.calls.set_bridge_link(session.call_id, target)
+            lab.calls.attach_relay(session.call_id, relay)
+        retained = original.legs["retained-peer"]
+        destination = consultation.legs["destination-peer"]
+        before = tuple((leg, leg.dialog.dialog, leg.dialog.dialog_ids.call_id,
+            leg.dialog.dialog_ids.local_tag, leg.dialog.dialog_ids.remote_tag,
+            leg.media.audio, leg.media.audio.sender, leg.media.audio.stream.rtp_socket.fileno(),
+            leg.media.audio.stream.rtcp_socket.fileno()) for leg in (retained, destination))
+        outcome = await attended_transfer(original,
+            select_participant(original, leg_id=original.call_id), consultation,
+            consultation_operator=select_participant(consultation, leg_id=consultation.call_id),
+            authorize=lambda: True)
+        assert outcome.accepted and outcome.receipt.current
+        async with asyncio.timeout(2):
+            while not clients["retained-peer"].async_update_connected_identity.await_count:
+                await asyncio.sleep(.005)
+        forward = clients["retained-peer"].async_update_connected_identity.await_args
+        assert forward.args == ("Destination peer", "sip:destination@192.0.2.20")
+        reverse = clients["destination-peer"].async_update_connected_identity
+        reverse.assert_awaited_once()
+        assert reverse.await_args.args == ("Retained peer", "sip:retained@192.0.2.20")
+        for leg, dialog, wire, local_tag, remote_tag, audio, sender, fd, control_fd in before:
+            assert original.legs[leg.leg_id] is leg
+            assert (leg.dialog.dialog.send_format, leg.dialog.dialog.recv_format,
+                leg.dialog.dialog.local_rtp_port, leg.dialog.dialog.remote_rtp_host,
+                leg.dialog.dialog.remote_rtp_port) == (dialog.send_format, dialog.recv_format,
+                dialog.local_rtp_port, dialog.remote_rtp_host, dialog.remote_rtp_port)
+            assert (leg.dialog.dialog_ids.call_id, leg.dialog.dialog_ids.local_tag,
+                leg.dialog.dialog_ids.remote_tag) == (wire, local_tag, remote_tag)
+            assert leg.media.audio is audio and audio.sender is sender
+            assert (audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno()) == (fd, control_fd)
+        assert original.metadata["connected_party"] == "Destination peer"
+    finally:
+        for session in tuple(lab.calls.sessions.values()):
+            await lab.calls.terminate_call_wait(session.call_id,
+                intent=legacy_intent_for(lab.calls.terminate_call_wait, "identity_cleanup"))
+        for relay in connections:
+            await relay.stop()
+        for peer in peers:
+            peer.close()
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports

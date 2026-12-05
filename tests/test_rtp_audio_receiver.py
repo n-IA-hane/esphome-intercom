@@ -7,7 +7,7 @@ import pytest
 
 from .voip_phase1_support import _load_intercom_module, sdp, sip_client
 
-RtpAudioReceiver = _load_intercom_module("rtp_audio_receiver").RtpAudioReceiver
+RtpAudioReceiver = _load_intercom_module("core.media.rtp_audio_receiver").RtpAudioReceiver
 
 
 def fmt(pt, encoding, rate=8000, channels=1, frame_ms=20):
@@ -162,7 +162,7 @@ def test_unnegotiated_or_malformed_payload_rejected(pt, payload):
 
 
 def test_renegotiation_overlap_expires_and_normalizes(monkeypatch):
-    module = _load_intercom_module('rtp_audio_receiver')
+    module = _load_intercom_module('core.media.rtp_audio_receiver')
     clock = [100.0]
     monkeypatch.setattr(module, 'monotonic', lambda: clock[0])
     old, new = fmt(97, 'PCM', 16000), fmt(0, 'PCMU')

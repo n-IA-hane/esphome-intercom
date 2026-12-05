@@ -10,11 +10,12 @@ from unittest.mock import AsyncMock
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from custom_components.voip_stack.core import rtp, sdp, sip
-from custom_components.voip_stack.sip_listener import SipInvite
-from custom_components.voip_stack import media_renegotiation
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
+from custom_components.voip_stack.ha.media import media_renegotiation
 from custom_components.voip_stack.core.sip_dialog import prepared_media_is_current
-from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
+from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection, video_leg
 
 pytestmark = pytest.mark.ha
 
@@ -47,12 +48,12 @@ def datagram():
 
 @pytest.fixture
 async def pending_media(hass, socket_enabled):
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.sip_bridge import acquire_leg_audio
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_audio
 
     probe = datagram()
     base_port = probe.getsockname()[1]
@@ -62,15 +63,20 @@ async def pending_media(hass, socket_enabled):
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
     entry.runtime_data = runtime
-    registry = runtime.sip = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = runtime.sip = CallRegistry(allow_dark_sessions=True)
+    from custom_components.voip_stack.ha.composition.driver_composition import compose_leg_drivers
+    from custom_components.voip_stack.drivers.sip.hold import adopt_sip_media
+    compose_leg_drivers(hass, runtime)
     previous = _invite()
     session = registry.upsert(previous.call_id, state="in_call", owner="automation")
-    registry.observe_leg(session.call_id, previous.call_id, role="caller", sip_call_id=previous.call_id)
+    registry.observe_leg(session.call_id, previous.call_id, kind=LegKind.SIP, role="caller", sip_call_id=previous.call_id)
     registry.set_pending_invite(previous.call_id, previous)
-    ports = RtpPortReservation.allocate(hass)
+    ports = reserve_rtp_ports(hass)
     audio = acquire_leg_audio(hass, previous, ports.ports[0], reservation=ports)
     ports.release()
     await audio.start()
+    driver = session.legs[previous.call_id].driver
+    assert adopt_sip_media(driver, previous).current
     descriptor = {"audio_leg": audio, "local_rtp_port": audio.local_port,
         "invite": previous, "final_response_sent": True, "audio_rtp_source": audio.sender}
     registry.attach_media(previous.call_id, descriptor, provisional=True)
@@ -80,8 +86,8 @@ async def pending_media(hass, socket_enabled):
     finally:
         await registry.shutdown()
         assert not registry.sessions
-        assert not runtime.rtp_port_pool.get("used")
-        assert not runtime.rtp_port_pool.get("streams")
+        assert not runtime.rtp_port_pool.snapshot().used_ports
+        assert not runtime.media_streams.snapshot()
 
 
 def with_video(invite, port):
@@ -108,26 +114,37 @@ async def prepare(hass, lab, previous, accepted):
 
 @pytest.mark.parametrize("new_owner", ["application", "browser", "policy"])
 async def test_pending_owner_changed_before_acceptance_keeps_successor_intact(hass, pending_media, new_owner):
-    from custom_components.voip_stack.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    from custom_components.voip_stack.pbx.call.operations import OperationRevoked
     lab = pending_media
     accepted = _invite(payload=97, rate=16000, frame_ms=10, port=42000)
     result = await prepare(hass, lab, lab.previous, accepted)
     current, address = lab.audio.contract, identity(lab.audio.stream)
     media = None
     if new_owner == "application":
-        media = LocalCallMedia(hass, invite=lab.previous, audio_leg=lab.audio,
-            local_rtp_port=lab.audio.local_port, reservation=None, on_complete=AsyncMock())
+        media = bind_local_call_media(
+            hass, invite=lab.previous, port=lab.audio, reservation=None,
+            session_id=lab.previous.call_id, leg_id=lab.previous.call_id, on_complete=AsyncMock(),
+        )
         await media.start()
         lab.registry.attach_relay(lab.session.call_id, media)
     elif new_owner == "browser":
         lab.registry.attach_media(lab.session.call_id, {"audio_leg": lab.audio,
             "local_rtp_port": lab.audio.local_port, "endpoint_id": "new-browser"})
     else:
-        lab.registry.transition(lab.session.call_id, owner="queue", state="in_call")
+        previous_control = lab.session.control
+        lab.session.describe_owner("queue")
+        assert lab.session.control is previous_control
+        lab.session.install_application_control(SimpleNamespace(session=lab.session))
+        assert lab.session.control is not previous_control
     try:
         assert not prepared_media_is_current(result.validate)
-        with pytest.raises(RuntimeError, match="owner|changed"):
-            await result.commit()
+        if new_owner == "policy":
+            with pytest.raises(OperationRevoked):
+                await result.commit()
+        else:
+            with pytest.raises(RuntimeError, match="owner|changed"):
+                await result.commit()
         assert lab.audio.contract is current and identity(lab.audio.stream) == address
         assert lab.registry.artifact_for(lab.session.call_id, "pending_invite") is lab.previous
     finally:
@@ -145,10 +162,11 @@ async def test_pending_video_uses_one_real_stream_through_removal_and_resume(has
     stream = owner.video
     address = identity(stream)
     audio_address = identity(lab.audio.stream)
-    used = set(lab.runtime.rtp_port_pool["used"])
+    used = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
     assert stream.attachment is None and video_leg(stream).peer is None
     try:
         await result.commit()
+        result.commit_accepted(accepted)
         hold = stream.attachment.owner
         assert isinstance(hold, VideoHoldConnection) and hold.current
         assert lab.descriptor["invite"] is accepted
@@ -161,15 +179,17 @@ async def test_pending_video_uses_one_real_stream_through_removal_and_resume(has
                 await asyncio.sleep(0)
         removed = await prepare(hass, lab, accepted, lab.previous)
         await removed.commit()
+        removed.commit_accepted(lab.previous)
         assert video_leg(stream).peer is None
         assert stream.attachment.owner is hold and hold.current
-        assert identity(stream) == address and set(lab.runtime.rtp_port_pool["used"]) == used
+        assert identity(stream) == address and set(lab.runtime.rtp_port_pool.snapshot().used_ports) == used
         assert lab.descriptor["local_video_rtp_port"] == stream.local_port
         resumed = await prepare(hass, lab, lab.previous, accepted)
         await resumed.commit()
+        resumed.commit_accepted(accepted)
         assert stream.attachment.owner is hold and video_leg(stream).peer is not None
         assert identity(stream) == address and identity(lab.audio.stream) == audio_address
-        assert set(lab.runtime.rtp_port_pool["used"]) == used
+        assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == used
     finally:
         peer.close()
 
@@ -183,6 +203,7 @@ async def test_pending_video_rejects_retired_binding_without_accepting_sdp(hass,
     stream = lab.registry.get_leg_media(lab.session.call_id, accepted.call_id).video
     if phase == "next_revision":
         await result.commit()
+        result.commit_accepted(accepted)
         old = accepted
         result = await prepare(hass, lab, old, replace(accepted, remote_video_rtp_port=43002))
     else:
@@ -205,11 +226,8 @@ async def test_pending_video_rejects_retired_binding_without_accepting_sdp(hass,
 
 @pytest.mark.parametrize("video", [False, True])
 async def test_complete_pending_contract_reaches_cached_application_with_actual_udp(hass, pending_media, video):
-    from custom_components.voip_stack.local_application import LocalCallApplication
-    from custom_components.voip_stack.roster import RosterEntry
-
-    class Application(LocalCallApplication):
-        owner = "automation"
+    from custom_components.voip_stack.ha.composition.automation_application import attach_automation_application
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     lab = pending_media
     loop = asyncio.get_running_loop()
@@ -224,12 +242,13 @@ async def test_complete_pending_contract_reaches_cached_application_with_actual_
             audio_rtcp_allowed=True, audio_rtcp_min_interval=2.5)
         if video:
             accepted = with_video(accepted, video_peer.getsockname()[1])
-        application = Application(hass, lab.session, lab.previous,
-            RosterEntry("automation:test", name="Automation"), "127.0.0.1", answered=True)
-        lab.session.control.bind_application(application)
+        application = attach_automation_application(hass, lab.session, lab.previous,
+            RosterEntry("automation:test", name="Automation", metadata={"automation_timeout": 30}), "127.0.0.1")
+        assert application.answered and application.commit_receipt.current
         assert lab.session.control.application is application
         result = await prepare(hass, lab, lab.previous, accepted)
         await result.commit()
+        result.commit_accepted(accepted)
         assert lab.descriptor["invite"] is accepted
         assert lab.registry.artifact_for(lab.session.call_id, "pending_invite") is accepted
         assert lab.audio.contract.dtmf_direction == accepted.dtmf_direction
@@ -243,7 +262,7 @@ async def test_complete_pending_contract_reaches_cached_application_with_actual_
         assert application.invite is lab.previous
         await application.answer()
         media = application.media
-        from custom_components.voip_stack.sip_local_media import same_media_contract
+        from custom_components.voip_stack.drivers.sip.sip_local_media import same_media_contract
         assert same_media_contract(media.invite, accepted)
         assert same_media_contract(application.invite, accepted)
         assert media.audio_leg is lab.audio and identity(lab.audio.stream) == address

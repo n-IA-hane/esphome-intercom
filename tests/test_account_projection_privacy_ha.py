@@ -1,5 +1,8 @@
 """Account streams retain native HA permission boundaries with diagnostics on."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from copy import deepcopy
 import json
 from types import SimpleNamespace
@@ -17,8 +20,8 @@ pytestmark = pytest.mark.ha
 
 
 def connection_for(hass, phones, *, control=False, admin=None):
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
 
     entities = er.async_get(hass)
     own = entities.async_get_or_create("sensor", "voip_stack", "private_kitchen")
@@ -42,7 +45,7 @@ def connection_for(hass, phones, *, control=False, admin=None):
 
 def add_dialog(phones, endpoint_id, identity, *, pending=False):
     from custom_components.voip_stack.core.sdp import RtpPcmFormat
-    from custom_components.voip_stack.sip_client import SipCallClient, SipDialog
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDialog
 
     wire_id = identity + "-wire"
     client = SipCallClient(local_ip="192.0.2.1", local_name="Test", local_sip_port=5060,
@@ -59,7 +62,7 @@ def add_dialog(phones, endpoint_id, identity, *, pending=False):
         call = phones.calls.upsert(identity, state="calling" if pending else "in_call",
             owner="bridge", caller="Peer", callee=endpoint_id, dest_endpoint_id=endpoint_id)
         phones.calls.claim_endpoint(identity, endpoint_id, role="destination")
-        phones.calls.attach_sip_client(identity, wire_id, client, state=call.state)
+        sip_calls.attach_sip_client(phones.calls, identity, wire_id, client, state=call.state)
     return call, wire_id
 
 
@@ -69,8 +72,9 @@ def add_dialog(phones, endpoint_id, identity, *, pending=False):
 async def test_account_snapshots_and_queued_pushes_exclude_foreign_owners(
     hass, phones, hass_admin_user, debug, role, pending,
 ):
-    from custom_components.voip_stack import websocket_api as api
-    from custom_components.voip_stack.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.web import websocket_api as api
+    from custom_components.voip_stack.ha.presentation import browser_phone_projection
+    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
 
     connection, events, results, own, denied = connection_for(
         hass, phones, control=role == "controller", admin=hass_admin_user if role == "admin" else None)
@@ -83,13 +87,13 @@ async def test_account_snapshots_and_queued_pushes_exclude_foreign_owners(
     try:
         # Opening a controller stream adds its own presence after its initial
         # payload. Settle that local update before the foreign-call comparison.
-        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, api._ha_softphone_state(hass, "kitchen"))
+        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, browser_phone_projection._ha_softphone_state(hass, "kitchen"))
         await hass.async_block_till_done()
         before = deepcopy(events[-1])
         assert own_wire in before["pending_call_ids" if pending else "active_call_ids"]
         foreign, foreign_wire = add_dialog(phones, "office", "denied-office", pending=pending)
         await hass.async_block_till_done()
-        assert api._ha_softphone_state(hass, "kitchen") == {
+        assert browser_phone_projection._ha_softphone_state(hass, "kitchen") == {
             key: value for key, value in before.items() if key != "can_control"
         }, "A denied account must not change an account snapshot or its counts"
         assert events[-1] == before
@@ -114,8 +118,8 @@ async def test_account_snapshots_and_queued_pushes_exclude_foreign_owners(
 
 
 async def test_native_access_revocation_closes_account_stream_before_push(hass, phones):
-    from custom_components.voip_stack import websocket_api as api
-    from custom_components.voip_stack.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.web import websocket_api as api
+    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
 
     connection, events, _, own, _ = connection_for(hass, phones)
     api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 3, "endpoint_id": "kitchen"})

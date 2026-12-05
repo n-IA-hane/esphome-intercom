@@ -1,16 +1,22 @@
 """Audio pickup reconnects the retained canonical RTP and RTCP owner."""
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+from .test_parking_browser_rollback_ha import install_documents, originate_document, sip_participant
 import asyncio
 import json
 import struct
+from types import SimpleNamespace
 
 import pytest
 
 from custom_components.voip_stack.core import rtp
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.parking_lot import ParkingError
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.pbx.park import ParkingError
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from .test_browser_logical_availability_ha import resources
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
@@ -53,31 +59,24 @@ async def measured_duplex(runtime, relay, *, sequence=100):
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("outcome", ["answer", "reject", "cancel"])
-async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, tmp_path, outcome):
+async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, tmp_path, outcome, hass_admin_user):
     runtime = queue_lab
     operator = PhoneEndpoint(endpoint_id="audio-pickup-operator", username="audio-pickup-operator",
         name="Operator", device_id="audio-pickup-operator-device", kind=EndpointKind.BROWSER,
         availability="available", capabilities=frozenset({"audio", "dtmf"}))
-    runtime.runtime.endpoints.register(operator)
-    runtime.runtime.softphone_presence[operator.endpoint_id] = 1
-    runtime.roster.append(RosterEntry(operator.username, name=operator.name,
-        metadata={"local_ha": True, "endpoint_id": operator.endpoint_id}))
-    runtime.runtime.directory.replace(runtime.roster)
+    install_documents(runtime, operator, hass_admin_user, "audio-pickup-owner-client", "audio-pickup-next-client")
     receipt = {"outcome": outcome, "RTCP_interval": runtime.runtime.transport_config["audio_rtcp_min_interval"]}
     pickup = None
+    document = SimpleNamespace(lab=runtime, tasks=[], call_id="")
     def save():
         (tmp_path / "audio-pickup-owner-witness.json").write_text(json.dumps(receipt, indent=2) + "\n")
     try:
         assert receipt["RTCP_interval"] == 5
-        await runtime.hass.services.async_call("voip_stack", "call", {
-            "device_id": operator.device_id, "destination": "bedroom0",
-            "media_client_id": "audio-pickup-owner-client",
-        }, blocking=True)
-        call_id = runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
-        await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
+        await originate_document(document, operator, "audio-pickup-owner-client")
+        call_id = document.call_id
         session = runtime.calls.get_session(call_id)
         generation = session.generation
-        source_client = runtime.calls.sip_client_for(call_id)
+        source_client = sip_participant(runtime, call_id).dialog
         source_ids = source_client.dialog_ids
         result = await runtime.hass.services.async_call("voip_stack", "park", {
             "device_id": operator.device_id, "call_id": call_id,
@@ -96,7 +95,7 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
         rtcp_transport = rtcp_owner.transport
         rtcp_socket = rtcp_transport.get_extra_info("socket")
         ports = {audio.stream.local_port}
-        assert runtime.runtime.rtp_port_pool["used"] == ports
+        assert runtime.runtime.rtp_port_pool.snapshot().used_ports == ports
         rtp_socket = transport.get_extra_info("socket")
         rtp_fd = rtp_socket.fileno()
         receipt["before"] = {"call_id": call_id, "generation": generation,
@@ -133,7 +132,7 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
             assert (audio, audio.receiver, audio.encoder, audio.sender,
                 audio.stream.rtp_transport, audio.stream.rtcp_transport, audio.stream.lease) == identities
             assert rtp_socket.fileno() == rtp_fd and not lease.released
-            assert runtime.runtime.rtp_port_pool["used"] == ports
+            assert runtime.runtime.rtp_port_pool.snapshot().used_ports == ports
             assert session.generation == generation and source_client.dialog_ids == source_ids
             assert set(session.endpoint_claims) == {"bedroom0"}
             receipt["after_rollback"] = {"slot": result["slot"], "owner": session.owner,
@@ -159,13 +158,13 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
         assert relay.right_media is not audio and relay.right_media.stream.lease is not lease
         assert not relay.right_media.stream.lease.released
         assert relay.right_media.rtcp is not rtcp_owner
-        destination_client = runtime.calls.sip_client_for(runtime.calls.bridge_link_for(call_id))
+        destination_client = sip_calls.sip_client_for(runtime.calls, runtime.calls.bridge_link_for(call_id))
         assert runtime.calls.get_leg_media(call_id, destination_client.dialog_ids.call_id).audio is relay.right_media
-        assert runtime.runtime.rtp_port_pool["used"] == {relay.left_port, relay.right_port}
+        assert runtime.runtime.rtp_port_pool.snapshot().used_ports == {relay.left_port, relay.right_port}
         receipt["after_pickup"] = {"owner": session.owner, "generation": session.generation,
             "RTCP_owner_id": id(relay.left_media.rtcp), "RTP_transport_id": id(relay.left_transport),
             "RTCP_transport_id": id(rtcp_owner.transport), "RTCP_fd": rtcp_socket.fileno(),
-            "reserved_ports": sorted(runtime.runtime.rtp_port_pool["used"]),
+            "reserved_ports": sorted(runtime.runtime.rtp_port_pool.snapshot().used_ports),
             "claims": dict(session.endpoint_claims)}
         receipt["duplex_PCM"] = await measured_duplex(runtime, relay)
         save()
@@ -175,13 +174,9 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
         assert resources(runtime)["call_scoped_quiescent"]
         assert not any(resources(runtime)["resource_counts"].values())
         receipt["cleanup"] = resources(runtime)
-        await runtime.hass.services.async_call("voip_stack", "call", {
-            "device_id": operator.device_id, "destination": "bedroom0",
-            "media_client_id": "audio-pickup-next-client",
-        }, blocking=True)
-        next_id = runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
+        await originate_document(document, operator, "audio-pickup-next-client")
+        next_id = document.call_id
         assert next_id and next_id != call_id
-        await wait_until(lambda: runtime.calls.get_session(next_id).state == "in_call")
         await runtime.hass.services.async_call("voip_stack", "hangup", {
             "device_id": operator.device_id, "call_id": next_id,
         }, blocking=True)
@@ -199,5 +194,9 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
             await asyncio.gather(pickup, return_exceptions=True)
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
-        assert not runtime.runtime.rtp_port_pool.get("used")
+                await runtime.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
+        for worker in document.tasks:
+            if not worker.done():
+                worker.cancel()
+        await asyncio.gather(*document.tasks, return_exceptions=True)
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports

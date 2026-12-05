@@ -10,13 +10,13 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtcp
 from custom_components.voip_stack.core.video_rtp import JpegDepacketizer, RtpSenderState, VideoAccessUnit
-from custom_components.voip_stack.video_receive import VideoReceiveHooks, VideoReceiveWorkers
-from custom_components.voip_stack.video_receive_diagnostics import VideoDiagnosticHooks, VideoReceiveDiagnostics
-from custom_components.voip_stack.video_receive_generation import VideoGenerationHooks, VideoGenerationUpdates
-from custom_components.voip_stack.video_receive_state import VideoReceiveRoute, VideoReceiveState, video_receive_counters
-from custom_components.voip_stack.video_rtcp_worker import VideoRtcpHooks, VideoRtcpWorkers
-from custom_components.voip_stack.video_ws_io import _ByteBudgetQueue, _RtpVideoProtocol
-from custom_components.voip_stack import video_ws_view as view
+from custom_components.voip_stack.drivers.ws.video_receive import VideoReceiveHooks, VideoReceiveWorkers
+from custom_components.voip_stack.ha.diagnostics.video_receive_diagnostics import VideoDiagnosticHooks, VideoReceiveDiagnostics
+from custom_components.voip_stack.drivers.ws.video_receive_generation import VideoGenerationHooks, VideoGenerationUpdates
+from custom_components.voip_stack.drivers.ws.video_receive_state import VideoReceiveRoute, VideoReceiveState, video_receive_counters
+from custom_components.voip_stack.drivers.ws.video_rtcp_worker import VideoRtcpHooks, VideoRtcpWorkers
+from custom_components.voip_stack.drivers.ws.video_ws_io import _ByteBudgetQueue, _RtpVideoProtocol
+from custom_components.voip_stack.ha.web import video_ws_view as view
 
 pytestmark = pytest.mark.ha
 
@@ -52,7 +52,7 @@ async def processing():
         remote_rtp_host="192.0.2.1", remote_rtp_port=40000,
         remote_rtcp_host="198.51.100.2", remote_rtcp_port=45000, remote_rtcp_mux=False,
         signaling_host="192.0.2.1", video_format=sdp.RtpVideoFormat(payload_type=103, encoding="VP8"), local_direction="sendrecv")
-    from custom_components.voip_stack.media_leg import MediaStream
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
     session.media_stream = MediaStream(session.local_rtp_port)
     session.media_attachment = session.media_stream.prepare_consumer(session, lambda *_args: None).commit()
     source = RtpSenderState.create(clock_rate=90000, now=asyncio.get_running_loop().time())
@@ -413,13 +413,13 @@ async def test_final_counter_projection_drains_rtcp_drops_without_call_events(pr
     diagnostics.store_counters(force=True)
     assert store["video_rtcp_drop_queue"] == 1
     assert store["video_rtp_dropped_packets"] == 0
-    publish.assert_called_once_with(diagnostics.hass, endpoint_id="desk")
+    publish.assert_called_once_with(endpoint_id="desk")
     assert "event_type" not in store and "state" not in store
     assert not any(field.name in {"tasks", "transport", "session", "generation", "token"} for field in fields(lab.state))
 
 
 async def test_nonfatal_keepalive_failure_is_counted_and_keeps_the_shared_source(processing):
-    from custom_components.voip_stack.video_rtp_keepalive import run_symmetric_video_keepalive
+    from custom_components.voip_stack.drivers.ws.video_rtp_keepalive import run_symmetric_video_keepalive
 
     lab = processing
     transport = DatagramBoundary()
@@ -574,8 +574,8 @@ async def test_new_consumer_commit_never_preserves_previous_receive_chain(proces
 
 @pytest.mark.parametrize("change", ["order", "sps", "unknown", "limit"])
 async def test_video_leg_retains_only_identical_semantic_receiver_contract(processing, change):
-    from custom_components.voip_stack.sip_video_relay import VideoRtpPeer
-    from custom_components.voip_stack.video_media_leg import video_leg
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import VideoRtpPeer
+    from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
     original = sdp.RtpVideoFormat(payload_type=97, profile_level_id="42e01f",
         sprop_parameter_sets="AbCd", fmtp="max-fs=3600;x-private=AbCd")
     peer = VideoRtpPeer("192.0.2.1", 40000, 40001, original, rx_ssrc=55)
@@ -589,3 +589,35 @@ async def test_video_leg_retains_only_identical_semantic_receiver_contract(proce
         updated = replace(updated, fmtp="max-fs=1200;x-private=AbCd")
     candidate = leg.retained_peer(VideoRtpPeer("192.0.2.1", 40000, 40001, updated))
     assert candidate.rx_ssrc == (55 if change == "order" else None)
+
+
+@pytest.mark.parametrize("transcoding", [False, True])
+async def test_backlogged_video_receiver_allows_shutdown_before_draining_every_packet(processing, transcoding):
+    lab = processing
+    if transcoding:
+        lab.session.local_video_format = sdp.RtpVideoFormat(payload_type=96, encoding="H263")
+        lab.session.transcoding_enabled = True
+    consumed = []
+
+    def observe(packet):
+        consumed.append(packet)
+        if len(consumed) == 1:
+            asyncio.get_running_loop().call_soon(lab.closed.set)
+
+    def decode(_decoder, packet, *_args):
+        observe(packet)
+        return VideoAccessUnit(b"frame", packet.timestamp, True, "VP8")
+
+    receiver = VideoReceiveWorkers(lab.session, lab.state, lab.queue, lab.media_queue,
+        lab.access_units, lab.closed, None, SimpleNamespace(send_rtp=observe),
+        generation(lab).refresh, lambda *_: None, lab.stored,
+        VideoReceiveHooks(decode, view._video_loss_requires_key_frame, view._sync_video_reorder_counters),
+        1024, 2)
+    incoming = lab.queue if transcoding else lab.media_queue
+    for sequence in range(1, 10):
+        packet = rtp.RtpPacket(lab.session.recv_video_format.payload_type, sequence,
+                               sequence * 3000, 55, b"negotiated payload")
+        incoming.put_nowait((rtp.build_packet(packet), ("192.0.2.1", 49999)))
+    task = receiver.rtp_to_transcoder() if transcoding else receiver.rtp_to_access_units()
+    await asyncio.wait_for(task, 1)
+    assert 0 < len(consumed) < 9 and not incoming.empty()

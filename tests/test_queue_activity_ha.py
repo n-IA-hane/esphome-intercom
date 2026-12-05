@@ -8,7 +8,9 @@ from homeassistant.core import Event, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-from custom_components.voip_stack import queue_activity as activity
+from custom_components.voip_stack.ha.services import queue as queue_services
+from custom_components.voip_stack.ha.presentation import queue_activity as activity
+from custom_components.voip_stack.ha.presentation.queue_events import emit_queue_event
 
 pytestmark = pytest.mark.ha
 UTC = timezone.utc
@@ -92,10 +94,10 @@ async def test_raw_bus_events_record_and_paginate_without_event_entity_double_co
     remove = hass.bus.async_listen(activity.QUEUE_EVENT, lambda event: received.append(dict(event.data)))
     try:
         for kind in ("entered", "offer_started", "answered"):
-            activity.emit_queue_event(hass, {"event_type": kind, "entry_id": "one", "queue_id": "support",
+            emit_queue_event(hass, {"event_type": kind, "entry_id": "one", "queue_id": "support",
                 "config_entry_id": "integration-entry", "call_id": "call", "generation": 1,
                 "password": "never-record-this", "wait_seconds": 7})
-        activity.emit_queue_event(hass, {"event_type": "entered", "entry_id": "other", "queue_id": "sales"})
+        emit_queue_event(hass, {"event_type": "entered", "entry_id": "other", "queue_id": "sales"})
         hass.states.async_set("event.support_activity", "2026-11-11T10:00:00Z", {
             "event_type": "answered", "entry_id": "one", "queue_id": "support"})
         await hass.async_block_till_done()
@@ -135,8 +137,8 @@ async def test_event_entity_is_only_a_projection_of_the_raw_semantic_event(hass)
 async def test_fallback_delivery_keeps_operational_cause_in_recorder_metrics_and_event_entity(recorder_mock, hass):
     payload = {"queue_id": "support", "entry_id": "timeout-admission", "reason": "queue_timeout",
         "outcome": "timeout", "disposition": "forwarded", "destination": "Night desk"}
-    activity.emit_queue_event(hass, {**payload, "event_type": "entered"})
-    terminal = activity.emit_queue_event(hass, {**payload, "event_type": "exited", "wait_seconds": 12})
+    emit_queue_event(hass, {**payload, "event_type": "entered"})
+    terminal = emit_queue_event(hass, {**payload, "event_type": "exited", "wait_seconds": 12})
     entity = activity.QueueActivityEvent("support", "Support")
     entity.hass = hass
     entity.async_write_ha_state = Mock()
@@ -185,7 +187,7 @@ async def test_invalid_query_is_rejected_before_opening_recorder(hass, monkeypat
 
 async def test_native_service_registration_queries_on_recorder_executor(recorder_mock, hass, monkeypatch):
     import threading
-    from custom_components.voip_stack import services
+    from custom_components.voip_stack.ha.services import services
 
     thread = threading.get_ident()
     observed = []
@@ -195,9 +197,9 @@ async def test_native_service_registration_queries_on_recorder_executor(recorder
         return original(*args)
     monkeypatch.setattr(activity, "_history", history)
     await services.async_register_services(hass, {
-        "get_queue_activity": activity.async_get_queue_activity_service,
-        "get_queue_metrics": activity.async_get_queue_metrics_service})
-    activity.emit_queue_event(hass, {"event_type": "entered", "entry_id": "service-entry", "queue_id": "support"})
+        "get_queue_activity": queue_services.async_get_queue_activity_service,
+        "get_queue_metrics": queue_services.async_get_queue_metrics_service})
+    emit_queue_event(hass, {"event_type": "entered", "entry_id": "service-entry", "queue_id": "support"})
     await hass.async_block_till_done()
     await recorder_mock.async_block_till_done()
     response = await hass.services.async_call("voip_stack", "get_queue_activity", {"queue": "support"},
@@ -214,20 +216,24 @@ async def test_history_without_recorder_explains_missing_owner(hass):
         await activity.async_get_queue_activity(hass, "support")
 
 
-async def test_queries_require_admin_before_resolving_history(hass, monkeypatch):
-    from custom_components.voip_stack import authorization
-    denied = AsyncMock(side_effect=ServiceValidationError("admin required"))
-    monkeypatch.setattr(authorization, "async_require_service_admin", denied)
+async def test_queries_require_admin_before_resolving_history(hass, hass_read_only_user, monkeypatch):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+
     query = AsyncMock()
-    monkeypatch.setattr(activity, "async_get_queue_activity", query)
-    with pytest.raises(ServiceValidationError, match="admin"):
-        await activity.async_get_queue_activity_service(ServiceCall(hass, "voip_stack", "get_queue_activity", {"queue": "support"}))
+    monkeypatch.setattr(queue_services, "async_get_queue_activity", query)
+    call = ServiceCall(
+        hass, "voip_stack", "get_queue_activity", {"queue": "support"},
+        context=Context(user_id=hass_read_only_user.id),
+    )
+    with pytest.raises(Unauthorized):
+        await queue_services.async_get_queue_activity_service(call)
     query.assert_not_called()
 
 
 async def test_emitter_never_places_queries_or_invalid_observations_on_call_path(hass):
-    assert activity.emit_queue_event(hass, {"event_type": "answered", "queue_id": "support"}) is None
-    assert activity.emit_queue_event(hass, {"event_type": "anything", "queue_id": "support", "entry_id": "one"}) is None
-    fired = activity.emit_queue_event(hass, {"event_type": "entered", "queue_id": "support", "entry_id": "one",
+    assert emit_queue_event(hass, {"event_type": "answered", "queue_id": "support"}) is None
+    assert emit_queue_event(hass, {"event_type": "anything", "queue_id": "support", "entry_id": "one"}) is None
+    fired = emit_queue_event(hass, {"event_type": "entered", "queue_id": "support", "entry_id": "one",
         "wait_seconds": float("nan"), "talk_seconds": -1, "authorization": "never-record"})
     assert "wait_seconds" not in fired and "talk_seconds" not in fired and "authorization" not in fired

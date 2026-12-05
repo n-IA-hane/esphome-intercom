@@ -34,7 +34,7 @@ def test_preflight_accepts_supported_source_schemas_without_mutating_values(mino
 
 
 def test_preflight_rejects_residual_parent_even_at_current_numeric_schema():
-    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     from tools.preflight_pbx_migrations import preflight_store
 
     raw = storage(7, initialize_duration_config({"trunk_enabled": True,
@@ -53,7 +53,7 @@ def test_preflight_rejects_residual_parent_even_at_current_numeric_schema():
 
 @pytest.mark.parametrize("minor", [5, 6])
 def test_preflight_reports_residual_parent_move_for_older_source(minor):
-    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     from tools.preflight_pbx_migrations import preflight_store
 
     raw = storage(minor, initialize_duration_config({"trunk_enabled": True,

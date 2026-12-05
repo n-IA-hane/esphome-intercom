@@ -12,8 +12,11 @@ from unittest import mock
 
 import pytest
 
+from custom_components.voip_stack.ha.media import relay_codecs
+from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
-from custom_components.voip_stack import video_transcoder
+from custom_components.voip_stack.drivers.ws import video_transcoder
+from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
 
 
 pytestmark = [pytest.mark.ha, pytest.mark.slow, pytest.mark.usefixtures("socket_enabled")]
@@ -25,12 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class _Hass:
     def __init__(self) -> None:
         self.data: dict = {}
-        self.runtime = types.SimpleNamespace(
-            media=types.SimpleNamespace(
-                transcoders={},
-                shutdown=asyncio.Event(),
-            )
-        )
+        self.runtime = types.SimpleNamespace(media=BrowserMediaRuntime())
 
 
 def _only_transcoder(hass):
@@ -42,7 +40,7 @@ def _only_transcoder(hass):
 @pytest.fixture(autouse=True)
 def _runtime_data_adapter(monkeypatch):
     # Keep the controlled media owner local to each test, including unittest cases.
-    monkeypatch.setattr(video_transcoder, "require_runtime_data", lambda hass: hass.runtime)
+    monkeypatch.setattr(relay_codecs, "require_runtime_data", lambda hass: hass.runtime)
 
 
 class TranscoderInputTimelineTests(unittest.TestCase):
@@ -163,8 +161,8 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     def test_ffmpeg_binary_prefers_home_assistant_manager(self) -> None:
         hass = _Hass()
         hass.data["ffmpeg"] = types.SimpleNamespace(binary=" /opt/ha/ffmpeg ")
-        with mock.patch.object(video_transcoder.shutil, "which", return_value="/usr/bin/ffmpeg"):
-            self.assertEqual(video_transcoder._ffmpeg_binary(hass), "/opt/ha/ffmpeg")
+        with mock.patch.object(relay_codecs.shutil, "which", return_value="/usr/bin/ffmpeg"):
+            self.assertEqual(relay_codecs._ffmpeg_binary(hass), "/opt/ha/ffmpeg")
 
     def test_h264_output_uses_one_slice_and_rtp_for_mtu_fragmentation(self) -> None:
         output = sdp.RtpVideoFormat(
@@ -181,11 +179,11 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
 
     def test_ffmpeg_binary_falls_back_to_path_and_fails_cleanly(self) -> None:
         hass = _Hass()
-        with mock.patch.object(video_transcoder.shutil, "which", return_value="/usr/bin/ffmpeg"):
-            self.assertEqual(video_transcoder._ffmpeg_binary(hass), "/usr/bin/ffmpeg")
-        with mock.patch.object(video_transcoder.shutil, "which", return_value=None):
+        with mock.patch.object(relay_codecs.shutil, "which", return_value="/usr/bin/ffmpeg"):
+            self.assertEqual(relay_codecs._ffmpeg_binary(hass), "/usr/bin/ffmpeg")
+        with mock.patch.object(relay_codecs.shutil, "which", return_value=None):
             with self.assertRaisesRegex(video_transcoder.VideoTranscoderError, "unavailable"):
-                video_transcoder._ffmpeg_binary(hass)
+                relay_codecs._ffmpeg_binary(hass)
 
     def test_input_sdp_normalizes_h263p_and_sanitizes_fmtp(self) -> None:
         video_format = sdp.RtpVideoFormat(
@@ -219,41 +217,44 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         hass = _Hass()
         first, second = object(), object()
         close_first, close_second = mock.AsyncMock(), mock.AsyncMock()
-        await video_transcoder._register_transcoder(hass, first, close_first)
-        await video_transcoder._register_transcoder(hass, second, close_second)
+        codecs = RelayCodecs(hass)
+        await codecs.register(first, close_first)
+        await codecs.register(second, close_second)
         self.assertEqual(len(hass.runtime.media.transcoders), 2)
-        await video_transcoder._unregister_transcoder(hass, first)
+        await codecs.unregister(first)
         self.assertEqual(hass.runtime.media.transcoders, {id(second): (second, close_second)})
-        await video_transcoder._unregister_transcoder(hass, second)
+        await codecs.unregister(second)
         self.assertFalse(hass.runtime.media.transcoders)
 
     async def test_stopping_one_converter_does_not_block_another_call(self) -> None:
         hass = _Hass()
         first, second = object(), object()
         close_first, close_second = mock.AsyncMock(), mock.AsyncMock()
-        await video_transcoder._register_transcoder(hass, first, close_first)
-        await video_transcoder._register_transcoder(hass, second, close_second)
-        await video_transcoder._unregister_transcoder(hass, first)
+        codecs = RelayCodecs(hass)
+        await codecs.register(first, close_first)
+        await codecs.register(second, close_second)
+        await codecs.unregister(first)
         self.assertIs(_only_transcoder(hass), second)
-        await video_transcoder._unregister_transcoder(hass, second)
+        await codecs.unregister(second)
 
     async def test_normalizer_joins_existing_entry_cleanup(self) -> None:
         hass = _Hass()
         process, _output_read = self._blocking_jpeg_process()
-        normalizer = video_transcoder.FfmpegJpegNormalizer(hass=hass, call_id="jpeg-owner")
-        with (mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
+        normalizer = video_transcoder.FfmpegJpegNormalizer(host=RelayCodecs(hass), call_id="jpeg-owner")
+        with (mock.patch.object(relay_codecs, "_ffmpeg_binary", return_value="ffmpeg"),
               mock.patch.object(video_transcoder.asyncio, "create_subprocess_exec",
                                 new=mock.AsyncMock(return_value=process))):
             await normalizer.async_start()
             self.assertIs(_only_transcoder(hass), normalizer)
-            await video_transcoder.async_close_transcoders(hass)
+            await hass.runtime.media.close_transcoders()
         process.terminate.assert_called_once()
         process.wait.assert_awaited_once()
         self.assertFalse(hass.runtime.media.transcoders)
 
     async def test_invalid_jpeg_is_rejected_before_process_start(self) -> None:
+        hass = _Hass()
         normalizer = video_transcoder.FfmpegJpegNormalizer(
-            hass=_Hass(),
+            host=RelayCodecs(hass),
             call_id="invalid-jpeg",
         )
         spawn = mock.AsyncMock()
@@ -282,7 +283,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
                     await normalizer.async_normalize(frame)
 
         spawn.assert_not_awaited()
-        self.assertIsNone(_only_transcoder(normalizer.hass))
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_jpeg_normalizer_timeout_closes_process_and_releases_slot(
         self,
@@ -290,12 +291,12 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         hass = _Hass()
         process, output_read = self._blocking_jpeg_process()
         normalizer = video_transcoder.FfmpegJpegNormalizer(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="jpeg-timeout",
         )
 
         with (
-            mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
+            mock.patch.object(relay_codecs, "_ffmpeg_binary", return_value="ffmpeg"),
             mock.patch.object(
                 video_transcoder.asyncio,
                 "create_subprocess_exec",
@@ -321,12 +322,12 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         hass = _Hass()
         process, output_read = self._blocking_jpeg_process()
         normalizer = video_transcoder.FfmpegJpegNormalizer(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="jpeg-cancel",
         )
 
         with (
-            mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
+            mock.patch.object(relay_codecs, "_ffmpeg_binary", return_value="ffmpeg"),
             mock.patch.object(
                 video_transcoder.asyncio,
                 "create_subprocess_exec",
@@ -349,13 +350,13 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_start_releases_the_transcoder_slot(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="failed",
             input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
             output_port=45678,
         )
         with mock.patch.object(
-            video_transcoder,
+            relay_codecs,
             "_ffmpeg_binary",
             side_effect=video_transcoder.VideoTranscoderError("missing"),
         ):
@@ -367,7 +368,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_unrelated_ffmpeg_start_failure_is_not_retried(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="invalid-input-description",
             input_format=sdp.CONSTRAINED_BASELINE_H264_FORMAT,
             output_port=45678,
@@ -448,7 +449,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_cleanup_race_still_releases_the_transcoder_slot(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="cleanup-race",
             input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
             output_port=45678,
@@ -458,7 +459,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         process.terminate.side_effect = ProcessLookupError
         process.wait = mock.AsyncMock(return_value=0)
         transcoder.process = process
-        hass.runtime.media.transcoders[id(transcoder)] = (transcoder, transcoder.async_close)
+        await transcoder.host.register(transcoder, transcoder.async_close)
 
         await transcoder.async_close()
 
@@ -468,7 +469,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_start_releases_the_transcoder_slot(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="cancelled-start",
             input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
             output_port=45678,
@@ -480,7 +481,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         with (
-            mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
+            mock.patch.object(relay_codecs, "_ffmpeg_binary", return_value="ffmpeg"),
             mock.patch.object(
                 video_transcoder.asyncio,
                 "create_subprocess_exec",
@@ -498,7 +499,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_close_still_kills_process_and_stderr_task(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="cancelled-close",
             input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
             output_port=45678,
@@ -525,7 +526,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         stderr_task = asyncio.create_task(asyncio.Event().wait())
         transcoder.process = Process()  # type: ignore[assignment]
         transcoder._stderr_task = stderr_task  # noqa: SLF001
-        hass.runtime.media.transcoders[id(transcoder)] = (transcoder, transcoder.async_close)
+        await transcoder.host.register(transcoder, transcoder.async_close)
 
         with mock.patch.object(video_transcoder, "_PROCESS_STOP_TIMEOUT", 0.01):
             task = asyncio.create_task(transcoder.async_close())
@@ -541,7 +542,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_close_cancels_and_joins_inflight_process_spawn(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="start-close-race",
             input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
             output_port=45678,
@@ -595,7 +596,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
             return process
 
         with (
-            mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
+            mock.patch.object(relay_codecs, "_ffmpeg_binary", return_value="ffmpeg"),
             mock.patch.object(
                 video_transcoder,
                 "_wait_for_udp_listener",
@@ -629,7 +630,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeated_close_cancellation_waits_for_process_reap(self) -> None:
         hass = _Hass()
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="double-cancel-close",
             input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
             output_port=45678,
@@ -663,7 +664,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         stderr_task = asyncio.create_task(asyncio.Event().wait())
         transcoder.process = process  # type: ignore[assignment]
         transcoder._stderr_task = stderr_task  # noqa: SLF001
-        hass.runtime.media.transcoders[id(transcoder)] = (transcoder, transcoder.async_close)
+        await transcoder.host.register(transcoder, transcoder.async_close)
 
         with mock.patch.object(video_transcoder, "_PROCESS_STOP_TIMEOUT", 0.01):
             close = asyncio.create_task(transcoder.async_close())
@@ -736,7 +737,7 @@ class JpegNormalizerFfmpegTests(unittest.IsolatedAsyncioTestCase):
 
         hass = _Hass()
         normalizer = video_transcoder.FfmpegJpegNormalizer(
-            hass=hass,
+            host=RelayCodecs(hass),
             call_id="three-frames",
         )
         process_ids: set[int] = set()
@@ -802,7 +803,7 @@ class VideoTranscoderTests(unittest.IsolatedAsyncioTestCase):
         source.bind(("127.0.0.1", 0))
         source_port = int(source.getsockname()[1])
         transcoder = video_transcoder.FfmpegVideoTranscoder(
-            hass=_Hass(),
+            host=RelayCodecs(_Hass()),
             call_id=f"qualification-{video_format.encoding.lower()}",
             input_format=video_format,
             output_port=output_port,

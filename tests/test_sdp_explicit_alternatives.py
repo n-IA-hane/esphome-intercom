@@ -1,5 +1,7 @@
 """Standard sendrecv alternatives support independent transmit and receive choices."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import replace
 import re
 
@@ -25,7 +27,7 @@ def wire_maps(body):
 
 
 def offer(*, send=(WIDE, NARROW), receive=(WIDE, NARROW), direction="sendrecv", common=False):
-    return sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 40000, LOCAL, LOCAL,
+    return media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 40000, LOCAL, LOCAL,
         send_rtp_formats=send, recv_rtp_formats=receive, include_common_codecs=common,
         audio_direction=direction, local_capabilities=HA_AUDIO_CAPABILITIES,
         codec_policy=CodecPolicy(audio=("L16", "PCMA", "PCMU")))
@@ -55,12 +57,13 @@ def test_one_way_stream_uses_only_its_active_capability(direction, primary):
 
 
 def test_multiformat_answer_keeps_native_sender_and_independent_receiver_preferences():
+    """A capable native sender follows the peer while local reception stays independent."""
     peer = offer()
-    selected = sdp.negotiate_directional(peer,
+    selected = media_inputs.negotiate_directional(peer,
         [NARROW.audio_format, WIDE.audio_format], [WIDE.audio_format, NARROW.audio_format],
         local_capabilities=HA_AUDIO_CAPABILITIES)
     assert selected is not None
-    assert selected.send.sample_rate == 16000
+    assert selected.send.sample_rate == 48000
     assert selected.recv.sample_rate == 48000
     assert {fmt.sample_rate for fmt in selected.recv_formats} == {16000, 48000}
     answer = sdp.build_answer_directional("192.0.2.2", "192.0.2.2", 41000,
@@ -72,7 +75,7 @@ def test_multiformat_answer_keeps_native_sender_and_independent_receiver_prefere
 def test_each_receive_preference_survives_answer_application():
     local_offer = offer(receive=(NARROW, WIDE))
     peer_answer = offer().replace("40000", "41000")
-    selected = sdp.negotiate_answer_directional(peer_answer,
+    selected = media_inputs.negotiate_answer_directional(peer_answer,
         [WIDE.audio_format, NARROW.audio_format], [NARROW.audio_format, WIDE.audio_format],
         local_offer_sdp=local_offer, local_capabilities=HA_AUDIO_CAPABILITIES)
     assert selected is not None
@@ -93,7 +96,7 @@ def test_g722_packet_times_are_independent_without_an_extension():
     peer = ("v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=G722\r\nc=IN IP4 192.0.2.2\r\n"
             "t=0 0\r\nm=audio 41000 RTP/AVP 9\r\na=rtpmap:9 G722/8000/1\r\n"
             "a=ptime:10\r\na=maxptime:20\r\na=sendrecv\r\n")
-    selected = sdp.negotiate_directional(peer,
+    selected = media_inputs.negotiate_directional(peer,
         [audio_format.AudioFormat(16000, frame_ms=ms) for ms in (20, 10)],
         [audio_format.AudioFormat(16000, frame_ms=ms) for ms in (20, 10)])
     assert selected is not None

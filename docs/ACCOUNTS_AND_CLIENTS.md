@@ -80,54 +80,125 @@ not part of the upgrade.
 
 An existing card continues to receive calls to the same device. For example,
 calling `Casa` or its extension `101` rings the clients of the `Casa` account.
-The upgrade preserves reception for an existing global popup or dynamically
-generated dashboard even while the browser is closed.
+The upgrade preserves the account selected by an existing global popup or
+dynamically generated dashboard. Reception through that web client requires a
+live HA document connected to the account.
 
-## Availability and closed browsers
+## Availability and live documents
 
-An enabled account is online when it has at least one valid SIP registration or
-at least one configured HA association. Closing every browser, hiding a card or
-switching views does not remove a saved association. An enabled account with
-neither is offline. DND, busy state, queue login, pause and wrap-up are separate
-policies and continue to apply.
+An account has an online contact when it has at least one valid, unexpired SIP
+registration or at least one live HA document associated with that account.
+A saved dashboard/card/popup binding is configuration; it does not keep a
+closed browser online. Static SIP addresses and OPTIONS responses do not replace
+a registration for this rule. Disabled-account policy, DND, busy state, queue
+login, pause and wrap-up remain separate restrictions.
 
-Saved audio card/dashboard declarations and explicit popup preferences are
-tracked by the integration. Previewing an unsaved card does not permanently
-associate it. Multiple saved references are counted separately: removing one
-does not remove the others. Storage dashboard changes are reconciled through HA's
-configuration events, without periodic per-card checks.
+A document can contain a card, dashboard and popup for the same account. Those
+views share one web contact, one snapshot store and one command/media runtime.
+Separate tabs/windows have separate document identities. The same document can
+be associated with several accounts while preserving each account's identity.
+A generic HA page does not make every account online.
 
-After changing a dashboard YAML file, use **VoIP Stack: Reload card associations**
-to load the updated saved configuration. Arbitrary frontend strategies cannot
-be evaluated by the backend; use an explicit saved popup association for that
-case. A failed dashboard read retains the last known configuration instead of
-marking every account offline.
+Online does not depend on CONTROL permission, microphone/camera permission,
+HTTP/HTTPS, autoplay, AudioContext state or a call's audio READY. A limited HA
+user's live document can contribute to presence; that grants no permission to
+read protected call data, answer, control a call or attach its media. Those
+operations keep the existing HA authorization and media ownership checks.
+Browser APIs report their own capture/playback errors when media is requested.
 
-## Receive through a notification
+The global document runtime retains presence and media while views are
+unmounted, a popup is closed, or the user navigates between HA panels in the
+same document. Background visibility alone does not withdraw presence. Closing
+the HA connection withdraws its contacts; a connection that disappears without
+an observed close expires on the server. An old connection or callback cannot
+renew or remove a replacement's contact.
 
-1. Associate the card with the account and save the dashboard.
-2. Use the existing incoming call/phone-state trigger to send a Companion
-   notification pointing to that dashboard view.
-3. The PBX keeps the call ringing under the existing account timeout and routing
-   rules even with no browser connected.
-4. Open HA. The subscription supplies the current snapshot and then updates, so
-   the card can display and answer the same pending call.
+The document lease is **60 seconds**, renewed once per document every
+**20 seconds** for all its associated accounts. An unobserved disappearance
+expires 60 seconds after the last valid renewal. An observed connection close
+withdraws its contacts immediately; it does not wait for that deadline. There
+is no timer per card or popup. Presence expiry is separate from the audio
+preparation deadline and an active call's media resume grace.
 
-If the caller already hung up, a handset answered or the configured timeout
-expired, the card displays that current result. Opening a dashboard never
-answers a later, unrelated call through a stale call ID.
+A suspended, frozen or discarded browser is not guaranteed to renew or respond.
+When it cannot renew in time, its contact expires even if the underlying
+connection has not yet been observed closing. A discarded document need not run
+cleanup, so server expiry remains necessary. The shorter approved lease is not
+a guarantee of background-mobile reachability or a browser scheduling allowance.
+The runtime requests a renewal on the document's `resume` event. It does not
+mark a hidden document offline or grant presence merely because it becomes
+visible. See [Chrome's timer throttling explanation](https://developer.chrome.com/blog/timer-throttling-in-chrome-88)
+and [Page Lifecycle API](https://developer.chrome.com/docs/web-platform/page-lifecycle-api).
 
-The card uses HA authentication and the account's existing HA access controls.
-It does not perform SIP REGISTER or expose the SIP password. Browser microphone
-permission and media setup happen when that client answers or originates.
+The HA connection remains the primary observed-close owner. In the dependency
+environment used for WEB tests (HA 2026.11.1 with aiohttp 3.14.5), HA requests WebSocket
+heartbeat at 55 seconds; aiohttp's transport checks for the corresponding pong
+within half that interval. Those transport pongs are not evidence that the
+document's JavaScript is running, so they cannot replace the renewable document
+lease. No private HA heartbeat implementation is patched. Alias selectors keep
+separate cleanup handles to the same contact: closing one alias does not remove
+a still-retained document, and an old connection's final handle cannot remove
+the replacement.
+
+Saved card/dashboard declarations and explicit popup preferences remain in the
+configuration index. After changing a dashboard YAML file, use **VoIP Stack:
+Reload card associations** to reread it. A failed dashboard read retains the
+last configuration; it does not manufacture a live web contact.
+
+## Routing and notifications
+
+With no registered SIP Contact and no live associated document, the account is
+offline and routing applies its `unavailable` rule immediately. A document that
+is actually present but does not answer reaches the configured `no_answer`
+deadline. Merely saving a card or configuring a notification does not create
+an offer to a nonexistent browser.
+
+Automations can still originate calls, run applications and send notifications.
+An application or an explicit routing rule must own any intended wakeup/wait
+period. Opening a notified HA page associates the document and shows the current
+authorized state; it cannot resurrect an ended offer or answer a later call
+through an old identifier.
+
+The card uses HA authentication and the account's existing access controls.
+It neither performs SIP REGISTER nor exposes the account's SIP password.
+Microphone preparation occurs for a browser originate/answer operation. If
+required audio preparation fails before answer, only that document's candidate
+is rejected. Other SIP/web candidates remain eligible. The document remains
+online while its connection is live.
+
+## Document commands and snapshots
+
+Card and dashboard Call/Answer controls use the same document operation. The
+runtime acquires the required audio, checks the current call and Dial occurrence
+again after waits, and submits the command with its account/document identity.
+Automatic answer uses the same operation and does not depend on mounting a
+card. Receive-only paging does not acquire a microphone or camera. Optional
+camera failure does not invalidate prepared audio.
+
+A prepared, authorized media descriptor is observed before the service result,
+so the browser can attach and send READY while the PBX waits to commit answer.
+The UI uses committed server state; command progress and media-driver progress
+are distinct. A later media failure follows active participation/resume
+semantics and cannot turn an answered call back into an unanswered INVITE.
+
+One document store orders subscription pushes and query replies before sending
+them to views. An old query or retired connection cannot restore a terminated
+call. Account snapshots expose `connected_documents`, the number of unexpired
+account/document contacts, replacing `connected_cards` (the former count of
+state subscriptions). Reading account state is passive and does not itself
+create presence. The internal terminal subscription carries `document_id` and
+`connection_epoch`; answer/candidate-failure commands also capture generation
+and `dial_id` to fence late results from an earlier offer.
 
 ## Shared calls and media ownership
 
-A registered SIP phone and an associated card can receive the same account
-offer. The existing fork arbitrates their answers; only one terminal acquires
-the media. Losing branches are cancelled and release their own resources.
-Several cards still contribute one logical HA account offer and one queue
-admission, not several agents or statistical answers.
+Registered SIP Contacts and live web documents are candidates of the same
+account Dial. A normal call adopts the first valid committed answer; a click
+alone does not select the winner. Losing candidates release their own resources.
+Several views in one document share a candidate, while separate live documents
+have distinct candidates. Account admission and answer statistics remain one
+logical account event. Paging and conference keep their explicit multi-recipient
+acceptance policy and use the same presence source.
 
 Opening a card while a handset is talking displays the account's conversation
 without opening browser audio or a camera. Closing that observing card does not

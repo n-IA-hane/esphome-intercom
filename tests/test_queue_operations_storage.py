@@ -6,10 +6,10 @@ import pytest
 
 from .test_groups import _load_module
 
-queues = _load_module("call_queues")
-endpoints = _load_module("endpoint_registry")
-phones = _load_module("phone_endpoint")
-queue_config = _load_module("queue_config")
+queues = _load_module("ha.composition.queue.queue_manager")
+endpoints = _load_module("pbx.account.endpoint_registry")
+phones = _load_module("pbx.account.phone_endpoint")
+queue_config = _load_module("ha.configuration.queue_config")
 
 
 def manager():

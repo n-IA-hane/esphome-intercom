@@ -95,7 +95,7 @@ def _load(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[full_name] = module
@@ -103,10 +103,10 @@ def _load(name: str):
     return module
 
 
-phone_endpoint = _load("phone_endpoint")
-endpoint_registry = _load("endpoint_registry")
-endpoint_device = _load("endpoint_device")
-entity_manager = _load("endpoint_entity_manager")
+phone_endpoint = _load("pbx.account.phone_endpoint")
+endpoint_registry = _load("pbx.account.endpoint_registry")
+endpoint_device = _load("ha.entities.endpoint_device")
+entity_manager = _load("ha.entities.endpoint_entity_manager")
 endpoint_switch = _load("switch")
 endpoint_text = _load("text")
 
@@ -130,7 +130,7 @@ def test_virtual_phone_device_is_service_owned_by_voip_stack() -> None:
     assert info["identifiers"] == {
         ("voip_stack", "phone_endpoint:kitchen")
     }
-    assert info["model"] == endpoint_device.SIP_ACCOUNT_DEVICE_MODEL
+    assert info["model"] == "SIP account"
     assert info["configuration_url"] == "homeassistant://voip-stack-popup?endpoint_id=kitchen"
     assert endpoint_device.endpoint_device_info(_endpoint(endpoint_id="browser:one/two"))[
         "configuration_url"
@@ -142,7 +142,7 @@ def test_sip_account_uses_same_generic_device_model() -> None:
         _endpoint(kind=phone_endpoint.EndpointKind.SIP_ACCOUNT)
     )
     assert info is not None
-    assert info["model"] == endpoint_device.SIP_ACCOUNT_DEVICE_MODEL
+    assert info["model"] == "SIP account"
     assert info["configuration_url"] == "homeassistant://voip-stack-popup?endpoint_id=kitchen"
     assert "mobotix" not in repr(info).lower()
     assert "zoiper" not in repr(info).lower()
@@ -490,13 +490,13 @@ def test_browser_phone_setting_entities_share_the_service_settings_writer(
     )
     registry.register(endpoint)
     calls: list[dict[str, object]] = []
-    fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.browser_phone_runtime")
+    fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.ha.presentation.browser_phone_runtime")
 
-    async def async_set_ha_softphone_settings(_hass, **settings):
+    async def async_set_account_settings(_hass, **settings):
         calls.append(settings)
 
-    fake_phone_runtime.async_set_ha_softphone_settings = async_set_ha_softphone_settings
-    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.browser_phone_runtime", fake_phone_runtime)
+    fake_phone_runtime.async_set_account_settings = async_set_account_settings
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.presentation.browser_phone_runtime", fake_phone_runtime)
 
     setting = next(item for item in endpoint_text._SETTINGS if item.key == "ring_group")
     text_entity = endpoint_text.PhoneEndpointSettingText(
@@ -578,33 +578,29 @@ def test_sip_account_dnd_is_persisted_without_transport_hook(monkeypatch) -> Non
     entry = object()
     persisted: list[tuple[object, object, str, dict[str, bool]]] = []
     published = []
-    fake_phone_config = types.ModuleType(f"{PKG_NAME}.phone_config")
+    fake_phone_config = types.ModuleType(f"{PKG_NAME}.ha.configuration.phone_config")
     fake_phone_config.CONF_PHONE_DND = "dnd"
     fake_phone_config.update_phone_subentry = (
         lambda received_hass, received_entry, endpoint_id, updates: persisted.append(
             (received_hass, received_entry, endpoint_id, updates)
         )
     )
-    fake_store = types.ModuleType(f"{PKG_NAME}.store")
+    fake_store = types.ModuleType(f"{PKG_NAME}.ha.configuration.store")
     fake_store.config_entry = lambda _hass: entry
-    fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.browser_phone_runtime")
+    fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.ha.presentation.browser_phone_runtime")
     # This unit owns the persistence boundary; the real HA/WS suite owns state
     # serialization. SIP accounts now legitimately publish that same view.
     fake_phone_runtime._publish_ha_softphone_state = lambda received_hass, *, endpoint_id: published.append(
         (received_hass, endpoint_id, registry.require(endpoint_id).dnd)
     )
     monkeypatch.setitem(
-        sys.modules, f"{PKG_NAME}.phone_config", fake_phone_config
+        sys.modules, f"{PKG_NAME}.ha.configuration.phone_config", fake_phone_config
     )
-    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.store", fake_store)
-    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.browser_phone_runtime", fake_phone_runtime)
-    monkeypatch.setattr(
-        endpoint_switch,
-        "endpoint_directory",
-        lambda _hass: registry,
-    )
-
-    asyncio.run(endpoint_switch.async_set_endpoint_dnd(hass, "kitchen", True))
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.configuration.store", fake_store)
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.presentation.browser_phone_runtime", fake_phone_runtime)
+    from custom_components.voip_stack.ha.services import account_policy
+    monkeypatch.setattr(account_policy, "endpoint_directory", lambda _hass: registry)
+    asyncio.run(account_policy.async_set_endpoint_dnd(hass, "kitchen", True))
 
     assert persisted == [(hass, entry, "kitchen", {"dnd": True})]
     assert registry.require("kitchen").dnd is True

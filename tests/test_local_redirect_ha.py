@@ -1,6 +1,17 @@
 """Local account redirects retain the PBX session and normal Contact admission."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from .browser_document_test_inputs import connect_browser
 import asyncio
+import json
 import re
 import socket
 import struct
@@ -11,11 +22,11 @@ from homeassistant.core import Context
 
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
 
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 from .test_automation_originate_ha import assert_call_resources_released
@@ -24,7 +35,7 @@ pytestmark = pytest.mark.ha
 
 
 def test_redirect_contact_q_precedes_large_registration_tiers():
-    from custom_components.voip_stack.local_redirect import redirect_tier_ranks
+    from custom_components.voip_stack.ha.composition.routing.local_redirect import redirect_tier_ranks
 
     ranks = redirect_tier_ranks([(0, 1001), (1, 0), (0, 0), (0, 1001)])
     assert ranks == {(0, 0): 0, (0, 1001): 1, (1, 0): 2}
@@ -38,11 +49,11 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
     lab = trunks
     first, second = lab.phones
     listener_port = lab.runtime.transport_config["sip_port"]
-    bindings, ws, http = None, None, None
+    bindings, ws, http, answer = None, None, None, None
     if receiver != "sip":
-        from custom_components.voip_stack.ha_bindings import HaCardBindings
-        from custom_components.voip_stack.account_runtime import recompute_account_availability
-        from custom_components.voip_stack.directory_runtime import compose_directory_entries
+        from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+        from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+        from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
         entry = lab.hass.config_entries.async_entries("voip_stack")[0]
         subentry = next(row for row in entry.subentries.values() if row.data.get("username") == "bedroom1")
         lab.hass.config_entries.async_update_subentry(entry, subentry, data={**subentry.data,
@@ -53,14 +64,15 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
         entity = er.async_get(lab.hass).async_get_or_create("event", "voip_stack",
             "redirect-bedroom1-call", config_entry=entry, suggested_object_id="redirect_bedroom1_call")
         lab.runtime.endpoints.update("bedroom1", entity_ids=(entity.entity_id,))
-        lab.runtime.softphone_presence["bedroom1"] = 1
+        connect_browser(lab.runtime, "bedroom1", document_id="redirect-card-identity",
+            user_id=hass_admin_user.id)
         second.auto_answer = False
         if receiver == "ha-only":
-            registrar = lab.calls.component("registrar")
+            registrar = _integration_services(lab.hass).get("registrar")
             for registration in registrar.registered_contacts("bedroom1"):
                 assert registrar.remove_contact(registration.flow_key)
         recompute_account_availability(lab.hass)
-        lab.roster[:] = compose_directory_entries(lab.hass, [], lab.calls.component("registrar").registered_roster_entries())
+        lab.roster[:] = compose_directory_entries(lab.hass, [], _integration_services(lab.hass).get("registrar").registered_roster_entries())
         lab.runtime.directory.replace(lab.roster)
     _redirect_phone(monkeypatch, first, [f"<sip:bedroom1@127.0.0.1:{listener_port}>"], defer=progress)
     if group:
@@ -70,7 +82,7 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="local-origin", username="local-origin",
         name="Source", kind=EndpointKind.SIP_ACCOUNT, availability="available"))
     lab.roster.append(RosterEntry("local-origin", address="127.0.0.2", metadata={"endpoint_id": "local-origin"}))
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     account = SipAccount("local-origin", "Source", "fixture-source-password")
     registrar.update_accounts([*registrar.accounts.values(), account])
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -89,15 +101,41 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
             assert result == "ringing"
             first.redirect_response()
         if receiver != "sip":
-            from custom_components.voip_stack import audio_ws_view
-            from custom_components.voip_stack.websocket_api import _ha_softphone_state
+            from custom_components.voip_stack.ha.web import audio_ws_view
+            from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
             async with asyncio.timeout(3):
                 while _ha_softphone_state(lab.hass, "bedroom1").get("state") != "ringing":
                     await asyncio.sleep(.005)
-            await lab.hass.services.async_call("voip_stack", "answer", {
+            answer = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
                 "device_id": lab.runtime.endpoints.require("bedroom1").device_id,
                 "call_id": caller.dialog_ids.call_id, "media_client_id": "redirect-card-identity"}, blocking=True,
-                context=Context(user_id=hass_admin_user.id))
+                context=Context(user_id=hass_admin_user.id)))
+            async with asyncio.timeout(3):
+                while audio_ws_view._active_softphone_media_session(lab.hass, "bedroom1",
+                        document_id="redirect-card-identity", call_id=caller.dialog_ids.call_id) is None:
+                    if answer.done():
+                        await answer
+                    await asyncio.sleep(.005)
+
+            @web.middleware
+            async def authenticated(request, handler):
+                request["hass_user"] = hass_admin_user
+                return await handler(request)
+            app = web.Application(middlewares=[authenticated])
+            app["hass"] = lab.hass
+            app.router.add_get("/api/voip_stack/ws", audio_ws_view.VoipAudioWebSocketView().get)
+            http = await aiohttp_client(app)
+            ws = await http.ws_connect("/api/voip_stack/ws?endpoint_id=bedroom1&call_id="
+                + caller.dialog_ids.call_id + "&client_id=redirect-card-identity")
+            async with asyncio.timeout(3):
+                while True:
+                    message = await ws.receive()
+                    assert message.type == WSMsgType.TEXT, message
+                    contract = message.json()
+                    if "tx_format" in contract:
+                        break
+            await ws.send_json({"type": "audio_ready"})
+            await answer
         if result == "ringing":
             result = await caller.wait_for_final(timeout=3)
         assert result == "in_call"
@@ -110,27 +148,12 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
         assert any(request.method == "ACK" for request in first.requests)
         dialog = caller.dialog
         if receiver != "sip":
-            from custom_components.voip_stack import audio_ws
-            @web.middleware
-            async def authenticated(request, handler):
-                request["hass_user"] = hass_admin_user
-                return await handler(request)
-            app = web.Application(middlewares=[authenticated])
-            app["hass"] = lab.hass
-            app.router.add_get("/api/voip_stack/ws", audio_ws_view.VoipAudioWebSocketView().get)
-            http = await aiohttp_client(app)
-            ws = await http.ws_connect("/api/voip_stack/ws?endpoint_id=bedroom1&call_id=" + source_id + "&client_id=redirect-card-identity")
-            async with asyncio.timeout(3):
-                while True:
-                    message = await ws.receive()
-                    assert message.type == WSMsgType.TEXT, message
-                    contract = message.json()
-                    if "tx_format" in contract:
-                        break
-            await ws.send_json({"type": "audio_ready"})
-            async with asyncio.timeout(3):
-                while (source_id, "bedroom1") not in lab.runtime.media.sessions_for("audio"):
-                    await asyncio.sleep(.005)
+            from custom_components.voip_stack.core.media import audio_ws
+            media = audio_ws_view._active_softphone_media_session(lab.hass, "bedroom1",
+                document_id="redirect-card-identity", call_id=source_id)
+            assert media is not None
+            frame_audio = document_audio_port(find_document_participant(session, "bedroom1"))
+            assert media.frame_audio is frame_audio and frame_audio.attachment.current
             async with asyncio.timeout(3):
                 for sequence in range(3):
                     packet = rtp.RtpPacket(dialog.send_format.payload_type, sequence, sequence * 320,
@@ -159,7 +182,9 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
             assert not second.answered.is_set()
         else:
             await _sip_pcm(lab, caller, second, audio)
-        websocket_owner = (lab.runtime.media.owners_for("audio").get(f"bedroom1|{source_id}")
+        from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_owner_key
+        websocket_owner = (lab.runtime.media.owners_for("audio").get(browser_media_owner_key(
+            lab.calls, source_id, "bedroom1", "redirect-card-identity"))
             if ws is not None else None)
         assert ws is None or websocket_owner is not None
         assert caller.bye()
@@ -175,6 +200,10 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
             await asyncio.wait_for(websocket_owner.released.wait(), 3)
         assert_call_resources_released(lab)
     finally:
+        if answer is not None:
+            if not answer.done():
+                answer.cancel()
+            await asyncio.gather(answer, return_exceptions=True)
         await caller.close()
         if ws is not None:
             await ws.close()
@@ -199,8 +228,14 @@ async def _sip_pcm(lab, caller, second, audio):
         peer_port = int(re.search(rb"m=audio (\d+)", second.invites[0].body)[1])
         packet = rtp.RtpPacket(second.payload_type, 0, 0, 901, struct.pack("!320h", *([3100] * 320)))
         await lab.hass.loop.sock_sendto(second.rtp_socket, rtp.build_packet(packet), ("127.0.0.1", peer_port))
-        returned = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096))
-        assert set(struct.unpack("!320h", returned.payload)) == {3100}
+        # An already answered source may still have the previous browser
+        # connection's clocked silence in its UDP socket at handoff.
+        while True:
+            returned = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096))
+            samples = set(struct.unpack("!320h", returned.payload))
+            if samples != {0}:
+                assert samples == {3100}
+                break
 
 async def _source(lab, username="local-origin"):
     """Open an independent authenticated SIP account outside the trunk ACL."""
@@ -208,7 +243,7 @@ async def _source(lab, username="local-origin"):
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=account.username, username=account.username,
         name="Source", kind=EndpointKind.SIP_ACCOUNT, availability="available"))
     lab.roster.append(RosterEntry(account.username, address="127.0.0.2", metadata={"endpoint_id": account.username}))
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.update_accounts([*registrar.accounts.values(), account])
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
@@ -250,7 +285,9 @@ def _redirect_phone(monkeypatch, phone, contacts, *, defer=False):
 @pytest.mark.parametrize("failure,status", [("loop", 482), ("hop-limit", 483),
     ("unknown", 404), ("disabled", 480), ("dnd", 486),
     ("trunk", 480), ("invalid-q", 400)])
-async def test_local_redirect_rejects_loop_limit_foreign_and_policy_without_new_call(trunks, monkeypatch, failure, status):
+async def test_local_redirect_rejects_loop_limit_foreign_and_policy_without_new_call(
+    trunks, monkeypatch, failure, status, tmp_path,
+):
     lab = trunks
     port = lab.runtime.transport_config["sip_port"]
     target = "bedroom0" if failure == "loop" else "bedroom1"
@@ -267,6 +304,14 @@ async def test_local_redirect_rejects_loop_limit_foreign_and_policy_without_new_
     if failure == "dnd":
         lab.runtime.endpoints.update("bedroom1", dnd=True)
     caller, audio = await _source(lab)
+    received = []
+    receive = caller.protocol.datagram_received
+
+    def observe_response(raw, address):
+        received.append({"peer": list(address), "wire": raw.decode(errors="replace")})
+        receive(raw, address)
+
+    monkeypatch.setattr(caller.protocol, "datagram_received", observe_response)
     try:
         result = await caller.invite(target="External" if failure == "trunk" else "bedroom0",
             remote_host="127.0.0.1", remote_sip_port=port, timeout=3)
@@ -283,6 +328,13 @@ async def test_local_redirect_rejects_loop_limit_foreign_and_policy_without_new_
         assert_call_resources_released(lab)
         assert_call_resources_released(lab)
     finally:
+        (tmp_path / "redirect-policy-wire.json").write_text(json.dumps({
+            "case": failure, "expected_status": status, "actual_status": caller.last_sip_status_code,
+            "source_wire_id": caller.dialog_ids.call_id, "received": received,
+            "requests": [[{"method": request.method, "call_id": request.header("Call-ID"),
+                "cseq": request.header("CSeq"), "uri": request.uri}
+                for request in phone.requests] for phone in lab.phones],
+        }, indent=2) + "\n")
         await caller.close()
         audio.close()
 
@@ -396,7 +448,7 @@ async def test_cancel_redirect_cleans_late_200_with_ack_bye_without_recreating_c
 async def test_redirected_account_uses_real_registered_contact_priority_and_fallback(trunks, monkeypatch):
     from .test_automation_originate_ha import Phone, PHONE_PASSWORD
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
 
     lab = trunks
     port = lab.runtime.transport_config["sip_port"]
@@ -443,9 +495,9 @@ async def test_redirected_account_uses_real_registered_contact_priority_and_fall
         authorization = build_digest_authorization(challenge_header=challenge.header("WWW-Authenticate"),
             username="bedroom1", password=PHONE_PASSWORD, method="REGISTER", uri=uri)
         assert (await register(2, authorization)).status_code == 200
-        contacts = lab.calls.component("registrar").registered_contacts("bedroom1")
+        contacts = _integration_services(lab.hass).get("registrar").registered_contacts("bedroom1")
         assert sorted(contact.q for contact in contacts) == [.5, 1.0]
-        lab.roster[:] = compose_directory_entries(lab.hass, [], lab.calls.component("registrar").registered_roster_entries())
+        lab.roster[:] = compose_directory_entries(lab.hass, [], _integration_services(lab.hass).get("registrar").registered_roster_entries())
         lab.runtime.directory.replace(lab.roster)
         _redirect_phone(monkeypatch, lab.phones[0], [f"<sip:bedroom1@127.0.0.1:{port}>"])
         second = lab.phones[1]
@@ -479,7 +531,7 @@ async def test_redirected_account_uses_real_registered_contact_priority_and_fall
     ('sip:high@pbx.test;q=1', 'sip:low@pbx.test;q=0.5'),
 ])
 def test_redirect_contact_list_preserves_quoted_names_and_standard_preferences(high, low):
-    from custom_components.voip_stack.local_redirect import redirect_contacts
+    from custom_components.voip_stack.drivers.sip.redirect import redirect_contacts
     assert [(q, str(uri)) for q, uri in redirect_contacts([
         f'{low}, {high}', '<sip:excluded@pbx.test>;q=0'])] == [
             (1.0, 'sip:high@pbx.test'), (.5, 'sip:low@pbx.test')]

@@ -35,8 +35,9 @@ def hass_config_dir(tmp_path):
 
 
 async def test_config_saved_before_issue_registry_restores_notice_and_respects_ignore(hass, tmp_path):
-    from custom_components.voip_stack import async_ensure_duration_policies, async_migrate_entry
-    from custom_components.voip_stack.trunk_config import LEGACY_TRUNK_MENU_KEYS, PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.migrations import async_ensure_duration_policies
+    from custom_components.voip_stack import async_migrate_entry
+    from custom_components.voip_stack.ha.configuration.trunk_config import LEGACY_TRUNK_MENU_KEYS, PENDING_TRUNK_MENU_NOTICES
 
     await ir.async_load(hass)
     registry = ir.async_get(hass)
@@ -126,9 +127,9 @@ async def test_config_saved_before_issue_registry_restores_notice_and_respects_i
 
 
 async def test_notice_for_deleted_trunk_does_not_block_current_setup(hass):
-    from custom_components.voip_stack import async_ensure_duration_policies
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.migrations import async_ensure_duration_policies
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     await ir.async_load(hass)
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7,

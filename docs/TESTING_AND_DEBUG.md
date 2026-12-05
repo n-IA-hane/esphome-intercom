@@ -466,7 +466,7 @@ Exercise all public services with temporary data:
 
 - schema list contains every expected service;
 - `set_dnd`;
-- `set_ha_softphone_settings`;
+- `set_account_settings`;
 - `create_account`, `disable_account`, `enable_account`,
   `rotate_account_password`, `list_accounts`,
   `remove_account`;

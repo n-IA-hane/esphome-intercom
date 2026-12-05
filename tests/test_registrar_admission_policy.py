@@ -10,7 +10,7 @@ import pytest
 
 from .voip_phase1_support import sip, sip_registrar
 from .test_linphone_registrar_wire import _digest
-from custom_components.voip_stack.sip_registration_policy import (
+from custom_components.voip_stack.drivers.sip.sip_registration_policy import (
     RegistrarPolicy, registrar_policy_defaults, validate_registrar_policy,
 )
 

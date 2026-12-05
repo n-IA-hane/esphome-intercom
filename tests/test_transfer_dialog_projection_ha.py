@@ -1,14 +1,19 @@
 """Retained direct SIP ownership remains visible while a card transfer rings."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
+from .native_document_test_inputs import answer_call, begin_call, drain_tasks, register_documents
 import asyncio
 import json
 from dataclasses import asdict, replace
-from custom_components.voip_stack import audio_ws_view
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.phone_state import phone_states, phone_state_dto
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_dto
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_phone_monitor_ha import subscribe
@@ -21,14 +26,9 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("outcome", ["answer", "decline", "cancel"])
 @pytest.mark.parametrize("witness", ["identity", "retained-dialog"])
 async def test_pending_card_transfer_projects_existing_retained_dialog(
-    queue_lab, monkeypatch, tmp_path, outcome, witness
+    queue_lab, monkeypatch, tmp_path, outcome, witness, hass_admin_user
 ):
-    from custom_components.voip_stack.dialog_info import snapshot_all
-    from .test_browser_paging_ha import Browser
-    from custom_components.voip_stack.websocket_owner import (
-        MediaWebSocketOwner,
-        async_release_media_owner,
-    )
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot_all
 
     runtime = queue_lab
     operator = PhoneEndpoint(
@@ -53,7 +53,6 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
     )
     for endpoint in (operator, recipient):
         runtime.runtime.endpoints.register(endpoint)
-        runtime.runtime.softphone_presence[endpoint.endpoint_id] = 1
         runtime.roster.append(
             RosterEntry(
                 endpoint.username,
@@ -61,6 +60,8 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
                 metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id},
             )
         )
+    context = await register_documents(runtime, (operator, recipient), hass_admin_user,
+        ("projection-operator-client", "projection-recipient-client"))
     runtime.runtime.endpoints.update("bedroom0", name="Hall phone", extension="1103")
     runtime.roster[:] = [
         replace(row, name="Hall phone", extension="1103")
@@ -72,7 +73,8 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
     entities = []
     for identity in (operator.endpoint_id, recipient.endpoint_id, "bedroom0"):
         entity = "sensor.projection_" + identity.replace("-", "_")
-        runtime.runtime.endpoints.update(identity, entity_ids={entity})
+        endpoint = runtime.runtime.endpoints.require(identity)
+        runtime.runtime.endpoints.update(identity, entity_ids=(*endpoint.entity_ids, entity))
         entities.append(entity)
     connection = subscribe(runtime.hass, *entities)
     current = {}
@@ -120,22 +122,15 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
             original_receive(raw, address)
 
     monkeypatch.setattr(runtime.phones[0], "datagram_received", receive)
-    transfer = worker = None
+    transfer = None
+    tasks = []
     try:
-        await runtime.hass.services.async_call(
-            "voip_stack",
-            "call",
-            {
-                "device_id": operator.device_id,
-                "destination": "bedroom0",
-                "media_client_id": "projection-operator-client",
-            },
-            blocking=True,
-        )
-        call_id = runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
-        await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
-        session = runtime.calls.get_session(call_id)
-        original_client = runtime.calls.sip_client_for(call_id)
+        session, _document, command = await begin_call(runtime, operator, "bedroom0",
+            "projection-operator-client", context, tasks)
+        await command
+        call_id = session.call_id
+        await wait_until(lambda: session.state == "in_call")
+        original_client = sip_calls.sip_client_for(runtime.calls, runtime.calls.bridge_link_for(call_id))
         original_dialog = original_client.dialog
         before = observe("original")
         assert before["bedroom0"]["state"] == "in_call"
@@ -150,8 +145,10 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
                 },
                 blocking=True,
                 return_response=True,
+                context=context,
             )
         )
+        tasks.append(transfer)
         await wait_until(
             lambda: (
                 runtime.runtime.softphones.get(recipient.endpoint_id, {}).get("state")
@@ -187,63 +184,13 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
                 "voip_stack",
                 "decline",
                 {"device_id": recipient.device_id, "call_id": call_id},
-                blocking=True,
+                blocking=True, context=context,
             )
             response = await asyncio.wait_for(transfer, 8)
             assert not response["success"]
         else:
-            await runtime.hass.services.async_call(
-                "voip_stack",
-                "answer",
-                {
-                    "device_id": recipient.device_id,
-                    "call_id": call_id,
-                    "media_client_id": "projection-recipient-client",
-                },
-                blocking=True,
-            )
-            await wait_until(
-                lambda: (
-                    runtime.calls.resource_for(
-                        call_id, f"softphone_media_endpoint:{recipient.endpoint_id}"
-                    )
-                    is not None
-                )
-            )
-            media = audio_ws_view._active_softphone_media_session(
-                runtime.hass, recipient.endpoint_id
-            )
-            browser = Browser()
-            owner_key = f"{recipient.endpoint_id}|{call_id}"
-            owner = MediaWebSocketOwner(
-                websocket=browser, client_id="projection-recipient-client"
-            )
-            runtime.runtime.media.owners_for("audio")[owner_key] = owner
-            playback = runtime.calls.resource_for(call_id, "browser_playback")
-            playback.attach(browser)
-
-            async def run_browser():
-                try:
-                    await audio_ws_view._run_audio_session(
-                        runtime.hass,
-                        browser,
-                        media,
-                        endpoint_id=recipient.endpoint_id,
-                        playback=playback,
-                        handoff_requested=owner.handoff_requested,
-                    )
-                finally:
-                    playback.detach(browser)
-                    await async_release_media_owner(
-                        runtime.runtime.media.owners_for("audio"),
-                        runtime.runtime.media.owner_lock_for("audio"),
-                        owner_key,
-                        owner,
-                    )
-
-            worker = asyncio.create_task(run_browser())
-            await wait_until(lambda: bool(browser.contracts))
-            browser.ready()
+            await answer_call(runtime, session, recipient, "projection-recipient-client",
+                context, tasks)
             response = await asyncio.wait_for(transfer, 8)
             assert response["success"]
         await asyncio.sleep(0)
@@ -268,31 +215,24 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
             "voip_stack",
             "hangup",
             {"device_id": owner_endpoint.device_id, "call_id": call_id},
-            blocking=True,
+            blocking=True, context=context,
         )
         await wait_until(lambda: not runtime.calls.sessions)
-        if worker:
-            await asyncio.wait_for(worker, 3)
-        assert not runtime.runtime.rtp_port_pool.get("used")
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
         observe("cleanup")
     finally:
         connection.subscriptions.pop(20)()
-        for task in (transfer, worker):
-            if task is not None and not task.done():
-                task.cancel()
-        await asyncio.gather(
-            *(t for t in (transfer, worker) if t is not None), return_exceptions=True
-        )
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
                 await runtime.calls.request_termination(
-                    session.call_id, TerminationIntent.from_external("test_cleanup")
+                    session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup")
                 )
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_parked_retained_sip_peer_projects_current_parking_application(
-    queue_lab, tmp_path
+    queue_lab, tmp_path, hass_admin_user
 ):
     runtime = queue_lab
     operator = PhoneEndpoint(
@@ -305,7 +245,6 @@ async def test_parked_retained_sip_peer_projects_current_parking_application(
         capabilities=frozenset({"audio", "dtmf"}),
     )
     runtime.runtime.endpoints.register(operator)
-    runtime.runtime.softphone_presence[operator.endpoint_id] = 1
     runtime.roster.append(
         RosterEntry(
             operator.username,
@@ -314,24 +253,20 @@ async def test_parked_retained_sip_peer_projects_current_parking_application(
         )
     )
     runtime.runtime.directory.replace(runtime.roster)
+    context = await register_documents(runtime, (operator,), hass_admin_user,
+        ("parking-projection-client",))
+    tasks = []
     try:
-        await runtime.hass.services.async_call(
-            "voip_stack",
-            "call",
-            {
-                "device_id": operator.device_id,
-                "destination": "bedroom0",
-                "media_client_id": "parking-projection-client",
-            },
-            blocking=True,
-        )
-        call_id = runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
-        await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
+        session, _document, command = await begin_call(runtime, operator, "bedroom0",
+            "parking-projection-client", context, tasks)
+        await command
+        call_id = session.call_id
+        await wait_until(lambda: session.state == "in_call")
         response = await runtime.hass.services.async_call(
             "voip_stack",
             "park",
             {"device_id": operator.device_id, "call_id": call_id},
-            blocking=True,
+            blocking=True, context=context,
             return_response=True,
         )
         expected = "Parking " + response["slot"]
@@ -348,5 +283,6 @@ async def test_parked_retained_sip_peer_projects_current_parking_application(
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
                 await runtime.calls.request_termination(
-                    session.call_id, TerminationIntent.from_external("test_cleanup")
+                    session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup")
                 )
+        await drain_tasks(tasks)

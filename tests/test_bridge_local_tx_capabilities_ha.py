@@ -9,10 +9,12 @@ import pytest
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_bridge import bridge_source_audio
-from custom_components.voip_stack.sip_client import RtpPayloadEncoder
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.core.media.bridge import plan_caller_audio
+from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.bridge_contract import bridge_source_audio
+from custom_components.voip_stack.drivers.sip.sip_client import RtpPayloadEncoder
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
 
 
 pytestmark = pytest.mark.ha
@@ -151,20 +153,42 @@ def test_uncompressed_caller_keeps_its_receive_rate_when_the_destination_sends_l
     assert (selected.recv_format.sample_rate, selected.recv_format.frame_ms) == (16000, 20)
 
 
-def test_compressed_caller_still_follows_the_destination_codec_to_avoid_coding_twice():
+def compressed_caller():
     from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
 
-    invite = parse_offer(
+    return parse_offer(
         "v=0\r\no=- 1 1 IN IP4 127.0.0.2\r\ns=Ordinary softphone\r\n"
         "c=IN IP4 127.0.0.2\r\nt=0 0\r\nm=audio 35000 RTP/AVP 9 8 0\r\n"
         "a=rtpmap:9 G722/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:0 PCMU/8000\r\n"
         "a=ptime:20\r\na=sendrecv\r\n",
         HA_TRUNK_AUDIO_FORMATS, HA_TRUNK_AUDIO_FORMATS,
     )
+
+
+def test_compressed_caller_still_follows_the_destination_codec_to_avoid_coding_twice():
+    invite = compressed_caller()
     assert invite.send_format.encoding == invite.recv_format.encoding == "G722"
     pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
 
+    selected = plan_caller_audio(invite.remote_sdp,
+        sdp.RtpPcmDirection(invite.send_format,invite.recv_format,invite.recv_formats,invite.send_formats),
+        sdp.RtpPcmDirection(pcma,pcma),codec_policy=invite.codec_policy,
+        send_capabilities=invite.local_send_capabilities,receive_capabilities=invite.local_recv_capabilities,
+        capabilities=invite.local_audio_capabilities,
+        compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL)).caller
+
+    assert selected.send.encoding == selected.recv.encoding == "PCMA"
+    assert selected.send.payload_type == selected.recv.payload_type == 8
+
+
+def test_compressed_caller_keeps_peer_transmit_preference_with_independent_receive_codec():
+    invite = compressed_caller()
+    pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
     selected = bridge_source_audio(invite, SimpleNamespace(recv_format=pcma, send_format=pcma))
 
-    assert selected.send_format.encoding == selected.recv_format.encoding == "PCMA"
-    assert selected.send_format.payload_type == selected.recv_format.payload_type == 8
+    assert (selected.send_format.encoding,selected.send_format.payload_type)==("G722",9)
+    assert (selected.recv_format.encoding,selected.recv_format.payload_type)==("PCMA",8)
+    answer=sdp.build_answer_directional('127.0.0.1','127.0.0.1',40000,
+        selected.send_format,selected.recv_format,recv_formats=selected.recv_formats,
+        send_formats=selected.send_formats,remote_sdp=selected.remote_sdp)
+    assert sdp.offered_pcm_formats(answer)[0].encoding=="PCMA"

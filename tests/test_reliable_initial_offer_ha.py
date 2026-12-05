@@ -8,7 +8,7 @@ import pytest
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 
 pytestmark = pytest.mark.ha
@@ -116,7 +116,7 @@ async def test_reliable_183_correlates_offer_and_answer_on_real_udp(hass, socket
 @pytest.mark.parametrize("protocol", ["UDP", "TCP"])
 @pytest.mark.parametrize("cancel", [False, True], ids=["answer-flow", "cancel-flow"])
 async def test_reliable_offer_retransmission_and_cancel_reuse_the_dialog_flow(hass, socket_enabled, protocol, cancel):
-    from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+    from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
 
     remote_sdp = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Reliable peer\r\n"
         "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 42000 RTP/AVP 110\r\n"

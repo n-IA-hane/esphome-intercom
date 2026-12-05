@@ -1,6 +1,10 @@
 """Native Logbook delivery uses account phases and the existing terminal owner."""
 
-from custom_components.voip_stack.fsm import TerminalReason
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
 
 
 from homeassistant.core import Context
@@ -28,10 +32,10 @@ def custom_integration_path(recorder_db_url, enable_custom_integrations):
 
 
 async def test_account_activity_native_bus_has_one_phase_and_fast_failure_without_global_status(phone_lab):
-    from custom_components.voip_stack.const import SIP_CALL_ENDED_EVENT
+    from custom_components.voip_stack.ha.configuration.const import SIP_CALL_ENDED_EVENT
     from custom_components.voip_stack.logbook import async_setup_account_activity
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
-    from custom_components.voip_stack.phone_state import PHONE_STATE_CHANGED
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.ha.runtime.event_types import PHONE_STATE_CHANGED
 
     lab = phone_lab
     lab.hass.config.language = "it"  # Persisted custom Logbook messages do not follow a user's UI locale.
@@ -77,8 +81,8 @@ async def test_account_activity_native_bus_has_one_phase_and_fast_failure_withou
 async def test_native_call_entities_keep_state_and_capture_account_relative_summary(phone_lab):
     from homeassistant.core import Event
     from custom_components.voip_stack.event import PhoneEndpointCallEvent, VoipStackCallEvent
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 
     lab = phone_lab
     source = PhoneEndpoint(endpoint_id="test", name="Test", kind=EndpointKind.SIP_ACCOUNT)
@@ -128,11 +132,11 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     from homeassistant.setup import async_setup_component
     from homeassistant.util import dt as dt_util
     from custom_components.voip_stack import logbook
-    from custom_components.voip_stack.const import DOMAIN, SIP_CALL_ENDED_EVENT
-    from custom_components.voip_stack.endpoint_lifecycle import call_registry
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.configuration.const import DOMAIN, SIP_CALL_ENDED_EVENT
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
     lab = phone_lab
     accounts = [("test", "Test"), ("other", "Other"), ("desk", "Desk")]
@@ -162,7 +166,7 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     logbook.async_setup_account_activity(lab.hass, lab.entry)
     captured = []
     unsubscribe = lab.hass.bus.async_listen(SIP_CALL_ENDED_EVENT, captured.append)
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 
     native_terminal = []
     remove_native = lab.hass.bus.async_listen(CALL_EVENT, lambda event: native_terminal.append(event)
@@ -174,23 +178,26 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
         ("other-pair", "other", "Other", "desk", "Desk", "Desk"),
         ("next-call", "test", "Test", "desk", "Desk", "Desk"),
     ]
+    contexts = {}
     for call_id, source_id, caller, dest_id, callee, connected in cases:
         context = Context()
+        contexts[call_id] = context
         # Identity metadata describes this admitted conversation; it cannot
         # substitute for the live participants captured by terminal cleanup.
         with registry.state_operation():
             session = registry.upsert(call_id, state="in_call", owner="ha_softphone",
                 caller=caller, callee=callee, endpoint_id=source_id, source_endpoint_id=source_id,
-                dest_endpoint_id=dest_id, connected_party=connected, direction="outgoing", ha_context=context)
+                dest_endpoint_id=dest_id, connected_party=connected, direction="outgoing")
+            registry.bind_controller(call_id, context=context)
             assert registry.claim_endpoint(call_id, source_id, role="source")
             assert registry.claim_endpoint(call_id, dest_id, role="destination")
-            assert registry.observe_leg(call_id, f"browser:{source_id}", role="ha_softphone",
+            assert registry.observe_leg(call_id, f"browser:{source_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
                 endpoint_id=source_id, state="in_call", generation=session.generation)
-            assert registry.observe_leg(call_id, f"{call_id}:destination", role="callee",
+            assert registry.observe_leg(call_id, f"{call_id}:destination", kind=LegKind.SIP, role="callee",
                 endpoint_id=dest_id, state="in_call", generation=session.generation)
-        assert session.browser_participant(source_id) is not None
+        assert find_document_participant(session, source_id) is not None
         assert set(session.endpoint_claims) == {source_id, dest_id}
-        task = registry.request_termination(call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP), generation=session.generation)
+        task = registry.request_termination(call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP), generation=session.generation)
         assert task is not None
         await task
         await lab.hass.async_block_till_done()
@@ -215,6 +222,7 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     assert all("local hangup" in row["message"] for row in global_rows)
     assert all(row["generation"] > 0 for row in global_rows)
     assert len(captured) == 3 and all(event.data["entity_id"] == global_call.entity_id for event in captured)
+    assert [event.context.id for event in captured] == [contexts[case[0]].id for case in cases]
     for event in captured:
         matching = [native for native in native_terminal if native.data.get("call_id") == event.data["call_id"]]
         assert matching and all(native.context.id == event.context.id for native in matching)

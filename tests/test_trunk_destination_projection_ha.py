@@ -11,11 +11,11 @@ pytestmark = pytest.mark.ha
 
 @pytest.fixture
 async def projected_accounts(hass):
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.endpoint_device import endpoint_device_identifier
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.device_selection import endpoint_device_identifier
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7, data=initialize_duration_config({}))
     entry.add_to_hass(hass)
     registry = EndpointRegistry()
@@ -37,7 +37,7 @@ async def projected_accounts(hass):
 
 
 async def test_duplicate_visual_names_keep_distinct_canonical_routes(hass, projected_accounts):
-    from custom_components.voip_stack.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
+    from custom_components.voip_stack.ha.configuration.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
     data = projected_accounts
     options, references = trunk_destination_projection(hass, data.entry, ["Desk"], "")
     first, second = ("device:" + data.devices[name].id for name in ("desk-a", "desk-b"))
@@ -48,7 +48,7 @@ async def test_duplicate_visual_names_keep_distinct_canonical_routes(hass, proje
 
 
 async def test_entity_rename_and_integration_filter_do_not_change_account_identity(hass, projected_accounts):
-    from custom_components.voip_stack.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
+    from custom_components.voip_stack.ha.configuration.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
     data = projected_accounts
     entities = er.async_get(hass)
     owned = entities.async_get_or_create("event", "voip_stack", "desk-native-event", config_entry=data.entry,
@@ -65,8 +65,9 @@ async def test_entity_rename_and_integration_filter_do_not_change_account_identi
 
 
 async def test_manual_targets_and_explicit_empty_are_preserved(hass, projected_accounts):
-    from custom_components.voip_stack.config_flow import TrunkFormMixin, VoipStackConfigFlow
-    from custom_components.voip_stack.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
+    from custom_components.voip_stack.ha.configuration.trunk_form import TrunkFormMixin
+    from custom_components.voip_stack.config_flow import VoipStackConfigFlow
+    from custom_components.voip_stack.ha.configuration.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
     data = projected_accounts
     manual = "sip:450@pbx.example;transport=tcp"
     options, references = trunk_destination_projection(hass, data.entry, [], manual)
@@ -92,7 +93,7 @@ async def test_manual_targets_and_explicit_empty_are_preserved(hass, projected_a
 
 
 async def test_trunk_device_retains_native_subentry_reconfigure_link(hass, projected_accounts):
-    from custom_components.voip_stack.trunk_config import sync_trunk_devices
+    from custom_components.voip_stack.ha.configuration.trunk_config import sync_trunk_devices
     entry = projected_accounts.entry
     row = ConfigSubentry(subentry_type="trunk", title="Provider", unique_id="trunk:provider",
                          data={"trunk_id": "provider"})
@@ -103,12 +104,14 @@ async def test_trunk_device_retains_native_subentry_reconfigure_link(hass, proje
 
 
 async def test_contact_write_exposes_welcome_as_device_and_event_destination(hass, projected_accounts):
-    from custom_components.voip_stack.contact_config import contact_dicts, replace_contacts
-    from custom_components.voip_stack.automation_contact_device import (
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.contact_devices import (
         automation_contact_device_identifier, automation_contact_event_unique_id)
-    from custom_components.voip_stack.roster import parse_roster_json
-    from custom_components.voip_stack.router import RouteAction, resolve_ha_router
-    from custom_components.voip_stack.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
+    from custom_components.voip_stack.pbx.plan.roster import parse_roster_json
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.ha.configuration.trunk_destination_selector import trunk_destination_projection, trunk_destination_value
     entry = projected_accounts.entry
     replace_contacts(hass, entry, [{"id": "welcome-id", "name": "Welcome",
         "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}])

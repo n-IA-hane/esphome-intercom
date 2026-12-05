@@ -3,7 +3,7 @@
 import pytest
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.sip_capture import SipCapture
+from custom_components.voip_stack.drivers.sip.sip_capture import SipCapture
 
 
 @pytest.fixture

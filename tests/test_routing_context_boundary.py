@@ -25,7 +25,7 @@ def test_no_feature_carries_a_private_collected_input_marker():
 def test_selection_admission_is_owned_by_the_selection_context():
     offenders = []
     for path in sorted(PRODUCTION.rglob("*.py")):
-        if path.name == "routing_selection.py":
+        if path.relative_to(PRODUCTION).as_posix() == "pbx/call/route_selection.py":
             continue
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):

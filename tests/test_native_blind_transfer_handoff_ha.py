@@ -1,5 +1,11 @@
 """Standard REFER keeps the opposite native SIP/RTP leg in its existing owner."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import socket
 import struct
@@ -14,8 +20,8 @@ import pytest
 from custom_components.voip_stack.core import rtp, sip, sdp, video_rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_transfer import SipReferTarget
-from custom_components.voip_stack.sip_client import SipCallClient, SipDatagramQueueProtocol
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_udp_outbound_flow_ha import register_phone, PASSWORD
 
@@ -115,11 +121,11 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
 ):
     lab = trunks
     registry = lab.calls
-    registrar = registry.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     account = SipAccount("native-source", "Native source", PASSWORD)
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.store import config_entry, sip_accounts
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry, sip_accounts
     entry = config_entry(lab.hass)
     _add_phone_subentry(lab.hass, entry, data={
         "kind": "sip_account", "name": account.display_name,
@@ -130,7 +136,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
     source = lab.runtime.endpoints.by_username(account.username)
     assert source is not None and source.endpoint_id == account.username
     registrar.update_accounts(sip_accounts(lab.hass))
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
     await async_config_entry_updated(lab.hass, entry)
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert registrar.accounts[account.username.casefold()].password == account.password
@@ -152,7 +158,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
     final_notify_statuses = []
     refused_refers, video_sockets, senders = [], [], []
     if video_case:
-        from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
+        from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
         from .test_video_originate_unknown_ha import set_configured_video_policy
         lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
             CONF_SIP_VIDEO: True, CONF_VIDEO_TRANSCODING: video_case == "transcoded"})
@@ -160,7 +166,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
             set_configured_video_policy(lab, username, True)
         lab.runtime.transport_config[CONF_SIP_VIDEO] = True
         lab.runtime.transport_config[CONF_VIDEO_TRANSCODING] = video_case == "transcoded"
-        for endpoint in lab.calls.component("udp_listener")._dialog_endpoints():
+        for endpoint in _integration_services(lab.hass).get("udp_listener")._dialog_endpoints():
             endpoint.enable_video = True
             endpoint.enable_video_transcoding = video_case == "transcoded"
         for host in ("127.0.0.1", "127.0.0.1", "127.0.0.1"):
@@ -216,7 +222,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
         retained_audio_fds = (retained_audio.stream.rtp_socket.fileno(), retained_audio.stream.rtcp_socket.fileno())
         original_video = original_relay.video_relay
         if video_case:
-            from custom_components.voip_stack.video_media_leg import video_leg
+            from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 
             assert original_video is not None
             retained_video = getattr(original_video, retained_side + "_stream")
@@ -227,11 +233,11 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
             original_workers = {id(item) for item in original_video._transcode.transcoders.values()}
             assert bool(original_workers) is (video_case == "transcoded")
         old_destination = registry.bridge_link_for(original.call_id)
-        retained_client = registry.sip_client_for(old_destination)
+        retained_client = sip_calls.sip_client_for(registry, old_destination)
         uri = f'sip:bedroom1@127.0.0.1:{lab.runtime.transport_config["sip_port"]}'
         if transferor == "source" and caller.signaling_transport == "TCP":
             from custom_components.voip_stack.core.sip_transfer import SipTargetDialog
-            from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+            from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
 
             # Knowing the real dialog tags on the same host is insufficient:
             # the alternate connection never authenticated that INVITE.
@@ -331,7 +337,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
             assert (retained_video.rtp_socket.fileno(), retained_video.rtcp_socket.fileno()) == retained_video_fds
             assert not refused_refers, "Local forwarding must preserve the call without delegating REFER to the provider"
         if transferor == "source":
-            assert registry.source_sip_client_for(current.call_id) is retained_client
+            assert sip_calls.source_sip_client_for(registry, current.call_id) is retained_client
         else:
             assert caller.dialog is not None
         assert current is original
@@ -374,7 +380,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
         target.remote_hangup(cseq=7)
         await until(lambda: not registry.sessions)
         assert not registry.endpoint_claims_snapshot()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         for sender in senders:
             sender.cancel()

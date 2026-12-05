@@ -1,154 +1,131 @@
-"""Inbound browser routing observed through the real registry and HA projector."""
+"""SIP and live document participants share the production Dial and topology."""
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
 
 import asyncio
+from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.call_projection import bind_state_publisher, project_session_termination
-from custom_components.voip_stack.const import CALL_EVENT
-from custom_components.voip_stack.core import sdp, sip
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.fsm import TerminalReason
-from custom_components.voip_stack.inbound_routing import softphone
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
-from custom_components.voip_stack.router import RouteAction, RouteDecision
-from custom_components.voip_stack.sip_listener import SipInvite
+from custom_components.voip_stack.ha.sip import signaling as sip_runtime
+from custom_components.voip_stack.ha.configuration.group_config import materialize_ring_step
+from custom_components.voip_stack.drivers.ws.dial import BrowserLeg
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from .route_test_inputs import dial_group
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.call.route_selection import RouteChoice
+from .browser_document_test_inputs import connect_browser
+from .route_test_inputs import route_runtime
+from .routing_test_inputs import _invite, routing as routing
 
 pytestmark = pytest.mark.ha
 
 
-@pytest.fixture
-async def routing(hass):
-    endpoints = EndpointRegistry()
-    for identity, kind in (("esp", "esphome"), ("browser", "browser"), ("default", "browser")):
-        endpoints.register(PhoneEndpoint(endpoint_id=identity, name=identity,
-            kind=kind, device_id=f"{identity}-device", availability="available",
-            capabilities=frozenset({"audio"})))
-    registry = SipEndpointRuntime()
-    registry.activate()
-    registry.bind_endpoint_registry(endpoints)
-    runtime = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
-                              endpoints=endpoints, phones=None, sip=registry)
-    entry = MockConfigEntry(domain="voip_stack", data={})
-    entry.add_to_hass(hass)
-    entry.runtime_data = runtime
-    registry.bind_termination_observer(lambda session, intent: project_session_termination(hass, session, intent))
-    bind_state_publisher(hass, registry)
-    events = []
-    unsub = hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
-    try:
-        yield runtime, events
-    finally:
-        unsub()
-        await registry.shutdown()
-
-
-def _invite():
-    audio = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-    remote = sdp.build_offer_directional("192.0.2.20", "192.0.2.20", 42000,
-        [audio.audio_format], [audio.audio_format]).encode()
-    return SipInvite(source_host="192.0.2.20", source_port=5060,
-        request_uri=sip.parse_sip_uri("sip:HA@192.0.2.10"),
-        caller_uri=sip.parse_sip_uri("sip:ESP@192.0.2.20"),
-        target="HA", caller="ESP", call_id="call-1", cseq="1 INVITE",
-        remote_sdp=remote, send_format=audio, recv_format=audio,
-        remote_rtp_host="192.0.2.20", remote_rtp_port=42000)
-
-
-def _decision():
-    return RouteDecision(RouteAction.ANSWER_HA, sip_uri="sip:ha@example.invalid")
-
-
-async def test_deferred_browser_answer_rings_and_claims_source(hass, routing):
-    runtime, events = routing
+async def start_document_dial(hass, runtime, *, live=True):
     registry = runtime.sip
-    deferred = []
+    endpoint = runtime.endpoints.require("browser")
+    document = connect_browser(runtime, endpoint.endpoint_id, document_id="receiving-document") if live else None
+    candidates = (() if document is None else (BrowserLeg(endpoint.endpoint_id,
+        endpoint.endpoint_id, endpoint.name, endpoint.device_id,
+        media_client_id=document.document_id, presence_record=document,
+        presence_token=document.token),))
+    route = route_runtime(hass, runtime,
+        browser_legs_for_member=lambda *_: candidates,
+        prepare_outbound_leg=lambda **_: None)
+    invite = replace(_invite(), source_host="127.0.0.1", remote_rtp_host="127.0.0.1")
+    session = registry.upsert(invite.call_id, state="ringing", owner="router",
+        caller=invite.caller, callee="Browser", source_endpoint_id="esp")
+    registry.claim_endpoint(session.call_id, "esp", role="source")
+    registry.observe_leg(session.call_id, invite.call_id, kind=LegKind.SIP, role="caller",
+        endpoint_id="esp", sip_call_id=invite.call_id, state="ringing")
+    registry.set_pending_invite(session.call_id, invite)
+    entry = RosterEntry("browser-account", name="Browser",
+        metadata=materialize_ring_step({"members": [endpoint.endpoint_id], "ring_timeout": 30}))
+    task = session.create_task(dial_group(route, session, session.legs[invite.call_id], entry), name="forward")
+    async with asyncio.timeout(1):
+        while not task.done() and find_document_participant(session, endpoint.endpoint_id) is None:
+            await asyncio.sleep(0)
+    return session, task, document
 
-    def defer(invite, **values):
-        deferred.append(values)
-        softphone.defer_invite(hass, invite, **values)
 
-    result = softphone.defer_browser_softphone_invite(hass=hass, registry=registry,
-        invite=_invite(), decision=_decision(), resolved_callee="HA",
-        source_endpoint=runtime.endpoints.get("esp"), target_endpoint=runtime.endpoints.get("browser"),
-        defer_invite=defer)
-    assert result.status == 180 and result.defer_final
-    await hass.async_block_till_done()
-    session = registry.get_session("call-1")
+async def test_live_document_rings_and_claims_source(hass, routing, monkeypatch, socket_enabled):
+    runtime, events = routing
+    wire = Mock(return_value=True)
+    monkeypatch.setattr(sip_runtime, "send_final_response", wire)
+    session, task, _document = await start_document_dial(hass, runtime)
     assert session.endpoint_claims["esp"] == "source"
-    assert session.endpoint_claims["browser"] == "destination"
-    assert deferred[0]["endpoint_id"] == "browser"
-    assert deferred[0]["endpoint_device_id"] == "browser-device"
+    assert session.endpoint_claims["browser"] == "group_candidate"
+    assert session.artifacts.dial_attempt.accepting
+    await asyncio.sleep(0)
     projected = [event for event in events if event.get("endpoint_id") == "browser"]
     assert projected[-1]["state"] == "ringing"
     assert projected[-1]["call_id"] == session.call_id
-    assert runtime.softphones["browser"]["state"] == "ringing"
+    assert not session.answer_committed and not task.done()
+    assert all(call.args[2] != 200 for call in wire.call_args_list)
 
 
-async def test_deferred_browser_answer_releases_busy_call(hass, routing):
+async def test_busy_document_refusal_preserves_existing_call(hass, routing, monkeypatch, socket_enabled):
     runtime, _events = routing
     registry = runtime.sip
     existing = registry.upsert("existing", owner="bridge", state="in_call")
     registry.claim_endpoint(existing.call_id, "browser", role="destination")
-    deferred = []
-
-    def defer(invite, **values):
-        softphone.defer_invite(hass, invite, **values)
-        deferred.append(True)
-
-    result = softphone.defer_browser_softphone_invite(hass=hass, registry=registry,
-        invite=_invite(), decision=_decision(), resolved_callee="HA",
-        source_endpoint=runtime.endpoints.get("esp"), target_endpoint=runtime.endpoints.get("browser"),
-        defer_invite=defer)
-    rejected = registry.get_session("call-1")
-    assert result.status == 486 and result.decline_reason == "busy"
-    assert rejected.termination_intent.reason is TerminalReason.BUSY
-    await asyncio.wait_for(rejected.terminated.wait(), 1)
-    await hass.async_block_till_done()
-    assert not deferred and rejected.terminated.is_set()
-    assert registry.get_session("call-1") is None
-    assert existing.live and runtime.endpoints.get("browser").active_call_id == "existing"
-    assert runtime.softphones["browser"]["call_id"] == "existing"
-    assert runtime.softphones["browser"]["state"] == "in_call"
-    assert not runtime.endpoints.get("esp").active_call_id
+    monkeypatch.setattr(sip_runtime, "send_final_response", Mock(return_value=True))
+    rejected, task, _document = await start_document_dial(hass, runtime)
+    result = await asyncio.wait_for(task, 2)
+    assert result.cause is TerminalReason.BUSY
+    assert rejected.terminated.is_set()
+    assert existing.live and runtime.endpoints.require("browser").active_call_id == "existing"
+    assert not runtime.endpoints.require("esp").active_call_id
 
 
-async def test_immediate_answer_rejects_unavailable_browser(hass, routing):
+async def test_saved_account_without_a_live_document_has_no_pending_browser_offer(hass, routing, monkeypatch, socket_enabled):
     runtime, _events = routing
-    browser = PhoneEndpoint(endpoint_id="default", name="default", kind="browser", availability="unavailable")
-    result = softphone.answer_inbound_ha_softphone(hass=hass, local_ip="192.0.2.10",
-        registry=runtime.sip, invite=_invite(), decision=_decision(), resolved_callee="HA",
-        source_endpoint=None, target_endpoint=browser)
-    assert result.status == 480 and result.decline_reason == "target_unreachable"
-    assert runtime.sip.get_session("call-1") is None
+    monkeypatch.setattr(sip_runtime, "send_final_response", Mock(return_value=True))
+    session, task, _document = await start_document_dial(hass, runtime, live=False)
+    result = await asyncio.wait_for(task, 1)
+    assert result.cause in {TerminalReason.UNAVAILABLE, TerminalReason.TRANSPORT_UNREACHABLE}
+    assert session.terminated.is_set()
+    assert find_document_participant(session, "browser") is None
+    assert not runtime.endpoints.require("browser").active_call_id
 
 
-async def test_immediate_audio_answer_owns_media_and_publishes_state(hass, routing, monkeypatch):
+async def test_document_descriptor_precedes_ready_and_committed_answer(hass, routing, monkeypatch, socket_enabled):
     runtime, events = routing
-    ports, answers = [], []
-    real_answer = softphone.build_answer_directional
-
-    def answer(*args, **kwargs):
-        answers.append((args, kwargs))
-        return real_answer(*args, **kwargs)
-
-    monkeypatch.setattr(softphone, "allocate_sip_rtp_port", lambda _hass: ports.append(_hass) or 40000)
-    monkeypatch.setattr(softphone, "build_answer_directional", answer)
-    result = softphone.answer_inbound_ha_softphone(hass=hass, local_ip="192.0.2.10",
-        registry=runtime.sip, invite=_invite(), decision=_decision(), resolved_callee="HA",
-        source_endpoint=None, target_endpoint=runtime.endpoints.get("default"))
-    assert result.status == 200 and result.answer_sdp.startswith("v=0")
-    assert ports == [hass] and answers[0][0][2] == 40000
-    session = runtime.sip.get_session("call-1")
-    assert session.endpoint_claims == {"default": "destination"}
-    assert runtime.sip.resource_for("call-1", "softphone_media")["local_rtp_port"] == 40000
-    await hass.async_block_till_done()
-    projected = [event for event in events if event.get("endpoint_id") == "default"]
+    registry = runtime.sip
+    wire = Mock(return_value=True)
+    monkeypatch.setattr(sip_runtime, "send_final_response", wire)
+    session, task, document = await start_document_dial(hass, runtime)
+    dial = session.artifacts.dial_attempt
+    assert dial.offers.respond(RouteChoice(action="answer_ha", endpoint_id="browser",
+        media_client_id=document.document_id))
+    descriptor = None
+    async with asyncio.timeout(1):
+        while descriptor is None:
+            descriptor = registry.resource_for(session.call_id, "softphone_media_endpoint:browser")
+            await asyncio.sleep(0)
+    assert descriptor["media_client_id"] == document.document_id
+    assert not {"local_rtp_port", "rtp_reservation", "audio_rtp_socket"} & descriptor.keys()
+    assert not task.done() and not session.answer_committed
+    assert all(call.args[2] != 200 for call in wire.call_args_list)
+    playback = descriptor["browser_playback"]
+    socket = object()
+    playback.attach(socket)
+    playback.ready(socket)
+    result = await asyncio.wait_for(task, 2)
+    assert result.status == "connected" and result.receipt.current
+    assert session.answer_committed and session.state == "in_call"
+    assert len([call for call in wire.call_args_list if call.args[2] == 200]) == 1
+    assert session.endpoint_claims == {"esp": "source", "browser": "destination"}
+    assert document_audio_port(find_document_participant(session, "browser")) is descriptor["frame_audio"]
+    assert registry.get_leg_media(session.call_id, session.call_id).audio.local_port > 0
+    await asyncio.sleep(0)
+    projected = [event for event in events if event.get("endpoint_id") == "browser"]
     assert projected[-1]["state"] == "in_call"
-    assert projected[-1]["video_status"] == "inactive"
-    assert projected[-1]["call_id"] == "call-1"
-    assert runtime.softphones["default"]["state"] == "in_call"
-    assert runtime.softphones["default"]["selected_tx_rtp_format"] == "pt=96:L16/16000/1/20ms"
+    assert projected[-1]["call_id"] == session.call_id

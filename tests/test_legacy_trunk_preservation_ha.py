@@ -105,6 +105,7 @@ async def test_retaining_disabled_trunk_keeps_explicit_empty_default(hass, versi
 async def test_invalid_legacy_probe_is_correctable_in_native_repair(hass, monkeypatch,
         version, minor):
     from custom_components import voip_stack
+    from custom_components.voip_stack.ha.configuration import migrations as migration_owner
 
     entry = MockConfigEntry(domain="voip_stack", version=version, minor_version=minor,
         data=legacy_data(trunk_options_interval=-1))
@@ -114,7 +115,7 @@ async def test_invalid_legacy_probe_is_correctable_in_native_repair(hass, monkey
     async def guarded_setup(hass, entry):
         # Keep the real current-version setup guard: HA skips migration when
         # the saved numeric version already matches, even for invalid content.
-        if not voip_stack.async_ensure_duration_policies(hass, entry):
+        if not migration_owner.async_ensure_duration_policies(hass, entry):
             raise ConfigEntryError("Correct the saved duration policy through Repairs")
         return await setup(hass, entry)
 
@@ -150,7 +151,7 @@ async def test_invalid_legacy_probe_is_correctable_in_native_repair(hass, monkey
 
 
 def test_legacy_probe_and_advanced_policy_are_distinct_repair_owners(hass):
-    from custom_components.voip_stack.duration_repair import duration_repair_owners, duration_repair_update
+    from custom_components.voip_stack.ha.configuration.duration_repair import duration_repair_owners, duration_repair_update
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=5,
         data=legacy_data(trunk_options_interval=-1, registrar_contact_limit=0))
@@ -174,6 +175,7 @@ def test_legacy_probe_and_advanced_policy_are_distinct_repair_owners(hass):
 
 async def test_existing_native_probe_survives_early_legacy_move_until_repair(hass, monkeypatch):
     from custom_components import voip_stack
+    from custom_components.voip_stack.ha.configuration import migrations as migration_owner
 
     parent = legacy_data(default_trunk_id="provider")
     parent.pop("trunk_options_interval")
@@ -258,6 +260,7 @@ async def test_distinct_legacy_provider_never_replaces_native_default(hass, vers
 @pytest.mark.parametrize("disable", ["legacy", "native"])
 async def test_overlapping_legacy_sources_are_preserved_and_repairable(hass, monkeypatch, version, minor, disable):
     from custom_components import voip_stack
+    from custom_components.voip_stack.ha.configuration import migrations as migration_owner
     from homeassistant.exceptions import ConfigEntryError
 
     entry = MockConfigEntry(domain="voip_stack", version=version, minor_version=minor,
@@ -273,7 +276,7 @@ async def test_overlapping_legacy_sources_are_preserved_and_repairable(hass, mon
     setup = AsyncMock(return_value=True)
 
     async def guarded_setup(hass, entry):
-        if not voip_stack.async_ensure_duration_policies(hass, entry):
+        if not migration_owner.async_ensure_duration_policies(hass, entry):
             raise ConfigEntryError("Resolve the saved trunk source conflict through Repairs")
         return await setup(hass, entry)
 
@@ -358,6 +361,7 @@ async def test_legacy_id_collision_preserves_native_and_materializes_distinct_pr
 @pytest.mark.parametrize("failure", ["parent-changed", "native-changed", "save-failed", "retry-failed"])
 async def test_source_conflict_repair_preserves_concurrent_edits_and_failed_retry(hass, monkeypatch, failure):
     from custom_components import voip_stack
+    from custom_components.voip_stack.ha.configuration import migrations as migration_owner
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=5,
         data=legacy_data(trunk_enabled=True, trunk_register=False,

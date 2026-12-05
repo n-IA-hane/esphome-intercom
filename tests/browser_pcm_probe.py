@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from aiohttp import WSMsgType
 
-from custom_components.voip_stack.audio_ws import decode_audio_frame, encode_audio_frame
+from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame, encode_audio_frame
 from custom_components.voip_stack.core import rtp
 
 

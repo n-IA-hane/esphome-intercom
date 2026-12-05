@@ -1,12 +1,14 @@
 """Receive codec alternatives retain offer PTs independently of transmit choice."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import replace
 
 import pytest
 
 from .voip_phase1_support import audio_format, sdp, sip, sip_client
-from custom_components.voip_stack.core.media.codecs import STATIC_RTPMAP, STATIC_VIDEO_RTPMAP
-from custom_components.voip_stack.core.media.payload_map import PayloadConflict, PayloadMap
+from custom_components.voip_stack.core.rtp_codecs import STATIC_RTPMAP, STATIC_VIDEO_RTPMAP
+from custom_components.voip_stack.core.rtp_payload_map import PayloadConflict, PayloadMap
 
 
 def _description(formats, *, ptime=20, direction="sendrecv"):
@@ -20,7 +22,7 @@ def _description(formats, *, ptime=20, direction="sendrecv"):
 
 def _select(offer, answer, *, frame_ms=20):
     formats = [audio_format.AudioFormat(rate, "s16le", 1, frame_ms) for rate in (8000, 16000, 48000)]
-    return sdp.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
+    return media_inputs.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
 
 
 def test_receive_alternatives_preserve_offer_mapping_not_answer_preference():
@@ -64,7 +66,7 @@ def test_unicast_receive_ptime_comes_from_local_offer():
     formats = [audio_format.AudioFormat(8000, "s16le", 1, ms) for ms in (20, 10)]
     offer = _description([(8, "PCMA/8000"), (0, "PCMU/8000")], ptime=20)
     answer = _description([(8, "PCMA/8000"), (0, "PCMU/8000")], ptime=10)
-    selected = sdp.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
+    selected = media_inputs.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
     assert selected.send.frame_ms == 10
     assert selected.recv.frame_ms == 20
     assert {fmt.frame_ms for fmt in selected.recv_formats} == {20}
@@ -72,14 +74,14 @@ def test_unicast_receive_ptime_comes_from_local_offer():
 
 def test_answer_prefers_announced_ptime_before_other_legal_packet_times():
     formats = list(audio_format.HA_SIP_PCM_FORMATS)
-    offer = sdp.build_offer_directional(
+    offer = media_inputs.build_offer_directional(
         "192.0.2.1", "192.0.2.1", 40000, formats, formats,
         include_common_codecs=True,
     )
     fmt = next(item for item in sdp.offered_pcm_formats(offer)
         if item.encoding == "L16" and item.sample_rate == 16000)
     answer = _description([(fmt.payload_type, "L16/16000")], ptime=10)
-    selected = sdp.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
+    selected = media_inputs.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
     assert selected.send.frame_ms == selected.recv.frame_ms == 10
     assert [item.frame_ms for item in selected.recv_formats] == [10]
 
@@ -93,7 +95,7 @@ def test_answer_retains_each_receivers_own_packetization_bounds(alternatives, pe
     answer = _description(offered, ptime=10)
     if peer_max:
         answer = answer.replace("a=ptime:10", f"a=ptime:10\r\na=maxptime:{peer_max}")
-    selected = sdp.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
+    selected = media_inputs.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
     assert selected is not None
     assert (selected.recv.min_frame_ms, selected.recv.max_frame_ms) == (10, 20)
     assert selected.send.max_frame_ms == peer_max

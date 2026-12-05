@@ -1,6 +1,19 @@
 """Queue admission reaches the existing SIP ring-all bridge and teardown."""
 
-from tests.terminal_test_inputs import legacy_intent_for
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from .browser_document_test_inputs import connect_browser
+from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
 
 
 import asyncio
@@ -11,28 +24,31 @@ import struct
 from types import SimpleNamespace
 
 import pytest
-from homeassistant.core import callback
+from homeassistant.core import Context, callback
 
-from custom_components.voip_stack.call_queues import QueueDefinition, QueueManager, QueuePolicy
-from custom_components.voip_stack.queue_config import initial_queue_policy
+from custom_components.voip_stack.apps.queue.coordinator import QueueDefinition
+from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from .test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 from .test_sip_capabilities_ha import wait_until
 from .test_udp_outbound_flow_ha import wire_lab as wire_lab, register_phone
+from .native_document_test_inputs import ready_audio, drain_tasks, exchange_sip_pcm
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.fixture
-async def queue_lab(trunks, monkeypatch):
+async def queue_lab(trunks, monkeypatch, hass_admin_user):
     lab = trunks
-    from custom_components.voip_stack import call_forwarder
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.composition.routing import call_forwarder
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     monkeypatch.setattr(call_forwarder, "_roster_from_peers", lambda *_args: lab.roster)
     lab.calls.bind_endpoint_registry(lab.runtime.endpoints)
     assert all(lab.runtime.endpoints.require(name).availability.value == "available"
@@ -74,7 +90,7 @@ async def queue_lab(trunks, monkeypatch):
         clients.append(client)
         return client, audio
 
-    from custom_components.voip_stack.const import QUEUE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import QUEUE_EVENT
     events = []
 
     @callback
@@ -82,7 +98,10 @@ async def queue_lab(trunks, monkeypatch):
         events.append(dict(event.data))
 
     unsubscribe = lab.hass.bus.async_listen(QUEUE_EVENT, record_event)
-    yield SimpleNamespace(**vars(lab), manager=manager, identity=identity, contact=contact, caller=caller, queue_events=events)
+    tasks = []
+    yield SimpleNamespace(**vars(lab), manager=manager, identity=identity, contact=contact,
+        caller=caller, queue_events=events, context=Context(user_id=hass_admin_user.id),
+        document_tasks=tasks)
     unsubscribe()
     for client in clients:
         await client.terminate()
@@ -90,6 +109,36 @@ async def queue_lab(trunks, monkeypatch):
     for audio in sockets:
         audio.close()
     await manager.close()
+    await drain_tasks(tasks)
+
+
+def queue_document(lab, endpoint, document_id=""):
+    """Admit an actual HA document without rebuilding this queue's test directory."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    document_id = document_id or f"queue-document-{endpoint.endpoint_id}"
+    entity = er.async_get(lab.hass).async_get_or_create("event", "voip_stack",
+        f"queue-document-{endpoint.endpoint_id}", config_entry=config_entry(lab.hass),
+        suggested_object_id=f"queue_{endpoint.username or endpoint.endpoint_id}")
+    lab.runtime.endpoints.update(endpoint.endpoint_id,
+        entity_ids=tuple(dict.fromkeys((*endpoint.entity_ids, entity.entity_id))))
+    connect_browser(lab.runtime, endpoint.endpoint_id,
+        document_id=document_id, user_id=lab.context.user_id)
+    return document_id
+
+
+async def originate_queue_browser(lab, source):
+    document_id = queue_document(lab, source)
+    command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
+        "device_id": source.device_id, "destination": "Reception", "media_client_id": document_id,
+    }, blocking=True, context=lab.context))
+    lab.document_tasks.append(command)
+    document = await ready_audio(lab, source.endpoint_id, document_id, lab.document_tasks, command=command)
+    await command
+    session = lab.calls.get_session(document.media.call_id)
+    assert session is not None
+    assert document_audio_port(find_document_participant(session, source.endpoint_id)) is document.media.frame_audio
+    return session, document
 
 
 async def dial_queue(lab):
@@ -102,14 +151,19 @@ async def dial_queue(lab):
 
 
 async def wait_for_bridge(lab, call_id):
-    await wait_until(lambda: lab.calls.get_session(call_id).owner == "bridge")
-    # register_bridge assigns the media owner before its async media/start and
-    # answer commit. Assertions about the final peer need the forward barrier.
+    def connected():
+        session = lab.calls.get_session(call_id)
+        relay = lab.calls.resource_for(call_id, "relay")
+        return (session is not None and session.control.application is None
+            and session.state == "in_call" and relay is not None and relay.connected)
+    await wait_until(connected)
+    # Conversation publication precedes its asynchronous answer completion.
+    # Assertions about the final peer need the forward barrier.
     task = lab.calls.task_for(call_id, "forward")
     if task is not None:
         await asyncio.wait_for(asyncio.shield(task), 3)
     session = lab.calls.get_session(call_id)
-    assert session is not None and session.owner == "bridge"
+    assert session is not None and connected()
     return session
 
 
@@ -118,13 +172,11 @@ async def wait_for_bridge(lab, call_id):
 async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_complete_cancel(queue_lab, wire_lab, monkeypatch, inject_unmatched):
     from dataclasses import asdict
     from homeassistant.config_entries import ConfigSubentry
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_state import phone_states, phone_state_dto
-    from custom_components.voip_stack.roster import dump_roster_json
-    from custom_components.voip_stack.group_config import normalize_group_data
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_dto
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
     lab, wire = queue_lab, wire_lab
     assert wire.lab is not None and wire.lab.runtime is lab.runtime
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
@@ -144,8 +196,6 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         device_id="browser-queue-wire-device", kind=EndpointKind.BROWSER, availability="available")
     lab.runtime.endpoints.register(source)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     original_receive = wire.a.datagram_received
     main_transport = wire.manager.udp_server.transport
     requests = []
@@ -183,11 +233,8 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
     monkeypatch.setattr(wire.a, "datagram_received", receive)
     session = None
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "Reception",
-        }, blocking=True)
-        call_id = lab.runtime.endpoints.get(source.endpoint_id).active_call_id
-        session = lab.calls.get_session(call_id)
+        session, document = await originate_queue_browser(lab, source)
+        call_id = session.call_id
         invite, address = await wire.a.receive("INVITE")
         await wait_until(lambda: any(leg.endpoint_id == peer.endpoint_id and leg.state == "remote_ringing"
             for leg in session.legs.values()))
@@ -199,14 +246,11 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         via = sip.parse_via(invite.header("Via"))
         assert address == wire.listener and (via.host, via.port) == wire.listener
         assert not wire.registrar.registered_contacts("outbound-phone")[0].outbound
-        source_client = lab.calls.sip_client_for(call_id)
-        assert source_client is not None
-        source_leg = lab.calls.client_leg_for(source_client, call_id=call_id)
-        # The candidate's UDP 180 and the caller's TCP final response are
-        # independent deliveries. Confirm the real UAC answer before reading
-        # its projection, while the candidate still has no final response.
-        await wait_until(lambda: source_client.dialog is not None
-            and source_leg.phase.value == "answered")
+        source_leg = find_document_participant(session, source.endpoint_id)
+        assert source_leg is not None and source_leg.driver.answered
+        assert document_audio_port(source_leg) is document.media.frame_audio
+        assert document_audio_port(source_leg).attachment.current
+        assert source_leg.dialog is None
         snapshot = phone_states(lab.hass)
         caller = phone_state_dto(snapshot[source.endpoint_id], peer_readable=lambda _identity: True)
         recipient = phone_state_dto(snapshot[peer.endpoint_id], peer_readable=lambda _identity: True)
@@ -217,7 +261,7 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         assert recipient["calls"][0]["pickup_available"] is True
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": source.device_id, "call_id": call_id,
-        }, blocking=True)
+        }, blocking=True, context=lab.context)
         await asyncio.wait_for(session.terminated.wait(), 2)
         cancel, cancel_address = await wire.a.receive("CANCEL")
         ack, ack_address = await wire.a.receive("ACK")
@@ -234,26 +278,27 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
         assert not wire.manager.udp_server.endpoint._dialog_queues
         assert not wire.manager.udp_server.endpoint._reused_dialog_keys
-        assert set(lab.runtime.rtp_port_pool.get("used", ())) == wire.idle_ports
+        assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
         assert wire.manager.udp_server.transport is main_transport and not main_transport.is_closing()
         assert wire.registrar.registered_contacts("outbound-phone")
     finally:
         if session is not None and session.live:
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("source_kind", ["sip", "browser"])
 async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(queue_lab, monkeypatch, source_kind):
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_state import phone_states, phone_state_dto, phone_state_observer
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.core.media import audio_ws
+    from custom_components.voip_stack.ha.composition.routing import forward_group
+    from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_dto, phone_state_observer
+    from aiohttp import WSMsgType
+
     lab = queue_lab
     for phone in lab.phones:
         phone.auto_answer = False
     prepared, release = asyncio.Event(), asyncio.Event()
-    from custom_components.voip_stack import forward_group
     original_prepare = forward_group.async_prepare_group_candidates
 
     async def hold_after_real_candidate_claims(*args, **kwargs):
@@ -262,11 +307,7 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
         await release.wait()
 
     monkeypatch.setattr(forward_group, "async_prepare_group_candidates", hold_after_real_candidate_claims)
-    caller = None
-    source = None
-    session = None
-    loopback_legs = ()
-    loopback_owners = ()
+    caller = source = session = native_leg = None
     updates = []
     unsubscribe = phone_state_observer(lab.hass).subscribe(updates.append, kind="projection")
     try:
@@ -277,72 +318,38 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
             source = PhoneEndpoint(endpoint_id="browser-projection", name="Test", username="Test",
                 device_id="browser-projection-device", kind=EndpointKind.BROWSER, availability="available")
             lab.runtime.endpoints.register(source)
-            lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-            monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-            monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-            await lab.hass.services.async_call("voip_stack", "call", {
-                "device_id": source.device_id, "destination": "Reception",
-            }, blocking=True)
-            call_id = lab.runtime.endpoints.get(source.endpoint_id).active_call_id
-            # Service completion means dispatch, while dial_queue waits for
-            # its real caller's final response. Observe the browser UAC's
-            # same answer barrier before comparing confirmed projections.
-            source_client = lab.calls.sip_client_for(call_id)
-            assert source_client is not None
-            source_answered = asyncio.Event()
-            def observe_source_answer(_snapshot):
-                leg = lab.calls.client_leg_for(source_client, call_id=call_id)
-                if source_client.dialog is not None and leg is not None and leg.phase.value == "answered":
-                    source_answered.set()
-            detach_source = lab.calls.subscribe_state(observe_source_answer)
-            try:
-                observe_source_answer(None)
-                await asyncio.wait_for(source_answered.wait(), 2)
-            finally:
-                detach_source()
+            session, document = await originate_queue_browser(lab, source)
+            call_id = session.call_id
         session = lab.calls.get_session(call_id)
         await asyncio.wait_for(prepared.wait(), 2)
         if source_kind == "browser":
-            from custom_components.voip_stack.audio_ws_view import _active_softphone_media_session
-            from custom_components.voip_stack.media_leg import MediaConnection
-            from custom_components.voip_stack.media_signaling import prepare_browser_audio_strategy
-
-            # The self-call's incoming application and outgoing browser share
-            # a SIP Call-ID, but own distinct sockets and negotiated contracts.
-            outgoing = lab.calls.client_leg_for(source_client, call_id=call_id)
-            incoming_media = lab.calls.get_leg_media(call_id, source_client.dialog_ids.call_id)
-            loopback_owners = (outgoing.media, incoming_media)
-            assert outgoing.dialog is source_client and outgoing.media is not incoming_media
-            assert outgoing.sip_call_id == source_client.dialog_ids.call_id
-            uac, uas = outgoing.media.audio, incoming_media.audio
-            assert uac is source_client.audio_media and uac is not uas
-            assert uac.local_port != uas.local_port
-            assert uac.contract.remote_rtp_port == uas.local_port
-            assert uas.contract.remote_rtp_port == uac.local_port
-            assert _active_softphone_media_session(lab.hass, source.endpoint_id).audio_leg is uac
-            browser = uac.prepare_consumer(object(), on_pcm=lambda *_: None)
-            prepare_browser_audio_strategy(lab.hass, call_id, source.endpoint_id, browser)
-            MediaConnection(browser).commit()
-            # Exercise both real UDP directions through the permanent owners,
-            # without changing either side's application consumer.
-            for sender, receiver, value in ((uac, uas, 1700), (uas, uac, 2300)):
-                received = []
-                unsubscribe_pcm = receiver.observe_pcm(lambda pcm, *_: received.append(pcm))
-                try:
-                    fmt = sender.encoder.input_format
-                    pcm = struct.pack(f"<{fmt.nominal_frame_bytes // 2}h",
-                        *([value] * (fmt.nominal_frame_bytes // 2)))
-                    for _ in range(3):
-                        assert sender.send_pcm(pcm, fmt) == 1
-                    try:
-                        await wait_until(lambda: any(frame and all(sample == value for sample in
-                            struct.unpack(f"<{len(frame) // 2}h", frame)) for frame in received))
-                    except TimeoutError:
-                        pytest.fail(f"No loopback tone {value}: sender_port={sender.local_port}, "
-                            f"receiver_port={receiver.local_port}, counters={receiver.counters}, "
-                            f"frames={len(received)}")
-                finally:
-                    unsubscribe_pcm()
+            native_leg = find_document_participant(session, source.endpoint_id)
+            port, owner = document_audio_port(native_leg), native_leg.media
+            native_identity = (native_leg.driver, owner, port, port.document,
+                session.controllers.document_grant_for(native_leg.leg_id))
+            assert native_leg.dialog is None and native_leg.driver.answered
+            assert port is document.media.frame_audio and owner.audio is port
+            assert session.control.application.media.audio_leg is port
+            assert not any(leg.dialog is not None for leg in session.legs.values())
+            observed = []
+            remove_pcm = port.observe_pcm(lambda pcm, *_: observed.append(pcm))
+            try:
+                capture = parse_audio_format_token(document.socket.contracts[-1]['tx_format'])
+                pcm = struct.pack('<h', 1700) * (capture.nominal_frame_bytes // 2)
+                for _ in range(3):
+                    document.socket.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                        data=audio_ws.encode_audio_frame(pcm)))
+                await wait_until(lambda: any(frame and all(sample == 1700 for sample in
+                    struct.unpack(f'<{len(frame)//2}h', frame)) for frame in observed))
+            finally:
+                remove_pcm()
+            output = port.output_format
+            assert port.send_pcm(struct.pack('<h', 2300) * (output.nominal_frame_bytes // 2), output) > 0
+            async with asyncio.timeout(2):
+                while True:
+                    frame = audio_ws.decode_audio_frame(await document.socket.frames.get())
+                    if frame and all(sample == 2300 for sample in struct.unpack(f'<{len(frame)//2}h', frame)):
+                        break
         assert session.answer_committed and session.state == "in_call"
         assert "bedroom0" in session.endpoint_claims
         assert not any(leg.endpoint_id == "bedroom0" for leg in session.legs.values())
@@ -369,14 +376,14 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
         assert leg.dialog.dialog is None and leg.dialog.last_sip_status_code == 180
         lab.phones[0].answer()
         await wait_for_bridge(lab, call_id)
-        if loopback_owners:
-            assert lab.calls.client_leg_for(source_client, call_id=call_id) is outgoing
-            incoming = session.legs[source_client.dialog_ids.call_id]
-            loopback_legs = (outgoing, incoming)
-            assert incoming is not outgoing and incoming.dialog is None
-            assert incoming.sip_call_id == outgoing.sip_call_id
-            assert tuple(leg.media for leg in loopback_legs) == loopback_owners
-            assert all(not leg.media.audio.closed for leg in loopback_legs)
+        if native_leg is not None:
+            assert find_document_participant(session, source.endpoint_id) is native_leg
+            assert (native_leg.driver, native_leg.media, document_audio_port(native_leg),
+                port.document, session.controllers.document_grant_for(native_leg.leg_id)) == native_identity
+            assert not owner.closed and not port.closed and port.document.current
+            relay = lab.calls.resource_for(call_id, 'relay')
+            assert relay.left_media is port and relay.right_media is leg.media.audio
+            await exchange_sip_pcm(lab, document.socket, leg.dialog, lab.phones[0])
         projected = phone_state_dto(phone_states(lab.hass)["bedroom0"], peer_readable=lambda _identity: True)
         assert projected["calls"][0]["state"] == "confirmed" and leg.dialog.dialog is not None
     finally:
@@ -388,13 +395,13 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
         elif session is not None and session.live:
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": source.device_id, "call_id": session.call_id,
-            }, blocking=True)
+            }, blocking=True, context=lab.context)
         if session is not None:
             await asyncio.wait_for(session.terminated.wait(), 2)
         unsubscribe()
     assert not lab.calls.sessions and not lab.manager.waiting and not lab.manager.reservations
-    assert all(leg.closed and leg.media.closed and leg.media.audio.closed for leg in loopback_legs)
-    assert all(owner.closed and owner.audio.closed for owner in loopback_owners)
+    if native_leg is not None:
+        assert native_leg.closed and owner.closed and port.closed
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -484,7 +491,7 @@ async def test_two_real_waiting_callers_reach_the_same_agent_in_fifo_order(queue
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("change", ["removed", "disabled", "timeout", "no_agents"])
 async def test_queue_changes_while_waiting_use_original_fallback_and_cleanup(queue_lab, change, caplog):
-    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.queue_call")
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.ha.composition.queue.queue_services")
     lab = queue_lab
     lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], fallback="bedroom1",
         max_wait=1 if change == "timeout" else 5, no_agent_wait=0.1 if change == "no_agents" else 5)
@@ -508,7 +515,7 @@ async def test_queue_changes_while_waiting_use_original_fallback_and_cleanup(que
     assert exited[0]["disposition"] == "forwarded"
     assert exited[0]["destination"] == "bedroom1"
     decisions = [record for record in caplog.records
-                 if record.name == "custom_components.voip_stack.queue_call" and "selects fallback" in record.getMessage()]
+                 if record.name == "custom_components.voip_stack.ha.composition.queue.queue_services" and "selects fallback" in record.getMessage()]
     assert len(decisions) == 1
     assert "Queue Reception selects fallback bedroom1:" in decisions[0].getMessage()
     assert f"(reason=queue_{change})" in decisions[0].getMessage()
@@ -565,10 +572,11 @@ async def test_queue_fallback_to_another_queue_preserves_original_exit_cause_at_
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_every_leg(queue_lab):
-    from custom_components.voip_stack import paging
+@pytest.mark.parametrize("recipient_leaves", [False, True], ids=["caller-first", "recipient-first"])
+async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_every_leg(queue_lab, recipient_leaves, monkeypatch):
+    from custom_components.voip_stack.ha.composition.paging_runtime import PagingRuntime
     lab = queue_lab
-    from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs.clear()
     lab.runtime.trunk_config = {}
@@ -577,10 +585,9 @@ async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_eve
     data = {"paging_group_id": identity, "name": "Paging", "extension": "402",
             "members": ["bedroom0", "bedroom1"], "answer_timeout": 1, "timeout": 10}
     entry = SimpleNamespace(subentries={identity: SimpleNamespace(subentry_type="paging", subentry_id=identity, data=data)})
-    owner = paging.PagingRuntime(lab.hass, entry)
-    lab.calls.adopt_component("paging", owner, closer=owner.close)
-    lab.runtime.paging = owner
-    from custom_components.voip_stack.paging_config import paging_group_entries
+    owner = PagingRuntime(lab.hass, entry)
+    _integration_services(lab.hass).adopt("paging", owner, closer=owner.close)
+    from custom_components.voip_stack.ha.configuration.paging_config import paging_group_entries
     lab.roster.extend(paging_group_entries(entry))
     for phone in lab.phones:
         phone.direction = "recvonly"
@@ -593,8 +600,8 @@ async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_eve
     assert client.dialog.local_audio_direction == "sendonly"
     assert len(owner.jobs) == 1
     job = next(iter(owner.jobs.values()))
-    await wait_until(lambda: job.state == "playing")
-    from custom_components.voip_stack.endpoint_session import CleanupStage
+    await wait_until(lambda: job.report()["state"] == "playing")
+    from custom_components.voip_stack.pbx.call.session import CleanupStage
     source_session = lab.calls.get_session(client.dialog_ids.call_id)
     cleanup_entered, release_cleanup = asyncio.Event(), asyncio.Event()
     async def hold_source_cleanup(_reason):
@@ -602,13 +609,17 @@ async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_eve
         await release_cleanup.wait()
     source_session.add_resource("test:source-cleanup-gate", release_cleanup, hold_source_cleanup,
                                 stage=CleanupStage.RESERVATION)
-    try:
-        samples = client.dialog.send_format.audio_format.nominal_frame_bytes // 2
-        for index in range(8):
-            packet = rtp.RtpPacket(client.dialog.send_format.payload_type, index,
-                                   index * client.dialog.send_format.rtp_timestamp_step, 444, struct.pack(f"!{samples}h", *([2300] * samples)))
+    async def send_samples(first_sequence, sample):
+        fmt = client.dialog.send_format
+        payload = struct.pack("!h", sample) * (fmt.audio_format.nominal_frame_bytes // 2)
+        for sequence in range(first_sequence, first_sequence + 8):
+            packet = rtp.RtpPacket(fmt.payload_type, sequence, sequence * fmt.rtp_timestamp_step, 444, payload)
             audio.sendto(rtp.build_packet(packet), (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
-            await asyncio.sleep(float(client.dialog.send_format.frame_ms) / 1000)
+            await asyncio.sleep(float(fmt.frame_ms) / 1000)
+
+    release_recipient_report = asyncio.Event()
+    try:
+        await send_samples(0, 2300)
         for phone in lab.phones:
             assert len(phone.invites) == 1
             assert phone.invites[0].header("Answer-Mode") == "Auto"
@@ -620,6 +631,42 @@ async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_eve
                     if any(packet.payload):
                         assert set(struct.unpack(f"!{len(packet.payload) // 2}h", packet.payload)) == {2300}
                         break
+        if recipient_leaves:
+            departed, remaining = lab.phones
+            departed_id = departed.invites[0].header("Call-ID")
+            from custom_components.voip_stack.drivers.sip.sip_participation_driver import SipLegDriver
+
+            reported = asyncio.Event()
+            report_termination = SipLegDriver.report_termination
+
+            async def delay_recipient_report(driver, intent):
+                if driver.leg.sip_call_id == departed_id:
+                    reported.set()
+                    await release_recipient_report.wait()
+                return await report_termination(driver, intent)
+
+            monkeypatch.setattr(SipLegDriver, "report_termination", delay_recipient_report)
+            departed.remote_hangup()
+            await wait_until(lambda: any(
+                response.status_code == 200 and response.header("CSeq") == "2 BYE"
+                and response.header("Call-ID") == departed_id for response in departed.requests
+            ))
+            await asyncio.wait_for(reported.wait(), 2)
+            # Only the still-live caller can introduce these new samples after
+            # the PBX acknowledges the recipient's BYE.
+            await send_samples(8, -1700)
+            async with asyncio.timeout(2):
+                while True:
+                    raw, _ = await remaining.audio.get()
+                    payload = rtp.parse_packet(raw).payload
+                    if payload and set(struct.unpack(f"!{len(payload) // 2}h", payload)) == {-1700}:
+                        break
+            while not departed.audio.empty():
+                raw, _ = departed.audio.get_nowait()
+                payload = rtp.parse_packet(raw).payload
+                assert -1700 not in struct.unpack(f"!{len(payload) // 2}h", payload)
+            assert not remaining.bye.is_set() and source_session.live
+            release_recipient_report.set()
         await client.terminate()
         await asyncio.wait_for(cleanup_entered.wait(), 2)
         assert not owner.jobs
@@ -628,38 +675,45 @@ async def test_live_sip_paging_group_sends_one_way_pcm_and_caller_bye_closes_eve
         assert lab.calls.get_session(source_session.call_id) is source_session
         assert not source_session.terminated.is_set()
     finally:
+        release_recipient_report.set()
         release_cleanup.set()
         await client.terminate()
         await asyncio.wait_for(source_session.terminated.wait(), 2)
     assert not lab.calls.sessions
-    assert all(phone.bye.is_set() for phone in lab.phones)
+    still_connected = lab.phones[1:] if recipient_leaves else lab.phones
+    assert all(phone.bye.is_set() for phone in still_connected)
     assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_queue_bridge_owner_is_not_the_completion_barrier(queue_lab, monkeypatch):
-    from custom_components.voip_stack import outbound_bridge_commit
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
     lab = queue_lab
     lab.manager.agent_states[lab.identity]["bedroom1"] = "paused"
     preparing, release = asyncio.Event(), asyncio.Event()
-    original = outbound_bridge_commit.async_start_sip_bridge_media
-    async def start(relay):
+    original = SipRtpRelay.prepare
+    async def start(relay, *args, **kwargs):
         preparing.set()
         await release.wait()
-        return await original(relay)
-    monkeypatch.setattr(outbound_bridge_commit, "async_start_sip_bridge_media", start)
+        return await original(relay, *args, **kwargs)
+    monkeypatch.setattr(SipRtpRelay, "prepare", start)
     client, _audio = await dial_queue(lab)
     try:
         await asyncio.wait_for(preparing.wait(), 2)
         session = lab.calls.get_session(client.dialog_ids.call_id)
-        assert session.owner == "bridge"
-        assert session.metadata["dest_endpoint_id"] == ""
+        assert session.owner == "queue" and session.control.application is not None
+        original_application = session.control.application
+        original_media = original_application.media
+        assert original_media.audio_leg.attachment.current
+        assert session.participants.dest_endpoint_id == ""
         assert lab.manager.waiting[lab.identity]
         task = lab.calls.task_for(session.call_id, "forward")
         assert task is not None and not task.done()
         release.set()
         await asyncio.wait_for(asyncio.shield(task), 3)
         assert session.metadata["dest_endpoint_id"] == "bedroom0"
+        assert session.control.application is None
+        assert lab.calls.resource_for(session.call_id, "relay").connected
         assert not lab.manager.waiting and not lab.manager.reservations
     finally:
         release.set()
@@ -694,7 +748,7 @@ async def test_queue_to_distinct_queue_commits_one_ticket_and_preserves_source_u
     session = lab.calls.get_session(client.dialog_ids.call_id)
     old = lab.calls.resource_for(session.call_id, "queue")
     original_media = old.media
-    task = await lab.calls.forward_call(call_id=session.call_id, destination="Support", on_failure="resume")
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="Support", on_failure="resume")
     result = await asyncio.wait_for(asyncio.shield(task), 3)
     assert result.status == "connected", result
     assert old.detached and old.ticket.closed
@@ -705,6 +759,72 @@ async def test_queue_to_distinct_queue_commits_one_ticket_and_preserves_source_u
     assert not lab.manager.waiting and not lab.manager.reservations
     await client.terminate()
     await asyncio.wait_for(session.terminated.wait(), 2)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_queue_transfer_publication_failure_restores_exact_ticket_media_and_receipt(queue_lab, monkeypatch):
+    lab = queue_lab
+    other = "761571623e9d4d28aa518eac0fcb9512"
+    lab.manager.definitions[other] = QueueDefinition(other, "Support", ("bedroom0",))
+    lab.manager.policies[other] = QueuePolicy.from_data(initial_queue_policy({"max_wait": 5}))
+    lab.manager.agent_states[other] = {"bedroom0": "paused"}
+    lab.roster.extend(entry for entry in lab.manager.roster_entries() if entry.id == f"queue:{other}")
+    lab.manager.agent_states[lab.identity] = {member: "paused"
+        for member in lab.manager.definitions[lab.identity].members}
+    lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], no_agent_wait=5)
+    client, _audio = await dial_queue(lab)
+    session = lab.calls.get_session(client.dialog_ids.call_id)
+    original = lab.calls.resource_for(session.call_id, "queue")
+    media, ticket, receipt = original.media, original.ticket, original.commit_receipt
+    control, claims = session.control, dict(session.endpoint_claims)
+    await wait_until(lambda: any(event["event_type"] == "entered"
+        and event["entry_id"] == ticket.entry_id for event in lab.queue_events))
+    events = tuple(lab.queue_events)
+    prepared = []
+    prepare_state = lab.calls._prepare_state
+
+    def reject_publication(candidate):
+        application = candidate.control.application
+        if (candidate is session and application is not None
+                and application is not original and application.ref.identity == other and not prepared):
+            assert application.commit_receipt is not None and application.commit_receipt.current
+            prepared.append((application, application.commit_receipt))
+            raise RuntimeError("Injected queue transfer publication failure")
+        return prepare_state(candidate)
+
+    monkeypatch.setattr(lab.calls, "_prepare_state", reject_publication)
+    try:
+        task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="Support", on_failure="resume")
+        result = await asyncio.wait_for(asyncio.shield(task), 2)
+        assert result.status == "failed_resumed", result
+        assert len(prepared) == 1
+        rejected, rejected_receipt = prepared[0]
+        assert not rejected_receipt.current and not rejected.policy.call.current
+        assert session.live and session.control is control and control.application is original
+        assert original.commit_receipt is receipt and receipt.current and original.policy.call.current
+        assert lab.calls.resource_for(session.call_id, "queue") is original
+        assert original.media is media and media.application is original and not media.closed.is_set()
+        assert not original.detached and not ticket.closed
+        assert tuple(lab.manager.waiting[lab.identity]) == (ticket,)
+        assert not lab.manager.waiting.get(other) and not lab.manager.staged_admissions
+        assert not lab.manager.reservations and dict(session.endpoint_claims) == claims
+        assert not any(resource.name.startswith(("prepared_queue:", "retired_queue:"))
+            for resource in session.resources)
+        # Drain the bus notification order, not HA's active call lifetime.
+        notified = asyncio.Event()
+        unsubscribe = lab.hass.bus.async_listen_once("test_queue_transfer_barrier",
+            callback(lambda _event: notified.set()))
+        try:
+            lab.hass.bus.async_fire("test_queue_transfer_barrier")
+            await asyncio.wait_for(notified.wait(), 1)
+        finally:
+            unsubscribe()
+        assert tuple(lab.queue_events) == events
+        assert not any(phone.invites for phone in lab.phones)
+    finally:
+        monkeypatch.setattr(lab.calls, "_prepare_state", prepare_state)
+        await client.terminate()
+        await asyncio.wait_for(session.terminated.wait(), 2)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -725,7 +845,7 @@ async def test_rejected_queue_transfer_leaves_original_ticket_media_and_claims_i
     session = lab.calls.get_session(client.dialog_ids.call_id)
     original = lab.calls.resource_for(session.call_id, "queue")
     media, ticket, claims = original.media, original.ticket, dict(session.endpoint_claims)
-    task = await lab.calls.forward_call(call_id=session.call_id, destination="Support", on_failure="resume")
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="Support", on_failure="resume")
     result = await asyncio.wait_for(asyncio.shield(task), 2)
     assert result.status == "failed_resumed", result
     assert lab.calls.resource_for(session.call_id, "queue") is original
@@ -757,7 +877,7 @@ async def test_disabled_queue_forward_uses_its_fallback_before_retiring_source_q
     task = None
     try:
         if not automatic:
-            task = await lab.calls.forward_call(call_id=session.call_id, destination="Closed queue", on_failure="resume")
+            task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="Closed queue", on_failure="resume")
         await asyncio.wait_for(lab.phones[1].invited.wait(), 2)
         task = task or lab.calls.task_for(session.call_id, "forward")
         assert not task.done()
@@ -795,9 +915,12 @@ async def test_disabled_queue_fallback_cycle_rejects_before_retiring_original_ap
     session = lab.calls.get_session(client.dialog_ids.call_id)
     original = lab.calls.resource_for(session.call_id, "queue")
     media, claims = original.media, dict(session.endpoint_claims)
-    task = await lab.calls.forward_call(call_id=session.call_id, destination="Closed B", on_failure="resume")
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="Closed B", on_failure="resume")
     outcome = await task
-    assert outcome.status == "failed_resumed" and outcome.reason == "route_hop_limit_exceeded"
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    assert outcome.status == "failed_resumed", outcome
+    assert outcome.cause is TerminalReason.ROUTE_FAILED
+    assert outcome.detail == "route_hop_limit_exceeded"
     assert original.media is media and not media.closed.is_set() and not original.detached
     assert lab.calls.resource_for(session.call_id, "queue") is original
     assert dict(session.endpoint_claims) == claims
@@ -811,7 +934,7 @@ async def test_disabled_queue_fallback_cycle_rejects_before_retiring_original_ap
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_queue_disabled_after_staging_rolls_back_only_the_new_ticket(queue_lab, monkeypatch):
-    from custom_components.voip_stack.queue_call import QueueCall
+    from custom_components.voip_stack.ha.composition.queue.queue_application import QueueCall
     lab = queue_lab
     other = "761571623e9d4d28aa518eac0fcb9512"
     lab.manager.definitions[other] = QueueDefinition(other, "Support", ("bedroom0",))
@@ -833,7 +956,7 @@ async def test_queue_disabled_after_staging_rolls_back_only_the_new_ticket(queue
             staged.set()
             await release.wait()
     monkeypatch.setattr(QueueCall, "stop_music", stop_music)
-    task = await lab.calls.forward_call(call_id=session.call_id, destination="Support", on_failure="resume")
+    task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="Support", on_failure="resume")
     try:
         await asyncio.wait_for(staged.wait(), 2)
         assert lab.calls.resource_for(session.call_id, "queue") is original
@@ -910,17 +1033,13 @@ async def test_caller_hangup_while_agent_rings_is_not_an_auto_pause_miss(queue_l
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("tcp_udp_fallback", [False, True])
 async def test_dashboard_hangup_cancels_queue_sip_offers_and_releases_every_owner(queue_lab, monkeypatch, tcp_udp_fallback):
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 
     lab = queue_lab
     source = PhoneEndpoint(endpoint_id="browser-test", name="Test" + (" source" * 12 if tcp_udp_fallback else ""), username="Test",
         device_id="browser-test-device", kind=EndpointKind.BROWSER, availability="available")
     lab.runtime.endpoints.register(source)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     for phone in lab.phones:
         phone.auto_answer = False
         original_respond = phone.respond
@@ -932,11 +1051,8 @@ async def test_dashboard_hangup_cancels_queue_sip_offers_and_releases_every_owne
         monkeypatch.setattr(phone, "respond", observe_response)
     session = None
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "Reception",
-        }, blocking=True)
-        call_id = lab.runtime.endpoints.get(source.endpoint_id).active_call_id
-        session = lab.calls.get_session(call_id)
+        session, document = await originate_queue_browser(lab, source)
+        call_id = session.call_id
         assert session is not None
         await asyncio.wait_for(asyncio.gather(*(phone.invited.wait() for phone in lab.phones)), 2)
         invite_counts = [len(phone.invites) for phone in lab.phones]
@@ -946,7 +1062,7 @@ async def test_dashboard_hangup_cancels_queue_sip_offers_and_releases_every_owne
             phone.invited.clear()
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": source.device_id, "call_id": call_id,
-        }, blocking=True)
+        }, blocking=True, context=lab.context)
         print("Dashboard hangup observed:", {
             "session_live": session.live, "owner": session.owner,
             "source_claim": lab.runtime.endpoints.get(source.endpoint_id).active_call_id,
@@ -966,7 +1082,7 @@ async def test_dashboard_hangup_cancels_queue_sip_offers_and_releases_every_owne
         assert not lab.manager.waiting and not lab.manager.reservations
         assert not lab.calls.sessions and not session.tasks
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         if session is not None and session.live:
             await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
@@ -984,9 +1100,7 @@ async def test_dashboard_hangup_cancels_queue_sip_offers_and_releases_every_owne
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("operation", ["hangup", "decline"])
 async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_can_answer(queue_lab, monkeypatch, operation):
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 
     lab = queue_lab
     source = PhoneEndpoint(endpoint_id="browser-source", name="Test", username="Test",
@@ -995,29 +1109,40 @@ async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_ca
         device_id="browser-candidate-device", kind=EndpointKind.BROWSER, availability="available")
     for endpoint in (source, candidate):
         lab.runtime.endpoints.register(endpoint)
-    lab.runtime.softphone_presence[candidate.endpoint_id] = 1
+    candidate_document = queue_document(lab, candidate)
     lab.roster.append(RosterEntry("Candidate", metadata={"local_ha": True,
         "endpoint_id": candidate.endpoint_id, "endpoint_kind": "browser"}))
     lab.manager.definitions[lab.identity] = replace(lab.manager.definitions[lab.identity],
         members=("bedroom0", candidate.endpoint_id))
     lab.manager.agent_states[lab.identity] = {identity: "available" for identity in lab.manager.definitions[lab.identity].members}
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     phone = lab.phones[0]
     phone.auto_answer = False
     session = None
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "Reception",
-        }, blocking=True)
-        call_id = lab.runtime.endpoints.get(source.endpoint_id).active_call_id
-        session = lab.calls.get_session(call_id)
+        session, document = await originate_queue_browser(lab, source)
+        call_id = session.call_id
         await asyncio.wait_for(phone.invited.wait(), 2)
         await wait_until(lambda: lab.runtime.softphones.get(candidate.endpoint_id, {}).get("state") == "ringing")
-        await lab.hass.services.async_call("voip_stack", operation, {
+        dial = session.artifacts.dial_attempt
+        assert dial is not None and dial.accepting
+        offers = [offer for offer in dial.offers.pending.values()
+            if offer.leg.endpoint_id == candidate.endpoint_id
+            and offer.leg.media_client_id == candidate_document]
+        assert len(offers) == 1
+        request = {
             "device_id": candidate.device_id, "call_id": call_id,
-        }, blocking=True)
+            "expected_generation": session.generation,
+        }
+        if operation == 'decline':
+            request.update(media_client_id=candidate_document,
+                dial_id=dial.operation.operation_id)
+        await lab.hass.services.async_call("voip_stack", operation, request,
+            blocking=True, context=lab.context)
+        await asyncio.wait_for(asyncio.shield(offers[0].completion), 2)
+        assert offers[0].outcome is not None and not offers[0].outcome.answered
+        assert dial.accepting
+        assert not any(request.method == "CANCEL" for request in phone.requests)
         assert session.live and not session.terminated.is_set()
         assert lab.runtime.endpoints.get(source.endpoint_id).active_call_id == call_id
         assert not lab.runtime.endpoints.get(candidate.endpoint_id).active_call_id
@@ -1026,10 +1151,11 @@ async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_ca
         assert len(phone.invites) == 1
         phone.answer()
         session = await wait_for_bridge(lab, call_id)
+        assert offers[0].closed
         assert session.metadata["dest_endpoint_id"] == "bedroom0"
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": source.device_id, "call_id": call_id,
-        }, blocking=True)
+        }, blocking=True, context=lab.context)
         await asyncio.wait_for(session.terminated.wait(), 2)
         assert phone.bye.is_set()
         assert not lab.calls.sessions and not session.tasks
@@ -1038,6 +1164,110 @@ async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_ca
     finally:
         if session is not None and session.live:
             await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("remaining_contact", ["document", "last_document", "sip"])
+async def test_queue_document_decline_preserves_other_contacts_of_its_account(queue_lab, remaining_contact):
+    from custom_components.voip_stack.pbx.call.phases import LegPhase
+
+    lab = queue_lab
+    bindings = None
+    if remaining_contact == "sip":
+        candidate, bindings = await bind_shared_queue_account(lab)
+        first_document = "queue-agent-client"
+        lab.phones[0].final_status = 200
+    else:
+        candidate = PhoneEndpoint(endpoint_id="multi-document-agent", name="Multi document agent",
+            username="multi-document-agent", device_id="multi-document-device",
+            kind=EndpointKind.BROWSER, availability="available")
+        lab.runtime.endpoints.register(candidate)
+        lab.roster.append(RosterEntry(candidate.name, metadata={"local_ha": True,
+            "endpoint_id": candidate.endpoint_id, "endpoint_kind": "browser"}))
+        first_document = queue_document(lab, candidate, "first-document")
+        queue_document(lab, candidate, "second-document")
+    lab.manager.definitions[lab.identity] = replace(lab.manager.definitions[lab.identity],
+        members=(candidate.endpoint_id, "bedroom1"))
+    lab.manager.agent_states[lab.identity] = {identity: "available"
+        for identity in lab.manager.definitions[lab.identity].members}
+    for phone in lab.phones:
+        phone.auto_answer = False
+    client = session = None
+    try:
+        client, _audio = await dial_queue(lab)
+        session = lab.calls.get_session(client.dialog_ids.call_id)
+        await asyncio.wait_for(lab.phones[1].invited.wait(), 2)
+        await wait_until(lambda: lab.runtime.softphones.get(candidate.endpoint_id, {}).get("state") == "ringing")
+        dial = session.artifacts.dial_attempt
+        first = dial.offers.pending[f"browser:{candidate.endpoint_id}:{first_document}"]
+        participant = first.participant
+        assert participant is not None and session.legs[participant.leg_id] is participant
+
+        async def decline(document_id):
+            offer = dial.offers.pending[f"browser:{candidate.endpoint_id}:{document_id}"]
+            await lab.hass.services.async_call("voip_stack", "decline", {
+                "device_id": candidate.device_id, "call_id": session.call_id,
+                "media_client_id": document_id, "dial_id": dial.operation.operation_id,
+                "expected_generation": session.generation,
+            }, blocking=True, context=lab.context)
+            await asyncio.wait_for(asyncio.shield(offer.completion), 2)
+            assert offer.closed and offer.outcome is not None and not offer.outcome.answered
+
+        await decline(first_document)
+        assert dial.accepting and session.live
+        assert lab.runtime.endpoints.require(candidate.endpoint_id).active_call_id == session.call_id
+        assert session.endpoint_claims[candidate.endpoint_id] == "group_candidate"
+        assert not any(request.method == "CANCEL" for phone in lab.phones for request in phone.requests)
+        if remaining_contact == "sip":
+            await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
+            assert participant.phase is LegPhase.CLOSED
+            same_account = next(leg for leg in session.legs.values()
+                if leg.endpoint_id == candidate.endpoint_id and leg.dialog is not None)
+            assert same_account.phase is LegPhase.RINGING
+            assert len(lab.phones[0].invites) == 1
+            lab.phones[0].answer()
+            winner = candidate.endpoint_id
+        else:
+            second = dial.offers.pending[f"browser:{candidate.endpoint_id}:second-document"]
+            assert second.participant is participant and participant.phase is LegPhase.RINGING
+            assert not second.response.done() and not second.closed
+            if remaining_contact == "last_document":
+                await decline("second-document")
+                assert participant.phase is LegPhase.CLOSED
+                assert not lab.runtime.endpoints.require(candidate.endpoint_id).active_call_id
+                assert candidate.endpoint_id not in session.endpoint_claims
+                assert dial.accepting
+                assert not any(request.method == "CANCEL" for request in lab.phones[1].requests)
+                lab.phones[1].answer()
+                winner = "bedroom1"
+            else:
+                pending = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
+                    "device_id": candidate.device_id, "call_id": session.call_id,
+                    "media_client_id": "second-document", "dial_id": dial.operation.operation_id,
+                    "expected_generation": session.generation,
+                }, blocking=True, context=lab.context))
+                lab.document_tasks.append(pending)
+                document = await ready_audio(lab, candidate.endpoint_id, "second-document",
+                    lab.document_tasks, call_id=session.call_id, command=pending)
+                await pending
+                winner = candidate.endpoint_id
+                assert document_audio_port(find_document_participant(session, candidate.endpoint_id)) is document.media.frame_audio
+        assert await wait_for_bridge(lab, session.call_id) is session
+        assert session.participants.dest_endpoint_id == winner
+        assert lab.runtime.endpoints.require(winner).active_call_id == session.call_id
+        assert len(lab.phones[1].invites) == 1
+        await client.terminate()
+        await asyncio.wait_for(session.terminated.wait(), 2)
+        assert not lab.calls.sessions and not lab.manager.waiting and not lab.manager.reservations
+        assert not lab.calls.endpoint_claims_snapshot() and not lab.runtime.media.owners_for("audio")
+    finally:
+        if client is not None:
+            await client.terminate()
+        if session is not None and session.live:
+            await lab.calls.terminate_call_wait(session.call_id,
+                intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
+        if bindings is not None:
+            await bindings.async_close()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -1096,11 +1326,11 @@ async def test_queue_admission_preflight_failure_ends_unanswered_source(queue_la
             await asyncio.wait_for(session.terminated.wait(), 2)
             assert not session.answer_committed and not session.tasks
         assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()
-        assert not lab.calls.relays_snapshot() and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.relays_snapshot() and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         if session is not None and session.live:
-            from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+            from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         if other is not None:
             lab.manager.finish(other)
 
@@ -1115,7 +1345,7 @@ async def test_forward_preflight_policy_retains_or_ends_confirmed_source(queue_l
     session = lab.calls.get_session(client.dialog_ids.call_id)
     observer = asyncio.create_task(client.wait_for_dialog_termination(timeout=.7))
     try:
-        task = await lab.calls.forward_call(call_id=session.call_id, destination="missing-target", on_failure=policy)
+        task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination="missing-target", on_failure=policy)
         outcome = await asyncio.shield(task)
         assert outcome.status == ("failed_resumed" if policy == "resume" else "ended")
         if policy == "resume":
@@ -1130,8 +1360,8 @@ async def test_forward_preflight_policy_retains_or_ends_confirmed_source(queue_l
         await asyncio.gather(observer, return_exceptions=True)
         await client.terminate()
         if session.live:
-            from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+            from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -1149,7 +1379,7 @@ async def test_nonforwardable_source_with_bad_trunk_is_not_terminated(queue_lab)
     token = session.token
     try:
         with pytest.raises(ServiceValidationError):
-            await lab.calls.forward_call(call_id=session.call_id, destination="bedroom1",
+            await lab.runtime.forwarding.forward(call_id=session.call_id, destination="bedroom1",
                 trunk_id="missing-trunk", on_failure="terminate")
         assert session.owns(token) and client.dialog is not None
         assert lab.calls.resource_for(session.call_id, "relay") is relay
@@ -1164,7 +1394,7 @@ async def test_nonforwardable_source_with_bad_trunk_is_not_terminated(queue_lab)
 
 
 async def bind_shared_queue_account(lab, endpoint_id="bedroom0"):
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
 
     endpoint = lab.runtime.endpoints.require(endpoint_id)
     lab.runtime.endpoints.update(endpoint.endpoint_id, device_id="shared-queue-account")
@@ -1178,6 +1408,7 @@ async def bind_shared_queue_account(lab, endpoint_id="bedroom0"):
     lab.manager.agent_states[lab.identity] = {endpoint.endpoint_id: "available"}
     lab.phones[0].final_status = 486
     lab.phones[0].auto_answer = True
+    queue_document(lab, endpoint, "queue-agent-client")
     return endpoint, bindings
 
 
@@ -1215,13 +1446,7 @@ async def test_external_call_does_not_claim_the_preferred_shared_account(queue_l
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("shared_transport", [False, True], ids=["separate-account", "same-account-sip-busy"])
 async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_commit(queue_lab, shared_transport):
-    from custom_components.voip_stack import audio_ws_view
-    from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner, async_release_media_owner
-    from .test_browser_paging_ha import Browser
-
-    class Client(Browser):
-        async def close(self, **_kwargs):
-            self.force_close()
+    from custom_components.voip_stack.core.media import audio_ws
 
     lab = queue_lab
     bindings = None
@@ -1237,6 +1462,7 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
             members=("bedroom0", endpoint.endpoint_id))
         lab.manager.agent_states[lab.identity] = {identity: "available" for identity in lab.manager.definitions[lab.identity].members}
         lab.phones[0].auto_answer = False
+    document_id = queue_document(lab, endpoint, "queue-agent-client")
     client, audio = await dial_queue(lab)
     session = lab.calls.get_session(client.dialog_ids.call_id)
     worker = None
@@ -1244,32 +1470,18 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
         await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
         await wait_until(lambda: lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") == "ringing")
         forwarding = lab.calls.task_for(session.call_id, "forward")
-        await lab.hass.services.async_call("voip_stack", "answer", {
-            "device_id": endpoint.device_id, "call_id": session.call_id, "media_client_id": "queue-agent-client",
-        }, blocking=True)
-        await wait_until(lambda: lab.calls.resource_for(session.call_id, f"softphone_media_endpoint:{endpoint.endpoint_id}") is not None)
+        pending = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
+            "device_id": endpoint.device_id, "call_id": session.call_id, "media_client_id": document_id,
+        }, blocking=True, context=lab.context))
+        lab.document_tasks.append(pending)
+        document = await ready_audio(lab, endpoint.endpoint_id, document_id, lab.document_tasks,
+            call_id=session.call_id, command=pending, ready=False)
+        browser, worker = document.socket, document.worker
+        assert not pending.done(), "A descriptor alone is not the document's READY"
         assert not any(event["event_type"] == "offer_ended" and event.get("endpoint_id") == endpoint.endpoint_id
                        for event in lab.queue_events)
-        live = audio_ws_view._active_softphone_media_session(lab.hass, endpoint.endpoint_id)
-        playback = lab.calls.resource_for(session.call_id, "browser_playback")
-        browser = Client()
-        owner_key = f"{endpoint.endpoint_id}|{session.call_id}"
-        owner = MediaWebSocketOwner(websocket=browser, client_id="queue-agent-client")
-        lab.runtime.media.owners_for("audio")[owner_key] = owner
-        playback.attach(browser)
-
-        async def run_browser():
-            try:
-                await audio_ws_view._run_audio_session(lab.hass, browser, live, endpoint_id=endpoint.endpoint_id,
-                    playback=playback, handoff_requested=owner.handoff_requested)
-            finally:
-                playback.detach(browser)
-                await async_release_media_owner(lab.runtime.media.owners_for("audio"),
-                    lab.runtime.media.owner_lock_for("audio"), owner_key, owner)
-
-        worker = asyncio.create_task(run_browser())
-        await wait_until(lambda: bool(browser.contracts))
-        browser.ready()
+        browser.send_ready()
+        await asyncio.wait_for(pending, 2)
         assert (await asyncio.wait_for(asyncio.shield(forwarding), 2)).status == "connected"
         ended = [event for event in lab.queue_events if event["event_type"] == "offer_ended"]
         started = [event for event in lab.queue_events if event["event_type"] == "offer_started"]
@@ -1287,8 +1499,11 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
                 struct.pack(f"!{samples}h", *([2310] * samples)))
             audio.sendto(rtp.build_packet(packet), (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
             await asyncio.sleep(float(fmt.frame_ms) / 1000)
-        await wait_until(lambda: any(any(frame) for frame in browser.frames))
-        voiced = next(frame for frame in browser.frames if any(frame))
+        async with asyncio.timeout(2):
+            while True:
+                voiced = audio_ws.decode_audio_frame(await browser.frames.get())
+                if any(voiced):
+                    break
         from custom_components.voip_stack.core.audio_format import parse_audio_format_token
         receive = parse_audio_format_token(browser.contracts[-1]["rx_format"])
         assert len(voiced) == receive.nominal_frame_bytes
@@ -1340,9 +1555,7 @@ async def test_shared_queue_account_counts_noanswer_after_its_sip_branch_is_busy
 @pytest.mark.parametrize("other_agent", ["logged_out", "busy", "reserved"])
 async def test_caller_member_does_not_mask_no_agents_but_other_busy_members_do(queue_lab, monkeypatch, caller_kind, other_agent):
     """Per-call absence excludes its caller, without treating other busy agents as absent."""
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 
     lab = queue_lab
     source_id = "source"
@@ -1353,8 +1566,6 @@ async def test_caller_member_does_not_mask_no_agents_but_other_busy_members_do(q
         source_id = source.endpoint_id
         lab.runtime.endpoints.register(source)
         lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-        monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-        monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     lab.manager.definitions[lab.identity] = replace(lab.manager.definitions[lab.identity], members=(source_id, "bedroom0"))
     lab.manager.agent_states[lab.identity] = {source_id: "available", "bedroom0": "logged_out" if other_agent == "logged_out" else "available"}
     lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity],
@@ -1374,8 +1585,8 @@ async def test_caller_member_does_not_mask_no_agents_but_other_busy_members_do(q
     session = client = None
     try:
         if source is not None:
-            await lab.hass.services.async_call("voip_stack", "call", {"device_id": source.device_id, "destination": "Reception"}, blocking=True)
-            call_id = lab.runtime.endpoints.require(source_id).active_call_id
+            session, document = await originate_queue_browser(lab, source)
+            call_id = session.call_id
         else:
             client, _audio = await dial_queue(lab)
             call_id = client.dialog_ids.call_id
@@ -1400,7 +1611,7 @@ async def test_caller_member_does_not_mask_no_agents_but_other_busy_members_do(q
     finally:
         if session is not None:
             if source is not None:
-                await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": source.device_id, "call_id": session.call_id}, blocking=True)
+                await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": source.device_id, "call_id": session.call_id}, blocking=True, context=lab.context)
             else:
                 await client.terminate()
             await asyncio.wait_for(session.terminated.wait(), 2)
@@ -1437,4 +1648,4 @@ async def test_unlimited_queue_wait_preserves_offer_limit_and_caller_hangup(queu
     await client.terminate()
     await asyncio.wait_for(session.terminated.wait(), 3)
     assert not lab.manager.waiting and not lab.manager.reservations
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used", set())
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports

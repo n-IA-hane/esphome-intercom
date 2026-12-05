@@ -4,7 +4,7 @@ import pytest
 
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.media import leg
-from custom_components.voip_stack.core.media.payload_map import PayloadMap
+from custom_components.voip_stack.core.rtp_payload_map import PayloadMap
 
 pytestmark = pytest.mark.ha
 

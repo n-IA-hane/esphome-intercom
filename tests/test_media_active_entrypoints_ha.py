@@ -4,9 +4,9 @@ import pytest
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS
-from custom_components.voip_stack.local_call_media import source_dtmf_formats
-from custom_components.voip_stack.sip_bridge import invite_rtp_peer
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.audio_contract import source_dtmf_formats
+from custom_components.voip_stack.drivers.sip.bridge_contract import invite_rtp_peer
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
 from tests.media_corpus_support import load_steps, mismatches, run_production
 
 pytestmark = pytest.mark.ha

@@ -1,6 +1,9 @@
-"""A concurrent parking policy edit cannot strand the original browser call."""
+"""Concurrent parking policy edits preserve the native conversation on refusal."""
 
-from tests.terminal_test_inputs import legacy_intent_for
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
 
 
 import asyncio
@@ -8,43 +11,67 @@ import asyncio
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.local_call_media import LocalCallMedia
-from custom_components.voip_stack.local_softphone_runtime import (
-    async_setup_local_softphone_bridge,
-    async_shutdown_local_softphone_bridge,
-    start_local_softphone_call,
-)
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.configuration.store import config_entry
 
-from .test_trunk_route_outcomes_ha import (
-    initial_ha_account,
-    lab as lab,
-    route_outcome_runtime as route_outcome_runtime,
-)
+from .test_browser_phone_policy_ha import browser_lab as native_lab, lab as lab
+from .test_local_source_runtime import document_call, microphone
 
 pytestmark = pytest.mark.ha
 
 
-@pytest.mark.parametrize("failure", ["before_flush", "after_flush"])
-async def test_local_parking_flush_failure_restores_queues_leases_and_policy(lab, monkeypatch, failure):
-    from custom_components.voip_stack.media_leg import MediaConnection
+async def settled_conversation(lab):
+    result = await document_call(lab, answered=True)
+    session = result[0]
+    connection = lab.calls.resource_for(session.call_id, "relay")
+    # Optional capability publication belongs to the original connection.
+    # Capture the parking baseline after that initial publication has settled.
+    async with asyncio.timeout(2):
+        while connection.video_upgrade.task is None:
+            await asyncio.sleep(0)
+        await asyncio.shield(connection.video_upgrade.task)
+    return result
 
-    first = await initial_ha_account(lab, "parking-a")
-    second = await initial_ha_account(lab, "parking-b")
-    bridge = async_setup_local_softphone_bridge(lab.hass)
-    call = start_local_softphone_call(lab.hass, first.endpoint_id, second.endpoint_id,
-        caller_owner_id="owner-a")
-    caller = bridge.acquire_media(call.call_id, first.endpoint_id, "owner-a")
-    recipient = bridge.answer(call.call_id, second.endpoint_id, "owner-b").media_lease
-    pcm = bytes([20, 0]) * 480
-    bridge.send_audio(call.call_id, first.endpoint_id, caller.token, pcm)
-    session = lab.calls.get_session(call.call_id)
-    initial = (session.owner, session.state, dict(session.endpoint_claims),
-        dict(session.legs), tuple(session.resources), set(lab.runtime.rtp_port_pool.get("used", ())))
-    initial_metadata = dict(session.metadata)
-    initial_phone_calls = {item.endpoint_id: lab.runtime.endpoints.require(item.endpoint_id).active_call_id
-        for item in (first, second)}
+
+def conversation_snapshot(lab, session):
+    from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
+
+    legs = tuple(session.legs.values())
+    return (session.control, session.state, dict(session.endpoint_claims),
+        tuple((leg, leg.media, document_audio_port(leg), document_audio_port(leg).attachment,
+            document_audio_port(leg).document) for leg in legs), session.controllers.document_grants,
+        tuple((browser_media_descriptor(lab.calls, session.call_id, leg.endpoint_id,
+            document_id=leg.media_client_id), dict(browser_media_descriptor(lab.calls,
+                session.call_id, leg.endpoint_id, document_id=leg.media_client_id))) for leg in legs),
+        lab.calls.resource_for(session.call_id, "relay"), dict(lab.calls.media_legs),
+        dict(lab.calls._pending_media_legs), dict(session.metadata),
+        tuple((leg.endpoint_id, lab.runtime.endpoints.require(leg.endpoint_id).active_call_id) for leg in legs),
+        set(lab.runtime.rtp_port_pool.snapshot().used_ports), dict(lab.runtime.rtp_port_pool.snapshot().lease_counts))
+
+
+async def park(lab):
+    return await lab.hass.services.async_call("voip_stack", "park",
+        {"device_id": "device-browser"}, blocking=True, context=lab.context)
+
+
+@pytest.mark.parametrize("failure", ["before_flush", "after_flush"])
+async def test_local_parking_flush_failure_restores_queues_leases_and_policy(native_lab, monkeypatch, failure):
+    from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
+
+    lab = native_lab
+    session, source, caller, recipient = await settled_conversation(lab)
+    ports = tuple(document_audio_port(leg) for leg in session.legs.values())
+    leases = tuple(port.document for port in ports)
+    original = conversation_snapshot(lab, session)
+    pcm = bytes([20, 0]) * 960
+    packets = source.audio_leg.counters["rx_packets"]
+    microphone(caller, pcm)
+    async with asyncio.timeout(2):
+        while source.audio_leg.counters["rx_packets"] != packets + 2:
+            await asyncio.sleep(0)
     original_flush = MediaConnection.flush
     fault_seen = []
 
@@ -52,39 +79,34 @@ async def test_local_parking_flush_failure_restores_queues_leases_and_policy(lab
         if not any(isinstance(item.owner, LocalCallMedia) for item in connection.attachments):
             return original_flush(connection)
         fault_seen.append(True)
-        assert bridge.get_call(call.call_id) is None
+        assert source.leg not in session.legs.values()
+        assert all(not port.closed for port in ports)
+        assert all(not lease.released.is_set() for lease in leases)
         if failure == "after_flush":
             original_flush(connection)
         raise RuntimeError("injected local detach flush failure")
 
-    try:
-        with monkeypatch.context() as scoped:
-            scoped.setattr(MediaConnection, "flush", fail_flush)
-            with pytest.raises(ServiceValidationError, match="injected local detach flush failure"):
-                await lab.hass.services.async_call("voip_stack", "park",
-                    {"device_id": first.device_id}, blocking=True)
-        assert fault_seen == [True]
-        assert bridge.get_call(call.call_id) is not None
-        assert lab.calls.get_session(call.call_id) is session and session.live
-        assert (session.owner, session.state, dict(session.endpoint_claims),
-            dict(session.legs), tuple(session.resources), set(lab.runtime.rtp_port_pool.get("used", ()))) == initial
-        assert dict(session.metadata) == initial_metadata
-        assert {key: lab.runtime.endpoints.require(key).active_call_id
-            for key in initial_phone_calls} == initial_phone_calls
-        assert not get_parking_lot(lab.hass).calls
-        assert bridge.validate_media_lease(call.call_id, first.endpoint_id, caller.token)
-        assert bridge.validate_media_lease(call.call_id, second.endpoint_id, recipient.token)
-        assert bridge.receive_audio_nowait(call.call_id, second.endpoint_id, recipient.token) == pcm
-        response = bytes([31, 0]) * 480
-        bridge.send_audio(call.call_id, second.endpoint_id, recipient.token, response)
-        assert bridge.receive_audio_nowait(call.call_id, first.endpoint_id, caller.token) == response
-        # The exact original route remains eligible for an immediate retry.
-        await lab.hass.services.async_call("voip_stack", "park",
-            {"device_id": first.device_id}, blocking=True)
-        assert get_parking_lot(lab.hass).calls
-    finally:
-        await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
-        async_shutdown_local_softphone_bridge(lab.hass)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(MediaConnection, "flush", fail_flush)
+        with pytest.raises(ServiceValidationError, match="injected local detach flush failure"):
+            await park(lab)
+    assert fault_seen == [True]
+    assert session.live and conversation_snapshot(lab, session) == original
+    assert all(lease.current for lease in leases)
+    assert not get_parking_lot(lab.hass).calls
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports, "Document parking cannot allocate a SIP loopback"
+    assert await recipient.receive_signal() == pcm
+    response = bytes([31, 0]) * 960
+    microphone(recipient, response)
+    assert await caller.receive_signal() == response
+    await park(lab)
+    assert get_parking_lot(lab.hass).calls
+    application = lab.calls.resource_for(session.call_id, "parking")
+    assert application.media.audio_leg is ports[1] and leases[1].current
+    async with asyncio.timeout(2):
+        while not ports[0].closed:
+            await asyncio.sleep(0)
+    assert ports[0].closed and leases[0].released.is_set()
 
 
 @pytest.mark.parametrize("policy_edit,timeout", [
@@ -95,54 +117,35 @@ async def test_local_parking_flush_failure_restores_queues_leases_and_policy(lab
     pytest.param("boolean", True, id="boolean"),
     pytest.param("string", "61", id="string"),
 ])
-@pytest.mark.parametrize("preexisting_adapters", [False, True], ids=["new-owners", "existing-owners"])
+@pytest.mark.parametrize("preselected_source", [False, True], ids=["new-selection", "existing-selection"])
 async def test_parking_rechecks_policy_before_committing_prepared_media(
-    lab, monkeypatch, policy_edit, timeout, preexisting_adapters,
+    native_lab, monkeypatch, policy_edit, timeout, preselected_source,
 ):
-    first = await initial_ha_account(lab, "parking-a")
-    second = await initial_ha_account(lab, "parking-b")
+    lab = native_lab
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={
         **entry.data, "parking": {**entry.data["parking"], "timeout": 47},
     })
-    bridge = async_setup_local_softphone_bridge(lab.hass)
-    call = start_local_softphone_call(
-        lab.hass, first.endpoint_id, second.endpoint_id, caller_owner_id="owner-a",
-    )
-    bridge.answer(call.call_id, second.endpoint_id, "owner-b")
-    session = lab.calls.get_session(call.call_id)
-    if preexisting_adapters:
-        from custom_components.voip_stack.local_softphone_runtime import PendingLocalSource
-        from custom_components.voip_stack.media_connections import acquire_local_endpoint
-        # A previous successful endpoint acquisition already owns both real
-        # adapters; this policy attempt is not allowed to retire either one.
-        previous_source = PendingLocalSource(lab.hass, bridge.get_call(call.call_id),
-            "127.0.0.1", int(lab.runtime.transport_config["sip_port"]),
-            retained_endpoint_id=second.endpoint_id)
-        await acquire_local_endpoint(previous_source)
-    original_media = lab.calls.resource_for(call.call_id, "softphone_media")
-    original_descriptor = dict(original_media)
-    original_legs = {key: (leg, leg.media) for key, leg in session.legs.items()}
-    original_claims = dict(session.endpoint_claims)
-    original_media_owners = dict(lab.calls.media_legs)
-    original_pending_owners = dict(lab.calls._pending_media_legs)
-    original_ports = set(lab.runtime.rtp_port_pool.get("used", ()))
-    original_leases = dict(lab.runtime.rtp_port_pool.get("leases", {}))
+    session, _source, caller, recipient = await settled_conversation(lab)
+    retained = find_document_participant(session, "kitchen")
+    previous_source = await retained.driver.acquire_source() if preselected_source else None
+    # Both variants already have their permanent frame ports. Selection of a
+    # source capability must not create protocol adapters on either attempt.
+    original = conversation_snapshot(lab, session)
+    original_ports = tuple(document_audio_port(leg) for leg in session.legs.values())
+    retained_port, retained_lease = document_audio_port(retained), document_audio_port(retained).document
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     acquired = []
-    original_owner = session.owner
     lot = get_parking_lot(lab.hass)
-    entered, release = asyncio.Event(), asyncio.Event()
-    original_start = LocalCallMedia.prepare
-    armed = asyncio.Event()
+    entered, release, armed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original_prepare = LocalCallMedia.prepare
     original_arm_return = lot.arm_return
 
-    async def start(media):
-        await original_start(media)
-        owners = tuple(lab.calls.get_leg_media(call.call_id, f"{kind}:{second.endpoint_id}")
-            for kind in ("local", "browser"))
-        acquired.append(tuple((owner, owner.audio, owner.audio.stream.rtp_socket,
-            owner.audio.stream.rtcp_socket, owner.audio.stream.lease, owner.audio.attachment)
-            for owner in owners))
+    async def prepare(media):
+        await original_prepare(media)
+        acquired.append((media, media.audio_leg, media.audio_leg.attachment, media.audio_leg.document))
+        assert media.audio_leg is retained_port
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         entered.set()
         await release.wait()
 
@@ -150,11 +153,9 @@ async def test_parking_rechecks_policy_before_committing_prepared_media(
         original_arm_return(*args)
         armed.set()
 
-    monkeypatch.setattr(LocalCallMedia, "prepare", start)
+    monkeypatch.setattr(LocalCallMedia, "prepare", prepare)
     monkeypatch.setattr(lot, "arm_return", arm_return)
-    task = asyncio.create_task(lab.hass.services.async_call(
-        "voip_stack", "park", {"device_id": first.device_id}, blocking=True,
-    ))
+    task = asyncio.create_task(park(lab))
     try:
         await asyncio.wait_for(entered.wait(), 2)
         settings = dict(entry.data["parking"])
@@ -162,90 +163,59 @@ async def test_parking_rechecks_policy_before_committing_prepared_media(
             settings.pop("timeout")
         else:
             settings["timeout"] = timeout
-        lab.hass.config_entries.async_update_entry(entry, data={
-            **entry.data, "parking": settings,
-        })
+        lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": settings})
         release.set()
         if policy_edit not in {"zero", "valid"}:
             with pytest.raises(ServiceValidationError):
                 await task
-            assert not lot.calls
-            assert not armed.is_set()
-            assert lab.runtime.rtp_port_pool["used"] == original_ports
-            assert lab.runtime.rtp_port_pool.get("leases", {}) == original_leases
-            assert lab.calls.media_legs == original_media_owners
-            assert lab.calls._pending_media_legs == original_pending_owners
-            assert {key: (leg, leg.media) for key, leg in session.legs.items()} == original_legs
-            assert session.endpoint_claims == original_claims
+            assert not lot.calls and not armed.is_set()
+            assert conversation_snapshot(lab, session) == original
             assert not session.video_intent_lock.locked()
-            for owner, audio, rtp, rtcp, lease, attachment in acquired[0]:
-                if preexisting_adapters:
-                    assert owner.audio is audio and audio.attachment is attachment
-                    assert not owner.closed and not audio.closed and not lease.released
-                    assert rtp.fileno() >= 0 and rtcp.fileno() >= 0
-                else:
-                    assert owner.closed and audio.closed and lease.released
-                    assert rtp.fileno() == rtcp.fileno() == -1
-            assert lab.calls.resource_for(call.call_id, "relay") is None
-            assert lab.calls.resource_for(call.call_id, "softphone_media") is original_media
-            assert original_media == original_descriptor
-            if not preexisting_adapters:
-                assert original_media["local_bridge"]
-            assert bridge.get_call(call.call_id) is not None
-            assert session.live and session.owner == original_owner
-            source = bridge.acquire_media(call.call_id, first.endpoint_id, "owner-a")
-            target = bridge.acquire_media(call.call_id, second.endpoint_id, "owner-b")
-            pcm = bytes([20, 0]) * 480
-            bridge.send_audio(call.call_id, first.endpoint_id, source.token, pcm)
-            assert bridge.receive_audio_nowait(call.call_id, second.endpoint_id, target.token) == pcm
-            # A rejected publication leaves a usable route and no poisoned
-            # acquisition state: the same public request succeeds after edit.
+            media, audio, attachment, lease = acquired[0]
+            assert media.closed.is_set()
+            assert audio is retained_port and audio.attachment is attachment
+            assert audio.document is lease is retained_lease and lease.current and not audio.closed
+            assert all(not port.closed for port in original_ports)
+            pcm = bytes([20, 0]) * 960
+            microphone(caller, pcm)
+            assert await recipient.receive_signal() == pcm
             lab.hass.config_entries.async_update_entry(entry, data={
                 **entry.data, "parking": {**entry.data["parking"], "timeout": 61},
             })
-            await lab.hass.services.async_call("voip_stack", "park",
-                {"device_id": first.device_id}, blocking=True)
-            application = lab.calls.resource_for(call.call_id, "parking")
-            assert application is not None and application.settings["timeout"] == 61
+            await park(lab)
+            application = lab.calls.resource_for(session.call_id, "parking")
+            assert application is not None and application.settings.timeout == 61
             assert lot.calls == {application.parked.slot: application.parked}
-            assert application.media.audio_leg is acquired[-1][0][1]
-            for before, after in zip(acquired[0], acquired[-1], strict=True):
-                if preexisting_adapters:
-                    assert before[:5] == after[:5]
-                else:
-                    assert before[0] is not after[0] and before[1] is not after[1]
+            assert application.media is acquired[-1][0]
+            assert application.media.audio_leg is retained_port
+            assert acquired[0][1] is acquired[-1][1] and retained_lease.current
         else:
             await task
-            application = lab.calls.resource_for(call.call_id, "parking")
-            assert application is not None
-            assert session.live and session.owner == "parking"
-            assert application.settings["timeout"] == timeout
-            # Observe the real policy application even when zero creates no timer.
+            application = lab.calls.resource_for(session.call_id, "parking")
+            assert application is not None and session.live and session.owner == "parking"
+            assert application.settings.timeout == timeout
             await asyncio.wait_for(armed.wait(), 2)
             assert lot.calls == {application.parked.slot: application.parked}
             if policy_edit == "zero":
-                assert application.parked.timer is None
-                assert application.parked.deadline is None
+                assert application.parked.timer is None and application.parked.deadline is None
             else:
-                assert application.parked.timer is not None
-                assert not application.parked.timer.done()
+                assert application.parked.timer is not None and not application.parked.timer.done()
                 assert application.parked.deadline is not None
             deadline = application.parked.deadline
             lab.hass.config_entries.async_update_entry(entry, data={
                 **entry.data, "parking": {**settings, "timeout": 89},
             })
-            assert application.settings["timeout"] == timeout
-            assert application.parked.deadline == deadline
+            assert application.settings.timeout == timeout and application.parked.deadline == deadline
+        if previous_source is not None:
+            assert application.local_source is previous_source
+        assert application.media.audio_leg is retained_port and retained_lease.current
     finally:
         release.set()
-        task.cancel()
+        if not task.done():
+            task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await lot.close()
         if session.live:
-            await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
-        async_shutdown_local_softphone_bridge(lab.hass)
-        assert not lab.runtime.rtp_port_pool.get("used")
-        assert not lab.runtime.rtp_port_pool.get("leases")
-        for attempt in acquired:
-            assert all(rtp.fileno() == rtcp.fileno() == -1 and lease.released
-                for _owner, _audio, rtp, rtcp, lease, _attachment in attempt)
+            await lab.calls.terminate_call_wait(session.call_id, intent=TerminationIntent(TerminalReason.LOCAL_HANGUP))
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports and not lab.runtime.rtp_port_pool.snapshot().lease_counts
+        assert all(port.closed for port in original_ports) and retained_lease.released.is_set()

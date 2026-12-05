@@ -1,4 +1,6 @@
 """A standard peer's 20 ms L16 packet is reframed by an explicit 10 ms receiver policy."""
+
+from tests import media_negotiation_inputs as media_inputs
 from dataclasses import replace
 import struct
 
@@ -8,7 +10,7 @@ from .permanent_media_support import make_relay, close_relay
 from .voip_phase1_support import _load_intercom_module, audio_format, rtp, sdp
 from custom_components.voip_stack.core.media import leg, negotiator
 
-Receiver = _load_intercom_module('rtp_audio_receiver').RtpAudioReceiver
+Receiver = _load_intercom_module('core.media.rtp_audio_receiver').RtpAudioReceiver
 
 
 def _wide_receive_formats():
@@ -53,7 +55,7 @@ def test_standard48k20_packet_uses_local_rx_budget_and_preserves_every_sample():
 @pytest.mark.parametrize("remote_ptime", [10, 20])
 def test_sdp_default_receiver_quantum_stays_independent_of_remote_packet_time(remote_ptime):
     offer = AST_OFFER.replace('a=ptime:10\r\n', f'a=ptime:{remote_ptime}\r\n')
-    selected = sdp.negotiate_directional(offer, list(audio_format.HA_SIP_PCM_TX_FORMATS),
+    selected = media_inputs.negotiate_directional(offer, list(audio_format.HA_SIP_PCM_TX_FORMATS),
                                        _wide_receive_formats())
     assert selected is not None
     assert (selected.send.frame_ms, selected.recv.frame_ms, selected.recv.max_frame_ms) == (10, 20, 20)
@@ -66,7 +68,7 @@ def test_sdp_default_receiver_quantum_stays_independent_of_remote_packet_time(re
 
 def test_local10_only_receiver_does_not_inherit_remote60_capacity():
     local = [audio_format.AudioFormat(48000, 's16le', 1, 10)]
-    selected = sdp.negotiate_directional(AST_OFFER, local, local)
+    selected = media_inputs.negotiate_directional(AST_OFFER, local, local)
     with pytest.raises(rtp.RtpError):
         Receiver(selected.recv).decode(126, bytes(20 * 48 * 2))
     answer = sdp.build_answer_directional('192.0.2.230', '192.0.2.230', 44010,
@@ -78,7 +80,7 @@ def test_other_rates_or_channels_do_not_inflate_selected_receive_budget():
     local = [audio_format.AudioFormat(48000, 's16le', 1, 10),
              audio_format.AudioFormat(16000, 's16le', 1, 32),
              audio_format.AudioFormat(48000, 's16le', 2, 20)]
-    selected = sdp.negotiate_directional(AST_OFFER, local[:1], local)
+    selected = media_inputs.negotiate_directional(AST_OFFER, local[:1], local)
     assert rtp.audio_payload_size_limit(selected.recv) == 960
     with pytest.raises(rtp.RtpError):
         Receiver(selected.recv).decode(126, bytes(20 * 48 * 2))
@@ -92,7 +94,7 @@ async def test_real_udp48k20_becomes_two48k10_with_exact_pcm_and_clock():
     import socket
     from .voip_phase1_support import _reserved_udp_ports
 
-    relay_module = _load_intercom_module('sip_rtp_bridge')
+    relay_module = _load_intercom_module('drivers.sip.sip_rtp_bridge')
     selected = _negotiate_with_ten_ms_receiver()
     out_format = sdp.RtpPcmFormat(96, 'L16', 48000, 1, 10, max_frame_ms=10)
     s3_send = sdp.RtpPcmFormat(100, 'L16', 16000, 1, 10)

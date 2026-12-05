@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from .voip_phase1_support import audio_format, sip, sip_client, sip_listener, sip_transaction, sip_trunk
-from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
-from custom_components.voip_stack.trunk_signaling import reuse_registered_trunk_flow
+from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
+from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
 
 
 @pytest.mark.parametrize("response", [503, None])

@@ -1,5 +1,7 @@
 """Native SIP account administration, memberships and recovery lifecycle."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 from copy import deepcopy
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
@@ -54,7 +56,7 @@ def second_native_phone(lab):
 
 
 async def account_action(lab, action, username):
-    from custom_components.voip_stack.account_services import build_account_service_handlers
+    from custom_components.voip_stack.ha.services.account_services import build_account_service_handlers
 
     refresh = AsyncMock()
     handlers = build_account_service_handlers(refresh)
@@ -74,7 +76,7 @@ async def account_action(lab, action, username):
     ("disable_account", "Ingresso"),
 ])
 async def test_standard_account_crud_with_esp_preserves_the_other_native_owner(managed, action, target):
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
 
     lab = managed
     lab.hass.config_entries.async_update_entry(lab.entry, version=7, minor_version=4,
@@ -116,8 +118,8 @@ async def test_standard_account_crud_with_esp_preserves_the_other_native_owner(m
 
 @pytest.mark.parametrize("operation", ["password", "dnd", "create"])
 async def test_unrelated_account_edits_keep_ordered_groups_queue_states_and_no_phone_copies(phone_lab, operation):
-    from custom_components.voip_stack.group_config import normalize_group_data, group_records
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry, update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, group_records
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry, update_phone_subentry
 
     lab = phone_lab
     first = native_account(lab.hass, lab.entry, "First")
@@ -152,7 +154,7 @@ async def test_unrelated_account_edits_keep_ordered_groups_queue_states_and_no_p
 async def test_deleted_invalid_record_closes_native_repair_without_touching_waves(hass, tmp_path):
     from homeassistant.components.repairs import repairs_flow_manager
     from homeassistant.components.repairs.issue_handler import async_setup
-    from custom_components.voip_stack.repairs import async_sync_archive_record_issues
+    from custom_components.voip_stack.ha.runtime.archive_quarantine import async_sync_archive_record_issues
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=4, data={"initial_phone_created": True})
     entry.add_to_hass(hass)
@@ -186,8 +188,8 @@ async def test_deleted_invalid_record_closes_native_repair_without_touching_wave
 
 
 async def test_pending_native_name_confirmation_keeps_explicit_account_labels_and_hardware_rename(managed):
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
-    from custom_components.voip_stack.managed_phones import managed_records
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_records
 
     lab = managed
     row = native_account(lab.hass, lab.entry, "esp_84c7bb000001", title="Explicit native title",
@@ -211,7 +213,7 @@ async def test_pending_native_name_confirmation_keeps_explicit_account_labels_an
 
 
 async def test_corrupt_legacy_record_does_not_rescan_archive_or_block_healthy_provisioning(managed, monkeypatch):
-    from custom_components.voip_stack import sip_account_identity
+    from custom_components.voip_stack.ha.configuration import sip_account_identity
 
     lab = managed
     await lab.controller.async_sync()
@@ -234,7 +236,7 @@ async def test_corrupt_legacy_record_does_not_rescan_archive_or_block_healthy_pr
 
 
 async def test_failed_legacy_retry_runs_once_per_changed_configuration_not_per_call(managed, monkeypatch):
-    from custom_components.voip_stack import sip_account_identity
+    from custom_components.voip_stack.ha.configuration import sip_account_identity
 
     lab = managed
     old = "esphome:" + lab.device.id
@@ -255,8 +257,8 @@ async def test_failed_legacy_retry_runs_once_per_changed_configuration_not_per_c
 async def test_rename_membership_and_physical_binding_commit_and_rollback_share_one_owner(hass, tmp_path, monkeypatch, fault):
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core.media_archive import MediaArchive
-    from custom_components.voip_stack.group_config import normalize_group_data
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=4,
         data={"initial_phone_created": True, "group_membership_version": 1})
@@ -332,7 +334,7 @@ async def test_rename_membership_and_physical_binding_commit_and_rollback_share_
 
 
 async def test_legacy_entity_prefix_uses_its_exact_native_owner_not_another_account_prefix(hass):
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=4, data={"initial_phone_created": True})
     entry.add_to_hass(hass)
@@ -405,7 +407,7 @@ async def test_complete_legacy_record_with_wrong_hardware_association_retains_ac
         "mac": "84c7bb000002", "username": "Pending account", "password": "fixture-retained-password",
         "endpoint_id": "esphome:" + hardware.id, "display_name": "Retained account", "queues": ["Support"]}
     assert broken["device_id"] != hardware.id
-    from custom_components.voip_stack.managed_phones import ManagedPhone
+    from custom_components.voip_stack.ha.configuration.managed_phones import ManagedPhone
     ManagedPhone(**broken)  # Complete, valid fields; only the map's owner disagrees.
     lab.hass.config_entries.async_update_entry(lab.entry, version=7, minor_version=4,
         data={**lab.entry.data, "managed_esphome_phones": {hardware.id: broken}})
@@ -433,10 +435,11 @@ async def test_complete_legacy_record_with_wrong_hardware_association_retains_ac
 
 async def test_rename_rechecks_live_call_claim_after_storage_prepare_before_native_writes(phone_lab, tmp_path, monkeypatch):
     import asyncio
-    from custom_components.voip_stack import sip_account_identity
+    from custom_components.voip_stack.ha.configuration import sip_account_identity
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core.media_archive import MediaArchive
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry, PhoneIdentityConflict
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.account_records import PhoneIdentityConflict
 
     lab = phone_lab
     account = native_account(lab.hass, lab.entry, "Desk")
@@ -488,7 +491,7 @@ async def test_rename_rechecks_live_call_claim_after_storage_prepare_before_nati
 
 
 async def test_manual_native_titles_survive_account_services_and_dnd_patches(phone_lab):
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry, update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry, update_phone_subentry
 
     lab = phone_lab
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data, "group_membership_version": 1})
@@ -506,7 +509,7 @@ async def test_manual_native_titles_survive_account_services_and_dnd_patches(pho
 
 
 async def test_partial_group_conversion_retains_phone_inputs_until_native_version_one(phone_lab):
-    from custom_components.voip_stack.group_config import group_records, reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, reconcile_group_records
 
     lab = phone_lab
     desk = native_account(lab.hass, lab.entry, "Desk", ring_group="Front Ring", queues=["Support"])
@@ -527,9 +530,9 @@ async def test_partial_group_conversion_retains_phone_inputs_until_native_versio
 
 async def test_pending_identity_retry_recovers_after_call_starts_during_prepare(managed, monkeypatch):
     import asyncio
-    from custom_components.voip_stack import sip_account_identity
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration import sip_account_identity
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
 
     lab = managed
     old = "esp_84c7bb000001"
@@ -561,7 +564,7 @@ async def test_pending_identity_retry_recovers_after_call_starts_during_prepare(
         await lab.hass.async_block_till_done()
         assert account.data["username"] == old and session.live
         assert attempts == 1
-        barrier = lab.runtime.sip.request_termination(session.call_id, TerminationIntent.from_external("test_finished"))
+        barrier = lab.runtime.sip.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_finished"))
         if barrier is not None:
             await barrier
         await lab.hass.async_block_till_done()
@@ -575,7 +578,7 @@ async def test_pending_identity_retry_recovers_after_call_starts_during_prepare(
 
 
 async def test_pending_identity_retry_observes_extension_only_namespace_correction(managed):
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry, update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry, update_phone_subentry
 
     lab = managed
     lab.native.runtime_data.device_info = replace(lab.native.runtime_data.device_info, friendly_name="101")
@@ -596,7 +599,7 @@ async def test_pending_identity_retry_observes_extension_only_namespace_correcti
 async def test_existing_native_repair_retries_io_failure_without_restart_or_per_call_load(managed, monkeypatch):
     from homeassistant.components.repairs import repairs_flow_manager
     from homeassistant.components.repairs.issue_handler import async_setup
-    from custom_components.voip_stack import sip_account_identity
+    from custom_components.voip_stack.ha.configuration import sip_account_identity
 
     lab = managed
     raw = {"device_id": lab.device.id, "origin_entry_id": lab.native.entry_id,

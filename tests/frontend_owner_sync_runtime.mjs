@@ -1,149 +1,208 @@
-// Execute production owner binding/synchronization with deferred media work.
-// Rendering and the public shared-engine boundary are controlled, not DOM/media.
+// The production dashboard consumes the production engine's ordered replica.
+// This host controls DOM rendering and HA transport, never PBX/media decisions.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {pathToFileURL} from 'node:url';
 
-const repo = process.argv[2] || new URL('../', import.meta.url).pathname.replace(/\/$/, '');
-const root = repo + '/custom_components/voip_stack/frontend/';
+const scenario = process.argv[2];
+const root = new URL('../custom_components/voip_stack/frontend/', import.meta.url).pathname;
 const model = await import(pathToFileURL(root + 'voip-stack-dashboard-model.js'));
 const cardModel = await import(pathToFileURL(root + 'voip-stack-card-model.js'));
 const {VoipEntityIds} = await import(pathToFileURL(root + 'voip-stack-entity-ids.js'));
 const source = fs.readFileSync(root + 'voip-stack-dashboard-card.js', 'utf8');
-const klass = source.slice(source.indexOf('class VoipStackDashboardCard'), source.indexOf('\nif (!customElements.get('));
+const klass = source.slice(source.indexOf('class VoipStackDashboardCard'),
+  source.indexOf('\nif (!customElements.get('));
+const storage = () => {
+  const values = new Map();
+  return {getItem: key => values.get(key) || null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key)};
+};
+globalThis.localStorage = storage();
+globalThis.sessionStorage = storage();
+globalThis.CustomEvent ||= class extends Event {
+  constructor(type, options = {}) { super(type); this.detail = options.detail; }
+};
+globalThis.document = new EventTarget();
+globalThis.window = Object.assign(new EventTarget(), {
+  location: {protocol: 'https:', host: 'ha.test'},
+  setTimeout: (...args) => setTimeout(...args).unref(), clearTimeout,
+  setInterval: (...args) => setInterval(...args).unref(), clearInterval,
+});
+let captures = 0, sockets = 0;
+Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {
+  mediaDevices: {
+    enumerateDevices: async () => [], addEventListener() {},
+    getUserMedia: async () => {
+      captures++;
+      throw new Error('Viewing an account is not authorization to acquire media');
+    },
+  },
+}});
+globalThis.WebSocket = class {
+  static OPEN = 1;
+  static CONNECTING = 0;
+  constructor() {
+    sockets++;
+    throw new Error('Viewing an account is not authorization to open media');
+  }
+};
+const {voipStackEngine: engine} = await import(pathToFileURL(root + 'voip-stack-engine.js'));
 class Element {
   constructor() { this.isConnected = true; }
   attachShadow() { this.shadowRoot = {}; }
 }
 class Observer { observe() {} disconnect() {} }
-const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
+const settle = () => new Promise(resolve => setImmediate(resolve));
 const phone = identity => ({endpoint_id: identity, device_id: 'retained-device',
   name: identity, kind: 'sip_account', softphone: true, calls: [], availability: 'available'});
-const snapshot = (identity, sequence = 1) => ({endpoint_id: identity,
-  device_id: 'retained-device', state: 'in_call', call_id: `${identity}-call`,
-  generation: 1, sequence, revision: sequence});
-
-async function harness() {
-  const work = [], ownerPushes = [], phonePushes = [];
-  const engine = {
-    configure() {},
-    subscribePhoneStates(callback) { phonePushes.push(callback); return () => {}; },
-    subscribeSoftphoneState(callback) { ownerPushes.push(callback); return () => {}; },
-    dashboardSyncOwner(owner, state) {
-      return new Promise((resolve, reject) => work.push({owner: owner.endpoint_id, state, resolve, reject}));
-    },
-    active: false, callId: '', endpointId: '', mediaClientId: 'test-fixture',
-  };
-  const context = vm.createContext({HTMLElement: Element, ResizeObserver: Observer,
-    VoipEntityIds, voipStackEngine: engine, ...model, ...cardModel,
-    voipStackTranslate: (_hass, text) => text, console});
-  vm.runInContext(klass + '\nthis.Card = VoipStackDashboardCard;', context);
-  const card = new context.Card();
-  card._render = () => {};
-  let current = 'account-A';
-  let catalog = [phone(current)];
-  let hass = {language: 'en', states: {}, entities: {},
-    connection: {sendMessagePromise: async () => ({devices: catalog})},
-    callWS: async () => snapshot(current)};
-  card.setConfig({device_id: 'retained-device'});
+const snapshot = (identity, sequence = 1, callId = `${identity}-call`) => ({
+  endpoint_id: identity, device_id: 'retained-device', state: 'in_call', call_id: callId,
+  generation: sequence, sequence, revision: sequence,
+  can_control: false, can_attach_media: false, media_owner: 'other',
+});
+const reads = [], streams = [];
+let current = 'account-A';
+let catalog = [phone(current)];
+class Connection extends EventTarget {
+  async subscribeMessage(callback, request) {
+    const stream = {callback, request, active: true};
+    streams.push(stream);
+    if (request.type === 'voip_stack/subscribe_browser_terminal') {
+      queueMicrotask(() => {
+        if (stream.active) callback({endpoint_id: current, lease_seconds: 180, renew_after: 60});
+      });
+    }
+    return () => { stream.active = false; };
+  }
+  async sendMessagePromise(request) {
+    if (request.type === 'voip_stack/renew_browser_terminal') {
+      return {endpoint_ids: [current], renew_after: 60};
+    }
+    assert.equal(request.type, 'voip_stack/list_devices');
+    return {devices: catalog};
+  }
+}
+const connection = new Connection();
+let hass = {language: 'en', states: {}, entities: {}, connection,
+  callWS: request => {
+    assert.equal(request.type, 'voip_stack/ha_softphone_state');
+    assert.equal(request.device_id, 'retained-device');
+    const identity = current;
+    return new Promise((resolve, reject) => reads.push({identity, resolve, reject}));
+  },
+};
+const context = vm.createContext({HTMLElement: Element, ResizeObserver: Observer,
+  VoipEntityIds, voipStackEngine: engine, ...model, ...cardModel,
+  voipStackTranslate: (_hass, text) => text, console});
+vm.runInContext(klass + '\nthis.Card = VoipStackDashboardCard;', context);
+const card = new context.Card();
+card._render = () => {};
+card.setConfig({device_id: 'retained-device'});
+card.hass = hass;
+await settle();
+assert.deepEqual(reads.map(read => read.identity), ['account-A']);
+const push = state => {
+  for (const stream of streams) {
+    if (stream.active && stream.request.type === 'voip_stack/subscribe_ha_softphone_state') {
+      stream.callback(state);
+    }
+  }
+};
+const rebind = async identity => {
+  current = identity;
+  catalog = [phone(identity)];
+  hass = {...hass, entities: {}};
   card.hass = hass;
   await settle();
-  assert.deepEqual(work.map(item => item.owner), ['account-A']);
-  const result = {card, work, engine, ownerPushes, phonePushes,
-    async rebind(identity) {
-      current = identity;
-      catalog = [phone(identity)];
-      hass = {...hass, entities: {}};
-      card.hass = hass;
-      await settle();
-      assert.equal(card._owner().endpoint_id, identity);
-      assert.equal(card._ownerSnapshot.endpoint_id, identity);
-    },
-    push(state) { ownerPushes.at(-1)(state); },
-    streamRebind(identity) {
-      current = identity;
-      phonePushes.at(-1)({kind: 'snapshot', revision: 1, phones: [phone(identity)]});
-    },
-    async finish() {
-      for (const item of work) item.resolve();
-      await settle();
-      assert.equal(card._syncPending, false);
-    },
-  };
-  return result;
+  assert.equal(card._owner().endpoint_id, identity);
+};
+
+if (scenario === 'late_reject' || scenario === 'late_success') {
+  const epoch = card._epoch;
+  await rebind('account-B');
+  assert.equal(card._epoch, epoch, 'The same native device and HA connection remain');
+  assert.deepEqual(reads.map(read => read.identity), ['account-A', 'account-B'],
+    'A view query for B does not wait on retired A work');
+  reads[1].resolve(snapshot('account-B', 2));
+  await settle();
+  assert.equal(card._ownerSnapshot.endpoint_id, 'account-B');
+  if (scenario === 'late_reject') reads[0].reject(new Error('Retired A read failed'));
+  else reads[0].resolve(snapshot('account-A'));
+  await settle();
+  assert.equal(card._error, '', 'Retired A work cannot publish an error on B');
+  assert.equal(card._ownerSnapshot.endpoint_id, 'account-B');
+  assert.equal(card._ownerSnapshot.generation, 2);
+} else if (scenario === 'return_to_A') {
+  await rebind('account-B');
+  await rebind('account-A');
+  const successor = snapshot('account-A', 3, 'replacement-A');
+  reads[2].resolve(successor);
+  await settle();
+  reads[0].reject(new Error('Retired first A read failed'));
+  reads[1].resolve(snapshot('account-B', 2));
+  await settle();
+  assert.equal(card._error, '');
+  assert.equal(card._ownerSnapshot.call_id, 'replacement-A');
+  assert.equal(card._ownerSnapshot.generation, 3);
+} else if (scenario === 'newer_push') {
+  const successor = snapshot('account-A', 2, 'successor');
+  push(successor);
+  assert.equal(card._ownerSnapshot.call_id, 'successor');
+  reads[0].resolve(snapshot('account-A'));
+  await settle();
+  assert.equal(card._ownerSnapshot.call_id, 'successor',
+    'A late query cannot bypass the engine reducer and replace a newer push');
+  assert.equal(engine.softphoneStateFor({endpoint_id: 'account-A'}).generation, 2);
+  assert.equal(card._error, '');
+} else if (scenario === 'current_failure') {
+  reads[0].reject(new Error('Current A read failed'));
+  await settle();
+  assert.equal(card._error, 'Current A read failed');
+  await settle();
+  assert.equal(reads.length, 1, 'Completion does not create an immediate retry loop');
+  await rebind('account-B');
+  reads[1].resolve(snapshot('account-B', 2));
+  await settle();
+  assert.equal(card._error, '', 'A new binding can recover from the previous error');
+  assert.equal(card._ownerSnapshot.endpoint_id, 'account-B');
+} else if (scenario === 'queued_rebind') {
+  // Queue a reply, then replace the selected account before its microtask can
+  // deliver. The new native catalog is also fed through the real phone stream.
+  reads[0].resolve(snapshot('account-A'));
+  current = 'account-B';
+  catalog = [phone(current)];
+  for (const stream of streams) {
+    if (stream.active && stream.request.type === 'voip_stack/subscribe_phone_states') {
+      stream.callback({kind: 'snapshot', revision: 1, phones: catalog});
+    }
+  }
+  await rebind('account-B');
+  assert.deepEqual(reads.map(read => read.identity), ['account-A', 'account-B']);
+  reads[1].resolve(snapshot('account-B', 2));
+  await settle();
+  assert.equal(card._ownerSnapshot.endpoint_id, 'account-B');
+  assert.equal(card._error, '');
+} else {
+  throw new Error(`Unknown scenario: ${scenario}`);
 }
 
-for (const outcome of ['reject', 'resolve']) {
-  const h = await harness();
-  const epoch = h.card._epoch;
-  await h.rebind('account-B');
-  assert.equal(h.card._epoch, epoch, 'device identity and connection did not change');
-  assert.equal(h.work.length, 1, 'new media synchronization waits for the previous operation');
-  h.work[0][outcome](outcome === 'reject' ? new Error('Retired A attach failed') : undefined);
-  await settle();
-  assert.equal(h.card._error, '', 'retired synchronization cannot publish an error on B');
-  assert.deepEqual(h.work.map(item => item.owner), ['account-A', 'account-B']);
-  assert.equal(h.work[1].state.endpoint_id, 'account-B');
-  await h.finish();
-}
-
-// Returning to A is a distinct binding even while the first A attempt is pending.
-{
-  const h = await harness();
-  await h.rebind('account-B');
-  await h.rebind('account-A');
-  h.work[0].reject(new Error('Retired first A attach failed'));
-  await settle();
-  assert.equal(h.card._error, '');
-  assert.deepEqual(h.work.map(item => item.owner), ['account-A', 'account-A']);
-  await h.finish();
-}
-
-// A newer snapshot in the same binding also survives an older failed attempt.
-{
-  const h = await harness();
-  h.push(snapshot('account-A', 2));
-  h.work[0].reject(new Error('Older A state failed'));
-  await settle();
-  assert.equal(h.card._error, '');
-  assert.deepEqual(h.work.map(item => item.state.sequence), [1, 2]);
-  await h.finish();
-}
-
-// The current error is visible, including when the failed engine attempt changed
-// its state. Completion itself must not retry the same snapshot indefinitely.
-{
-  const h = await harness();
-  h.engine.active = true;
-  h.engine.callId = 'account-A-call';
-  h.engine.endpointId = 'account-A';
-  h.card._engineListener();
-  h.work[0].reject(new Error('Current A attach failed'));
-  await settle();
-  assert.equal(h.card._error, 'Current A attach failed');
-  assert.equal(h.work.length, 1, 'current failure must not immediately retry');
-  assert.equal(h.card._syncPending, false);
-  h.push(snapshot('account-A', 2));
-  await settle();
-  assert.equal(h.work.length, 2, 'a newer authoritative snapshot can trigger new work');
-  await h.finish();
-}
-
-// An owner may change after work is queued but before the microtask starts it.
-{
-  const h = await harness();
-  h.work[0].resolve();
-  await settle();
-  h.push(snapshot('account-A', 2));
-  h.streamRebind('account-B');
-  await settle();
-  assert.deepEqual(h.work.map(item => item.owner), ['account-A', 'account-B']);
-  assert.equal(h.work[1].state.endpoint_id, 'account-B');
-  await h.finish();
-}
-
-console.log(JSON.stringify({same_device_rebind_late_reject: true,
-  same_device_rebind_late_success: true, same_device_return_to_A: true,
-  new_snapshot_during_pending_sync: true, current_error_without_retry_loop: true,
-  retired_queued_work_not_started: true}));
+assert.equal(captures, 0, 'No view binding acquires a microphone');
+assert.equal(sockets, 0, 'No view binding opens a media socket');
+assert.equal(engine.active, false);
+assert.equal(engine.localMediaCallIdFor('account-A'), '');
+assert.equal(engine.localMediaCallIdFor('account-B'), '');
+const rendered = card._ownerSnapshot;
+card.isConnected = false;
+card.disconnectedCallback();
+push(snapshot(current, 4, 'after-unmount'));
+await settle();
+assert.equal(card._ownerSnapshot, rendered, 'The retired view receives no further callbacks');
+assert.equal(engine.softphoneStateFor({endpoint_id: current}).call_id, 'after-unmount',
+  'The document replica continues without a mounted dashboard');
+connection.dispatchEvent(new Event('disconnected'));
+await settle();
+assert.equal(streams.filter(stream => stream.active).length, 0);
+console.log(JSON.stringify({scenario, ordered_replica: true, exact_binding: true,
+  no_view_media_authority: true, document_without_views: true, subscriptions_drained: true}));

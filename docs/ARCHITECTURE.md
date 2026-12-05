@@ -88,10 +88,12 @@ core owns its participants, media resources and termination.
 See [conversation identity and participant ownership](CALL_IDENTITY_AND_OWNERSHIP.md)
 for the account/card contract, immutable public call IDs, consultation absorption,
 permanent media transports and atomic publication boundaries.
+The [routing and terminal cause contract](ROUTING_CONTEXT_AND_CAUSE_OWNERSHIP.md)
+describes which choices survive a transfer.
 
-- `SipEndpointRuntime` owns endpoint-wide components such as listeners,
+- `RuntimeServices` owns endpoint-wide components such as listeners,
   registrar, trunk and conference manager.
-- `EndpointCallSession` is the authoritative owner of one logical call,
+- `CallSession` is the authoritative owner of one logical call,
   including its generation, legs, tasks, media reservations and cleanup
   barrier.
 - `CallLeg` represents one SIP, browser, ESP, trunk or Assist participant.
@@ -100,7 +102,7 @@ permanent media transports and atomic publication boundaries.
 - `AnswerTransaction` implements prepare, final response and commit with
   rollback of ports, sockets and optional video resources.
 - `ActiveMediaCall` resolves the one generation-current browser media session
-  from `SipEndpointRuntime`. Audio and video WebSocket views
+  from `CallRegistry`. Audio and video WebSocket views
   subscribe to the same call-lifetime primitive instead of maintaining
   independent interpretations of when a call has ended.
 - audio and video renegotiation commit the complete media contract before they
@@ -204,8 +206,8 @@ Termination is generation-guarded, idempotent and cancellation-safe. The
 session enters `terminating` synchronously, then waits for a shielded cleanup
 barrier so late dial winners, media callbacks or duplicate BYE/CANCEL observers
 cannot resurrect the call. A transport callback may claim that terminal state
-before handing off a transport adapter, but only `EndpointCallSession` starts
-and owns the cleanup barrier. `SipEndpointRuntime` records the bounded
+before handing off a transport adapter, but only `CallSession` starts
+and owns the cleanup barrier. `CallRegistry` records the bounded
 tombstone needed to absorb delayed SIP observations and never starts a second
 teardown.
 
@@ -341,7 +343,7 @@ boundary.
 
 Automation and voicemail use
 `LocalCallApplication` for answer and media setup. The existing
-`EndpointCallSession` owns their tasks, RTP reservation and termination. Changing
+`CallSession` owns their tasks, RTP reservation and termination. Changing
 from an announcement to voicemail transfers that application's control within
 the same call; it does not originate a second call to record the first one.
 
@@ -419,8 +421,8 @@ several failure categories; its name must not be used to infer their cause.
 The frontend displays the supplied cause and does not run a parallel FSM.
 See [terminal causes](TERMINAL_CAUSES.md) for the vocabulary and boundaries.
 
-HA runtime call ownership is centralized in `EndpointCallSession`, indexed by
-the single `SipEndpointRuntime`. Pending
+HA runtime call ownership is centralized in `CallSession`, indexed by
+the single `CallRegistry`. Pending
 routes, pending INVITEs, pre-answered trunk legs, HA softphone media, SIP
 clients, bridge clients, relays and watcher tasks are generation-bound to the
 same logical session. Service handlers, inbound SIP callbacks, WebSocket media

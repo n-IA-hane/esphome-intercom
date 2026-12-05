@@ -1,13 +1,18 @@
 """Prepared relay codecs are released without retiring the live generation."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack import audio_media_leg, bridge_media_updates as bridge_media_updates, sip_rtp_bridge
-from .permanent_media_support import make_memory_relay, make_relay, close_relay
+from custom_components.voip_stack.drivers.sip import audio_media_leg, sip_rtp_bridge
+from custom_components.voip_stack.ha.media import bridge_media_updates as bridge_media_updates
+from .permanent_media_support import make_audio_leg, make_memory_relay, close_relay
 from custom_components.voip_stack.core import sdp
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from . import test_automation_originate_ha as automation_fixtures
 from .test_dialog_payload_lifetime_ha import dialog
 
@@ -26,8 +31,8 @@ def retain_preparations(monkeypatch, relay, side="right"):
     leg = getattr(relay, side + "_media")
     build = leg.prepare_media_update
 
-    def capture(contract):
-        state = build(contract)
+    def capture(contract, **options):
+        state = build(contract, **options)
         states.append(state)
         return state
 
@@ -119,17 +124,22 @@ async def test_preparing_dialog_owner_settles_native_audio_on_rollback_or_option
     proposed = sdp.RtpPcmFormat(111, "G726-24", 8000, 1, 20)
     previous = dialog(original, original)
     candidate = dialog(proposed, proposed)
-    relay = make_relay(peer(linear), peer(original))
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
+    relay = SipRtpRelay(left_media=make_audio_leg(peer(linear)),
+        right_media=make_audio_leg(peer(original), contract=audio_contract_from_negotiated(previous)))
     lab.calls.upsert(previous.call_id, state="in_call", owner="sip_bridge")
     lab.calls.attach_relay(previous.call_id, relay)
     client = SipCallClient(local_ip="127.0.0.1", local_name="HA", local_sip_port=0, local_rtp_port=0)
     client.dialog = previous
     client.dialog_ids.call_id = previous.call_id
-    lab.calls.attach_sip_client(previous.call_id, previous.call_id, client)
+    sip_calls.attach_sip_client(lab.calls, previous.call_id, previous.call_id, client)
     lab.calls.attach_leg_media(previous.call_id, previous.call_id, "audio", relay.right_media)
-    lab.calls.add_leg(previous.call_id, "source-fixture", role="caller", state="in_call")
+    lab.calls.add_leg(previous.call_id, "source-fixture", kind=LegKind.SIP, role="caller", state="in_call")
     lab.calls.attach_leg_media(previous.call_id, "source-fixture", "audio", relay.left_media)
-    relay.prepare_signaling(lab.hass, previous.call_id, "source-fixture", previous.call_id)
+    from custom_components.voip_stack.ha.media.media_signaling import prepare_bridge_audio_strategies
+    relay.prepare_signaling(lambda prepared: prepare_bridge_audio_strategies(
+        lab.hass, previous.call_id, prepared, "source-fixture", previous.call_id))
     await relay.start()
     states = retain_preparations(monkeypatch, relay)
     if rejection == "video_disabled":

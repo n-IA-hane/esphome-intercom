@@ -2,7 +2,8 @@
 from unittest.mock import Mock
 
 import pytest
-from custom_components.voip_stack.config_flow import TrunkFormMixin, VoipStackConfigFlow
+from custom_components.voip_stack.ha.configuration.trunk_form import TrunkFormMixin
+from custom_components.voip_stack.config_flow import VoipStackConfigFlow
 
 
 class TrunkForm(TrunkFormMixin, VoipStackConfigFlow):

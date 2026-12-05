@@ -1,47 +1,57 @@
 """One isolated HA service witness for a caller included in local paging."""
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+from .browser_document_test_inputs import connect_browser
 import asyncio
-import socket
 import struct
 from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import callback
+from homeassistant.core import Context, callback
+from homeassistant.auth.const import GROUP_ID_ADMIN
+from aiohttp import WSMsgType, WSMessage
 
-from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot, softphone_originate
-from custom_components.voip_stack import audio_ws_view
-from custom_components.voip_stack.browser_paging import async_originate_browser_paging
-from custom_components.voip_stack.core import rtp
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.ha_bindings import HaCardBindings
-from custom_components.voip_stack.paging import async_setup_paging
-from custom_components.voip_stack.paging_config import normalize_paging_group, paging_group_entries
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.websocket_api import HA_SOFTPHONE_STATE_EVENT, _ha_softphone_state
+from custom_components.voip_stack.ha.composition import endpoint_runtime
+from custom_components.voip_stack.ha.sip import invite_router
+from custom_components.voip_stack.ha.directory import peer_snapshot
+from custom_components.voip_stack.ha.web import audio_ws_view
+from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame
+from custom_components.voip_stack.ha.web.websocket_owner import (
+    MediaWebSocketOwner, async_claim_call_media_owner, async_release_media_owner,
+)
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+from custom_components.voip_stack.ha.composition.paging_runtime import async_setup_paging
+from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, paging_group_entries
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
+from custom_components.voip_stack.ha.web.websocket_api import HA_SOFTPHONE_STATE_EVENT
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 from tests.test_automation_originate_ha import lab as lab, assert_call_resources_released
 from tests.test_browser_paging_ha import Browser, _answer, _ringing, browser_lab as browser_lab
 
 pytestmark = pytest.mark.ha
 
 
-async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_caller(lab, monkeypatch, unused_tcp_port_factory):
-    await lab.calls.shutdown()
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
-    port = unused_tcp_port_factory()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(("127.0.0.1", port))
-    lab.runtime.transport_config.update(sip_port=port, sip_registrar_enabled=True)
+async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_caller(lab, monkeypatch):
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     accounts = []
+    user = await lab.hass.auth.async_create_user("Paging document", group_ids=[GROUP_ID_ADMIN])
     for role in ("caller", "receiver"):
         endpoint = PhoneEndpoint(endpoint_id="sip:paging-"+role, name="Paging "+role,
             username="paging-"+role, device_id="paging-"+role+"-device", kind=EndpointKind.SIP_ACCOUNT,
+            entity_ids=frozenset({"event.voip_paging_"+role}),
             availability="available", capabilities=frozenset({"audio", "dtmf"}))
         accounts.append(endpoint)
         lab.runtime.endpoints.register(endpoint)
-        lab.runtime.softphone_presence[endpoint.endpoint_id] = 1
+        connect_browser(lab.runtime, endpoint.endpoint_id, document_id="paging-"+role+"-browser", user_id=user.id)
         lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="phone",
             title=endpoint.name, unique_id="phone:"+endpoint.endpoint_id, data={
                 "name": endpoint.name, "kind": endpoint.kind.value, "username": endpoint.username,
@@ -57,15 +67,11 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
     lab.roster.extend(paging_group_entries(entry))
     lab.runtime.directory.replace(lab.roster)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-    assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
     manager = await async_setup_paging(lab.hass, entry)
-    manager.browser_originate = async_originate_browser_paging
     events = []
     receiver_offered = asyncio.Event()
     caller_connected = asyncio.Event()
@@ -87,58 +93,92 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             receiver_offered.clear()
             caller_connected.clear()
             events.clear()
-            await lab.hass.services.async_call("voip_stack", "call", {
+            start = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
                 "device_id": accounts[0].device_id, "destination": group["name"],
                 "media_client_id": "paging-caller-browser",
-            }, blocking=True)
+            }, blocking=True, context=Context(user_id=user.id)))
+            workers.append(start)
+            # The native source descriptor precedes application answer and its
+            # command result. No SIP client, REGISTER or RTP port is synthesized.
+            async with asyncio.timeout(2):
+                while True:
+                    state = _ha_softphone_state(lab.hass, accounts[0].endpoint_id)
+                    source_view = audio_ws_view._active_softphone_media_session(lab.hass,
+                        accounts[0].endpoint_id, document_id="paging-caller-browser")
+                    if source_view is not None:
+                        break
+                    if start.done():
+                        await start
+                    await asyncio.sleep(0)
+            caller_session = lab.calls.get_session(state["call_id"])
+            source = find_document_participant(caller_session, accounts[0].endpoint_id,
+                media_client_id="paging-caller-browser").driver.media_source()
+            assert source_view.frame_audio is source.audio_leg
+            assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+            assert sip_calls.sip_client_for(lab.calls, state["call_id"]) is None
+            microphone = Browser()
+            browsers.append(microphone)
+            source.playback.attach(microphone)
+            document_owner = MediaWebSocketOwner(websocket=microphone,
+                user_id=user.id, client_id="paging-caller-browser")
+            owner_map, owner_lock, owner_key = await async_claim_call_media_owner(
+                lab.runtime.media, lab.calls, caller_session.call_id, accounts[0].endpoint_id,
+                document_owner, channel="audio", timeout=1)
+
+            async def source_audio():
+                try:
+                    await audio_ws_view._run_audio_session(lab.hass, microphone, source_view,
+                        endpoint_id=accounts[0].endpoint_id, playback=source.playback,
+                        document_owner=document_owner)
+                finally:
+                    source.playback.detach(microphone)
+                    await async_release_media_owner(owner_map, owner_lock, owner_key, document_owner)
+
+            source_worker = asyncio.create_task(source_audio())
+            workers.append(source_worker)
+            microphone.ready()
             await asyncio.wait_for(receiver_offered.wait(), 2)
-            state = _ha_softphone_state(lab.hass, accounts[0].endpoint_id)
             offered = _ha_softphone_state(lab.hass, accounts[1].endpoint_id)
             assert state["call_id"] not in seen_ids and offered["call_id"] not in seen_ids
             seen_ids.update((state["call_id"], offered["call_id"]))
             assert state["direction"] == "outgoing" and not state["can_answer"]
             assert offered["direction"] == "incoming" and offered["can_answer"]
             assert offered["audio_direction"] == "recvonly" and offered["answer_mode"] == "auto"
-            caller_session = lab.calls.get_session(state["call_id"])
             receiver_session = lab.calls.get_session(offered["call_id"])
-            assert caller_session.metadata["source_endpoint_id"] == accounts[0].endpoint_id
-            client = lab.calls.sip_client_for(state["call_id"])
-            assert client.signaling_transport == "TCP"
-            await lab.hass.services.async_call("voip_stack", "answer", {
-                "device_id": accounts[1].device_id, "call_id": offered["call_id"],
-                "media_client_id": "paging-receiver-browser",
-            }, blocking=True)
-            application = lab.calls.resource_for(offered["call_id"], "browser_paging")
+            assert caller_session.participants.source_endpoint_id == accounts[0].endpoint_id
+            application = await _answer(lab, accounts[1], receiver_session,
+                document_id="paging-receiver-browser")
             browser = Browser()
             browsers.append(browser)
-            media = audio_ws_view._active_softphone_media_session(lab.hass, accounts[1].endpoint_id)
+            media = audio_ws_view._active_softphone_media_session(lab.hass, accounts[1].endpoint_id,
+                document_id="paging-receiver-browser")
             application.playback.attach(browser)
             worker = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, media,
                 endpoint_id=accounts[1].endpoint_id, playback=application.playback))
             workers.append(worker)
+            assert not application.answer_task.done()
             browser.ready()
+            await asyncio.wait_for(application.answer_task, 2)
             await asyncio.wait_for(caller_connected.wait(), 2)
-            source_leg = lab.calls.client_leg_for(client, call_id=state["call_id"])
-            assert source_leg is not None
-            async with asyncio.timeout(2):
-                while client.dialog is None or source_leg.phase.value != "answered":
-                    await asyncio.sleep(0)
-            source_audio = source_leg.media.audio
-            assert source_audio is client.audio_media
-            assert client.audio_rtp_socket is None
-            fmt = client.dialog.send_format
-            count = fmt.audio_format.nominal_frame_samples
+            await asyncio.wait_for(start, 2)
+            assert source.leg.phase.value == "answered"
+            fmt = source.audio_leg.input_format
+            count = fmt.nominal_frame_samples * fmt.channels
             sample = 6000 + cycle * 1000
-            # Actual source RTP traverses the local paging application and
-            # existing receive-only WebSocket adapter, without host audio.
-            for index in range(8):
-                payload = struct.pack(f"!{count}h", *([sample] * count))
-                raw = rtp.build_packet(rtp.RtpPacket(fmt.payload_type, index,
-                    index * fmt.rtp_timestamp_step, 0x12345000 + cycle, payload))
-                # The permanent CallLeg has adopted the SIP client's socket.
-                assert source_audio.stream.send_rtp(raw,
-                    (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
+            # Actual browser PCM traverses its permanent frame port, the
+            # application input and the recipient's receive-only WebSocket.
+            for _index in range(12):
+                microphone.incoming.put_nowait(WSMessage(WSMsgType.BINARY,
+                    encode_audio_frame(struct.pack(f"<{count}h", *([sample] * count))), ""))
                 await asyncio.sleep(fmt.frame_ms / 1000)
+            if source_worker.done():
+                await source_worker
+            if worker.done():
+                await worker
+            job = next(iter(manager.jobs.values()))
+            assert not job.source_error
+            assert source.audio_leg.rx_packets > 0
+            assert job.live_application.media._accepting_input
             async with asyncio.timeout(2):
                 while not any(any(frame) for frame in browser.frames):
                     await asyncio.sleep(0)
@@ -150,7 +190,8 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             assert not any(event.get("endpoint_id") == accounts[0].endpoint_id
                 and event.get("direction") == "incoming" and event.get("state") == "ringing" for event in events)
             job = caller_session and next(iter(manager.jobs.values()))
-            assert job.results[accounts[0].endpoint_id]["status"] == "skipped"
+            assert accounts[0].endpoint_id not in job.results
+            assert accounts[0].endpoint_id not in job.clients
             assert accounts[0].endpoint_id not in job.calls
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": accounts[0].device_id, "call_id": state["call_id"],
@@ -158,13 +199,14 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             await asyncio.wait_for(caller_session.terminated.wait(), 2)
             await asyncio.wait_for(receiver_session.terminated.wait(), 2)
             await asyncio.wait_for(worker, 2)
+            await asyncio.wait_for(source_worker, 2)
             assert not manager.jobs
             assert_call_resources_released(lab)
         assert len(seen_ids) == 4
     finally:
         remove()
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         await manager.close()
@@ -184,7 +226,7 @@ async def test_paging_audio_readiness_close_uses_its_call_owner(browser_lab, mon
     application = await _answer(lab, phone, owner)
     browser = Browser()
     application.playback.attach(browser)
-    media_session = audio_ws_view._active_softphone_media_session(lab.hass, phone.endpoint_id)
+    media_session = audio_ws_view._active_softphone_media_session(lab.hass, phone.endpoint_id, document_id="browser-client-identity")
     token = owner.token
     worker = asyncio.create_task(audio_ws_view._run_audio_session(
         lab.hass, browser, media_session, endpoint_id=phone.endpoint_id, playback=application.playback))
@@ -193,6 +235,7 @@ async def test_paging_audio_readiness_close_uses_its_call_owner(browser_lab, mon
     try:
         browser.ready()
         assert await asyncio.wait_for(originate, 2) == {"call_id": owner.call_id, "generation": token.generation}
+        await asyncio.wait_for(application.answer_task, 2)
 
         async def frame():
             yield b"\x12\x34" * 320
@@ -231,7 +274,7 @@ async def test_paging_audio_readiness_close_uses_its_call_owner(browser_lab, mon
                 await real_stop(reason)
 
             monkeypatch.setattr(application.media, "stop", paused_stop)
-            barrier = lab.calls.request_termination(owner.call_id, TerminationIntent.from_external("test_hangup"))
+            barrier = lab.calls.request_termination(owner.call_id, legacy_intent_from(TerminationIntent, "test_hangup"))
             await asyncio.wait_for(stopping.wait(), 2)
             await asyncio.wait_for(worker_finalizing.wait(), 2)
             assert owner.termination_started.is_set() and not owner.live
@@ -248,7 +291,7 @@ async def test_paging_audio_readiness_close_uses_its_call_owner(browser_lab, mon
     finally:
         release_stop.set()
         if owner.live:
-            barrier = lab.calls.request_termination(owner.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(owner.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         if barrier is not None:
             await barrier
         browser.force_close()
@@ -268,15 +311,16 @@ async def test_paging_audio_unexpected_write_error_survives_terminal_decision(br
 
     browser = BrokenBrowser()
     application.playback.attach(browser)
-    media_session = audio_ws_view._active_softphone_media_session(lab.hass, phone.endpoint_id)
+    media_session = audio_ws_view._active_softphone_media_session(lab.hass, phone.endpoint_id, document_id="browser-client-identity")
     worker = asyncio.create_task(audio_ws_view._run_audio_session(
         lab.hass, browser, media_session, endpoint_id=phone.endpoint_id, playback=application.playback))
     try:
         browser.ready()
         await asyncio.wait_for(originate, 2)
+        await asyncio.wait_for(application.answer_task, 2)
         # This is the real synchronous terminal decision; resource cleanup has
         # not started yet, so the actual output task still observes the write.
-        assert owner.claim_termination(TerminationIntent.from_external("test_hangup"))
+        assert owner.claim_termination(legacy_intent_from(TerminationIntent, "test_hangup"))
         assert owner.termination_started.is_set() and not application.media.closed.is_set()
 
         async def frame():
@@ -288,7 +332,7 @@ async def test_paging_audio_unexpected_write_error_survives_terminal_decision(br
         assert application.media.counters["tx_error"] == 1
         assert browser.closed
     finally:
-        await lab.calls.request_termination(owner.call_id, TerminationIntent.from_external("test_hangup"))
+        await lab.calls.request_termination(owner.call_id, legacy_intent_from(TerminationIntent, "test_hangup"))
         browser.force_close()
         await asyncio.gather(originate, worker, return_exceptions=True)
         assert_call_resources_released(lab)

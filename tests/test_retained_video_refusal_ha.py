@@ -1,14 +1,16 @@
 """A refused optional video reoffer must not discard a usable parked audio leg."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 
 import pytest
 
 from custom_components.voip_stack.core import sdp, sip
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.runtime_data import sip_endpoint_manager
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.video_media_leg import video_leg
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 from .test_owned_video_hold_sequence_ha import (
     HeldEndpointPeer,
     lab as lab,
@@ -26,7 +28,7 @@ pytestmark = pytest.mark.ha
 
 def retained_dialog(state):
     return (state.client.dialog if state.role == "UAC"
-        else state.owned.server.invite_for_call(state.call_id))
+        else state.server.invite_for_call(state.call_id))
 
 
 def signaling_owner(state):
@@ -70,6 +72,7 @@ async def test_refused_video_resume_commits_duplex_audio_and_can_retry_video(
 ):
     state = source_call
     owner, application = await held_video_source(state, monkeypatch)
+    retired_media = application.media
     previous = retained_dialog(state)
     audio = owner.audio
     identity = (audio, audio.contract, audio.stream.rtp_socket, audio.stream.rtcp_socket,
@@ -96,7 +99,9 @@ async def test_refused_video_resume_commits_duplex_audio_and_can_retry_video(
         assert not any(request.method == "BYE" for request in state.peer.phone.requests)
         assert not get_parking_lot(state.lab.hass).calls
         assert state.lab.calls.resource_for(state.call_id, "parking") is None
-        assert application.media is None
+        assert retired_media.closed.is_set()
+        assert not retired_media.video_hold.current
+        assert not application.commit_receipt.current
         connection = state.lab.calls.resource_for(state.call_id, "relay")
         assert connection.connected and connection.video_relay is None
         assert (owner.audio, owner.audio.contract, owner.audio.stream.rtp_socket,
@@ -133,7 +138,7 @@ async def test_refused_video_resume_commits_duplex_audio_and_can_retry_video(
             "device_id": "device-bedroom1",
         }, blocking=True)
         await wait_until(lambda: not state.lab.calls.sessions)
-        assert not state.lab.runtime.rtp_port_pool["used"]
+        assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
         assert identity[4].released and identity[-1].released
     finally:
         picker.video_socket.close()
@@ -202,11 +207,11 @@ async def test_refused_optional_video_cannot_revive_a_connection_after_local_bye
     if state.role == "UAS":
         # This fault starts the low-level local BYE directly. Its caller owns
         # the terminal session intent; the listener never invents one.
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         assert retained_dialog(state) is None
-        await state.lab.calls.request_termination(state.call_id, TerminationIntent.from_external("local_hangup"))
+        await state.lab.calls.request_termination(state.call_id, legacy_intent_from(TerminationIntent, "local_hangup"))
     await wait_until(lambda: not state.lab.calls.sessions)
-    assert not state.lab.runtime.rtp_port_pool["used"]
+    assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
@@ -281,7 +286,7 @@ async def test_unanswered_video_resume_does_not_revive_a_terminated_sip_dialog(
         assert any(request.method == "BYE" for request in state.peer.phone.requests)
         assert not get_parking_lot(state.lab.hass).calls
         assert audio_lease.released and video_lease.released
-        assert not state.lab.runtime.rtp_port_pool["used"]
+        assert not state.lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release_cleanup.set()
         if canceller is not None:

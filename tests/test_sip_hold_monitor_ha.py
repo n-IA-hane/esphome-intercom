@@ -1,5 +1,8 @@
 """An accepted remote hold updates the existing passive phone subscription."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -9,12 +12,13 @@ import json
 import pytest
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.phone_state import phone_state
-from custom_components.voip_stack.websocket_api import _ha_softphone_store
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.ha.presentation.phone_state import phone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
 from tests.test_automation_originate_ha import lab as lab, assert_call_resources_released
 from tests.test_phone_monitor_ha import subscribe
 from tests.test_uas_video_rejected_audio_ha import Peer, media_socket, until
+from .native_document_test_inputs import answer_call, drain_tasks, register_documents
 
 pytestmark = pytest.mark.ha
 
@@ -73,22 +77,25 @@ class HoldPeer(Peer):
 
 
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "cancelled"])
-async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkeypatch, outcome):
+async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkeypatch, outcome, hass_admin_user):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack import directory_runtime, endpoint_runtime
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.directory import directory_runtime
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
     lab.calls = lab.runtime.sip
     phone = PhoneEndpoint(endpoint_id="hold-browser", device_id="hold-browser-device",
-        name="Hold browser", kind=EndpointKind.BROWSER)
+        name="Hold browser", username="hold-browser", kind=EndpointKind.BROWSER,
+        availability="available", capabilities=frozenset({"audio", "dtmf"}))
     lab.runtime.endpoints.register(phone)
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="phone",
         title=phone.name, unique_id="phone:" + phone.endpoint_id,
         data={"kind": "browser", "name": phone.name, "username": phone.endpoint_id}))
     lab.roster[:] = await directory_runtime.async_refresh_directory(lab.hass)
+    context = await register_documents(lab, (phone,), hass_admin_user, ("hold-test",))
     lab.runtime.endpoints.update("bedroom1", entity_ids={"sensor.hold_source"})
     monitor = subscribe(lab.hass, "sensor.hold_source")
     audio = media_socket()
@@ -96,25 +103,32 @@ async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkey
         lambda: HoldPeer(audio.getsockname()[1], audio.getsockname()[1], 0), local_addr=("127.0.0.1", 0))
     port = lab.runtime.transport_config["sip_port"]
     await peer.register(port)
-    registered = {row.contact_uri for row in lab.calls.component("registrar").registered_contacts("bedroom1")}
+    registered = {row.contact_uri for row in _integration_services(lab.hass).get("registrar").registered_contacts("bedroom1")}
     assert f"sip:bedroom1@127.0.0.1:{transport.get_extra_info('sockname')[1]}" in registered
-    invite = asyncio.create_task(peer.invite(phone.sip_uri_user, port))
+    invite = asyncio.create_task(peer.invite(phone.username, port))
     evidence = []
+    tasks = []
     try:
         await until(lambda: invite.done() or _ha_softphone_store(lab.hass, phone.endpoint_id).get("state") in {"incoming", "ringing"})
         if invite.done():
             await invite
         call_id = _ha_softphone_store(lab.hass, phone.endpoint_id)["call_id"]
-        await lab.hass.services.async_call("voip_stack", "answer", {"device_id": phone.device_id,
-            "call_id": call_id, "media_client_id": "hold-test", "accept_video": False, "send_video": False}, blocking=True)
-        assert await invite == call_id
-        await lab.hass.async_block_till_done()
         session = lab.calls.get_session(call_id)
+        await answer_call(lab, session, phone, "hold-test", context, tasks,
+            accept_video=False)
+        assert await invite == call_id
+        initial_route = lab.calls.task_for(call_id, "forward")
+        if initial_route is not None:
+            await asyncio.shield(initial_route)
+        connection = lab.calls.resource_for(call_id, "relay")
+        await until(lambda: connection.video_upgrade.task is not None)
+        await asyncio.shield(connection.video_upgrade.task)
+        await lab.hass.async_block_till_done()
         initial = session.committed_state
         assert phone_state(lab.hass, "bedroom1")["state"] == "in_call"
         if outcome == "cancelled":
             entered, release = asyncio.Event(), asyncio.Event()
-            manager = lab.calls.component("udp_listener")
+            manager = _integration_services(lab.hass).get("udp_listener")
             for endpoint in manager._dialog_endpoints():
                 original = endpoint.on_media_update
 
@@ -181,8 +195,8 @@ async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkey
             assert session.committed_state.sequence == previous_sequence + 1
             assert monitor.events[-1][1]["revision"] == previous_revision + 1
             assert session.event_context.connected_at_epoch == connected_at
-        assert {row.contact_uri for row in lab.calls.component("registrar").registered_contacts("bedroom1")} == registered
-        await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": phone.device_id, "call_id": call_id}, blocking=True)
+        assert {row.contact_uri for row in _integration_services(lab.hass).get("registrar").registered_contacts("bedroom1")} == registered
+        await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": phone.device_id, "call_id": call_id}, blocking=True, context=context)
         await asyncio.wait_for(peer.bye.wait(), 2)
         await until(lambda: not lab.calls.sessions)
         await lab.hass.async_block_till_done()
@@ -195,6 +209,11 @@ async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkey
         await asyncio.gather(invite, return_exceptions=True)
         for session in list(lab.calls.sessions.values()):
             await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
+        await drain_tasks(tasks)
+        # This test explicitly stops the replacement SIP runtime. Withdraw its
+        # document contacts while the projection still has that exact registry,
+        # matching the normal entry/fixture shutdown order.
+        lab.runtime.browser_documents.close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         transport.close()
         audio.close()

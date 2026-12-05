@@ -59,7 +59,7 @@ def _load(name: str):
     if full_name in sys.modules:
         return sys.modules[full_name]
     spec = importlib.util.spec_from_file_location(
-        full_name, PKG_DIR / f"{name}.py"
+        full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py")
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -71,9 +71,17 @@ def _load(name: str):
     return module
 
 
-phone_config = _load("phone_config")
-phone_endpoint = _load("phone_endpoint")
-endpoint_registry = _load("endpoint_registry")
+phone_config = _load("ha.configuration.phone_config")
+phone_endpoint = _load("pbx.account.phone_endpoint")
+endpoint_registry = _load("pbx.account.endpoint_registry")
+
+
+def _documents(counts=None):
+    documents = _load("pbx.account.browser_documents").BrowserDocuments()
+    for endpoint_id, count in (counts or {}).items():
+        for index in range(count):
+            documents.acquire(endpoint_id, f"test-document-{index}", object(), "test-user")
+    return documents
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +104,7 @@ def hardware_registries(monkeypatch):
     for module in (helpers, devices, entities):
         monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setattr(sys.modules["homeassistant.core"], "ServiceCall", object, raising=False)
-    resolver = _load("device_resolver")
+    resolver = _load("ha.directory.device_resolver")
     monkeypatch.setattr(resolver, "dr", devices)
     monkeypatch.setattr(resolver, "er", entities)
     return device_lookups
@@ -105,10 +113,10 @@ def hardware_registries(monkeypatch):
 def test_phone_config_loader_ignores_foreign_module_and_subentry_placeholders(monkeypatch):
     config_entries = sys.modules["homeassistant.config_entries"]
     placeholder = type("ConfigSubentry", (), {})
-    foreign = types.ModuleType("custom_components.voip_stack.phone_config")
+    foreign = types.ModuleType("custom_components.voip_stack.ha.configuration.phone_config")
     with patch.dict(sys.modules, {foreign.__name__: foreign}), patch.object(config_entries, "ConfigSubentry", placeholder):
         monkeypatch.setattr(sys.modules[__name__], "PKG_NAME", "voip_stack_phone_config_cold_test")
-        isolated = _load("phone_config")
+        isolated = _load("ha.configuration.phone_config")
         original = isolated.draft_phone_subentry({"kind": "sip_account", "name": "Desk"})
         renamed = isolated.draft_phone_subentry({"kind": "sip_account", "name": "Renamed"}, previous=original)
         assert isolated is not foreign
@@ -122,7 +130,7 @@ def test_phone_config_loader_ignores_foreign_module_and_subentry_placeholders(mo
 @pytest.mark.parametrize(
     ("kind", "enabled", "expected"),
     [
-        ("browser", True, "available"),
+        ("browser", True, "offline"),
         ("browser", False, "unavailable"),
         ("sip_account", True, "offline"),
         ("sip_account", False, "unavailable"),
@@ -136,9 +144,9 @@ def test_configured_availability_is_independent_of_browser_cards(kind, enabled, 
     assert endpoint.availability.value == expected
 
 
-@pytest.mark.parametrize("card_count", [0, 2])
+@pytest.mark.parametrize("document_count", [0, 2])
 @pytest.mark.parametrize("kind", ["browser", "sip_account"])
-def test_configured_enable_cycle_preserves_policy_and_call_identity(card_count, kind, hardware_registries):
+def test_configured_enable_cycle_preserves_policy_and_call_identity(document_count, kind, hardware_registries):
     subentry = types.SimpleNamespace(
         subentry_type=phone_config.PHONE_SUBENTRY_TYPE,
         subentry_id="phone", unique_id="phone:stable", title="Phone",
@@ -149,12 +157,12 @@ def test_configured_enable_cycle_preserves_policy_and_call_identity(card_count, 
     entry = types.SimpleNamespace(
         data={}, options={}, subentries={"phone": subentry},
         runtime_data=types.SimpleNamespace(
-            softphone_presence={"stable": card_count}, softphones={},
+            browser_documents=_documents({"stable": document_count}), softphones={},
         ),
     )
     hass = types.SimpleNamespace(data={"voip_stack": {}})
     registry = phone_config.async_setup_endpoint_registry(hass, entry)
-    _bind_runtime(entry, registry)
+    _bind_runtime(hass, entry, registry)
     original_policy = registry.require("stable").policy
     assert registry.require("stable").availability.value == "unavailable"
     registry.update("stable", device_id="stable-device")
@@ -162,7 +170,7 @@ def test_configured_enable_cycle_preserves_policy_and_call_identity(card_count, 
     subentry.data["enabled"] = True
     phone_config.sync_registry_from_entry(hass, entry)
     endpoint = registry.require("stable")
-    assert endpoint.availability.value == ("available" if kind == "browser" else "offline")
+    assert endpoint.availability.value == ("available" if document_count else "offline")
     assert endpoint.active_call_id == "existing-call"
     assert endpoint.device_id == "stable-device"
     assert endpoint.policy == original_policy
@@ -211,13 +219,16 @@ def test_invalid_phone_policy_never_reaches_persistence():
     assert phone_config.CONF_PHONE_POLICY not in subentry.data
 
 
-def _bind_runtime(entry, registry) -> None:
+def _bind_runtime(hass, entry, registry) -> None:
     previous = getattr(entry, "runtime_data", None)
-    entry.runtime_data = types.SimpleNamespace(
-        endpoints=registry,
-        softphone_presence=getattr(previous, "softphone_presence", {}),
-        softphones=getattr(previous, "softphones", {}),
+    runtime_type = _load("ha.runtime.entry").VoipStackRuntime
+    entry.runtime_data = runtime_type(
+        transport_config={}, assist_config={}, trunk_config={},
+        endpoints=registry, phones=None,
+        browser_documents=previous.browser_documents if previous is not None else _documents(),
+        softphones=previous.softphones if previous is not None else {},
     )
+    hass.config_entries = types.SimpleNamespace(async_entries=lambda _domain: [entry])
 
 
 def test_removed_sip_offline_policy_falls_back_without_breaking_setup(
@@ -327,7 +338,7 @@ def test_renamed_registered_sip_account_becomes_offline_until_new_register() -> 
     hass = types.SimpleNamespace(
         data={"voip_stack": {}}
     )
-    _bind_runtime(entry, registry)
+    _bind_runtime(hass, entry, registry)
 
     phone_config.sync_registry_from_entry(hass, entry)
 
@@ -351,7 +362,7 @@ def test_active_removed_endpoint_is_unavailable_until_deferred_teardown() -> Non
         data={"voip_stack": {}}
     )
     entry = types.SimpleNamespace(subentries={})
-    _bind_runtime(entry, registry)
+    _bind_runtime(hass, entry, registry)
 
     phone_config.sync_registry_from_entry(hass, entry)
 
@@ -384,14 +395,14 @@ def test_deferred_browser_removal_clears_presence_after_terminal_call() -> None:
             phone_config.CONF_PHONE_ENABLED: True,
         },
     )
-    presence = {"kitchen": 1}
+    presence = _documents({"kitchen": 1})
     stores = {"kitchen": {"state": "in_call", "caller": "Door"}}
     entry = types.SimpleNamespace(
         data={},
         options={},
         subentries={subentry.subentry_id: subentry},
         runtime_data=types.SimpleNamespace(
-            softphone_presence=presence,
+            browser_documents=presence,
             softphones=stores,
         ),
     )
@@ -400,7 +411,7 @@ def test_deferred_browser_removal_clears_presence_after_terminal_call() -> None:
         loop=Loop(),
     )
     registry = phone_config.async_setup_endpoint_registry(hass, entry)
-    _bind_runtime(entry, registry)
+    _bind_runtime(hass, entry, registry)
     registry.claim_call("kitchen", "call-1")
     entry.subentries.clear()
 
@@ -411,7 +422,7 @@ def test_deferred_browser_removal_clears_presence_after_terminal_call() -> None:
     callback, args = callbacks.pop()
     callback(*args)
     assert registry.get("kitchen") is None
-    assert "kitchen" not in presence
+    assert "kitchen" not in presence.counts
     assert "kitchen" not in stores
 
 
@@ -434,13 +445,13 @@ def test_idle_browser_removal_immediately_forgets_runtime_store() -> None:
         options={},
         subentries={subentry.subentry_id: subentry},
         runtime_data=types.SimpleNamespace(
-            softphone_presence={},
+            browser_documents=_documents(),
             softphones=stores,
         ),
     )
     hass = types.SimpleNamespace(data={"voip_stack": {}})
     registry = phone_config.async_setup_endpoint_registry(hass, entry)
-    _bind_runtime(entry, registry)
+    _bind_runtime(hass, entry, registry)
     entry.subentries.clear()
 
     phone_config.sync_registry_from_entry(hass, entry)

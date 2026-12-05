@@ -101,22 +101,30 @@ Select a contact from a phone's card to use it as the destination.
 
 ### Account availability and closed browsers
 
-An enabled account is available when it has a valid SIP registration or a
-configured HA association, such as a saved card. Closing the browser does not
-remove that association. An account with neither is offline; opening an unsaved
-card preview is not a persistent association. Incoming calls can ring logically,
-run call automations and follow the account's no-answer rule. Open a card during
-ringing to answer the same call;
-the answering browser supplies its microphone and speaker with the normal
-permissions. Opening a card does not re-enable a disabled phone.
+An enabled account is available when it has a valid, unexpired SIP registration
+or a live HA document associated with that account. A saved card binding alone
+does not keep the account online. With no live Contact/document, the account's
+`unavailable` rule applies immediately; a present client that does not answer
+reaches `no_answer` instead.
 
-Browser audio and auto-answer still need a running receiving HA frontend,
-with a card loaded or the optional global popup enabled. A logical phone alone
-cannot supply a microphone or answer calls by itself. A card opened while a SIP
-handset is talking observes the same account call without taking its media.
+Cards, dashboards and popups in the same HA document share one terminal runtime.
+Navigating HA panels or closing a view keeps that document contact and any
+owned call media. Closing the connection withdraws presence; an unobserved
+connection loss expires its server lease. Browser visibility, CONTROL,
+microphone permission, URL scheme and media READY do not filter online presence.
+HA authorization still protects commands, private data and media.
+
+Browser answer/originate uses the shared runtime's audio preparation. The PBX
+publishes its authorized descriptor before waiting for READY. A failure before
+answer rejects only that browser candidate; other candidates can continue, and
+the document remains online while connected. Opening a card during a handset
+call observes the account without acquiring that call's media. Automatic answer
+runs in the document runtime even when no card is mounted.
+
 After editing a YAML dashboard, use **Reload card associations** to reread its
-saved configuration without reloading the PBX. Existing saved `ha_softphone`,
-`card_mode` and `device_id` values remain valid.
+saved configuration. Existing saved `ha_softphone`, `card_mode` and `device_id`
+values remain valid. See [account/document presence](ACCOUNTS_AND_CLIENTS.md#availability-and-live-documents)
+for lease parameters and migration details.
 
 ### Receive calls over other Home Assistant views
 
@@ -537,8 +545,8 @@ explicit SIP addresses remain usable while you resolve the conflict.
 The account supplies a persistent phone identity in the preview directory.
 Its active REGISTER Contact binding supplies the current SIP destination;
 registration expiry removes that SIP route without deleting the account,
-extension, mailbox or directory identity. A configured HA association can still
-keep the account available. See the [directory contract](PHONEBOOK_PROTOCOL.md).
+extension, mailbox or directory identity. A live associated HA document can
+still keep the account available. See the [directory contract](PHONEBOOK_PROTOCOL.md).
 Generated account passwords are returned by the account-management action and
 are not placed in entity state.
 

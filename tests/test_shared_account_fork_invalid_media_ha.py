@@ -1,13 +1,18 @@
 """A failed independent SIP Contact cannot consume a shared account's HA fork."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import json
 
 import pytest
 
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from tests.test_canonical_account_calls_ha import (
     canonical_browser as canonical_browser,
     logical_browser as logical_browser,
@@ -52,7 +57,7 @@ async def test_failed_sip_contact_leaves_shared_card_answerable(
         entry, data={**entry.data, "audio_codecs": ["PCMU"], "video_codecs": []}
     )
     lab.runtime.endpoints.update(endpoint_id, name="Home reception")
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     shared = lab.browser_subentry.data
     registrar.update_accounts(
         [
@@ -143,7 +148,7 @@ async def test_failed_sip_contact_leaves_shared_card_answerable(
         (tmp_path / "result.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent.from_external("test_done")
+                session.call_id, legacy_intent_from(TerminationIntent, "test_done")
             )
             if barrier is not None:
                 await barrier

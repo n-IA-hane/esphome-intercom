@@ -10,7 +10,7 @@ pytestmark = pytest.mark.ha
 
 def test_copied_storage_preflight_detects_incomplete_target_schema_without_values():
     from tools.preflight_pbx_migrations import preflight_store
-    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     raw = {"domain": "voip_stack", "entry_id": "public-fixture", "version": 7, "minor_version": 6,
            "data": {"service_timeouts": {"media_timeout": 91}, "unrelated": {"password": "fixture-secret"}},
            "subentries": []}
@@ -28,9 +28,9 @@ def test_copied_storage_preflight_detects_incomplete_target_schema_without_value
 
 async def test_new_pbx_technical_settings_share_one_collapsed_section(hass):
     from custom_components.voip_stack.config_flow import VoipStackConfigFlow, _apply_pbx_advanced
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.duration_policy import SERVICE_TIMEOUT_LIMITS
-    from custom_components.voip_stack.sip_registration_policy import (REGISTRAR_POLICY_FIELDS, AUDIO_RTCP_MIN_INTERVAL,
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.pbx.plan.durations import SERVICE_TIMEOUT_LIMITS
+    from custom_components.voip_stack.drivers.sip.sip_registration_policy import (REGISTRAR_POLICY_FIELDS, AUDIO_RTCP_MIN_INTERVAL,
         LOCAL_REDIRECT_MAX_HOPS)
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7,
                             data=initialize_duration_config({}))
@@ -52,13 +52,14 @@ async def test_new_pbx_technical_settings_share_one_collapsed_section(hass):
     assert values["service_timeouts"]["media_timeout"] == 99
     assert values["service_timeouts"]["conference_sip_ringing_timeout"] == 0
     assert values["registrar_contact_limit"] == 8 and values[AUDIO_RTCP_MIN_INTERVAL] == 7
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
     projected = entry_transport_config(type("Stored", (), {"data": {**entry.data, **values}})())
     assert projected[LOCAL_REDIRECT_MAX_HOPS] == 9
 
 
 async def test_trunk_advanced_interval_is_collapsed_and_zero_disables_probes(hass):
-    from custom_components.voip_stack.config_flow import TrunkFormMixin, VoipStackConfigFlow
+    from custom_components.voip_stack.ha.configuration.trunk_form import TrunkFormMixin
+    from custom_components.voip_stack.config_flow import VoipStackConfigFlow
     class Form(TrunkFormMixin, VoipStackConfigFlow):
         pass
     flow = Form()

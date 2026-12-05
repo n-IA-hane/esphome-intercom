@@ -1,30 +1,31 @@
-"""Failed browser admission retires only its exact preparation authority."""
+"""Document preparation preserves source media and drains exact retired ports."""
+
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
 
 import asyncio
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import callback
 
-from custom_components.voip_stack import browser_application_handoff as handoff
-from custom_components.voip_stack.browser_media_connection import BrowserConnectionPlan, reserve_browser_connection
-from custom_components.voip_stack.browser_playback import BrowserPlayback
-from custom_components.voip_stack.const import CALL_EVENT
-from custom_components.voip_stack.endpoint_session import CleanupStage, SessionHandoff
-from custom_components.voip_stack.local_application import LocalCallApplication
-from custom_components.voip_stack.media_leg import StaleMediaConnection
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.runtime_data import require_runtime_data
-from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
+from custom_components.voip_stack.drivers.ws.browser_playback import BrowserPlayback
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+from custom_components.voip_stack.ha.media.document import prepare_document_endpoint
+from custom_components.voip_stack.pbx.call.session import CleanupStage, SessionHandoff
+from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
+from .browser_document_test_inputs import connect_browser
 from .test_automation_call import application as application
-
 
 pytestmark = pytest.mark.ha
 
 
-async def prepare_forward(application):
+async def prepare_forward(application, *, document_id="selected-document"):
     app, registry, _peer, _released = application
     await app.answer()
     playback = BrowserPlayback()
@@ -32,133 +33,223 @@ async def prepare_forward(application):
         playback, playback.close, stage=CleanupStage.MEDIA)
     target = PhoneEndpoint(endpoint_id="rollback-target", name="Target",
         device_id="rollback-target-device", kind=EndpointKind.BROWSER)
-    require_runtime_data(app.hass).endpoints.register(target)
+    runtime = require_runtime_data(app.hass)
+    runtime.endpoints.register(target)
+    connect_browser(runtime, target.endpoint_id, document_id=document_id)
     events = []
+
     @callback
     def observe(event):
         events.append(dict(event.data))
+
     unsubscribe = app.hass.bus.async_listen(CALL_EVENT, observe)
-    runtime = SimpleNamespace(hass=app.hass, local_ip="127.0.0.1")
     return app, registry, playback, target, events, unsubscribe, runtime
 
 
-async def test_failed_browser_readiness_has_one_cancelled_departure(application, monkeypatch):
-    app, registry, playback, target, events, unsubscribe, runtime = await prepare_forward(application)
+def audio_identity(audio):
+    return (audio, audio.sender, audio.encoder, audio.receiver, audio.attachment,
+        audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
+
+
+async def test_failed_browser_readiness_withdraws_only_its_prepared_participation(application):
+    app, registry, playback, target, events, unsubscribe, _runtime = await prepare_forward(application)
     control, media = app.session.control, app.media
-    metadata = dict(app.session.metadata)
-    monkeypatch.setattr(BrowserPlayback, "wait_ready", AsyncMock(side_effect=RuntimeError("readiness failed")))
+    identity = audio_identity(media.audio_leg)
+    participants = app.session.participants
+    endpoint = prepare_document_endpoint(app.hass, app.session, target.endpoint_id, "selected-document")
+    socket = object()
+    endpoint.playback.attach(socket)
+    ready = asyncio.create_task(endpoint.wait_ready())
     try:
-        with pytest.raises(RuntimeError, match="readiness failed"):
-            await handoff.forward_application_to_browser(runtime, registry, app.session,
-                app.invite, target, app, accepted_decision={"action": "answer_ha",
-                    "endpoint_id": target.endpoint_id, "media_client_id": "old-document"})
-        await asyncio.sleep(0)  # Drain queued event callbacks, not this live call's tasks.
+        await asyncio.sleep(0)
+        endpoint.playback.detach(socket)
+        with pytest.raises(ConnectionError, match="connection ended"):
+            await ready
+        await endpoint.rollback()
+        await endpoint.rollback()
+        await asyncio.sleep(0)
+        assert endpoint.retired and not endpoint.committed
+        assert target.endpoint_id not in app.session.endpoint_claims
+        assert find_document_participant(app.session, target.endpoint_id) is None
+        assert app.session.controllers.document_grant_for(endpoint.leg.leg_id) is None
+        assert registry.resource_for(app.session.call_id, f"softphone_media_endpoint:{target.endpoint_id}") is None
+        assert registry.resource_for(app.session.call_id, "browser_playback") is playback
+        assert app.session.live and app.session.control is control and app.media is media
+        assert app.session.participants == participants and not media.closed.is_set()
+        assert audio_identity(media.audio_leg) == identity
         departures = [event for event in events if event.get("endpoint_id") == target.endpoint_id
-            and event.get("state") == "cancelled"]
+            and event.get("type") == "ended"]
         assert len(departures) == 1
         assert departures[0]["reason"] == "cancelled"
         assert departures[0]["terminal_reason"] == "cancelled"
-        assert not any(event.get("reason") == "forwarded" for event in departures)
-        assert registry.resource_for(app.session.call_id, "browser_playback") is playback
-        assert app.session.live and app.session.control is control and app.media is media
-        assert not media.closed.is_set()
-        assert app.session.metadata.get("endpoint_id") == metadata.get("endpoint_id")
-        assert target.endpoint_id not in app.session.endpoint_claims
+        assert not any(event.get("type") == "failed" for event in events)
     finally:
         unsubscribe()
+        await endpoint.rollback()
 
 
-async def test_browser_plan_rejects_replaced_control_of_the_same_application_type(application):
+async def test_connection_rejects_replaced_control_of_the_same_application_type(application):
     app, registry, _playback, target, _events, unsubscribe, _runtime = await prepare_forward(application)
-    prepared = await reserve_browser_connection(app.hass, app.session, app.media,
-        endpoint_id=target.endpoint_id, media_client_id="selected-document")
-    original_control = app.session.control
+    endpoint = prepare_document_endpoint(app.hass, app.session, target.endpoint_id, "selected-document")
+    prepared = await prepare_participant_connection(app.session,
+        app.source_driver, endpoint.leg.driver)
+    control = app.session.control
     audio = app.media.audio_leg
-    identity = (audio, audio.sender, audio.encoder, audio.receiver, audio.attachment,
-        audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
+    identity = audio_identity(audio)
     try:
-        prepared.validate_source()
+        prepared.validate()
         successor = replace(app)
         with SessionHandoff(registry, app.session):
             app.session.control.bind_application(successor)
         assert type(successor) is type(app)
-        assert app.session.control is not original_control
-        assert app.session.control.name == original_control.name
-        with pytest.raises(StaleMediaConnection, match="participant changed"):
-            prepared.stage_descriptor()
-        assert registry.resource_for(app.session.call_id,
-            f"softphone_media_endpoint:{target.endpoint_id}") is None
-        assert (audio, audio.sender, audio.encoder, audio.receiver, audio.attachment,
-            audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno()) == identity
+        assert app.session.control is not control
+        assert app.session.control.name == control.name
+        with pytest.raises(RuntimeError, match="authority"):
+            prepared.commit()
+        assert not prepared.committed
+        assert audio_identity(audio) == identity
+        assert audio.attachment.current
     finally:
         await prepared.rollback()
+        await endpoint.rollback()
         unsubscribe()
 
 
-@pytest.mark.parametrize("wait_boundary", ["document_release", "prepared_rollback"])
-async def test_suspended_rollback_cannot_mutate_a_successor_control(application, monkeypatch, wait_boundary):
+@pytest.mark.parametrize("wait_boundary", ["playback", "audio"])
+async def test_suspended_rollback_closes_only_captured_resources(application, monkeypatch, wait_boundary):
     app, registry, _playback, target, events, unsubscribe, runtime = await prepare_forward(application)
-    media_runtime = require_runtime_data(app.hass).media
-    call_id = app.session.call_id
-    owner_key = f"{target.endpoint_id}|{call_id}"
-    old_owner = MediaWebSocketOwner(client_id="old-document")
+    endpoint = prepare_document_endpoint(app.hass, app.session, target.endpoint_id, "selected-document")
     entered, resume = asyncio.Event(), asyncio.Event()
-    if wait_boundary == "document_release":
-        media_runtime.owners_for("audio")[owner_key] = old_owner
-        entered, resume = old_owner.handoff_requested, old_owner.released
-    else:
-        rollback = BrowserConnectionPlan.rollback
-        async def suspended_rollback(prepared):
-            entered.set()
-            await resume.wait()
-            await rollback(prepared)
-        monkeypatch.setattr(BrowserConnectionPlan, "rollback", suspended_rollback)
-    monkeypatch.setattr(BrowserPlayback, "wait_ready", AsyncMock(side_effect=RuntimeError("readiness failed")))
-    task = asyncio.create_task(handoff.forward_application_to_browser(runtime, registry, app.session,
-        app.invite, target, app, accepted_decision={"action": "answer_ha",
-            "endpoint_id": target.endpoint_id, "media_client_id": "old-document"}))
-    successor_owner = MediaWebSocketOwner(client_id="successor-document")
+    resource = endpoint.playback if wait_boundary == "playback" else endpoint.audio
+    close = resource.close
+
+    async def delayed_close(*args):
+        entered.set()
+        await resume.wait()
+        await close(*args)
+
+    monkeypatch.setattr(resource, "close", delayed_close)
+    task = asyncio.create_task(endpoint.rollback())
     try:
         await asyncio.wait_for(entered.wait(), 2)
-        staged = registry.resource_for(call_id, f"softphone_media_endpoint:{target.endpoint_id}")
-        staged_playback = registry.resource_for(call_id, "browser_playback")
-        assert staged is not None and staged_playback is not None
-        successor = LocalCallApplication(app.hass, app.session, app.invite, app.contact,
-            app.local_ip, media=app.media, playback=staged_playback)
-        with SessionHandoff(registry, app.session):
-            app.session.add_resource("successor_application", successor, lambda _reason: None)
-            app.session.control.bind_application(successor)
-            app.session.update_metadata(endpoint_id=target.endpoint_id,
-                dest_endpoint_id=target.endpoint_id, media_client_id="successor-document",
-                ring_endpoint_ids=(target.endpoint_id,))
-            staged["media_client_id"] = "successor-document"
-            media_runtime.owners_for("audio")[owner_key] = successor_owner
-        control, metadata = app.session.control, dict(app.session.metadata)
-        media = app.media.audio_leg
-        identity = (media, media.sender, media.encoder, media.receiver,
-            media.stream.rtp_socket.fileno(), media.stream.rtcp_socket.fileno(), media.attachment)
-        await asyncio.sleep(0)
+        assert endpoint.retired and target.endpoint_id not in app.session.endpoint_claims
+        connect_browser(runtime, target.endpoint_id, document_id="successor-document")
+        successor = prepare_document_endpoint(app.hass, app.session,
+            target.endpoint_id, "successor-document")
+        successor.adopt()
+        control, participants = app.session.control, app.session.participants
+        grant = app.session.controllers.document_grant_for(successor.leg.leg_id)
+        identity = audio_identity(app.media.audio_leg)
         events.clear()
         resume.set()
-        with pytest.raises(RuntimeError, match="readiness failed"):
-            await asyncio.wait_for(task, 2)
-        await asyncio.sleep(0)
+        await asyncio.wait_for(task, 2)
         assert app.session.control is control and app.session.live
-        assert app.session.metadata == metadata
+        assert app.session.participants == participants
         assert target.endpoint_id in app.session.endpoint_claims
-        assert registry.resource_for(call_id, f"softphone_media_endpoint:{target.endpoint_id}") is staged
-        assert registry.resource_for(call_id, "browser_playback") is staged_playback
-        assert not staged_playback._closed
-        assert media_runtime.owners_for("audio")[owner_key] is successor_owner
-        assert not successor_owner.handoff_requested.is_set()
+        assert registry.resource_for(app.session.call_id,
+            f"softphone_media_endpoint:{target.endpoint_id}") is successor.descriptor
+        assert app.session.controllers.document_grant_for(successor.leg.leg_id) is grant
+        assert not successor.playback._closed and not successor.audio.closed
+        assert document_audio_port(successor.leg) is successor.audio
+        assert audio_identity(app.media.audio_leg) == identity
         assert not any(event.get("endpoint_id") == target.endpoint_id
-            and event.get("state") == "cancelled" for event in events)
-        assert (media, media.sender, media.encoder, media.receiver,
-            media.stream.rtp_socket.fileno(), media.stream.rtcp_socket.fileno(), media.attachment) == identity
+            and event.get("type") in {"ended", "failed"} for event in events)
     finally:
         resume.set()
-        old_owner.released.set()
-        successor_owner.released.set()
         await asyncio.gather(task, return_exceptions=True)
-        media_runtime.owners_for("audio").pop(owner_key, None)
+        unsubscribe()
+
+
+async def test_stale_preparation_rollback_does_not_close_playback_adopted_by_successor(application):
+    app, registry, _playback, target, _events, unsubscribe, _runtime = await prepare_forward(application)
+    old = prepare_document_endpoint(app.hass, app.session, target.endpoint_id, "selected-document")
+    successor = prepare_document_endpoint(app.hass, app.session, target.endpoint_id, "selected-document")
+    successor.adopt()
+    try:
+        assert successor.playback is old.playback
+        await old.rollback()
+        assert old.retired
+        assert not successor.playback._closed and not successor.audio.closed
+        assert registry.resource_for(app.session.call_id,
+            f"softphone_media_endpoint:{target.endpoint_id}") is successor.descriptor
+        assert app.session.controllers.document_grant_for(successor.leg.leg_id) is successor.controller_binding.grant
+    finally:
+        unsubscribe()
+
+
+@pytest.mark.parametrize("borrowed", [False, True])
+async def test_outer_publication_failure_releases_only_new_document_resources(
+    application, monkeypatch, borrowed,
+):
+    app, registry, _playback, target, _events, unsubscribe, _runtime = await prepare_forward(application)
+    previous = None
+    prepared = None
+    successor = None
+    capture_view_facts = registry.capture_view_facts
+    try:
+        if borrowed:
+            previous = prepare_document_endpoint(app.hass, app.session,
+                target.endpoint_id, "selected-document")
+            previous.adopt()
+            connection = object()
+            previous.playback.attach(connection)
+            previous.playback.ready(connection)
+        original_media = audio_identity(app.media.audio_leg)
+        original_tasks = set(app.session.cleanup_tasks)
+
+        def capture(session):
+            if (prepared is not None and session is app.session
+                    and registry.resource_for(session.call_id,
+                        f"softphone_media_endpoint:{target.endpoint_id}") is prepared.descriptor):
+                raise RuntimeError("rejected outer document publication")
+            return capture_view_facts(session)
+
+        monkeypatch.setattr(registry, "capture_view_facts", capture)
+        with pytest.raises(RuntimeError, match="outer document publication"):
+            # The inner preparation has returned successfully. The enclosing
+            # publication still owns its rollback and newly allocated ports.
+            with registry.state_operation():
+                prepared = prepare_document_endpoint(app.hass, app.session,
+                    target.endpoint_id, "selected-document")
+                assert not prepared.retired
+        monkeypatch.setattr(registry, "capture_view_facts", capture_view_facts)
+
+        assert prepared.retired and not prepared.committed
+        assert audio_identity(app.media.audio_leg) == original_media
+        if borrowed:
+            assert prepared.audio is previous.audio and prepared.playback is previous.playback
+            assert registry.get_leg_media(app.session.call_id, previous.leg.leg_id) is previous.media_owner
+            assert registry.resource_for(app.session.call_id,
+                f"softphone_media_endpoint:{target.endpoint_id}") is previous.descriptor
+            assert app.session.controllers.document_grant_for(previous.leg.leg_id) is previous.controller_binding.grant
+            assert not previous.audio.quiesced and not previous.audio.closed
+            assert previous.playback._ready and not previous.playback._closed
+            assert app.session.cleanup_tasks == original_tasks
+        else:
+            assert prepared.audio.quiesced and prepared.playback._closed
+            assert registry.get_leg_media(app.session.call_id, prepared.leg.leg_id) is None
+            assert find_document_participant(app.session, target.endpoint_id) is None
+            assert target.endpoint_id not in app.session.endpoint_claims
+            cleanups = tuple(app.session.cleanup_tasks - original_tasks)
+            assert len(cleanups) == 2
+            # Reuse the public identity before any asynchronous cleanup gets
+            # a turn. Closing the failed preparation must preserve this owner.
+            successor = prepare_document_endpoint(app.hass, app.session,
+                target.endpoint_id, "selected-document")
+            successor.adopt()
+            assert successor.leg.leg_id == prepared.leg.leg_id
+            assert successor.audio is not prepared.audio
+            assert successor.media_owner is not prepared.media_owner
+            await asyncio.wait_for(asyncio.gather(*cleanups), 2)
+            assert prepared.audio.closed
+            assert not successor.audio.closed and not successor.audio.quiesced
+            assert not successor.playback._closed
+            assert registry.get_leg_media(app.session.call_id, successor.leg.leg_id) is successor.media_owner
+            assert app.session.controllers.document_grant_for(successor.leg.leg_id) is successor.controller_binding.grant
+            assert registry.resource_for(app.session.call_id,
+                f"softphone_media_endpoint:{target.endpoint_id}") is successor.descriptor
+    finally:
+        monkeypatch.setattr(registry, "capture_view_facts", capture_view_facts)
+        if prepared is not None:
+            await prepared.rollback()
         unsubscribe()

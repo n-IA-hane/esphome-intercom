@@ -6,11 +6,12 @@ import pytest
 
 from .voip_phase1_support import sdp
 from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities, HA_AUDIO_CAPABILITIES
-from custom_components.voip_stack.core.audio_format import AudioFormat, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
+from custom_components.voip_stack.core.audio_format import AudioFormat, BROWSER_CAPTURE_FORMAT, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.core.media.capability import PeerEvidence
+from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
 from custom_components.voip_stack.core.media import negotiator
-from custom_components.voip_stack.core.sdp_composer import _write_offer_plan
+from custom_components.voip_stack.core.media.negotiator import render_offer
+from custom_components.voip_stack.core.media.bridge import plan_browser_audio
 from custom_components.voip_stack.core.sdp_types import RtpPcmFormat
 
 
@@ -23,7 +24,7 @@ def home_policy():
 
 
 def write_offer(plan):
-    return _write_offer_plan(plan, "192.0.2.1", "192.0.2.1", 40000,
+    return render_offer(plan, "192.0.2.1", "192.0.2.1", 40000,
         audio_direction="sendrecv", audio_rtcp=False, video_port=0, video_formats=(),
         video_direction="inactive", codec_policy=None)
 
@@ -67,9 +68,11 @@ def test_receive_payload_limit_rejects_twenty_ms_and_selects_legal_ten_ms():
 
 
 def test_browser_internal_receive_profile_keeps_ten_ms():
-    contract = negotiator.browser_media_contract()
-    assert contract.send.sample_rate == contract.recv.sample_rate == 48000
-    assert contract.send.frame_ms == contract.recv.frame_ms == 10
+    wire = RtpPcmFormat(96, "L16", 16000, 1, 10)
+    contract = plan_browser_audio(wire, wire)
+    assert contract.microphone == BROWSER_CAPTURE_FORMAT
+    assert contract.microphone.sample_rate == contract.speaker.sample_rate == 48000
+    assert contract.microphone.frame_ms == contract.speaker.frame_ms == 10
 
 
 def test_send_only_offer_does_not_depend_on_receive_preference():

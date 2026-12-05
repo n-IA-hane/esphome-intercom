@@ -1,184 +1,83 @@
-"""Executable startup guards for ring-group orchestration."""
+"""Startup guards exercise the shared route owner and canonical source leg."""
 
-from __future__ import annotations
-
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack import ring_group_orchestrator
-from custom_components.voip_stack.core.sdp import RtpPcmFormat
-from custom_components.voip_stack.core.sip import parse_sip_uri
-from custom_components.voip_stack.fsm import TerminalReason
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_listener import SipInvite
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.configuration.group_config import materialize_ring_step
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from .route_test_inputs import dial_group
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+from .route_test_inputs import route_runtime
+from .routing_test_inputs import _invite, routing as routing
 
 
 pytestmark = pytest.mark.ha
 
 
-def _invite() -> SipInvite:
-    audio = RtpPcmFormat(8, "PCMA", 8000, 1)
-    return SipInvite(
-        source_host="192.0.2.10",
-        source_port=5060,
-        request_uri=parse_sip_uri("sip:group@192.0.2.1"),
-        caller_uri=parse_sip_uri("sip:alice@192.0.2.10"),
-        target="group",
-        caller="Alice",
-        call_id="call-1",
-        cseq="1 INVITE",
-        remote_sdp=b"",
-        send_format=audio,
-        recv_format=audio,
-        remote_rtp_host="192.0.2.10",
-        remote_rtp_port=40000,
-    )
+def _admit_source(runtime, target):
+    invite = replace(_invite(), target=target)
+    registry = runtime.sip
+    session = registry.upsert(invite.call_id, state="ringing", owner="router",
+        caller=invite.caller, callee=target, source_endpoint_id="esp")
+    registry.claim_endpoint(session.call_id, "esp", role="source")
+    registry.observe_leg(session.call_id, invite.call_id, kind=LegKind.SIP, role="caller",
+        endpoint_id="esp", sip_call_id=invite.call_id, state="ringing")
+    registry.set_pending_invite(session.call_id, invite)
+    return session, invite
 
 
-def _runtime() -> ring_group_orchestrator.RingGroupRuntime:
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-
-    return ring_group_orchestrator.RingGroupRuntime(
-        hass=SimpleNamespace(),
-        config=initialize_duration_config({"sip_port": 5060}),
-        local_ip="192.0.2.1",
-        ha_peer_name=Mock(return_value="Casa"),
-        browser_leg_for_member=Mock(),
-        logical_endpoint_for_member=Mock(),
-        prepare_outbound_leg=Mock(),
-        terminate_sip_bridge=Mock(),
-    )
+def _unreachable(*_args, **_kwargs):
+    raise AssertionError("This startup condition must not prepare a candidate")
 
 
-@pytest.mark.asyncio
-async def test_invalid_ring_policy_terminates_source_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    registry = SimpleNamespace()
-    terminate = AsyncMock(return_value=True)
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "_call_registry",
-        lambda _hass: registry,
-    )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "endpoint_directory",
-        lambda _hass: SimpleNamespace(get=Mock(return_value=None)),
-    )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "EndpointTerminationHandler",
-        lambda _hass: SimpleNamespace(terminate=terminate),
-    )
-    entry = RosterEntry(
-        id="group",
-        name="Group",
-        metadata={"members": ["Casa"], "ring_timeout": -1},
-    )
+async def test_invalid_ring_policy_terminates_source_once(hass, routing):
+    runtime, events = routing
+    route = route_runtime(hass, runtime, browser_legs_for_member=_unreachable,
+        prepare_outbound_leg=_unreachable)
+    session, invite = _admit_source(runtime, "Invalid group")
+    entry = RosterEntry("invalid", name=invite.target,
+        metadata={"members": ["Casa"], "ring_timeout": -1})
 
-    await ring_group_orchestrator.run_ring_group_call(
-        _runtime(), _invite(), entry, [], []
-    )
+    result = await dial_group(route, session, session.legs[invite.call_id], entry)
+    await hass.async_block_till_done()
 
-    terminate.assert_awaited_once()
-    _call_id, intent = terminate.await_args.args
-    assert intent.reason == TerminalReason.PROTOCOL_ERROR.value
-    assert intent.response_status == 500
+    assert result.status == "ended"
+    assert session.termination_intent.reason is TerminalReason.PROTOCOL_ERROR
+    assert result.sip_status == 0, "A PBX cause is not proof of a transmitted response"
+    assert session.terminated.is_set()
+    terminal = [event for event in events if event.get("call_id") == session.call_id
+        and event.get("terminal_reason") == TerminalReason.PROTOCOL_ERROR.value]
+    assert len(terminal) == 1
 
 
-@pytest.mark.asyncio
-async def test_terminated_source_never_starts_group_candidates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    registry = SimpleNamespace(
-        sessions={},
-        resolve_session_id=Mock(return_value="missing"),
-        is_generation_current=Mock(),
-    )
-    prepare = Mock()
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "_call_registry",
-        lambda _hass: registry,
-    )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "endpoint_directory",
-        lambda _hass: SimpleNamespace(get=Mock(return_value=None)),
-    )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "async_prepare_group_candidates",
-        prepare,
-    )
-    entry = RosterEntry(
-        id="group",
-        name="Group",
-        metadata={
-            "members": ["Casa"],
-            "ring_timeout": 10,
-            "step_timeout": 5,
-        },
-    )
+async def test_terminated_source_never_starts_group_candidates(hass, routing):
+    runtime, _events = routing
+    route = route_runtime(hass, runtime, browser_legs_for_member=_unreachable,
+        prepare_outbound_leg=_unreachable)
+    from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
+    from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
 
-    await ring_group_orchestrator.run_ring_group_call(
-        _runtime(), _invite(), entry, [], []
-    )
-
-    prepare.assert_not_called()
-    registry.is_generation_current.assert_not_called()
+    with pytest.raises(PlanAdmissionError) as refused:
+        await bind_forward_admission(route, runtime.sip).forward(call_id=_invite().call_id, destination="group")
+    assert refused.value.code == "call_inactive"
+    assert not runtime.sip.sessions
 
 
-@pytest.mark.asyncio
-async def test_ring_group_without_candidates_terminates_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from custom_components.voip_stack.group_config import materialize_ring_step
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+async def test_ring_group_without_candidates_terminates_cleanly(hass, routing, socket_enabled):
+    runtime, _events = routing
+    route = route_runtime(hass, runtime, browser_legs_for_member=_unreachable,
+        prepare_outbound_leg=_unreachable)
+    session, invite = _admit_source(runtime, "Empty group")
+    entry = RosterEntry("empty", name=invite.target,
+        metadata=materialize_ring_step({"members": [], "ring_timeout": 30}))
 
-    registry = SipEndpointRuntime()
-    registry.activate()
-    registry.upsert("call-1", state="connecting", owner="router")
-    abort = AsyncMock()
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "_call_registry",
-        lambda _hass: registry,
-    )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "endpoint_directory",
-        lambda _hass: SimpleNamespace(get=Mock(return_value=None)),
-    )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "async_prepare_group_candidates",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(ring_group_orchestrator, "_set_pending_route", Mock())
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "_take_pending_route",
-        Mock(return_value=None),
-    )
-    monkeypatch.setattr(ring_group_orchestrator, "async_abort_route", abort)
-    entry = RosterEntry(
-        id="empty-group",
-        name="Empty group",
-        metadata=materialize_ring_step({"members": [], "ring_timeout": 30}),
-    )
+    result = await dial_group(route, session, session.legs[invite.call_id], entry)
 
-    try:
-        await ring_group_orchestrator.run_ring_group_call(
-            _runtime(), _invite(), entry, [], []
-        )
-    finally:
-        await registry.shutdown()
-
-    abort.assert_awaited_once()
-    intent = abort.await_args.args[1]
-    assert intent.reason == TerminalReason.TRANSPORT_UNREACHABLE.value
-    assert intent.sip_status == 480
+    assert result.status == "ended"
+    assert session.termination_intent.reason is TerminalReason.TRANSPORT_UNREACHABLE
+    assert result.sip_status == 0, "An empty plan has no remote wire result"
+    assert session.terminated.is_set()
+    assert not runtime.endpoints.require("esp").active_call_id

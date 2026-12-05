@@ -49,8 +49,8 @@ async def test_inbound_camera_off_preserves_peer_h264_and_duplex_audio(hass, soc
         assert lab.current.video_format.payload_type == 97
         assert lab.current.video_format.profile_level_id == '42e01f'
         assert lab.video.camera_send_enabled is False
-        assert lab.video_ws.json[-1]['can_receive'] is True
-        assert lab.video_ws.json[-1]['can_send'] is False
+        assert lab.video_contracts[-1]['can_receive'] is True
+        assert lab.video_contracts[-1]['can_send'] is False
         assert_owner(lab, owner)
         await lab.duplex_audio()
         while not lab.video_ws.audio.empty():
@@ -71,7 +71,7 @@ async def test_inbound_camera_off_preserves_peer_h264_and_duplex_audio(hass, soc
         lab.peer.answers.append({'codec': 'H264', 'profile_level_id': '42e01f'})
         assert await lab.choose(True)
         assert lab.video.camera_send_enabled is True
-        assert lab.video_ws.json[-1]['can_receive'] is True
-        assert lab.video_ws.json[-1]['can_send'] is True
+        assert lab.video_contracts[-1]['can_receive'] is True
+        assert lab.video_contracts[-1]['can_send'] is True
         assert_owner(lab, owner)
         await lab.duplex_audio()

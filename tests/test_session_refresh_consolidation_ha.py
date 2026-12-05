@@ -7,7 +7,7 @@ import pytest
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.sip_transaction import SessionTimerDriver
-from custom_components.voip_stack.sip_client import SipCallClient, SipDialog
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDialog
 
 pytestmark = pytest.mark.ha
 
@@ -79,7 +79,7 @@ async def test_audio_only_refresh_reuses_invite_offer_answer_ack_and_reader():
     offer = ("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=Refresh\r\n"
              "c=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 42000 RTP/AVP 96\r\n"
              "a=rtpmap:96 L16/8000/1\r\na=ptime:20\r\na=maxptime:20\r\na=sendrecv\r\n")
-    from custom_components.voip_stack.audio_rtcp import remote_audio_rtcp_fields
+    from custom_components.voip_stack.drivers.sip.audio_rtcp import remote_audio_rtcp_fields
     answer = offer.replace("192.0.2.1", "192.0.2.2").replace("audio 42000", "audio 40000")
     dialog = SipDialog(target="peer", remote_host="192.0.2.2", remote_sip_port=5060,
         remote_rtp_host="192.0.2.2", remote_rtp_port=40000, local_rtp_port=42000,

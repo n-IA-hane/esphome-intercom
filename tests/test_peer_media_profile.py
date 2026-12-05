@@ -5,9 +5,9 @@ import asyncio
 import pytest
 
 from .voip_phase1_support import _load_intercom_module, audio_format, sdp, sip, sip_client
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
-resolve = _load_intercom_module('peer_media_profile').resolve_peer_media_profile
+resolve = _load_intercom_module('pbx.plan.peer_media_profile').resolve_peer_media_profile
 
 
 @pytest.mark.parametrize('metadata,override,expected', [

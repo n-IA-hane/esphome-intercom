@@ -19,18 +19,31 @@ pytestmark = pytest.mark.js_runtime
 def test_dashboard_projection_accepts_restarted_snapshots_and_rejects_stale_deltas():
     script = f"""
 import assert from 'node:assert/strict';
-import {{DashboardPhoneStore,dashboardCanCall,dashboardPickupCandidate,dashboardSections,phonePresentation,distinctCalls,dashboardColumnCount}} from {json.dumps(MODEL.as_uri())};
-const store=new DashboardPhoneStore();
+import {{dashboardCanCall,dashboardPickupCandidate,dashboardSections,phonePresentation,distinctCalls,dashboardColumnCount}} from {json.dumps(MODEL.as_uri())};
+import {{monitorHost,settle}} from {json.dumps((ROOT / 'tests/frontend_monitor_host.mjs').as_uri())};
+const host=await monitorHost();
+let store=host.engine.phoneStateSnapshot();
+const release=host.engine.subscribePhoneStates((_event,projection)=>{{store=projection;}});
 const owner={{endpoint_id:'desk',device_id:'desk-device',name:'Desk',kind:'browser',state:'idle',availability:'available',calls:[]}};
 const ringing={{endpoint_id:'kitchen',device_id:'kitchen-device',name:'Kitchen',state:'ringing',availability:'available',calls:[{{id:'ring',generation:3,state:'early',direction:'incoming',pickup_available:true,peer_name:'Door'}}]}};
-assert.equal(store.apply({{kind:'delta',revision:1,phones:[owner]}}),false);
-assert.equal(store.apply({{kind:'snapshot',revision:0,phones:[owner,ringing]}}),true);
-assert.equal(store.apply({{kind:'delta',revision:5,phones:[{{...owner,state:'in_call'}}],removed:['kitchen']}}),true);
-assert.equal(store.apply({{kind:'delta',revision:4,phones:[owner]}}),false);
+host.emit({{kind:'delta',revision:1,phones:[owner]}});
+assert.equal(store.ready,false);
+await settle();
+host.emit({{kind:'snapshot',revision:0,phones:[owner,ringing]}});
+assert.equal(store.ready,true);
+host.emit({{kind:'delta',revision:1,phones:[{{...owner,state:'in_call'}}],removed:['kitchen']}});
+host.emit({{kind:'delta',revision:0,phones:[owner]}});
 assert.equal(store.phones.get('desk').state,'in_call');
-assert.equal(store.apply({{kind:'snapshot',revision:0,phones:[owner,ringing]}}),true);
+host.emit({{kind:'snapshot',revision:0,phones:[owner,ringing]}});
+assert.equal(store.phones.get('desk').state,'in_call','A stale full projection cannot restart a live stream');
+await host.reset();
+host.emit({{kind:'snapshot',revision:0,phones:[owner,ringing]}});
 assert.equal(store.phones.get('desk').state,'idle');
-assert.equal(store.apply({{kind:'delta',revision:0,removed:['desk']}}),false);
+host.emit({{kind:'delta',revision:0,removed:['desk']}});
+assert.equal(store.phones.has('desk'),true);
+assert.equal(store,host.engine.phoneStateSnapshot());
+assert.equal(store.phones.set,undefined);
+assert.throws(()=>{{store.phones.get('desk').state='in_call';}},TypeError);
 assert.equal(dashboardCanCall(owner,{{...ringing,state:'idle'}}),true);
 assert.equal(dashboardCanCall({{...owner,state:'in_call'}},{{...ringing,state:'idle'}}),false);
 assert.equal(dashboardCanCall(owner,ringing),false);
@@ -63,10 +76,12 @@ assert.equal(phonePresentation({{state:'calling'}}).visual,'busy');
 assert.equal(phonePresentation(ringing,{{contactTile:true}}).visual,'ringing');
 assert.equal(phonePresentation({{state:'in_call'}},{{contactTile:true}}).visual,'busy');
 assert.deepEqual([300,400,800,1200,1600].map(dashboardColumnCount),[1,2,3,4,5]);
-assert.equal(store.apply({{kind:'error',error:'disconnected'}}),true);
+await host.reset({{reject:true}});
 assert.equal(store.ready,false);
-assert.equal(store.apply({{kind:'reset'}}),true);
+assert.equal(store.error,'Phone monitor unavailable');
+await host.reset();
 assert.equal(store.phones.size,0);
+release();host.close();
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -124,55 +139,156 @@ const source=fs.readFileSync({json.dumps(str(FRONTEND / 'voip-stack-dashboard-ca
 const klass=source.slice(source.indexOf('class VoipStackDashboardCard'),source.indexOf('\\nif (!customElements.get('));
 class Element {{constructor(){{this.isConnected=true}}attachShadow(){{return this.shadowRoot={{}}}}}}
 class Observer {{observe(){{}}disconnect(){{}}}}
-const actions=[];
-const engine={{dashboardPickup:async(owner,target,call)=>actions.push([owner.endpoint_id,target.endpoint_id,call.id])}};
+const {{monitorHost}} = await import({json.dumps((ROOT / 'tests/frontend_monitor_host.mjs').as_uri())});
+const host=await monitorHost();
+const engine=host.engine,actions=[];
+engine.dashboardPickup=async(owner,target,call)=>actions.push([owner.endpoint_id,target.endpoint_id,call.id]);
 const context=vm.createContext({{HTMLElement:Element,ResizeObserver:Observer,VoipEntityIds,
  voipStackEngine:engine,...model,...cardModel,voipStackTranslate:(_hass,text)=>text}});
 vm.runInContext(klass+'\\nthis.Card=VoipStackDashboardCard;',context);
 const card=new context.Card();card._render=()=>{{}};card._syncOwner=()=>{{}};
 card._phoneView={{focusPhoneView(){{}}}};card._config={{device_id:'selected-device'}};
-const account={{endpoint_id:'selected',device_id:'selected-device',kind:'sip_account',state:'unavailable',availability:'offline',calls:[],dnd:false}};
+const account={{endpoint_id:'selected',device_id:'selected-device',kind:'sip_account',state:'idle',availability:'available',calls:[],dnd:false}};
 const snapshot={{endpoint_id:'selected',device_id:'selected-device',state:'idle',enabled:true,ha_client_supported:true,can_control:true,dnd:false}};
 const ringing={{endpoint_id:'ringing',device_id:'ringing-device',state:'ringing',calls:[{{id:'original',generation:7,pickup_available:true}}]}};
-card._devices=[account];card._store.ready=true;card._store.phones=new Map([['selected',account],['ringing',ringing]]);
+card._devices=[account];
+let revision=0;
+host.emit({{kind:'snapshot',revision,phones:[account,ringing]}});
 card._ownerSnapshot=snapshot;
 assert.equal(card._owner().state,'idle');
-assert.equal(card._owner().availability,'offline');
+assert.equal(card._owner().availability,'available');
 assert.equal(model.dashboardPickupCandidate(card._owner(),ringing).id,'original');
 await card._runAction('pickup',ringing,ringing.calls[0]);
 assert.deepEqual(actions,[['selected','ringing','original']]);
-assert.equal(account.state,'unavailable');assert.equal(model.phonePresentation(account).visual,'offline');
+assert.equal(account.state,'idle');assert.equal(model.phonePresentation(account).visual,'idle');
+const offline={{...account,state:'unavailable',availability:'offline'}};
 for(const [phone,client] of [
- [account,{{...snapshot,can_control:false}}],[account,{{...snapshot,enabled:false}}],
- [account,{{...snapshot,ha_client_supported:false}}],[account,{{...snapshot,endpoint_id:'other'}}],
- [account,{{...snapshot,device_id:'other-device'}}],[account,{{...snapshot,dnd:true}}],
- [{{...account,dnd:true}},snapshot],[{{...account,availability:'unavailable'}},snapshot],
- [{{...account,calls:[{{id:'remote-native-call',state:'confirmed'}}]}},snapshot],
- [{{...account,state:'in_call',calls:[{{id:'remote-native-call',state:'confirmed'}}]}},snapshot],
+ [offline,{{...snapshot,can_control:false}}],[offline,{{...snapshot,enabled:false}}],
+ [offline,{{...snapshot,ha_client_supported:false}}],[offline,{{...snapshot,endpoint_id:'other'}}],
+ [offline,{{...snapshot,device_id:'other-device'}}],[offline,{{...snapshot,dnd:true}}],
+ [{{...offline,dnd:true}},snapshot],[{{...offline,availability:'unavailable'}},snapshot],
+ [{{...offline,calls:[{{id:'remote-native-call',state:'confirmed'}}]}},snapshot],
+ [{{...offline,state:'in_call',calls:[{{id:'remote-native-call',state:'confirmed'}}]}},snapshot],
 ]){{
- card._store.phones.set('selected',phone);card._ownerSnapshot=client;
+ host.emit({{kind:'delta',revision:++revision,phones:[phone]}});card._ownerSnapshot=client;
  assert.equal(card._owner().state,phone.state);
  const before=actions.length;await card._runAction('pickup',ringing,ringing.calls[0]);assert.equal(actions.length,before);
 }}
+for(const phone of [
+ {{...account,state:'unavailable',availability:'offline'}},
+ {{...account,state:'unavailable',availability:'unavailable'}},
+ {{...account,state:'ringing',calls:[{{id:'remote-native-call',state:'early'}}]}},
+ {{...account,state:'in_call',calls:[{{id:'remote-native-call',state:'confirmed'}}]}},
+]){{
+ host.emit({{kind:'delta',revision:++revision,phones:[phone]}});
+ // The document's idle projection cannot override monitor availability or hide another Call.
+ card._ownerSnapshot=snapshot;
+ assert.equal(card._owner().state,phone.state);
+ assert.deepEqual(card._owner().calls,phone.calls);
+ const before=actions.length;await card._runAction('pickup',ringing,ringing.calls[0]);assert.equal(actions.length,before);
+}}
+host.emit({{kind:'delta',revision:++revision,removed:['selected']}});
+assert.equal(card._owner().state,'unavailable','The configuration catalog cannot invent a missing phone projection');
+host.close();
 """
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-ENGINE_STUB = """
-const engine=new EventTarget();
-Object.assign(engine,{actions:[],phoneSubscribers:new Set(),ownerSubscribers:new Set(),active:false,callId:'',endpointId:'',closed:0,mediaClientId:'dashboard-test-client-1234',
- configure(){},
- canMuteMicrophone(){return false},
- subscribePhoneStates(cb){this.phoneSubscribers.add(cb);if(window.fixture)queueMicrotask(()=>cb(window.fixture));return()=>this.phoneSubscribers.delete(cb)},
- subscribeSoftphoneState(cb,selector){this.ownerSubscribers.add(cb);this.ownerSelectors=(this.ownerSelectors||[]).concat(selector);return()=>this.ownerSubscribers.delete(cb)},
- async dashboardStartCall(owner,target){this.actions.push(['call',owner.device_id,target.name])},
- async dashboardAnswer(owner,snapshot){this.actions.push(['answer',owner.device_id,snapshot.call_id])},
- async dashboardTerminate(action,owner,snapshot){this.actions.push([action,owner.device_id,snapshot.call_id])},
- async dashboardPickup(owner,target,candidate){this.actions.push(['pickup',owner.device_id,target.device_id,candidate.id,candidate.generation])},
- async dashboardSyncOwner(){},close(){this.closed++},
- push(event){for(const cb of this.phoneSubscribers)cb(event)},pushOwner(event){for(const cb of this.ownerSubscribers)cb(event)}
-});window.engine=engine;export const voipStackEngine=engine;
+HA_HOST = r"""
+// The host supplies HA transport messages. Production engine/reducers own every replica.
+window.host = {
+  streams: [], views: {phone: new Set(), owner: new Set()}, ownerSelectors: [],
+  actions: [], closes: 0, serviceCalls: [], mediaAcquisitions: 0,
+  nextPhoneError: null,
+  phoneFor(selector) {
+    return window.fixture.phones.find(phone => selector.endpoint_id
+      ? phone.endpoint_id === selector.endpoint_id : phone.device_id === selector.device_id);
+  },
+  stateFor(selector) {
+    const phone = this.phoneFor(selector);
+    if (window.ownerState && (selector.endpoint_id
+      ? ownerState.endpoint_id === selector.endpoint_id : ownerState.device_id === selector.device_id)) {
+      return structuredClone(ownerState);
+    }
+    return {endpoint_id: phone?.endpoint_id || '', device_id: phone?.device_id || '',
+      state: 'idle', call_id: '', generation: 1, sequence: 1, revision: 1,
+      can_control: false, can_attach_media: false, media_owner: 'other', auto_answer: false};
+  },
+  emit(type, payload) {
+    for (const stream of [...this.streams]) {
+      if (stream.active && stream.request.type === type) stream.callback(structuredClone(payload));
+    }
+  },
+  push(event) { this.emit('voip_stack/subscribe_phone_states', event); },
+  pushOwner(event) {
+    window.ownerState = structuredClone(event);
+    for (const stream of [...this.streams]) {
+      if (stream.active && stream.request.type === 'voip_stack/subscribe_ha_softphone_state' &&
+          (stream.request.endpoint_id ? stream.request.endpoint_id === event.endpoint_id
+            : stream.request.device_id === event.device_id)) stream.callback(structuredClone(event));
+    }
+  },
+  runtimeReady() { this.emit('voip_stack/subscribe_call_events', {event_type: 'voip_stack.runtime_ready'}); },
+  failPhones(message) {
+    this.nextPhoneError = new Error(message);
+    this.runtimeReady();
+  },
+};
+window.HostConnection = class extends EventTarget {
+  async subscribeMessage(callback, request) {
+    if (request.type === 'voip_stack/subscribe_phone_states' && host.nextPhoneError) {
+      const error = host.nextPhoneError;
+      host.nextPhoneError = null;
+      throw error;
+    }
+    const stream = {connection: this, callback, request, active: true};
+    host.streams.push(stream);
+    queueMicrotask(() => {
+      if (!stream.active) return;
+      if (request.type === 'voip_stack/subscribe_phone_states') callback(structuredClone(window.fixture));
+      else if (request.type === 'voip_stack/subscribe_ha_softphone_state') callback(host.stateFor(request));
+      else if (request.type === 'voip_stack/subscribe_browser_terminal') {
+        const phone = host.phoneFor(request);
+        if (phone) callback({endpoint_id: phone.endpoint_id, document_id: request.document_id,
+          lease_seconds: 180, renew_after: 60});
+      }
+    });
+    return () => {stream.active = false;};
+  }
+  async sendMessagePromise(request) {
+    if (request.type === 'voip_stack/list_devices') {
+      return {devices: window.fixtureDevices, entity_ids: {phonebook: 'sensor.renamed_phonebook'}};
+    }
+    if (request.type === 'voip_stack/renew_browser_terminal') {
+      return {endpoint_ids: window.fixtureDevices.filter(phone => phone.softphone)
+        .map(phone => phone.endpoint_id), renew_after: 60};
+    }
+    throw new Error('Unexpected HA host request: ' + request.type);
+  }
+};
+window.observeEngine = engine => {
+  window.engine = engine;
+  engine.actions = host.actions;
+  // Observe view lifetime while preserving the original subscriptions and reducer.
+  for (const [method, kind] of [['subscribePhoneStates', 'phone'], ['subscribeSoftphoneState', 'owner']]) {
+    const subscribe = engine[method].bind(engine);
+    engine[method] = (callback, selector) => {
+      host.views[kind].add(callback);
+      if (kind === 'owner') host.ownerSelectors.push(structuredClone(selector));
+      const unsubscribe = subscribe(callback, selector);
+      return () => {host.views[kind].delete(callback); unsubscribe();};
+    };
+  }
+  const close = engine.close.bind(engine);
+  engine.close = (...args) => {host.closes++; return close(...args);};
+  // These component tests observe command routing. Command admission/media have their own tests.
+  engine.dashboardStartCall = async (owner, target) => host.actions.push(['call', owner.device_id, target.name]);
+  engine.dashboardAnswer = async (owner, snapshot) => host.actions.push(['answer', owner.device_id, snapshot.call_id]);
+  engine.dashboardTerminate = async (action, owner, snapshot) => host.actions.push([action, owner.device_id, snapshot.call_id]);
+  engine.dashboardPickup = async (owner, target, candidate) => host.actions.push(['pickup', owner.device_id,
+    target.device_id, candidate.id, candidate.generation]);
+};
 """
 
 FIXTURE = {
@@ -200,38 +316,51 @@ def dashboard_page(request):
         page = browser.new_page(viewport=portrait or {"width": 1480, "height": 1100},
                                 device_scale_factor=3 if portrait else 1,
                                 is_mobile=bool(portrait), has_touch=True)
+        page_errors = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
 
         def serve(route):
             name = route.request.url.split("/")[-1].split("?")[0]
             path = FRONTEND / name
-            if name == "voip-stack-engine.js":
-                route.fulfill(content_type="text/javascript", body=ENGINE_STUB)
-            elif name.endswith(".js") and path.is_file():
+            if name.endswith(".js") and path.is_file():
                 route.fulfill(content_type="text/javascript", body=path.read_text())
             else:
                 route.fulfill(content_type="text/html", body='<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body></body></html>')
 
         page.route("http://dashboard.test/**", serve)
         page.goto("http://dashboard.test/")
+        page.evaluate("(() => {\n" + HA_HOST + "\n})()")
         page.evaluate("""async fixture=>{
           window.fixture=fixture;
           document.body.style.cssText='margin:20px;background:linear-gradient(120deg,#0a1b2e,#263b51);font-family:Arial';
           document.documentElement.style.cssText='--primary-text-color:#eef3fa;--secondary-text-color:#acb8ca;--ha-card-background:rgba(20,31,44,.6);--divider-color:rgba(190,210,230,.22)';
+          const {voipStackEngine}=await import('/voip-stack-engine.js?v=dev');
+          observeEngine(voipStackEngine);
           await import('/voip-stack-dashboard-card.js');
-          window.ownerState={endpoint_id:'studio',device_id:'studio-device',state:'ringing',call_id:'mario-call',sequence:1,revision:1,caller:'+1 202-555-0184'};
-          const devices=fixture.phones.filter(p=>['browser','esphome'].includes(p.kind)).map(p=>({...p,softphone:p.kind==='browser'}));
+          window.ownerState={endpoint_id:'studio',device_id:'studio-device',state:'ringing',
+            call_id:'mario-call',generation:2,dial_id:17,sequence:1,revision:1,caller:'+1 202-555-0184',
+            can_control:true,can_attach_media:false,media_owner:'other',auto_answer:false};
+          window.fixtureDevices=fixture.phones.filter(p=>['browser','esphome'].includes(p.kind))
+            .map(p=>({...p,softphone:p.kind==='browser'}));
           const roster=[{id:'support',name:'Support desk',number:'+1 202-555-0108'},{id:'mobile',name:'Mobile contact',number:'+1 202-555-0142'},
             {id:'gate',name:'Open gate',extension:'301',metadata:{virtual_endpoint:'automation'}}];
           window.hass={language:'en',states:{'sensor.renamed_phonebook':{attributes:{roster_json:JSON.stringify({contacts:roster})}}},entities:{},
-            connection:{sendMessagePromise:async()=>({devices,entity_ids:{phonebook:'sensor.renamed_phonebook'}})},
-            callWS:async request=>window.ownerState};
+            connection:new HostConnection(),callWS:async request=>host.stateFor(request),
+            callService:async(...args)=>{host.serviceCalls.push(args);throw new Error('Unexpected service outside command routing spy')}};
           const card=document.createElement('voip-stack-dashboard-card');window.card=card;
           card.setConfig({type:'custom:voip-stack-dashboard-card',device_id:'studio-device'});
           card.style.cssText='display:block;width:1370px;height:920px';document.body.append(card);card.hass=hass;
         }""", FIXTURE)
         page.wait_for_function("card.shadowRoot.querySelectorAll('.tile').length===10")
+        assert page.evaluate("""()=>{
+          const projection=engine.phoneStateSnapshot();
+          return card._store===projection && Object.isFrozen(projection) &&
+            Object.isFrozen(projection.phones) && typeof projection.phones.set==='undefined' &&
+            Object.isFrozen(projection.phones.get('studio'));
+        }""")
         yield page
         browser.close()
+        assert not page_errors, page_errors
 
 
 @pytest.mark.browser_real
@@ -254,11 +383,11 @@ def test_dashboard_real_dom_header_details_and_shared_command_routing(dashboard_
     assert page.get_by_role("dialog").is_visible()
     assert page.locator(".details-row").count() == 2
     page.get_by_role("button", name="Close", exact=True).click()
-    assert page.evaluate("engine.ownerSelectors") == [{"device_id": "studio-device"}]
+    assert page.evaluate("host.ownerSelectors") == [{"endpoint_id": "studio", "device_id": "studio-device"}]
     page.evaluate("card.remove()")
-    assert page.evaluate("engine.closed") == 0
-    assert page.evaluate("engine.phoneSubscribers.size") == 0
-    assert page.evaluate("engine.ownerSubscribers.size") == 0
+    assert page.evaluate("host.closes") == 0
+    assert page.evaluate("host.views.phone.size") == 0
+    assert page.evaluate("host.views.owner.size") == 0
 
 
 @pytest.mark.browser_real
@@ -267,9 +396,9 @@ def test_dashboard_reconnect_renders_replaced_snapshot_with_same_revision(dashbo
     page = dashboard_page
     page.evaluate("""replacement=>{
       // The shared engine replays both subscriptions synchronously in production.
-      window.ownerState={endpoint_id:'studio',device_id:'studio-device',state:'idle',
+      window.ownerState={...ownerState,endpoint_id:'studio',device_id:'studio-device',state:'idle',
         call_id:'mario-call',sequence:20,revision:20};
-      engine.pushOwner(ownerState);
+      host.pushOwner(ownerState);
       window.sameConnection=hass.connection;
       window.sameCard=card;
       card.remove();
@@ -281,15 +410,11 @@ def test_dashboard_reconnect_renders_replaced_snapshot_with_same_revision(dashbo
         const owner=fixture.phones.find(phone=>phone.endpoint_id==='studio');
         Object.assign(owner,{state:'ringing',calls:[{id:'replacement-call',generation:8,
           state:'early',direction:'incoming',peer_name:'Reception',peer_endpoint_id:'reception'}]});
+        window.ownerState={...ownerState,state:'ringing',call_id:'replacement-call',
+          generation:8,dial_id:18,caller:'Reception'};
       }
-      engine.subscribePhoneStates=function(cb){
-        this.phoneSubscribers.add(cb);cb(fixture);
-        return()=>this.phoneSubscribers.delete(cb);
-      };
-      engine.subscribeSoftphoneState=function(cb,selector){
-        this.ownerSubscribers.add(cb);cb(ownerState);
-        return()=>this.ownerSubscribers.delete(cb);
-      };
+      // Revision zero belongs to a fresh server epoch. Keep the actual reducer.
+      host.runtimeReady();
       document.body.append(card);
     }""", replacement)
     page.wait_for_function("card._ownerSnapshot?.sequence===20")
@@ -320,13 +445,13 @@ def test_dashboard_reconnect_renders_replaced_snapshot_with_same_revision(dashbo
         assert page.locator(".tile[data-key='endpoint:reception']").get_by_text("In call with Studio", exact=True).is_visible()
         page.get_by_role("button", name="Answer", exact=True).click()
         assert page.evaluate("engine.actions.at(-1)") == ["answer", "studio-device", "replacement-call"]
-    assert page.evaluate("[engine.phoneSubscribers.size,engine.ownerSubscribers.size,engine.closed]") == [1, 1, 0]
+    assert page.evaluate("[host.views.phone.size,host.views.owner.size,host.closes]") == [1, 1, 0]
     # Repeated HA assignments and duplicate deltas must retain the existing DOM.
     page.evaluate("""()=>{
       window.headerRenders=0;
       const renderHeader=card._renderHeader.bind(card);
       card._renderHeader=(...args)=>{headerRenders++;return renderHeader(...args)};
-      engine.push({kind:'delta',revision:fixture.revision,phones:[]});
+      host.push({kind:'delta',revision:fixture.revision,phones:[]});
       card.hass=hass;card._render();
     }""")
     assert page.evaluate("headerRenders") == 0
@@ -345,7 +470,7 @@ def test_dashboard_optional_title_uses_owner_and_omits_missing_extension(dashboa
     page.evaluate("""()=>{
       const owner={...fixture.phones.find(x=>x.endpoint_id==='studio'),extension:''};
       card._devices=card._devices.map(x=>({...x,extension:''}));
-      engine.push({kind:'delta',revision:1,phones:[owner]});
+      host.push({kind:'delta',revision:1,phones:[owner]});
       card.setConfig({device_id:'studio-device'});
     }""")
     assert page.locator("h2").inner_text() == "Studio"
@@ -359,7 +484,7 @@ def test_dashboard_delta_preserves_untouched_tile_dom(dashboard_page):
       const tile = card.shadowRoot.querySelector('.tile[data-key="endpoint:reception"] .tile-name');
       window.untouchedLabel = tile.firstChild;
       const kitchen = fixture.phones.find(phone => phone.endpoint_id === 'kitchen');
-      engine.push({kind:'delta',revision:1,phones:[{...kitchen,name:'Kitchen updated'}],removed:[]});
+      host.push({kind:'delta',revision:1,phones:[{...kitchen,name:'Kitchen updated'}],removed:[]});
     }""")
     assert page.get_by_text("Kitchen updated", exact=True).is_visible()
     assert page.evaluate("""() => card.shadowRoot.querySelector(
@@ -383,7 +508,7 @@ def test_dashboard_endpoint_icons_availability_and_automation_routing(dashboard_
     assert gate.locator(".availability-icon").is_hidden()
     assert gate.locator(".tile-main").get_attribute("aria-label") == "Open gate, 301. Automation. Call details"
     assert page.locator(".tile[data-key='contact:mobile'] .availability-icon").is_hidden()
-    page.evaluate("""()=>{const owner={...fixture.phones.find(x=>x.endpoint_id==='studio'),state:'idle',calls:[]};engine.push({kind:'delta',revision:1,phones:[owner],removed:[]})}""")
+    page.evaluate("""()=>{const owner={...fixture.phones.find(x=>x.endpoint_id==='studio'),state:'idle',calls:[]};host.push({kind:'delta',revision:1,phones:[owner],removed:[]})}""")
     gate.locator(".tile-main").click()
     assert page.evaluate("engine.actions.at(-1)") == ["call", "studio-device", "Open gate"]
     assert page.evaluate("card._tileData.get('contact:gate').metadata.virtual_endpoint") == "automation"
@@ -392,14 +517,50 @@ def test_dashboard_endpoint_icons_availability_and_automation_routing(dashboard_
 @pytest.mark.browser_real
 def test_dashboard_call_pickup_and_revision_changes_keep_identity(dashboard_page):
     page = dashboard_page
-    page.evaluate("""()=>{const owner={...fixture.phones.find(x=>x.endpoint_id==='studio'),state:'idle',calls:[]};engine.push({kind:'delta',revision:1,phones:[owner],removed:[]})}""")
+    page.evaluate("""()=>{const owner={...fixture.phones.find(x=>x.endpoint_id==='studio'),state:'idle',calls:[]};host.push({kind:'delta',revision:1,phones:[owner],removed:[]})}""")
     page.get_by_role("button", name="Reception, 100. ESPHome phone. Available. Voicemail: 2. Call", exact=True).click()
     assert page.evaluate("engine.actions.at(-1)") == ["call", "studio-device", "Reception"]
     page.get_by_role("button", name="Pick up: Kitchen", exact=True).click()
     assert page.evaluate("engine.actions.at(-1)") == ["pickup", "studio-device", "kitchen-device", "door-call", 7]
-    page.evaluate("engine.push({kind:'error',error:'Connection interrupted'})")
+    page.evaluate("""()=>{
+      window.previousOwner={...ownerState};
+      window.previousKitchen=fixture.phones.find(phone=>phone.endpoint_id==='kitchen');
+      window.previousMonitor=host.streams.find(stream=>stream.active &&
+        stream.request.type==='voip_stack/subscribe_phone_states');
+      const read=hass.callWS;
+      hass.callWS=()=>new Promise(resolve=>window.finishPreviousOwner=resolve);
+      window.previousOwnerRead=engine.readSoftphoneState({endpoint_id:'studio',device_id:'studio-device'})
+        .then(value=>({value}),error=>({error:error.message}));
+      hass.callWS=read;
+    }""")
+    page.evaluate("host.failPhones('Connection interrupted')")
     assert page.get_by_text("Connection interrupted", exact=True).is_visible()
-    assert page.get_by_role("button", name="Pick up: Kitchen", exact=True).is_disabled()
+    assert page.get_by_role("button", name="Pick up: Kitchen", exact=True).count() == 0
+    assert page.evaluate("[engine.phoneStateSnapshot().ready,engine.phoneStateSnapshot().phones.size]") == [False, 0]
+    assert page.evaluate("engine.actions.length") == 2
+    page.evaluate("""()=>{
+      window.ownerState={...ownerState,state:'idle',call_id:'',generation:3,sequence:1,revision:1};
+      fixture={...fixture,phones:fixture.phones.map(phone=>
+        phone.endpoint_id==='studio'?{...phone,state:'idle',calls:[]}:
+        phone.endpoint_id==='kitchen'?{...phone,calls:[{id:'current-door-call',generation:8,
+          state:'early',direction:'incoming',peer_name:'Current visitor',pickup_available:true}]}:phone)};
+      host.runtimeReady();
+    }""")
+    page.wait_for_function("engine.phoneStateSnapshot().ready && card._store.phones.get('kitchen')?.calls[0]?.id==='current-door-call'")
+    page.evaluate("""async()=>{
+      previousMonitor.callback({kind:'delta',revision:100,phones:[previousKitchen]});
+      finishPreviousOwner(previousOwner);
+      window.previousOwnerOutcome=await previousOwnerRead;
+    }""")
+    assert page.evaluate("previousOwnerOutcome.error") == "The phone state request was superseded."
+    assert page.evaluate("card._store.phones.get('kitchen').calls[0].id") == "current-door-call"
+    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'}).state") == "idle"
+    assert page.locator(".owner-call").is_hidden()
+    assert page.get_by_role("button", name="Pick up: Kitchen", exact=True).is_enabled()
+    assert page.get_by_text("Connection interrupted", exact=True).count() == 0
+    assert page.evaluate("engine.actions.length") == 2
+    page.get_by_role("button", name="Pick up: Kitchen", exact=True).click()
+    assert page.evaluate("engine.actions.at(-1)") == ["pickup", "studio-device", "kitchen-device", "current-door-call", 8]
 
 
 @pytest.mark.browser_real
@@ -492,14 +653,15 @@ def test_dashboard_language_change_and_unknown_contact_do_not_invent_state(dashb
 @pytest.mark.browser_real
 def test_dashboard_late_initial_owner_read_cannot_replace_newer_push(dashboard_page):
     page = dashboard_page
-    page.evaluate("""()=>{
+    page.evaluate("""async()=>{
       card.remove();
-      window.engine.ownerSelectors=[];
+      window.host.ownerSelectors=[];
       window.lateRead=null;
       hass.callWS=()=>new Promise(resolve=>{window.lateRead=resolve});
       document.body.append(card);
-      engine.pushOwner({endpoint_id:'studio',device_id:'studio-device',state:'ringing',call_id:'new-call',sequence:4,revision:7});
-      window.lateRead({endpoint_id:'studio',device_id:'studio-device',state:'ringing',call_id:'old-call',sequence:1,revision:1});
+      await Promise.resolve();
+      host.pushOwner({...ownerState,state:'ringing',call_id:'new-call',generation:3,sequence:4,revision:7});
+      window.lateRead({...ownerState,state:'ringing',call_id:'old-call',generation:2,sequence:1,revision:1});
     }""")
     page.wait_for_function("card._ownerSnapshot.call_id==='new-call'")
     assert page.evaluate("card._ownerSnapshot.call_id") == "new-call"
@@ -509,14 +671,16 @@ def test_dashboard_late_initial_owner_read_cannot_replace_newer_push(dashboard_p
 def test_dashboard_media_conflict_keeps_other_owner_call_and_shows_error(dashboard_page):
     page = dashboard_page
     page.evaluate("""()=>{
-      engine.active=true;engine.callId='other-call';engine.endpointId='another-phone';
+      host.pushOwner({...ownerState,state:'in_call',call_id:'other-call',generation:3,sequence:2,revision:2});
+      window.retainedState=engine.softphoneStateFor({endpoint_id:'studio'});
       engine.dashboardStartCall=async()=>{throw new Error('This browser is already handling another phone call.')};
       const owner={...fixture.phones.find(p=>p.endpoint_id==='studio'),state:'idle',calls:[]};
-      engine.push({kind:'delta',revision:1,phones:[owner],removed:[]});
+      host.push({kind:'delta',revision:1,phones:[owner],removed:[]});
     }""")
     page.get_by_role("button", name="Reception, 100. ESPHome phone. Available. Voicemail: 2. Call", exact=True).click()
     assert page.get_by_text("This browser is already handling another phone call.", exact=True).is_visible()
-    assert page.evaluate("[engine.active,engine.callId,engine.endpointId,engine.closed]") == [True, "other-call", "another-phone", 0]
+    assert page.evaluate("[engine.softphoneStateFor({endpoint_id:'studio'})===retainedState,retainedState.call_id,host.closes]") == [True, "other-call", 0]
+    assert page.evaluate("Number(engine.hasLocalMedia('other-call','studio'))") == 0
     assert page.evaluate("card._store.phones.get('studio').state") == "idle"
 
 
@@ -532,7 +696,7 @@ def test_dashboard_semantic_colors_remain_distinct_under_muted_ha_theme(dashboar
       const owner = {...fixture.phones.find(phone => phone.endpoint_id === 'studio'), state:'idle', calls:[]};
       const caller = {...fixture.phones.find(phone => phone.endpoint_id === 'bedroom'),
         state:'remote_ringing', calls:[{id:'outbound',state:'early',direction:'outgoing',peer_name:'Kitchen'}]};
-      engine.push({kind:'delta', revision:1, phones:[owner, caller], removed:[]});
+      host.push({kind:'delta', revision:1, phones:[owner, caller], removed:[]});
     }""")
     assert ringing.get_by_role("button", name="Pick up: Kitchen").is_enabled()
 
@@ -586,7 +750,7 @@ def test_dashboard_header_opens_hidden_owner_multiple_calls_and_controls(dashboa
     page = dashboard_page
     page.evaluate("""()=>{
       const owner=fixture.phones.find(phone=>phone.endpoint_id==='studio');
-      engine.push({kind:'delta',revision:1,phones:[{...owner,calls:[...owner.calls,
+      host.push({kind:'delta',revision:1,phones:[{...owner,calls:[...owner.calls,
         {id:'owner-held-call',generation:5,state:'confirmed',held:true,peer_name:'Customer'}]}],removed:[]});
     }""")
     assert page.locator(".tile[data-key='endpoint:studio']").count() == 0
@@ -607,22 +771,55 @@ def test_dashboard_selected_held_call_preserves_its_state_and_clock(dashboard_pa
       const owner=fixture.phones.find(phone=>phone.endpoint_id==='studio');
       const call={id:'held-selected',generation:5,state:'confirmed',held:true,
         peer_name:'Customer',direction:'outgoing'};
-      card._ownerSnapshot={endpoint_id:owner.endpoint_id,call_id:call.id,
-        state:'held',connected_at:12345,can_attach_media:false};
-      const selected=card._callSnapshot({...owner,state:'ringing'},call);
+      host.pushOwner({...ownerState,call_id:call.id,generation:call.generation,
+        state:'held',connected_at:12345,can_attach_media:false,sequence:2,revision:2});
+      host.push({kind:'delta',revision:1,phones:[{...owner,state:'ringing',calls:[call,
+        {id:'concurrent-incoming',generation:6,state:'early',direction:'incoming'}]}],removed:[]});
+      const acceptedOwner=card._owner();
+      const selected=card._callSnapshot(acceptedOwner,
+        acceptedOwner.calls.find(item=>item.id===call.id));
       return [selected.call_id,selected.state,selected.connected_at,selected.can_attach_media];
     }""") == ["held-selected", "held", 12345, False]
+    assert page.evaluate("""() => {
+      const snapshot=engine.softphoneStateFor({endpoint_id:'studio'});
+      const monitor=engine.phoneStateFor('studio');
+      return [card._ownerSnapshot===snapshot,snapshot.generation,monitor.state,
+        monitor.calls.find(call=>call.id==='held-selected').generation,
+        host.mediaAcquisitions,host.closes];
+    }""") == [True, 5, "ringing", 5, 0, 0]
 
 
 def install_native_phone_contract(page):
     """Probe the dashboard's public child API without duplicating a softphone."""
     page.evaluate("""()=>{
       class NativePhone extends HTMLElement {
-        connectedCallback(){this.textContent='Native phone controls';}
-        setConfig(value){this.config=value;this.presentation={video:false,settings:false,keypad:false,keypadAvailable:true,optionsAvailable:true};this.notify();}
+        connectedCallback(){
+          this.textContent='Native phone controls';
+          engine.claimSoftphoneController(this,this.controllerKey);
+        }
+        disconnectedCallback(){
+          engine.releaseVideoCanvas(this);
+          engine.releaseSoftphoneController(this,this.controllerKey);
+        }
+        setConfig(value){
+          const previous=this.controllerKey;
+          this.config=value;this.controllerKey='device:'+value.device_id;
+          if(previous&&previous!==this.controllerKey){
+            engine.releaseVideoCanvas(this);
+            engine.releaseSoftphoneController(this,previous);
+          }
+          if(this.isConnected)engine.claimSoftphoneController(this,this.controllerKey);
+          this.presentation={video:false,settings:false,keypad:false,keypadAvailable:true,optionsAvailable:true};this.notify();
+        }
         setDashboardMode(value){this.embedded=value;}
         set hass(value){this.boundHass=value;}
-        focusPhoneView(){this.focused=true;this.focusCalls=(this.focusCalls||0)+1;engine.videoCanvasOwner=this;return true;}
+        focusPhoneView(){
+          this.focused=true;this.focusCalls=(this.focusCalls||0)+1;
+          const endpoint=host.phoneFor({device_id:this.config.device_id})?.endpoint_id;
+          if(!engine.focusSoftphoneView(this,this.controllerKey,endpoint))return false;
+          this.canvas ||= document.createElement('canvas');
+          return engine.claimVideoCanvas(this,this.canvas,endpoint);
+        }
         togglePhoneOptions(){this.focusPhoneView();this.presentation.settings=!this.presentation.settings;this.notify();}
         togglePhoneKeypad(){this.focusPhoneView();this.presentation.keypad=!this.presentation.keypad;this.notify();}
         answerPhoneCall(options){this.answers=(this.answers||[]).concat(options);return Promise.resolve();}
@@ -679,7 +876,7 @@ def test_dashboard_keeps_its_options_toggle_reachable_over_live_video(dashboard_
     page = dashboard_page
     install_native_phone_contract(page)
     page.evaluate("""()=>{
-      engine.active=true;engine.callId='retained-video';
+      host.pushOwner({...ownerState,state:'in_call',call_id:'retained-video',generation:3,sequence:2,revision:2});
       card._phoneView.presentation={video:true,settings:true,keypad:false,
         keypadAvailable:true,optionsAvailable:true};card._phoneView.notify();
     }""")
@@ -687,8 +884,8 @@ def test_dashboard_keeps_its_options_toggle_reachable_over_live_video(dashboard_
     page.get_by_role("button", name="Options", exact=True).click()
     assert page.locator(".dashboard-header").is_hidden()
     assert page.locator(".phone-view").is_visible()
-    assert page.evaluate("engine.callId") == "retained-video"
-    assert page.evaluate("engine.closed") == 0
+    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'}).call_id") == "retained-video"
+    assert page.evaluate("host.closes") == 0
 
 
 @pytest.mark.browser_real
@@ -696,7 +893,7 @@ def test_dashboard_video_answers_and_visibility_follow_the_first_frame(dashboard
     page = dashboard_page
     install_native_phone_contract(page)
     page.evaluate("""()=>{
-      engine.pushOwner({...ownerState,video_offered:true,capabilities:['audio','video'],sequence:2,revision:2});
+      host.pushOwner({...ownerState,video_offered:true,capabilities:['audio','video'],sequence:2,revision:2});
     }""")
     page.set_viewport_size({"width":390,"height":1000})
     page.evaluate("card.style.width='350px'")
@@ -737,7 +934,7 @@ def test_dashboard_portrait_video_answers_stay_inside_the_call_panel(dashboard_p
     page.evaluate("size=>{card.style.width=(size.width-16)+'px';card.style.height=(size.height-16)+'px'}",
                   {"width": width, "height": height})
     install_native_phone_contract(page)
-    page.evaluate("engine.pushOwner({...ownerState,video_offered:true,sequence:2,revision:2})")
+    page.evaluate("host.pushOwner({...ownerState,video_offered:true,sequence:2,revision:2})")
     page.wait_for_function("card.classList.contains('narrow')")
     assert page.evaluate("innerWidth") == width
     page.screenshot(path=str(tmp_path / f"incoming-video-portrait-{width}.png"))
@@ -769,7 +966,7 @@ def test_dashboard_portrait_video_answers_stay_inside_the_call_panel(dashboard_p
     assert page.evaluate("card._phoneView.answers.at(-1)") == {"video": False}
     page.locator(".owner-call .decline").click()
     assert page.evaluate("engine.actions.at(-1)") == ["decline", "studio-device", "mario-call"]
-    assert page.evaluate("engine.closed") == 0
+    assert page.evaluate("host.closes") == 0
 
 
 def test_dashboard_view_handoff_never_changes_the_media_session():
@@ -807,7 +1004,14 @@ def test_two_dashboards_do_not_fight_for_the_video_canvas(dashboard_page):
     }""")
     page.wait_for_function("!!second._phoneView&&!!second._owner()")
     page.evaluate("""()=>{
-      engine.active=true;engine.callId='video-A';engine.endpointId='studio';engine.videoVisible=true;
+      host.pushOwner({...ownerState,state:'in_call',call_id:'video-A',generation:3,sequence:2,revision:2});
+      // Only the video presentation boundary is controlled in this DOM test.
+      // Its correlation comes from the actual accepted server snapshot.
+      Object.defineProperties(engine,{
+        videoVisible:{configurable:true,get:()=>true},
+        callId:{configurable:true,get:()=>engine.softphoneStateFor({endpoint_id:'studio'}).call_id},
+        endpointId:{configurable:true,get:()=>engine.softphoneStateFor({endpoint_id:'studio'}).endpoint_id},
+      });
       engine.dispatchEvent(new Event('state'));engine.dispatchEvent(new Event('state'));
     }""")
     assert page.evaluate("card._phoneView.focusCalls") == 1
@@ -815,23 +1019,138 @@ def test_two_dashboards_do_not_fight_for_the_video_canvas(dashboard_page):
     page.evaluate("()=>{second._openOptions();engine.dispatchEvent(new Event('state'))}")
     assert page.evaluate("engine.videoCanvasOwner===second._phoneView") is True
     assert page.evaluate("card._phoneView.focusCalls") == 1
+    page.evaluate("""()=>{
+      window.focusSuccessor=second._phoneView;
+      window.beforeViewRetirement={closeCount:host.closes,snapshot:engine.softphoneStateFor({endpoint_id:'studio'})};
+      card.remove();
+    }""")
+    assert page.evaluate("engine.videoCanvasOwner===focusSuccessor") is True
+    assert page.evaluate("engine.claimSoftphoneController(focusSuccessor,'device:studio-device')") is True
+    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'})===beforeViewRetirement.snapshot") is True
+    page.evaluate("second.remove()")
+    assert page.evaluate("engine.videoCanvasOwner===null") is True
+    assert page.evaluate("""()=>{
+      const next=document.createElement('div');document.body.append(next);
+      const claimed=engine.claimSoftphoneController(next,'device:studio-device');
+      const released=engine.releaseSoftphoneController(next,'device:studio-device');
+      next.remove();return claimed&&released;
+    }""") is True
+    assert page.evaluate("host.closes===beforeViewRetirement.closeCount") is True
+    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'}).call_id") == "video-A"
 
 
 def test_dashboard_video_answer_respects_the_global_camera_policy():
-    source = (FRONTEND / "voip-stack-card.js").read_text()
-    expression = source.split("const wantsVideo = Boolean(", 1)[1].split("\n        );", 1)[0]
-    script = """
-const assert=require('node:assert/strict');
-const wants=new Function('options','return Boolean('+EXPRESSION+');');
-const check=(global,preference,options)=>wants.call({_softphoneSupportsVideo:()=>true,
- _softphoneSnapshot:{video_camera_send_enabled:global,send_video:preference}},options);
-assert.equal(check(false,true,{sendVideo:true}),false);
-assert.equal(check(true,false,{sendVideo:true}),true);
-assert.equal(check(true,true,{sendVideo:false}),false);
-assert.equal(check(true,true,{}),true);
-assert.equal(check(false,true,{}),false);
-""".replace("EXPRESSION", json.dumps(expression))
-    result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+    """The common answer command uses current policy after mandatory audio setup."""
+    module = FRONTEND / "voip-stack-phone-commands.js"
+    script = r"""
+import assert from 'node:assert/strict';
+import {PhoneCommands} from MODULE;
+const turn = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => {
+  let resolve;
+  const promise = new Promise(yes => { resolve = yes; });
+  return {promise, resolve};
+};
+const cases = [
+  {global: false, preference: true, options: {sendVideo: true}, expected: false},
+  {global: true, preference: false, options: {sendVideo: true}, expected: true},
+  {global: true, preference: true, options: {sendVideo: false}, expected: false},
+  {global: true, preference: true, options: {}, expected: true},
+  {global: false, preference: true, options: {}, expected: false},
+  {global: true, preference: true, options: {videoPermission: false}, expected: false},
+];
+for (const test of cases) {
+  const owner = {endpoint_id: 'desk', device_id: 'desk-device', softphone: true};
+  let current = {...owner, state: 'ringing', direction: 'incoming', call_id: 'incoming',
+    generation: 7, dial_id: 12, can_control: true, can_answer: true,
+    audio_direction: 'sendrecv', video_camera_send_enabled: !test.global,
+    send_video: test.preference, auto_answer: false};
+  const audio = deferred(), ready = deferred();
+  const events = [], services = [];
+  let finished = false, finishes = 0, releases = 0, cameraRequests = 0;
+  const command = new PhoneCommands({
+    accounts: {
+      isBrowser: () => true,
+      info: value => value,
+      read: async () => ({...current}),
+      current: () => current,
+      cached: () => current,
+    },
+    document: {
+      identifier: () => 'document-A',
+      retain: async () => {},
+      associated: () => true,
+      suspended: () => false,
+    },
+    control: {service: async (name, data) => {
+      events.push('service');
+      services.push({name, data});
+    }},
+    media: {
+      acquireIntent: () => true,
+      releaseIntent: () => { releases++; },
+      prepareAudio: async options => {
+        assert.equal(options.needsMicrophone, true);
+        events.push('audio-start');
+        await audio.promise;
+        events.push('audio-prepared');
+      },
+      prepareVideo: () => {
+        cameraRequests++;
+        throw new Error('Optional camera must not gate the answer command');
+      },
+      claim: (callId, endpointId) => {
+        assert.equal(callId, 'incoming');
+        assert.equal(endpointId, 'desk');
+        events.push('media-reserved');
+      },
+      preparePending: (_endpoint, _device, _info, occurrence) => {
+        assert.deepEqual(occurrence, {call_id: 'incoming', generation: 7, dial_id: 12});
+        return {
+          wait: async () => {
+            events.push('wait-ready');
+            await ready.promise;
+          },
+          finish: async keep => {
+            assert.equal(keep, true);
+            finishes++;
+          },
+        };
+      },
+      sync: async () => {},
+    },
+    onChange: () => {},
+    onError: error => { throw error; },
+  });
+  const answer = command.answer(owner, current, test.options).then(value => {
+    finished = true;
+    return value;
+  });
+  await turn();
+  assert.deepEqual(events, ['audio-start']);
+  assert.equal(services.length, 0, 'No acceptance is sent before required audio is prepared');
+  current = {...current, video_camera_send_enabled: test.global};
+  audio.resolve();
+  await turn();
+  assert.equal(services.length, 1);
+  assert.deepEqual(services[0], {name: 'answer', data: {
+    device_id: 'desk-device', call_id: 'incoming', expected_generation: 7,
+    dial_id: 12, media_client_id: 'document-A', send_video: test.expected,
+  }});
+  assert.deepEqual(events, ['audio-start', 'audio-prepared', 'media-reserved', 'service', 'wait-ready']);
+  assert.equal(cameraRequests, 0, 'Optional camera preparation cannot block this command');
+  assert.equal(finished, false, 'The command still observes the mandatory pending audio receipt');
+  ready.resolve();
+  await answer;
+  assert.equal(finished, true);
+  assert.equal(finishes, 1);
+  assert.equal(releases, 1);
+  assert.equal(command.pendingCount, 0);
+  assert.equal(command.answerCount, 0);
+}
+""".replace("MODULE", json.dumps(module.as_uri()))
+    result = subprocess.run(["node", "--input-type=module", "-e", script],
+                            capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -852,37 +1171,41 @@ def test_dashboard_owner_change_clears_the_previous_video_presentation(dashboard
 
 @pytest.mark.browser_real
 @pytest.mark.parametrize("completion", ["resolve", "reject"])
-def test_dashboard_pending_media_sync_cannot_outlive_its_account_binding(dashboard_page, completion):
-    """A real browser drains replacement state after deferred old media work."""
+def test_dashboard_pending_owner_read_cannot_outlive_its_account_binding(dashboard_page, completion):
+    """The real reducer admits replacement state while an old HA query is pending."""
     page = dashboard_page
     page.set_default_timeout(2000)
     page.evaluate("""()=>{
-      window.syncWork=[];
-      window.originalEpoch=card._epoch;
-      engine.dashboardSyncOwner=(owner,state)=>new Promise((resolve,reject)=>{
-        syncWork.push({endpoint:owner.endpoint_id,state,resolve,reject});
+      card.remove();
+      window.readWork=[];
+      hass.callWS=request=>new Promise((resolve,reject)=>{
+        readWork.push({state:host.stateFor(request),resolve,reject});
       });
-      engine.pushOwner({...ownerState,sequence:2,revision:2});
+      document.body.append(card);
+      window.originalEpoch=card._epoch;
     }""")
-    page.wait_for_function("syncWork.length===1")
+    page.wait_for_function("readWork.length===1")
     page.evaluate("""()=>{
       const previous=fixture.phones.find(phone=>phone.endpoint_id==='studio');
       window.ownerState={...ownerState,endpoint_id:'replacement-account',
-        call_id:'replacement-call',sequence:1,revision:1};
-      engine.push({kind:'delta',revision:1,
-        phones:[{...previous,endpoint_id:'replacement-account',name:'Replacement account'}],
-        removed:['studio']});
+        call_id:'replacement-call',generation:1,sequence:1,revision:1};
+      const replacement={...previous,endpoint_id:'replacement-account',name:'Replacement account'};
+      fixture.phones=fixture.phones.map(phone=>phone===previous?replacement:phone);
+      fixtureDevices=fixtureDevices.map(phone=>phone.endpoint_id==='studio'?replacement:phone);
+      host.push({kind:'delta',revision:1,phones:[replacement],removed:['studio']});
+      hass={...hass,entities:{}};card.hass=hass;
     }""")
+    page.wait_for_function("readWork.length===2")
+    page.evaluate("readWork[1].resolve(readWork[1].state)")
     page.wait_for_function("card._ownerSnapshot?.endpoint_id==='replacement-account'")
     assert page.evaluate("card._epoch===originalEpoch")
-    assert page.evaluate("syncWork.length") == 1
-    page.evaluate("completion=>syncWork[0][completion](completion==='reject' ? new Error('Retired synchronization failed') : undefined)", completion)
-    page.wait_for_function("syncWork.length===2")
-    assert page.evaluate("syncWork.map(item=>item.endpoint)") == ["studio", "replacement-account"]
+    assert page.evaluate("readWork.map(item=>item.state.endpoint_id)") == ["studio", "replacement-account"]
+    page.evaluate("completion=>readWork[0][completion](completion==='reject' ? new Error('Retired query failed') : readWork[0].state)", completion)
     assert page.evaluate("card._error") == ""
+    assert page.evaluate("card._ownerSnapshot.endpoint_id") == "replacement-account"
     assert page.locator("h2").inner_text() == "Replacement account"
-    page.evaluate("syncWork[1].resolve()")
-    page.wait_for_function("card._syncPending===false")
+    assert page.evaluate("[engine.callId,engine.hasLocalMedia('replacement-call','replacement-account'),host.closes]") == ["", False, 0]
+    assert page.evaluate("host.serviceCalls.length") == 0
 
 
 @pytest.mark.browser_real
@@ -914,7 +1237,7 @@ def test_dashboard_remount_releases_visual_pending_without_repeating_the_command
     page.wait_for_function("!card._pending")
     assert contact.is_enabled()
     assert page.evaluate("engine.actions") == [["call", "reception-device", "Support desk"]]
-    assert page.evaluate("engine.closed") == 0
+    assert page.evaluate("host.closes") == 0
     contact.click()
     assert page.evaluate("engine.actions.length") == 2
     page.evaluate("finishCommand()")
@@ -951,7 +1274,7 @@ def test_dashboard_failed_device_load_recovers_on_the_same_connection_ready(dash
     page.set_default_timeout(2000)
     page.evaluate("""()=>{
       const devices=card._devices;
-      window.connection=new EventTarget();window.deviceRequests=0;
+      window.connection=new HostConnection();window.deviceRequests=0;
       connection.sendMessagePromise=async()=>{
         deviceRequests++;
         if(deviceRequests===1)throw new Error('Temporary device lookup failure');
@@ -979,7 +1302,7 @@ def test_dashboard_device_load_ignores_the_old_connection_and_keeps_the_new_requ
     page.set_default_timeout(2000)
     page.evaluate("""()=>{
       const devices=card._devices;
-      window.oldConnection=new EventTarget();window.newConnection=new EventTarget();
+      window.oldConnection=new HostConnection();window.newConnection=new HostConnection();
       window.oldRequests=0;window.newRequests=0;
       oldConnection.sendMessagePromise=()=>{
         oldRequests++;
@@ -1039,7 +1362,7 @@ def test_retained_dashboard_and_editor_share_native_catalog_updates(dashboard_pa
     page.evaluate("""()=>{
       window.catalog=card._devices.map(device=>({...device}));
       window.catalogRequests=0;
-      const connection=new EventTarget();
+      const connection=new HostConnection();
       connection.sendMessagePromise=async()=>{
         catalogRequests++;
         return {devices:catalog.map(device=>({...device})),entity_ids:{phonebook:'sensor.renamed_phonebook'}};
@@ -1055,7 +1378,7 @@ def test_retained_dashboard_and_editor_share_native_catalog_updates(dashboard_pa
       window.added={endpoint_id:'new-account',device_id:'new-device',name:'New account',kind:'sip_account',
         state:'idle',availability:'available',calls:[]};
       catalog.push(added);
-      engine.push({kind:'delta',revision:1,phones:[added]});
+      host.push({kind:'delta',revision:1,phones:[added]});
       catalogHass={...catalogHass,entities:{'sensor.new_phone':{entity_id:'sensor.new_phone'}}};
       card.hass=catalogHass;editor.hass=catalogHass;
       card.setConfig({device_id:'new-device'});
@@ -1067,7 +1390,7 @@ def test_retained_dashboard_and_editor_share_native_catalog_updates(dashboard_pa
     page.evaluate("""()=>{
       added={...added,name:'Renamed account',device_id:'renamed-device'};
       catalog=catalog.map(device=>device.endpoint_id===added.endpoint_id?added:device);
-      engine.push({kind:'delta',revision:2,phones:[added]});
+      host.push({kind:'delta',revision:2,phones:[added]});
       catalogHass={...catalogHass,entities:{}};
       card.hass=catalogHass;editor.hass=catalogHass;
       card.setConfig({device_id:'renamed-device'});
@@ -1078,7 +1401,7 @@ def test_retained_dashboard_and_editor_share_native_catalog_updates(dashboard_pa
     assert page.evaluate("editor._devices.some(device=>device.name==='Renamed account')")
     page.evaluate("""()=>{
       catalog=catalog.filter(device=>device.endpoint_id!==added.endpoint_id);
-      engine.push({kind:'delta',revision:3,phones:[],removed:[added.endpoint_id]});
+      host.push({kind:'delta',revision:3,phones:[],removed:[added.endpoint_id]});
       catalogHass={...catalogHass,entities:{}};
       card.hass=catalogHass;editor.hass=catalogHass;
       editor.setConfig({device_id:'renamed-device'});

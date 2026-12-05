@@ -9,12 +9,13 @@ import weakref
 
 import numpy as np
 
+from .audio_codec_context import audio_codec_context
 from .audio_format import AudioFormat, PcmFormat
-from .media.codecs import CODECS
+from .rtp_codecs import CODECS
 
 
 @lru_cache(maxsize=1)
-def _spandsp():
+def _spandsp() -> ctypes.CDLL:
     """Use SpanDSP's public opaque-state API, with no structure/ABI offsets."""
     library = find_library("spandsp")
     if not library:
@@ -38,6 +39,9 @@ class G726Encoder:
         self.spec = CODECS[encoding]
         if self.spec.pyav_decoder != "g726le":
             raise ValueError("Select a standard G726 RTP encoding")
+        if self.spec.decoded_rate is None or self.spec.decoded_channels is None or self.spec.bits_per_sample is None:
+            raise ValueError("G.726 requires its fixed PCM geometry and codeword width")
+        self._bits_per_sample = self.spec.bits_per_sample
         self.audio_format = AudioFormat(self.spec.decoded_rate, PcmFormat.S16LE, self.spec.decoded_channels, frame_ms)
         samples = self.audio_format.sample_rate * frame_ms / 1000
         if not samples.is_integer() or samples < 1 or int(samples) % self.spec.sample_quantum:
@@ -50,9 +54,9 @@ class G726Encoder:
             raise RuntimeError("SpanDSP could not initialize the G.726 encoder")
         self._context = context
         self._finalizer = weakref.finalize(self, self._lib.g726_free, context)
-        self._output = ctypes.create_string_buffer(self._samples * self.spec.bits_per_sample // 8)
+        self._output = ctypes.create_string_buffer(self._samples * self._bits_per_sample // 8)
 
-    def close(self):
+    def close(self) -> None:
         """Release this call's native predictor state exactly once."""
         self._finalizer()
         self._context = None
@@ -81,6 +85,9 @@ class G726Decoder:
         self.spec = CODECS[encoding]
         if self.spec.pyav_decoder != "g726le":
             raise ValueError("Select a standard G726 RTP encoding")
+        if self.spec.decoded_rate is None or self.spec.decoded_channels is None or self.spec.bits_per_sample is None:
+            raise ValueError("G.726 requires its fixed PCM geometry and codeword width")
+        self._bits_per_sample = self.spec.bits_per_sample
         self.audio_format = AudioFormat(self.spec.decoded_rate, PcmFormat.S16LE, self.spec.decoded_channels, frame_ms)
         self._native = encoding == "G726-40"
         if self._native:
@@ -92,33 +99,33 @@ class G726Decoder:
             return
         import av
 
-        self._av = av
-        self._ctx = av.CodecContext.create(self.spec.pyav_decoder, "r")
+        self._packet = av.Packet
+        self._ctx = audio_codec_context(self.spec.pyav_decoder, "r")
         self._ctx.sample_rate = self.spec.decoded_rate
         self._ctx.layout = "mono"
         self._ctx.options = {"bits_per_coded_sample": str(self.spec.bits_per_sample)}
         self._ctx.open()
 
     def decode(self, payload: bytes) -> bytes:
-        quantum_bytes = self.spec.sample_quantum * self.spec.bits_per_sample // 8
+        quantum_bytes = self.spec.sample_quantum * self._bits_per_sample // 8
         if not payload or len(payload) % quantum_bytes:
             raise ValueError("G.726 RTP payload ends inside a codeword/octet quantum")
         if self._native:
             if self._context is None:
                 raise RuntimeError("G.726 decoder is closed")
-            samples = len(payload) * 8 // self.spec.bits_per_sample
+            samples = len(payload) * 8 // self._bits_per_sample
             output = np.empty(samples, dtype=np.int16)
             count = self._lib.g726_decode(self._context, output.ctypes.data, ctypes.c_char_p(payload), len(payload))
             if count != samples:
                 raise ValueError("G.726 decoder returned an incomplete PCM packet")
             return output.astype("<i2", copy=False).tobytes()
-        frames = self._ctx.decode(self._av.Packet(payload))
+        frames = self._ctx.decode(self._packet(payload))
         decoded = b"".join(frame.to_ndarray().reshape(-1).astype("<i2").tobytes() for frame in frames)
-        if len(decoded) != len(payload) * 8 // self.spec.bits_per_sample * 2:
+        if len(decoded) != len(payload) * 8 // self._bits_per_sample * 2:
             raise ValueError("G.726 decoder returned an incomplete PCM packet")
         return decoded
 
-    def close(self):
+    def close(self) -> None:
         if self._native:
             self._finalizer()
             self._context = None

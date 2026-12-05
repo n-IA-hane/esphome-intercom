@@ -26,10 +26,10 @@ sys.meta_path.insert(0, MissingOptionalSdk())
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry, entity_registry
-from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
+from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 from pytest_homeassistant.common import MockConfigEntry
 
 async def main():

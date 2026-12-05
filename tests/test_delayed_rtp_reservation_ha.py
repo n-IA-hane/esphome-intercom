@@ -1,4 +1,12 @@
 """Immediate peer RTP is retained by one existing bridge socket owner."""
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.core.media import sockets as media_sockets
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
 import asyncio
 from dataclasses import replace
 from fractions import Fraction
@@ -9,9 +17,9 @@ import struct
 import pytest
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from tests.test_trunk_calls_ha import lab as lab, sip_test_account, trunks as trunks
 from tests.test_automation_call import application as application
 from tests.support.rtp_samples import receive_l16_samples
@@ -23,7 +31,7 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("finish", ["terminate", "ack-timeout"])
 async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks, monkeypatch, finish):
     """The UAS's first SDP is already public before an ACK chooses the route."""
-    from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+    from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 
     lab = trunks
     signal = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -64,7 +72,7 @@ async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks
         await lab.hass.loop.sock_sendto(signal, request("INVITE", 1), target)
         async with asyncio.timeout(3):
             denied = sip.parse_message(await lab.hass.loop.sock_recv(signal, 16384))
-        assert denied.status_code == 401 and not decoders and not lab.runtime.rtp_port_pool.get("used")
+        assert denied.status_code == 401 and not decoders and not lab.runtime.rtp_port_pool.snapshot().used_ports
         await lab.hass.loop.sock_sendto(signal, request("ACK", 1, to=denied.header("To")), target)
         digest = build_digest_authorization(challenge_header=denied.header("WWW-Authenticate"),
             username=account.username, password=account.password, method="INVITE", uri=uri)
@@ -76,6 +84,9 @@ async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks
                     break
         assert not decoders, "No media decoder may start before the delayed ACK answer"
         assert lab.calls.resource_for(call_id, "relay") is None
+        participant = lab.calls.get_session(call_id).legs[call_id]
+        assert participant.sip_call_id == call_id
+        assert participant.driver.current() and participant.media is None
         port = int(re.search(rb"m=audio (\d+)", response.body)[1])
         payload_type = int(re.search(rb"a=rtpmap:(\d+) L16/16000", response.body)[1])
         raw = rtp.build_packet(rtp.RtpPacket(payload_type, 617, 1000, 0x10203040, b"\x12\x34" * 160))
@@ -96,24 +107,24 @@ async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks
                 while lab.calls.get_session(call_id) is not None:
                     await asyncio.sleep(0.02)
             assert first.fileno() < 0 and not decoders
-            assert not lab.runtime.rtp_port_pool.get("used")
+            assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
-        barrier = lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
+        barrier = lab.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "test_done"))
         if barrier is not None:
             await barrier
         signal.close()
         media.close()
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_both_preanswer_leg_packets_survive_transport_adoption(trunks):
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer
     from .permanent_media_support import make_reserved_relay, close_relay
 
     lab = trunks
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     reservation.bind_audio_sockets()
     sockets = tuple(reservation.audio_socket(port) for port in reservation.ports)
     fds = tuple(sock.fileno() for sock in sockets)
@@ -142,24 +153,25 @@ async def test_both_preanswer_leg_packets_survive_transport_adoption(trunks):
     finally:
         await close_relay(relay)
         reservation.release()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         left.close()
         right.close()
 
 
 async def test_local_receiver_keeps_source_fd_and_new_destination_keeps_queued_first_packet(application, monkeypatch):
-    from custom_components.voip_stack import local_application, media_leg
-    from custom_components.voip_stack.media_connections import PreparedMediaConnection
+    from custom_components.voip_stack.drivers.sip import media_stream
+    from custom_components.voip_stack.ha.media.media_connections import PreparedMediaConnection
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
 
     app, registry, caller, released = application
-    owner = local_application.RtpPortReservation.allocate(app.hass)
+    owner = reserve_rtp_ports(app.hass)
     owner.bind_audio_sockets()
     source, spare = (owner.audio_socket(port) for port in owner.ports)
     source_fd = source.fileno()
     first_payload = struct.pack("!320h", *([2345] * 320))
     first = rtp.build_packet(rtp.RtpPacket(96, 511, 640, 123, first_payload))
     seen, arrived = [], asyncio.Event()
-    original = media_leg._MediaProtocol.datagram_received
+    original = media_stream._MediaProtocol.datagram_received
 
     def receive(protocol, raw, address):
         original(protocol, raw, address)
@@ -167,7 +179,7 @@ async def test_local_receiver_keeps_source_fd_and_new_destination_keeps_queued_f
             seen.append(raw)
             arrived.set()
 
-    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", receive)
+    monkeypatch.setattr(media_stream._MediaProtocol, "datagram_received", receive)
     picker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     picker.bind(("127.0.0.1", 0))
     picker.setblocking(False)
@@ -225,92 +237,127 @@ async def test_local_receiver_keeps_source_fd_and_new_destination_keeps_queued_f
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("finish", ["digit", "cancel"])
-async def test_reserved_dtmf_reader_borrows_then_returns_same_fd(trunks, finish):
-    from custom_components.voip_stack.dtmf import DtmfCollector
-    from custom_components.voip_stack.media_ports import RtpPortReservation
+async def test_reserved_dtmf_input_keeps_the_permanent_socket_for_its_next_consumer(trunks, finish):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg
+    from custom_components.voip_stack.pbx.call.dtmf import DigitPolicy, DtmfSource
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, peer_audio_contract
 
     lab = trunks
-    owner = RtpPortReservation.allocate(lab.hass)
+    owner = reserve_rtp_ports(lab.hass)
     owner.bind_audio_sockets()
-    borrowed = owner.audio_socket(owner.ports[0])
+    port = owner.ports[0]
+    borrowed = owner.audio_socket(port)
     fd = borrowed.fileno()
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.2", 0))
-    collector = DtmfCollector(host="0.0.0.0", port=owner.ports[0], payload_type=101,
-        routes={"5": "Desk"}, timeout=1, remote_host="127.0.0.2", rtp_socket=borrowed)
-    task = asyncio.create_task(collector.collect())
-    transport = None
+    contract = peer_audio_contract(RtpPeer("127.0.0.2", peer.getsockname()[1], 96,
+        AudioFormat(16000, frame_ms=20), dtmf_payload_type=101), call_id="reserved-input")
+    audio = acquire_audio_leg(lab.hass, contract, port, reservation=owner)
+    session = lab.calls.upsert("reserved-input", state="ringing")
+    application = SimpleNamespace(session=session)
+    session.control.bind_application(application)
+    acquisition = session.dtmf_input.acquire(application, source=DtmfSource.CALLER)
+    def receive(report):
+        if report.first:
+            session.dtmf_input.feed(report.digit, source=DtmfSource.CALLER, application=application)
+    attached = audio.prepare_consumer(application, on_dtmf=receive).commit()
+    task = asyncio.create_task(acquisition.collect(DigitPolicy(maximum=1, total_timeout=1)))
     try:
+        owner.release()
+        await audio.start()
+        assert audio.transport.get_extra_info("socket").fileno() == fd
         if finish == "digit":
             raw = rtp.build_packet(rtp.RtpPacket(101, 12, 160, 123, bytes([5, 0x8A, 0, 160])))
-            peer.sendto(raw, ("127.0.0.1", owner.ports[0]))
-            assert await asyncio.wait_for(task, 2) == ("5", "Desk")
+            peer.sendto(raw, ("127.0.0.1", port))
+            assert (await asyncio.wait_for(task, 2)).digits == "5"
         else:
             await asyncio.sleep(0)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-        assert borrowed.fileno() == fd and owner.audio_socket(owner.ports[0]) is borrowed
-        assert not lab.hass.loop.remove_reader(fd), "Collector must remove its reader before the next owner"
+        acquisition.close()
+        attached.detach()
+        assert borrowed.fileno() == fd
+        assert audio.transport.get_extra_info("socket").fileno() == fd
         queue = asyncio.Queue()
-
-        class Receiver(asyncio.DatagramProtocol):
-            def datagram_received(self, raw, _addr):
-                queue.put_nowait(raw)
-
-        moved = owner.take_audio_socket(owner.ports[0])
-        transport, _ = await lab.hass.loop.create_datagram_endpoint(Receiver, sock=moved)
-        assert transport.get_extra_info("socket").fileno() == fd
-        peer.sendto(b"next-media-owner", ("127.0.0.1", owner.ports[0]))
-        assert await asyncio.wait_for(queue.get(), 1) == b"next-media-owner"
-        assert queue.empty()
+        audio.prepare_consumer(object(), on_dtmf=lambda report: queue.put_nowait(report.digit)
+            if report.first else None).commit()
+        raw = rtp.build_packet(rtp.RtpPacket(101, 13, 320, 123, bytes([6, 0x8A, 0, 160])))
+        peer.sendto(raw, ("127.0.0.1", port))
+        assert await asyncio.wait_for(queue.get(), 1) == "6"
+        assert queue.empty() and session.dtmf_input.active is None
+        assert audio.transport.get_extra_info("socket").fileno() == fd
     finally:
+        acquisition.close()
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        if transport is not None:
-            transport.close()
+        await audio.close()
+        await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         owner.release()
         peer.close()
-        await asyncio.sleep(0)
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monkeypatch):
+async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monkeypatch, hass_admin_user):
     from types import SimpleNamespace
-    from custom_components.voip_stack import audio_ws
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.local_call_media import LocalAudioContract
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.core.media import audio_ws
+    from custom_components.voip_stack.ha.media.document import prepare_document_endpoint
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
+    from .native_document_test_inputs import register_documents
     from .test_retained_browser_video_handoff_ha import attach_recipient_audio
 
     lab = trunks
-    owner = RtpPortReservation.allocate(lab.hass)
+    owner = reserve_rtp_ports(lab.hass)
     owner.bind_audio_sockets()
     source = owner.audio_socket(owner.ports[0])
     fd = source.fileno()
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.2", 0))
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-    invite = LocalAudioContract("browser-reserved", "127.0.0.2", peer.getsockname()[1], fmt, fmt,
-        remote_sdp=f"v=0\r\nc=IN IP4 127.0.0.2\r\nm=audio {peer.getsockname()[1]} RTP/AVP 96\r\na=rtpmap:96 L16/16000/1\r\na=ptime:20\r\n",
-        source_host="127.0.0.2")
+    invite = SipInvite(
+        source_host="127.0.0.2",
+        source_port=5060,
+        request_uri=sip.SipUri("reservation-browser", "127.0.0.1", 5060),
+        caller_uri=sip.SipUri("reserved-source", "127.0.0.2", 5060),
+        target="reservation-browser",
+        caller="Reserved source",
+        call_id="browser-reserved",
+        cseq="1 INVITE",
+        remote_sdp=(f"v=0\r\nc=IN IP4 127.0.0.2\r\n"
+            f"m=audio {peer.getsockname()[1]} RTP/AVP 96\r\n"
+            "a=rtpmap:96 L16/16000/1\r\na=ptime:20\r\n").encode(),
+        send_format=fmt,
+        recv_format=fmt,
+        remote_rtp_host="127.0.0.2",
+        remote_rtp_port=peer.getsockname()[1],
+        initial_response_sent=True,
+    )
     endpoint = PhoneEndpoint(endpoint_id="reservation-browser", name="Reservation browser",
         username="reservation-browser", device_id="reservation-browser-device",
         kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}))
-    lab.runtime.endpoints.register(endpoint)
+    document_id = "reserved-browser-owner"
+    await register_documents(lab, [endpoint], hass_admin_user, [document_id])
     with lab.calls.state_operation():
-        call = lab.calls.upsert(invite.call_id, state="in_call", owner="ha_softphone",
-            endpoint_id=endpoint.endpoint_id)
-        lab.calls.claim_endpoint(invite.call_id, endpoint.endpoint_id, role="destination")
-        lab.calls.observe_leg(call.call_id, call.call_id, role="caller", state="in_call",
+        call = lab.calls.upsert(invite.call_id, state="connecting", owner="router")
+        lab.calls.observe_leg(call.call_id, call.call_id, kind=LegKind.SIP, role="caller", state="in_call",
             sip_call_id=invite.call_id, generation=call.generation)
-        lab.calls.observe_leg(call.call_id, f"browser:{endpoint.endpoint_id}",
-            role="ha_softphone", endpoint_id=endpoint.endpoint_id, state="in_call",
-            generation=call.generation)
-        lab.calls.attach_media(call.call_id, {"invite": invite, "endpoint_id": endpoint.endpoint_id,
-            "local_rtp_port": owner.ports[0], "rtp_reservation": owner})
+        lab.calls.set_pending_invite(call.call_id, invite)
+        lab.calls.attach_media(call.call_id, {
+            "invite": invite,
+            "final_response_sent": True,
+            "local_rtp_port": owner.ports[0],
+            "rtp_reservation": owner,
+        }, provisional=True)
+    source_leg = call.legs[call.call_id]
+    source_driver = source_leg.driver
+    prepared = prepare_document_endpoint(lab.hass, call, endpoint.endpoint_id, document_id)
     raw = rtp.build_packet(rtp.RtpPacket(96, 718, 640, 99, struct.pack("!320h", *([3456] * 320))))
     peer.sendto(raw, ("127.0.0.1", owner.ports[0]))
     assert source.recv(4096, socket.MSG_PEEK) == raw
@@ -324,38 +371,66 @@ async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monk
 
     monkeypatch.setattr(lab.hass.loop, "create_datagram_endpoint", create)
     tasks = []
+    connection = None
+
+    async def connect():
+        nonlocal connection
+        await prepared.wait_ready()
+        connection = await prepare_participant_connection(
+            call, source_driver, prepared.leg.driver)
+        connection.commit(publish=lambda _relay: prepared.adopt_connection(connection.receipt))
+        await connection.complete()
+
+    command = asyncio.create_task(connect())
     try:
         session, browser = await attach_recipient_audio(
             SimpleNamespace(lab=lab, call_id=invite.call_id, tasks=tasks), endpoint,
-            client_id="reserved-browser-owner")
+            client_id=document_id, ready=False, command=command)
+        assert session.frame_audio is prepared.audio
+        assert lab.runtime.rtp_port_pool.snapshot().used_ports == set(owner.ports)
+        assert not command.done() and not adopted
+        assert source.recv(4096, socket.MSG_PEEK) == raw
+        browser.send_ready()
+        await asyncio.wait_for(command, 2)
+        assert prepared.committed and connection.receipt.current
         owner.release()
-        assert session.audio_leg.stream.rtp_socket is source
+        assert call.legs[source_leg.leg_id] is source_leg and source_leg.driver is source_driver
+        assert source_leg.media.audio.stream.rtp_socket is source
         # Playback retains the SIP quantum at the card's native 48 kHz clock.
         frame = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 2))
         assert len(frame) == 960 * 2
         samples = struct.unpack("<960h", frame)
         assert all(abs(value - 3456) <= 3 for value in samples[64:])
         assert adopted == [fd] and owner.audio_socket(owner.ports[0]) is None
-        assert session.audio_leg.counters["rtp_rx"] == 1
+        assert source_leg.media.audio.counters["rtp_rx"] == 1
         assert browser.audio.empty()
+        barrier = lab.calls.request_termination(
+            invite.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+        await barrier
+        assert await asyncio.wait_for(asyncio.gather(*tasks), 2) == [None]
+        assert browser.closed and prepared.audio.closed
+        assert source.fileno() < 0 and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
+        if not command.done():
+            command.cancel()
+        await asyncio.gather(command, return_exceptions=True)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         owner.release()
         peer.close()
-        barrier = lab.calls.request_termination(invite.call_id, TerminationIntent.from_external("test_done"))
+        barrier = lab.calls.request_termination(invite.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         if barrier is not None:
             await barrier
         await asyncio.sleep(0)
-        assert source.fileno() < 0 and not lab.runtime.rtp_port_pool.get("used")
+        assert source.fileno() < 0 and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("route_kind", ["direct", "group"])
 async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions(trunks, monkeypatch, route_kind):
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack import media_leg
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.drivers.sip import media_stream
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
 
     lab = trunks
@@ -389,11 +464,15 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     def signal(raw, address):
         message = sip.parse_message(raw)
         if message.status_code == 200 and "INVITE" in message.header("CSeq") and message.body and "source_raw" not in observed:
+            observed["source_offer"] = message.body
             port = int(re.search(rb"m=audio (\d+)", message.body)[1])
             pt = int(re.search(rb"a=rtpmap:(\d+) L16/16000", message.body)[1])
             observed["source_offer_ptime"] = float(re.search(rb"a=ptime:([\d.]+)", message.body)[1])
             observed["source_offer_maxptime"] = sdp.parse_sdp(message.body)["maxptime"]
             reservation = lab.calls.artifacts_for(caller.dialog_ids.call_id).delayed_offer_ports
+            source_call = lab.calls.get_session(caller.dialog_ids.call_id)
+            observed["source_participant"] = source_call.legs[caller.dialog_ids.call_id]
+            observed["source_driver"] = observed["source_participant"].driver
             observed["source_port"], observed["source_fd"] = port, reservation.audio_socket(port).fileno()
             observed["source_raw"] = rtp.build_packet(rtp.RtpPacket(pt, 718, 1600, 901, source_pcm))
             media.sendto(observed["source_raw"], ("127.0.0.1", port))
@@ -411,14 +490,14 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
             phone.rtp_socket.sendto(observed["destination_raw"], ("127.0.0.1", port))
 
     monkeypatch.setattr(phone, "datagram_received", receive_phone)
-    original_packet = media_leg._MediaProtocol.datagram_received
+    original_packet = media_stream._MediaProtocol.datagram_received
 
     def received_packet(protocol, raw, address):
         if raw in (observed.get("source_raw"), observed.get("destination_raw")):
             consumed.append(raw)
         original_packet(protocol, raw, address)
 
-    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", received_packet)
+    monkeypatch.setattr(media_stream._MediaProtocol, "datagram_received", received_packet)
     caller.transport, caller.protocol = await lab.hass.loop.create_datagram_endpoint(lambda: protocol, local_addr=("127.0.0.2", 0))
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
     native_send = caller.transport.sendto
@@ -435,10 +514,17 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
         result = await caller.invite(target=target, remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], delayed_offer=True, timeout=3)
         assert result == "in_call"
         assert caller.dialog.send_format.encoding == caller.dialog.recv_format.encoding == "L16"
-        # The late offer's receive preference drives our TX. Our receive
-        # preference remains 20 ms; offer/answer need not be symmetric.
-        assert caller.dialog.send_format.frame_ms == observed["source_offer_ptime"]
-        assert caller.dialog.recv_format.frame_ms == 20
+        # The late offer prefers 48 kHz. Its 20 ms preference would exceed the
+        # sender's 1200 byte budget, so TX uses 10 ms/960 bytes. Our 16 kHz receiver
+        # still asks for 20 ms; the two directions have independent contracts.
+        preferred = sdp.offered_pcm_formats(observed["source_offer"])[0]
+        assert (preferred.encoding, preferred.sample_rate, preferred.channels,
+            preferred.frame_ms) == ("L16", 48000, 1, 20)
+        assert observed["source_offer_ptime"] == 20
+        assert (caller.dialog.send_format.payload_type, caller.dialog.send_format.encoding,
+            caller.dialog.send_format.sample_rate, caller.dialog.send_format.channels,
+            caller.dialog.send_format.frame_ms) == (preferred.payload_type, "L16", 48000, 1, 10)
+        assert (caller.dialog.recv_format.sample_rate, caller.dialog.recv_format.frame_ms) == (16000, 20)
         assert observed["source_offer_maxptime"] >= 20
         await asyncio.wait_for(phone.invited.wait(), 3)
 
@@ -486,6 +572,12 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
             to_source = await receive_source_frame()
         assert to_destination == source_pcm and to_source
         relay = lab.calls.resource_for(caller.dialog_ids.call_id, "relay")
+        session = lab.calls.get_session(caller.dialog_ids.call_id)
+        source_leg = session.legs[caller.dialog_ids.call_id]
+        assert source_leg is observed["source_participant"]
+        assert source_leg.driver is observed["source_driver"] and source_leg.driver.current()
+        assert sum(leg.sip_call_id == caller.dialog_ids.call_id
+            for leg in session.legs.values()) == 1
         assert relay.left_port == observed["source_port"]
         assert relay.left_transport.get_extra_info("socket").fileno() == observed["source_fd"]
         assert consumed.count(observed["source_raw"]) == consumed.count(observed["destination_raw"]) == 1
@@ -493,21 +585,27 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         media.close()
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("failed_bind", [1, 2])
-async def test_delayed_bind_failure_rejects_before_sdp_and_releases_all(trunks, monkeypatch, failed_bind):
-    from custom_components.voip_stack import media_ports
+async def test_delayed_bind_failure_rejects_before_sdp_and_releases_all(trunks, monkeypatch, failed_bind, tmp_path):
+    import json
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.call.termination import TerminationInitiator
+    from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
 
     lab = trunks
     opened, attempts, final_responses = [], [], []
-    binder = media_ports.bind_sip_audio_socket
+    datagrams, records = [], []
+    unsubscribe = lab.calls.subscribe_committed(records.append)
+    endpoint = sip_endpoint_manager(lab.hass).udp_server.endpoint
+    binder = media_sockets.bind_sip_audio_socket
 
     def bind(port):
         attempts.append(port)
@@ -517,7 +615,7 @@ async def test_delayed_bind_failure_rejects_before_sdp_and_releases_all(trunks, 
         opened.append(sock)
         return sock
 
-    monkeypatch.setattr(media_ports, "bind_sip_audio_socket", bind)
+    monkeypatch.setattr(media_sockets, "bind_sip_audio_socket", bind)
     account = sip_test_account(lab, "bedroom1")
     caller = SipCallClient(local_ip="127.0.0.2", local_name="Bind failure caller",
         local_uri_user=account.username, username=account.username, password=account.password,
@@ -526,6 +624,7 @@ async def test_delayed_bind_failure_rejects_before_sdp_and_releases_all(trunks, 
     original = protocol.datagram_received
 
     def receive(raw, address):
+        datagrams.append(("received", address, bytes(raw)))
         response = sip.parse_message(raw)
         if response.status_code is not None and response.status_code >= 200 and "INVITE" in response.header("CSeq"):
             final_responses.append(response)
@@ -534,6 +633,13 @@ async def test_delayed_bind_failure_rejects_before_sdp_and_releases_all(trunks, 
     protocol.datagram_received = receive
     caller.transport, caller.protocol = await lab.hass.loop.create_datagram_endpoint(lambda: protocol, local_addr=("127.0.0.2", 0))
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
+    sendto = caller.transport.sendto
+
+    def send(raw, address=None):
+        datagrams.append(("sent", address, bytes(raw)))
+        sendto(raw, address)
+
+    monkeypatch.setattr(caller.transport, "sendto", send)
     try:
         await caller.invite(target="bedroom0", remote_host="127.0.0.1",
             remote_sip_port=lab.runtime.transport_config["sip_port"], delayed_offer=True, timeout=3)
@@ -542,19 +648,59 @@ async def test_delayed_bind_failure_rejects_before_sdp_and_releases_all(trunks, 
         assert all(response.status_code == 480 and not response.body
             and not response.header("X-Voip-Stack-Decline-Reason")
             for response in final_responses[1:])
+        assert len(final_responses) == 2, "One challenge and one admitted terminal response"
+        response = final_responses[-1]
+        call_id = response.header("Call-ID")
+        acknowledgements = [sip.parse_message(raw) for direction, _address, raw in datagrams
+            if direction == "sent" and raw.startswith(b"ACK ")]
+        assert len(acknowledgements) == 2
+        acknowledgement = acknowledgements[-1]
+        assert acknowledgement.header("Call-ID") == call_id
+        assert acknowledgement.header("CSeq").split()[0] == response.header("CSeq").split()[0]
+        ack_via = sip.parse_via(acknowledgement.header("Via"))
+        response_via = sip.parse_via(response.header("Via"))
+        assert ack_via.branch == response_via.branch
+        assert (ack_via.host, ack_via.port) == (response_via.host, response_via.port)
+        async with asyncio.timeout(2):
+            while call_id in endpoint.completed_invites:
+                await asyncio.sleep(0)
+        assert endpoint.snapshot()["pending_invite_error_acks"] == 0
+        assert endpoint.snapshot()["pending_transactions"] == 0
+        assert endpoint.snapshot()["active_dialogs"] == 0
+        assert records[-1].call_id == call_id
+        assert records[-1].cause is TerminalReason.TRANSPORT_UNREACHABLE
+        assert records[-1].snapshot.termination_intent.initiator is TerminationInitiator.MEDIA
+        assert len(records[-1].snapshot.legs) == 1
+        assert records[-1].snapshot.legs[0].sip_call_id == call_id
         assert all(sock.fileno() < 0 for sock in opened)
         assert not lab.phones[0].invites
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await caller.close()
+        unsubscribe()
+        index = []
+        for number, (direction, address, raw) in enumerate(datagrams):
+            filename = f"sip-{number:03d}.datagram"
+            (tmp_path / filename).write_bytes(raw)
+            message = sip.parse_message(raw)
+            index.append({
+                "direction": direction,
+                "endpoint": address,
+                "file": filename,
+                "call_id": message.header("Call-ID"),
+                "cseq": message.header("CSeq"),
+                "via": message.header("Via"),
+                "branch": sip.parse_via(message.header("Via")).branch,
+            })
+        (tmp_path / "sip-datagrams.json").write_text(json.dumps(index, indent=2) + "\n")
 
 
 @pytest.mark.parametrize("outcome", ["tcp-bind-fails", "cancel-after-udp-bind"])
 async def test_endpoint_startup_publishes_one_owner_and_releases_partial_listeners(lab, monkeypatch, outcome):
-    from custom_components.voip_stack import endpoint_runtime
-    from custom_components.voip_stack.pbx_runtime import RuntimePhase
-    from custom_components.voip_stack.runtime_data import sip_endpoint_manager
-    from custom_components.voip_stack.sip_tcp_server import SipTcpServer
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.pbx.runtime.state import RuntimePhase
+    from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+    from custom_components.voip_stack.drivers.sip.sip_tcp_server import SipTcpServer
 
     # The media lab starts with a synthetic active call registry. This
     # endpoint startup starts with the same unloaded state as config setup.
@@ -569,11 +715,11 @@ async def test_endpoint_startup_publishes_one_owner_and_releases_partial_listene
         owner = lab.runtime.sip
         manager = sip_endpoint_manager(lab.hass)
         assert owner.phase is RuntimePhase.ACTIVE
-        assert owner.component("udp_listener") is owner.component("tcp_listener") is manager
-        assert owner.component("registrar") is not None
-        assert owner.component("sip_application") is manager.request_router
-        assert callable(owner.refer_call) and callable(owner.ring_conference_members_from_ha)
-        assert callable(owner.start_ring_group_from_ha)
+        assert _integration_services(lab.hass).get("udp_listener") is _integration_services(lab.hass).get("tcp_listener") is manager
+        assert _integration_services(lab.hass).get("registrar") is not None
+        assert _integration_services(lab.hass).get("sip_application") is manager.request_router
+        assert callable(owner.refer_call)
+        assert lab.runtime.plan is not None
         owners.append(owner)
         if outcome == "cancel-after-udp-bind":
             await asyncio.Future()
@@ -610,7 +756,7 @@ async def test_endpoint_startup_publishes_one_owner_and_releases_partial_listene
         manager = sip_endpoint_manager(lab.hass)
         assert replacement is not owners[0] and replacement.phase is RuntimePhase.ACTIVE
         assert manager.udp_server is not None and manager.tcp_server is not None
-        assert callable(replacement.forward_call)
+        assert lab.runtime.forwarding.registry is replacement and callable(lab.runtime.forwarding.forward)
     finally:
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     assert lab.runtime.sip is None

@@ -10,15 +10,16 @@ from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack import automation_context, trigger
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.ha.automation import automation_context
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.fixture
 def registry(monkeypatch):
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     registry.activate()
     monkeypatch.setattr(automation_context, "call_registry", lambda _: registry)
     monkeypatch.setattr(trigger, "call_registry", lambda _: registry)

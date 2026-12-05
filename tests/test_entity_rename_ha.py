@@ -51,9 +51,9 @@ async def test_phone_entity_rename_preserves_identity(
         PhoneEndpointSendVideoSwitch,
     )
     from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.authorization import _require_endpoint_permission
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.web.authorization import _require_endpoint_permission
 
     endpoint = PhoneEndpoint(
         endpoint_id="desk",
@@ -145,8 +145,8 @@ async def test_phone_entity_rename_preserves_identity(
 async def test_shared_entity_permissions_follow_registry_not_name(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.authorization import require_websocket_control
-    from custom_components.voip_stack.entity_identity import (
+    from custom_components.voip_stack.ha.web.authorization import require_websocket_control
+    from custom_components.voip_stack.ha.runtime.entity_identity import (
         shared_entity_ids,
         phonebook_state,
     )
@@ -196,10 +196,10 @@ async def test_shared_entity_permissions_follow_registry_not_name(
 async def test_esphome_rename_updates_owned_roles_without_adopting_device(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.esphome_state_bridge import (
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.presentation.esphome_state_bridge import (
         register_state_event_bridge,
     )
     from homeassistant.helpers import device_registry as dr
@@ -269,7 +269,7 @@ async def test_shared_entity_rename_keeps_subscriptions(
 ) -> None:
     from custom_components.voip_stack.event import VoipStackCallEvent
     from custom_components.voip_stack.sensor import VoipPhonebookSensor
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
 
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
@@ -277,7 +277,7 @@ async def test_shared_entity_rename_keeps_subscriptions(
         entity = VoipStackCallEvent(hass, entry)
         role = "call_event"
     else:
-        from custom_components.voip_stack.phonebook_coordinator import PhonebookCoordinator
+        from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
         entity = VoipPhonebookSensor(PhonebookCoordinator(hass, None))
         role = "phonebook"
     platform = EntityPlatform(

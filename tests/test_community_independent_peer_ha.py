@@ -1,5 +1,11 @@
 """Community packetization witnesses through independent SIPp and native HA."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import hashlib
 import json
@@ -11,16 +17,21 @@ import socket
 import shlex
 import struct
 import subprocess
-from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import WSMessage, WSMsgType
 
-from custom_components.voip_stack import audio_ws_view, softphone_originate
-from custom_components.voip_stack.audio_ws import decode_audio_frame, encode_audio_frame
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import dump_roster_json
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame, encode_audio_frame
+from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from tests.native_document_test_inputs import (
+    DocumentBoundary, begin_call, drain_tasks, register_documents,
+)
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks
 from tests.test_sip_capabilities_ha import wait_until
 
@@ -28,30 +39,84 @@ pytestmark = [pytest.mark.ha, pytest.mark.live, pytest.mark.skipif(not os.enviro
     reason="Independent PCAP playback requires an explicitly configured SIPp with raw socket access")]
 
 
-class BrowserSink:
-    """Collect the production browser wire frames without a fake HA module."""
-    def __init__(self):
-        self.audio = asyncio.Queue()
-        self.messages = asyncio.Queue()
-        self.ready = asyncio.Event()
+class BrowserSink(DocumentBoundary):
+    """Use the maintained document boundary, grant and READY handshake."""
 
-    async def send_json(self, value):
-        self.ready.set()
+    @property
+    def audio(self):
+        return self.frames
 
-    async def send_bytes(self, value):
-        await self.audio.put(bytes(value))
 
-    def force_close(self):
-        pass
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        value = await self.messages.get()
-        if value is None:
-            raise StopAsyncIteration
-        return value
+async def assert_station_pcm(browser, native, expected, evidence):
+    """Keep exact decoder bytes and independently check the native WS clock."""
+    wire = native.contract.recv_format
+    assert wire.max_frame_ms >= 40
+    capture = parse_audio_format_token(browser.contracts[-1]["tx_format"])
+    playback = parse_audio_format_token(browser.contracts[-1]["rx_format"])
+    assert (capture.sample_rate, capture.frame_ms) == (48000, 10)
+    assert (playback.sample_rate, playback.frame_ms) == (48000, 20)
+    decoded, errors = [], []
+    remove = native.observe_pcm(lambda pcm, fmt: decoded.append((bytes(pcm), fmt)), errors.append)
+    feed = asyncio.create_task(feed_browser_tone(browser, capture))
+    frames = []
+    try:
+        async with asyncio.timeout(4):
+            while sum(len(pcm) for pcm, _fmt in decoded) < len(expected):
+                frame = decode_audio_frame(await browser.frames.get())
+                assert len(frame) == playback.nominal_frame_bytes
+                frames.append(frame)
+        # Render the final decoded packet through the real connection clock.
+        async with asyncio.timeout(1):
+            for _ in range(5):
+                frame = decode_audio_frame(await browser.frames.get())
+                assert len(frame) == playback.nominal_frame_bytes
+                frames.append(frame)
+        assert not errors
+        actual = b"".join(pcm for pcm, _fmt in decoded)
+        assert actual == expected
+        assert all(fmt.sample_rate == wire.sample_rate for _pcm, fmt in decoded)
+        (evidence / "native-decoder-received.s16le").write_bytes(actual)
+        rendered = b"".join(frames)
+        (evidence / "browser-received.s16le").write_bytes(rendered)
+        reference = await asyncio.to_thread(subprocess.run, ["ffmpeg", "-hide_banner",
+            "-loglevel", "error", "-f", "s16le", "-ar", str(wire.sample_rate), "-ac", "1",
+            "-i", "pipe:0", "-ar", str(playback.sample_rate), "-f", "s16le", "pipe:1"],
+            input=expected, capture_output=True, check=True)
+        (evidence / "independent-browser-reference.s16le").write_bytes(reference.stdout)
+        samples = struct.unpack("<%dh" % (len(rendered) // 2), rendered)
+        reference_samples = struct.unpack("<%dh" % (len(reference.stdout) // 2), reference.stdout)
+        nonzero = [i for i, sample in enumerate(samples) if sample]
+        assert nonzero
+        start, stop = nonzero[0], nonzero[-1] + 1
+        assert playback.sample_rate * .78 <= stop - start <= playback.sample_rate * .82
+        signal = samples[start:stop]
+        # The independent 48 kHz reference also has finite-stream filter
+        # transients. Measure the sustained tone, retaining the entire
+        # decoder byte equality and 800 ms rendered-span checks above.
+        central = signal[playback.sample_rate // 10:playback.sample_rate * 7 // 10]
+        crossings = [i for i in range(1, len(central)) if central[i - 1] <= 0 < central[i]]
+        tone = playback.sample_rate * (len(crossings) - 1) / (crossings[-1] - crossings[0])
+        assert abs(tone - 500) < 1
+        # Compare the central 600 ms to an independent resampler. Boundary
+        # silence and resampler filter delay do not alter the decoder oracle.
+        width = playback.sample_rate * 3 // 5
+        observed = signal[playback.sample_rate // 10:][:width:6]
+        offset = playback.sample_rate // 10
+        errors_by_phase = [sum((value - reference_samples[offset + phase + i * 6]) ** 2
+            for i, value in enumerate(observed)) / sum(value * value for value in observed)
+            for phase in range(playback.sample_rate // 500)]
+        normalized_error = min(errors_by_phase)
+        assert normalized_error < .002
+        return {"receive_capacity_ms": wire.max_frame_ms, "sip_frame_ms": wire.frame_ms,
+            "native_received_samples": len(actual) // 2,
+            "native_sample_sha256": hashlib.sha256(actual).hexdigest(),
+            "browser_received_frames": len(frames), "browser_signal_samples": len(signal),
+            "browser_tx_format": capture.wire_token(), "browser_rx_format": playback.wire_token(),
+            "measured_tone_hz": tone, "independent_resample_normalized_squared_error": normalized_error}
+    finally:
+        remove()
+        feed.cancel()
+        await asyncio.gather(feed, return_exceptions=True)
 
 
 def start_capture(evidence):
@@ -68,12 +133,16 @@ async def feed_browser_tone(browser, audio_format):
     rate = audio_format.sample_rate
     count = audio_format.nominal_frame_bytes // 2
     position = 0
+    loop = asyncio.get_running_loop()
+    deadline = loop.time()
     while True:
         pcm = struct.pack("<%dh" % count, *(round(8000 * math.sin(2 * math.pi * 450 * (position + i) / rate))
             for i in range(count)))
         await browser.messages.put(WSMessage(WSMsgType.BINARY, encode_audio_frame(pcm), ""))
         position += count
-        await asyncio.sleep(audio_format.frame_ms / 1000)
+        # Model the capture clock without adding generation cost to each quantum.
+        deadline += audio_format.frame_ms / 1000
+        await asyncio.sleep(max(0, deadline - loop.time()))
 
 
 def captured_peer_tone(path, encoding):
@@ -232,11 +301,10 @@ User-Agent: {user_agent}
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("encoding,route", [("PCM", "registered"), ("PCM", "static"), ("PCMU", "static")])
-async def test_sipp_40ms_station_audio_reaches_native_browser_owner(trunks, tmp_path, monkeypatch, encoding, route):
+async def test_sipp_40ms_station_audio_reaches_native_browser_owner(trunks, tmp_path, hass_admin_user, encoding, route):
     """Exercise real peer RTP, negotiated receive capacity and complete teardown."""
     lab = trunks
-    from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs = {}
     lab.runtime.trunk_config = {}
@@ -251,7 +319,7 @@ async def test_sipp_40ms_station_audio_reaches_native_browser_owner(trunks, tmp_
         peer_port = probe.getsockname()[1]
     ua = "Dahua UAC/3.0 VTO2111D-P-S2 V4.700.0.3" if encoding == "PCM" else "Hikvision-community-witness"
     metadata = {"sip_profile": "dahua", "dahua_audio": "pcm"} if encoding == "PCM" else {}
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     if route == "registered":
         registrar.enabled = True
         registrar.update_accounts([SipAccount("door", "Community door", "isolated-test-only")])
@@ -274,11 +342,15 @@ async def test_sipp_40ms_station_audio_reaches_native_browser_owner(trunks, tmp_
         assert rows and rows[0].metadata["sip_profile"] == "dahua"
         lab.roster.extend(rows)
     else:
-        lab.roster.append(RosterEntry("Community door", sip_uri=f"sip:door@127.0.0.1:{peer_port}", metadata=metadata))
+        entry = config_entry(lab.hass)
+        replace_contacts(lab.hass, entry, [*contact_dicts(entry),
+            {"id": "community-door", "name": "Community door",
+             "sip_uri": f"sip:door@127.0.0.1:{peer_port}", "metadata": metadata}])
     lab.runtime.directory.replace(lab.roster)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    assert lab.runtime.transport_config["advertise_host"] == "127.0.0.1"
+    document_id = "community-media-owner"
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
     expected = await asyncio.to_thread(media_pcap, evidence / "source.pcap", encoding)
     scenario = evidence / "station.xml"
     uas_scenario(scenario, encoding, evidence / "source.pcap", ua)
@@ -290,8 +362,7 @@ async def test_sipp_40ms_station_audio_reaches_native_browser_owner(trunks, tmp_
         "-error_file", str(evidence / "sipp-errors.log")], cwd=evidence,
         stdout=(evidence / "sipp.log").open("w"), stderr=subprocess.STDOUT)
     browser = BrowserSink()
-    media_task = None
-    feed_task = None
+    tasks = []
     result = {"candidate": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "candidate_diff_sha256": hashlib.sha256(subprocess.check_output(["git", "diff"])).hexdigest(), "encoding": encoding, "route": route,
         "scope": "native HA public outgoing browser service to independent SIPp peer",
@@ -299,59 +370,37 @@ async def test_sipp_40ms_station_audio_reaches_native_browser_owner(trunks, tmp_
     try:
         await asyncio.sleep(.15)
         assert process.poll() is None, (evidence / "sipp.log").read_text()
-        await lab.hass.services.async_call("voip_stack", "call", {"device_id": source.device_id,
-            "destination": "Community door"}, blocking=True)
-        def client():
-            call_id = lab.runtime.endpoints.require(source.endpoint_id).active_call_id
-            return lab.calls.sip_client_for(call_id) if call_id else None
-        await wait_until(lambda: client() is not None and client().dialog is not None)
-        active = client()
-        session = audio_ws_view._active_softphone_media_session(lab.hass, source.endpoint_id)
-        assert session is not None
-        assert session.recv_format.encoding == encoding
-        assert session.recv_format.frame_ms == (20 if encoding == "PCM" else 10)
-        assert session.recv_format.max_frame_ms >= 40
-        result["receive_capacity_ms"] = session.recv_format.max_frame_ms
-        media_task = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, session,
-            endpoint_id=source.endpoint_id))
-        await asyncio.wait_for(browser.ready.wait(), 2)
-        feed_task = asyncio.create_task(feed_browser_tone(browser, session.send_format.audio_format))
-        frame_count = 800 // session.recv_format.frame_ms
-        chunks = [decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 2)) for _ in range(frame_count)]
-        actual = b"".join(chunks)
-        frame_bytes = session.recv_format.audio_format.nominal_frame_bytes
-        assert all(len(chunk) == frame_bytes for chunk in chunks)
-        assert actual == expected
-        (evidence / "browser-received.s16le").write_bytes(actual)
-        samples = struct.unpack("<%dh" % (len(actual) // 2), actual)
-        crossings = [index for index in range(1, len(samples)) if samples[index - 1] <= 0 < samples[index]]
-        measured_tone = session.recv_format.audio_format.sample_rate * (len(crossings) - 1) / (crossings[-1] - crossings[0])
-        assert abs(measured_tone - 500) < 1
-        result.update(received_frames=len(chunks), received_samples=len(actual)//2,
-            measured_tone_hz=measured_tone, sample_sha256=hashlib.sha256(actual).hexdigest())
-        feed_task.cancel()
-        await asyncio.gather(feed_task, return_exceptions=True)
-        feed_task = None
-        await browser.messages.put(None)
-        await asyncio.wait_for(media_task, 2)
-        media_task = None
+        session, _document, command = await begin_call(lab, source, "Community door",
+            document_id, context, tasks, boundary=browser)
+        await command
+        def confirmed_client():
+            return next((leg.dialog for leg in session.legs.values()
+                if leg.dialog is not None and getattr(leg.dialog, "dialog", None) is not None), None)
+        await wait_until(lambda: confirmed_client() is not None)
+        active = confirmed_client()
+        assert active is not None
+        await wait_until(lambda: active.audio_media is not None and session.answer_committed)
+        native = active.audio_media
+        assert native.contract.recv_format.encoding == encoding
+        # SIPp advertises a=ptime:20 for both encodings; the document
+        # capture quantum is independently checked as 10 ms in HELLO.
+        assert native.contract.recv_format.frame_ms == 20
+        result.update(await assert_station_pcm(browser, native, expected, evidence))
+        browser.force_close()
+        await drain_tasks(tasks)
         await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": source.device_id}, blocking=True)
         await wait_until(lambda: not lab.calls.sessions)
         assert await asyncio.to_thread(process.wait, 4) == 0, (evidence / "sipp.log").read_text()
         assert not lab.calls.endpoint_claims_snapshot()
-        assert not lab.calls.sip_clients_snapshot()
+        assert not sip_calls.sip_clients_snapshot(lab.calls)
         assert not lab.calls.client_watchers_snapshot()
         assert not lab.calls.relays_snapshot()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert active.dialog is None and active.audio_rtp_socket is None
         result["resources_zero"] = result["passed"] = True
     finally:
-        if feed_task is not None:
-            feed_task.cancel()
-            await asyncio.gather(feed_task, return_exceptions=True)
-        if media_task is not None:
-            await browser.messages.put(None)
-            await asyncio.wait_for(media_task, 2)
+        browser.force_close()
+        await drain_tasks(tasks)
         if lab.runtime.endpoints.require(source.endpoint_id).active_call_id:
             await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": source.device_id}, blocking=True)
         if process.poll() is None:

@@ -14,7 +14,7 @@ from .voip_phase1_support import _load_audio_ws_runtime_module, _load_intercom_m
 
 
 def test_debug_helpers_import_without_resolving_home():
-    source = Path(__file__).resolve().parents[1] / "custom_components/voip_stack/debug_capture.py"
+    source = Path(__file__).resolve().parents[1] / "custom_components/voip_stack/core/utilities/debug_capture.py"
     spec = importlib.util.spec_from_file_location("debug_capture_without_home", source)
     module = importlib.util.module_from_spec(spec)
     with patch.object(Path, "home", side_effect=AssertionError("HA media must not depend on HOME")):
@@ -23,7 +23,7 @@ def test_debug_helpers_import_without_resolving_home():
 
 async def test_relay_writes_private_capture_in_selected_media_directory(tmp_path):
     audio = _load_intercom_module("audio_format")
-    bridge = _load_intercom_module("sip_rtp_bridge")
+    bridge = _load_intercom_module("drivers.sip.sip_rtp_bridge")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
     directory = tmp_path / "media" / "voip_stack" / "debug"
     relay = make_memory_relay(
@@ -44,9 +44,9 @@ async def test_relay_writes_private_capture_in_selected_media_directory(tmp_path
 @pytest.mark.parametrize("destination_available", [False, True])
 async def test_unavailable_capture_does_not_interrupt_rtp_or_cleanup(tmp_path, destination_available, caplog):
     audio = _load_intercom_module("audio_format")
-    bridge = _load_intercom_module("sip_rtp_bridge")
+    bridge = _load_intercom_module("drivers.sip.sip_rtp_bridge")
     rtp = _load_intercom_module("rtp")
-    captures = _load_intercom_module("debug_capture")
+    captures = _load_intercom_module("core.utilities.debug_capture")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
     directory = tmp_path / "blocked" if destination_available else None
     relay = make_memory_relay(
@@ -107,7 +107,7 @@ def test_browser_capture_writes_only_in_selected_media_directory(tmp_path):
 
 async def test_unwritable_browser_capture_releases_background_writer(tmp_path, monkeypatch, caplog):
     view = _load_audio_ws_runtime_module()
-    captures = _load_intercom_module("debug_capture")
+    captures = _load_intercom_module("core.utilities.debug_capture")
     audio = _load_intercom_module("audio_format")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
     capture = view._DebugAudioCapture("unwritable", directory=tmp_path / "media" / "debug",
@@ -136,7 +136,7 @@ async def test_unwritable_browser_capture_releases_background_writer(tmp_path, m
     ({}, None),
 ])
 def test_capture_uses_configured_archive_media_root(directories, expected):
-    paths = _load_intercom_module("media_paths")
+    paths = _load_intercom_module("ha.runtime.storage_paths")
     hass = SimpleNamespace(config=SimpleNamespace(media_dirs=directories))
     with patch.object(Path, "home", side_effect=AssertionError("HOME must not select HA media")):
         assert paths.archive_path(hass) == expected

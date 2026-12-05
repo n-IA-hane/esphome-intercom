@@ -8,28 +8,37 @@ from unittest.mock import Mock
 
 import pytest
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.composition import conference
+from custom_components.voip_stack.ha.media import local_call_media
+from custom_components.voip_stack.apps.conference import room as mixer_room
+from custom_components.voip_stack.core.media import rtp_audio_receiver
+from custom_components.voip_stack.drivers.sip import sip_rtp_bridge
+from custom_components.voip_stack.core import rtp, sdp
+from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.drivers.sip.sip_client import rtp_payload_to_pcm
+
 from .permanent_media_support import (
     attach_runtime,
     make_memory_audio_leg,
     make_memory_relay,
 )
-from .voip_phase1_support import _load_intercom_module as _load_module
 
 
 @pytest.fixture
 async def media_owners():
     """Use real owners and port leases, with only the UDP boundary in memory."""
-    registry = _load_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     hass = SimpleNamespace(data={}, loop=asyncio.get_running_loop())
     runtime = attach_runtime(hass, registry)
-    port_lease = _load_module("media_ports").RtpPortLease
     owned, relays = [], []
 
     def own(audio):
-        audio.stream.lease = port_lease.acquire(hass, audio.local_port)
+        audio.stream.lease = runtime.rtp_port_pool.retain(audio.local_port)
         call_id = audio.contract.call_id
         registry.upsert(call_id, owner="sip_bridge", state="in_call")
-        leg = registry.add_leg(call_id, call_id, role="caller", state="in_call")
+        leg = registry.add_leg(call_id, call_id, kind=LegKind.SIP, role="caller", state="in_call")
         registry.attach_leg_media(call_id, call_id, "audio", audio)
         owned.append((leg, audio, audio.transport, audio.stream.lease))
         assert leg.media.audio is audio
@@ -52,19 +61,17 @@ async def media_owners():
             await asyncio.gather(*(leg.close("test_complete") for leg, *_ in owned))
         for leg, audio, transport, lease in owned:
             assert leg.closed and audio.closed and transport.closed and lease.released
-        assert not runtime.rtp_port_pool.get("used")
-        assert not runtime.rtp_port_pool.get("leases")
+        assert not runtime.rtp_port_pool.snapshot().used_ports
+        assert not runtime.rtp_port_pool.snapshot().lease_counts
         assert not registry.media_legs
 
 
 def _formats():
-    sdp = _load_module("sdp")
     return (sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20),
             sdp.RtpPcmFormat(97, "PCM", 16000, 1, 20))
 
 
 def _packet(pt=97, sequence=1, *, timestamp=None, payload=None):
-    rtp = _load_module("rtp")
     return rtp.build_packet(rtp.RtpPacket(
         payload_type=pt, sequence=sequence,
         timestamp=(sequence - 1) * 320 if timestamp is None else timestamp,
@@ -94,8 +101,7 @@ def _assert_owner_retained(audio, previous):
 
 
 async def test_relay_normalizes_alternate_codec_and_preserves_single_codec_passthrough(media_owners):
-    relay_module = _load_module("sip_rtp_bridge")
-    rtp = _load_module("rtp")
+    relay_module = sip_rtp_bridge
     pcmu, pcm = _formats()
     left = relay_module.RtpPeer("127.0.0.2", 40000, 0, pcmu.audio_format,
                                rtp_format=pcmu, send_rtp_format=pcmu, inbound_rtp_formats=(pcmu, pcm))
@@ -138,8 +144,8 @@ async def test_relay_normalizes_alternate_codec_and_preserves_single_codec_passt
 
 
 async def test_relay_codec_update_retains_only_bounded_receive_overlap(monkeypatch, media_owners):
-    module = _load_module("sip_rtp_bridge")
-    receiver_module = _load_module("rtp_audio_receiver")
+    module = sip_rtp_bridge
+    receiver_module = rtp_audio_receiver
     now = [100.0]
     monkeypatch.setattr(receiver_module, "monotonic", lambda: now[0])
     pcmu, pcm = _formats()
@@ -156,9 +162,9 @@ async def test_relay_codec_update_retains_only_bounded_receive_overlap(monkeypat
     relay.left_media.stream.receive(_packet(), (left.host, left.port))
     assert not relay.left_to_right_passthrough
     assert len(sent) == 1
-    packet = _load_module("rtp").parse_packet(sent[0][0])
+    packet = rtp.parse_packet(sent[0][0])
     assert packet.payload_type == pcmu.payload_type
-    _assert_signal(_load_module("sip_client").rtp_payload_to_pcm(packet.payload, pcmu))
+    _assert_signal(rtp_payload_to_pcm(packet.payload, pcmu))
     now[0] += 61
     relay.left_media.stream.receive(_packet(sequence=2), (left.host, left.port))
     assert len(sent) == 1
@@ -169,9 +175,7 @@ async def test_relay_codec_update_retains_only_bounded_receive_overlap(monkeypat
 
 
 async def test_multiple_allowed_codecs_preserve_opus_bytes_and_clock_after_codec_switch(media_owners):
-    module = _load_module("sip_rtp_bridge")
-    rtp = _load_module("rtp")
-    sdp = _load_module("sdp")
+    module = sip_rtp_bridge
     opus = sdp.RtpPcmFormat(106, "OPUS", 48000, 2, 20)
     pcmu, _pcm = _formats()
     left = module.RtpPeer("127.0.0.2", 40000, 106, opus.audio_format,
@@ -206,20 +210,18 @@ async def test_multiple_allowed_codecs_preserve_opus_bytes_and_clock_after_codec
 
 
 async def test_conference_accepts_alternate_codec_into_existing_mixer_fifo(media_owners):
-    conference = _load_module("conference")
-    local = _load_module("local_call_media")
     pcmu, pcm = _formats()
-    contract = local.LocalAudioContract("call", "127.0.0.2", 40000, pcmu, pcmu,
+    contract = LocalAudioContract("call", "127.0.0.2", 40000, pcmu, pcmu,
                                        recv_formats=(pcmu, pcm), source_host="127.0.0.2")
     audio = media_owners.own(make_memory_audio_leg(contract))
     permanent = _owner_state(audio)
     room = conference.ConferenceRoom(media_owners.hass, name="Test", local_ip="127.0.0.1")
-    leg = conference._ConferenceLeg("call", "Door", "sip", media=audio,
+    leg = mixer_room.ConferenceLeg("call", "Door", "sip", media=audio,
         control=media_owners.registry.get_session("call").control)
     room.legs["call"] = leg
     leg.attachment = audio.connect_pcm(
         leg, lambda frame, _format: room._receive_pcm(leg, frame),
-        pcm_format=conference.CONFERENCE_FORMAT,
+        pcm_format=mixer_room.CONFERENCE_FORMAT,
         on_discontinuity=lambda: room._clear_input(leg),
     )
     fifo = leg.in_fifo
@@ -244,15 +246,17 @@ async def test_conference_accepts_alternate_codec_into_existing_mixer_fifo(media
 
 
 async def test_local_assist_media_accepts_alternate_codec_without_new_transport(media_owners):
-    module = _load_module("local_call_media")
+    module = local_call_media
     pcmu, pcm = _formats()
-    invite = module.LocalAudioContract("call", "127.0.0.2", 40000, pcmu, pcmu,
+    invite = LocalAudioContract("call", "127.0.0.2", 40000, pcmu, pcmu,
                                       recv_formats=(pcmu, pcm), source_host="127.0.0.2")
     audio = media_owners.own(make_memory_audio_leg(invite))
     permanent = _owner_state(audio)
-    session = module.LocalCallMedia(media_owners.hass, invite=invite,
-                                   local_rtp_port=42000, reservation=None,
-                                   on_complete=None, audio_leg=audio)
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    session = bind_local_call_media(
+        media_owners.hass, invite=invite, port=audio, reservation=None,
+        session_id=invite.call_id, leg_id=invite.call_id, on_complete=None,
+    )
     # Only the application task is idle. Admission, decoder, converter and
     # consumer token are the same permanent engine used by the live adapter.
     session._attachment = audio.connect_pcm(

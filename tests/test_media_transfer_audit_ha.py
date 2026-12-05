@@ -1,26 +1,37 @@
 """Real SIP calls preserve ownership through card startup and adoption failures."""
 
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from contextlib import asynccontextmanager
 import struct
 
 import pytest
 
-from custom_components.voip_stack import audio_ws_view, browser_application_handoff
-from custom_components.voip_stack.account_runtime import recompute_account_availability
+from custom_components.voip_stack.drivers.ws import document_connections
+from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
-from custom_components.voip_stack.directory_runtime import compose_directory_entries, routing_snapshot
-from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.ha_bindings import HaCardBindings
-from custom_components.voip_stack.local_call_media import LocalCallMedia
-from custom_components.voip_stack.owned_sip_source import OwnedSipSource
-from custom_components.voip_stack.phone_config import endpoint_from_subentry
-from custom_components.voip_stack.phone_endpoint import EndpointKind
-from custom_components.voip_stack.store import config_entry, sip_accounts
+from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries, routing_snapshot
+from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
+from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
+from custom_components.voip_stack.ha.configuration.store import config_entry, sip_accounts
 from .test_account_consolidation_ha import add_phone as add_native_account
-from .test_browser_pcm_edge_ha import WebSocketBoundary
+from .browser_document_test_inputs import connect_browser
+from .document_media_test_inputs import connected_document, document_context
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
@@ -36,8 +47,13 @@ async def add_card(runtime, identity, bindings, user):
     })
     endpoint = endpoint_from_subentry(entry, subentry)
     runtime.runtime.endpoints.register(endpoint)
-    async_ensure_endpoint_device(runtime.hass, entry, endpoint, runtime.runtime.endpoints)
-    registrar = runtime.calls.component("registrar")
+    device = async_ensure_endpoint_device(runtime.hass, entry, endpoint, runtime.runtime.endpoints)
+    assert device is not None
+    from homeassistant.helpers import entity_registry as er
+    er.async_get(runtime.hass).async_get_or_create(
+        "event", "voip_stack", f"{identity}_call", config_entry=entry, device_id=device.id,
+    )
+    registrar = _integration_services(runtime.hass).get("registrar")
     previous = dict(registrar.accounts)
     contacts = {name: tuple(registrar.registered_contacts(name)) for name in previous}
     account = next(account for account in sip_accounts(runtime.hass) if account.username == identity)
@@ -45,6 +61,8 @@ async def add_card(runtime, identity, bindings, user):
     assert all(registrar.accounts[name] == value for name, value in previous.items())
     assert all(tuple(registrar.registered_contacts(name)) == value for name, value in contacts.items())
     await bindings.async_set_popup_binding(user.id, identity + "-binding", endpoint.endpoint_id, True)
+    connect_browser(runtime.runtime, endpoint.endpoint_id, document_id=endpoint.endpoint_id + "-owner",
+        user_id=user.id)
     recompute_account_availability(runtime.hass, endpoint.endpoint_id)
     # Add only this account's real composed row. The lab's caller, contacts,
     # queues and trunks retain their original fixture ownership and routing.
@@ -93,29 +111,34 @@ async def card_accounts(queue_lab, hass_admin_user):
 @asynccontextmanager
 async def incoming_card_call(runtime, card):
     caller, audio = await runtime.caller()
-    watcher = None
+    watcher = answer = None
     call_id = ""
+    document_id = card.endpoint_id + "-owner"
     try:
         assert await caller.invite(target=card.username, remote_host="127.0.0.1",
             remote_sip_port=runtime.runtime.transport_config["sip_port"], timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
-        await runtime.hass.services.async_call("voip_stack", "answer", {
-            "device_id": card.device_id, "call_id": call_id, "media_client_id": card.endpoint_id + "-owner"},
-            blocking=True)
-        assert await caller.wait_for_final(timeout=3) == "in_call"
-        watcher = asyncio.create_task(caller.wait_for_dialog_termination())
-        session = runtime.calls.get_session(call_id)
-        assert session is not None and session.live
-        yield caller, audio, session
+        answer = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "answer", {
+            "device_id": card.device_id, "call_id": call_id, "media_client_id": document_id},
+            blocking=True, context=document_context(runtime.runtime, card.endpoint_id, document_id)))
+        async with connected_document(runtime, card.endpoint_id, document_id,
+                command=answer, call_id=call_id):
+            await asyncio.wait_for(answer, 3)
+            assert await caller.wait_for_final(timeout=3) == "in_call"
+            watcher = asyncio.create_task(caller.wait_for_dialog_termination())
+            session = runtime.calls.get_session(call_id)
+            assert session is not None and session.live
+            yield caller, audio, session
     finally:
         if call_id and (current := runtime.calls.get_session(call_id)) is not None and current.live:
-            await runtime.calls.request_termination(call_id, TerminationIntent.from_external("audit_test_cleanup"))
+            await runtime.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "audit_test_cleanup"))
         if call_id:
             await wait_until(lambda: runtime.calls.get_session(call_id) is None)
-        if watcher is not None:
-            if not watcher.done():
-                watcher.cancel()
-            await asyncio.gather(watcher, return_exceptions=True)
+        for task in (watcher, answer):
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -125,7 +148,7 @@ async def test_unlimited_ring_card_answer_without_websocket_resumes_original_cal
     target = await card_accounts("audit-stalled-card")
     assert target.policy.ringing_timeout is None
     # This changes only the technical owner deadline, never the ring policy.
-    monkeypatch.setattr(browser_application_handoff, "BROWSER_MEDIA_START_TIMEOUT", 0.05)
+    monkeypatch.setattr(document_connections, "BROWSER_MEDIA_START_TIMEOUT", 0.05)
     transfer = None
     async with incoming_card_call(runtime, original) as (caller, _audio, session):
         identity = (caller.dialog_ids.call_id, caller.dialog_ids.local_tag, caller.dialog_ids.remote_tag)
@@ -133,11 +156,17 @@ async def test_unlimited_ring_card_answer_without_websocket_resumes_original_cal
         try:
             transfer = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "transfer", {
                 "device_id": original.device_id, "call_id": session.call_id,
-                "destination": target.username}, blocking=True, return_response=True))
-            await wait_until(lambda: runtime.calls.artifact_for(session.call_id, "pending_route") is not None)
-            await runtime.hass.services.async_call("voip_stack", "answer", {
-                "device_id": target.device_id, "call_id": session.call_id,
-                "media_client_id": target.endpoint_id + "-owner"}, blocking=True)
+                "destination": target.username}, blocking=True, return_response=True,
+                context=document_context(runtime.runtime, original.endpoint_id, original.endpoint_id + "-owner")))
+            await wait_until(lambda: session.artifacts.dial_attempt is not None
+                and any(offer.leg.endpoint_id == target.endpoint_id
+                    for offer in session.artifacts.dial_attempt.offers.pending.values()))
+            from homeassistant.exceptions import ServiceValidationError
+            with pytest.raises(ServiceValidationError):
+                await runtime.hass.services.async_call("voip_stack", "answer", {
+                    "device_id": target.device_id, "call_id": session.call_id,
+                    "media_client_id": target.endpoint_id + "-owner"}, blocking=True,
+                    context=document_context(runtime.runtime, target.endpoint_id, target.endpoint_id + "-owner"))
             result = await asyncio.wait_for(transfer, 5)
             assert not result["success"]
             assert session.live and session.owner == "ha_softphone"
@@ -154,7 +183,7 @@ async def test_unlimited_ring_card_answer_without_websocket_resumes_original_cal
 
 @asynccontextmanager
 async def outgoing_reserved_card_call(runtime, card):
-    from custom_components.voip_stack.const import CONF_SIP_VIDEO
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
     from .test_video_originate_unknown_ha import set_configured_video_policy
 
     entry = config_entry(runtime.hass)
@@ -165,58 +194,67 @@ async def outgoing_reserved_card_call(runtime, card):
     runtime.runtime.transport_config[CONF_SIP_VIDEO] = True
     await runtime.hass.async_block_till_done()
     call_id = ""
+    document_id = card.endpoint_id + "-owner"
+    start = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "call", {
+        "device_id": card.device_id, "destination": "bedroom0",
+        "media_client_id": document_id, "send_video": False, "receive_video": True},
+        blocking=True, context=document_context(runtime.runtime, card.endpoint_id, document_id)))
     try:
-        # A declined video offer leaves the accepted audio on the same
-        # permanent SIP leg, independently of any later browser consumer.
-        await runtime.hass.services.async_call("voip_stack", "call", {
-            "device_id": card.device_id, "destination": "bedroom0",
-            "media_client_id": card.endpoint_id + "-owner",
-            "send_video": False, "receive_video": True}, blocking=True)
-        call_id = runtime.runtime.endpoints.require(card.endpoint_id).active_call_id
-        assert call_id
-        await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
-        session = runtime.calls.get_session(call_id)
-        client = runtime.calls.sip_client_for(call_id)
-        assert client is not None and client.dialog is not None
-        assert client.audio_media is not None and not client.audio_media.closed
-        assert client.audio_media.stream.rtp_socket.fileno() >= 0
-        assert client.dialog.video_format is None
-        yield client, runtime.phones[0].rtp_socket, session
+        async with connected_document(runtime, card.endpoint_id, document_id, command=start) as document:
+            call_id = document.media.call_id
+            await asyncio.wait_for(start, 3)
+            await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
+            session = runtime.calls.get_session(call_id)
+            browser_leg = find_document_participant(session, card.endpoint_id, media_client_id=document_id)
+            assert browser_leg is not None
+            from custom_components.voip_stack.pbx.bridge.participation import select_participant
+            peer = select_participant(session, peer_of=browser_leg.leg_id)
+            client = peer.dialog
+            assert client is not None and client.dialog is not None
+            assert client.audio_media is not None and not client.audio_media.closed
+            assert client.audio_media.stream.rtp_socket.fileno() >= 0
+            assert client.dialog.video_format is None
+            yield client, runtime.phones[0].rtp_socket, session, document
     finally:
         if call_id and (current := runtime.calls.get_session(call_id)) is not None and current.live:
-            await runtime.calls.request_termination(call_id, TerminationIntent.from_external("audit_test_cleanup"))
+            await runtime.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "audit_test_cleanup"))
         if call_id:
             await wait_until(lambda: runtime.calls.get_session(call_id) is None)
+        if not start.done():
+            start.cancel()
+        await asyncio.gather(start, return_exceptions=True)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_failed_application_adoption_keeps_original_reservation_and_udp_usable(queue_lab, card_accounts, monkeypatch):
     runtime = queue_lab
     card = await card_accounts("audit-adoption-card")
-    worker = None
-    async with outgoing_reserved_card_call(runtime, card) as (_caller, audio, session):
-        source = OwnedSipSource.capture(runtime.hass, session, card.endpoint_id)
-        assert source is not None and source.active is None
+    async with outgoing_reserved_card_call(runtime, card) as (client, audio, session, document):
+        leg = sip_calls.client_leg_for(runtime.calls, client, call_id=session.call_id)
+        assert leg is not None and leg.driver is not None
+        source = await leg.driver.acquire_source()
         media = source.audio_leg
         lease = media.stream.lease
         assert lease is not None and not lease.released
         descriptor = runtime.calls.resource_for(session.call_id, "softphone_media")
-        assert source.client is not None and media is source.client.audio_media
-        assert source.local_port == lease.port
+        assert media is client.audio_media and media.local_port == lease.port
         original = media.stream.rtp_socket
         assert original is not None and original.fileno() >= 0
         original_fd = original.fileno()
         owner_state = (media.sender, media.encoder, media.receiver, media.attachment,
             media.stream.rtcp_socket.fileno())
+
         async def installation_failure(_self):
             raise OSError("deterministic endpoint installation failure")
+
         async def complete(reason):
-            await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external(reason))
+            await runtime.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, reason))
+
         with monkeypatch.context() as context:
             context.setattr(LocalCallMedia, "prepare", installation_failure)
             with pytest.raises(OSError, match="endpoint installation"):
-                await source.adopt_application(complete)
-        assert not source.adopted and not lease.released
+                await leg.driver.prepare_application(complete)
+        assert not lease.released and media.attachment.current
         assert owner_state == (media.sender, media.encoder, media.receiver, media.attachment,
             media.stream.rtcp_socket.fileno())
         assert original.fileno() == original_fd
@@ -228,26 +266,16 @@ async def test_failed_application_adoption_keeps_original_reservation_and_udp_us
                               *([1700] * (fmt.audio_format.nominal_frame_bytes // 2))))
         encoder.close()
         wire = rtp.build_packet(rtp.RtpPacket(fmt.payload_type, 100, 0, 0x552299, payload))
-        await runtime.hass.loop.sock_sendto(audio, wire, ("127.0.0.1", source.local_port))
-        connection = audio_ws_view._active_softphone_media_session(runtime.hass, card.endpoint_id)
-        browser = WebSocketBoundary()
-        try:
-            worker = asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, browser,
-                connection, endpoint_id=card.endpoint_id))
-            received = await asyncio.wait_for(browser.audio.get(), 2)
-            assert received and session.live
-            assert not lease.released
-        finally:
-            if worker is not None:
-                worker.cancel()
-                await asyncio.gather(worker, return_exceptions=True)
+        await runtime.hass.loop.sock_sendto(audio, wire, ("127.0.0.1", media.local_port))
+        received = await document.receive_signal()
+        assert received and session.live and not lease.released
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_parking_commits_canonical_application_party_to_original_card(queue_lab, card_accounts):
-    from custom_components.voip_stack.parking import get_parking_lot, park_call
-    from custom_components.voip_stack.store import config_entry
-    from custom_components.voip_stack.const import CALL_EVENT
+    from custom_components.voip_stack.ha.composition.parking import get_parking_lot, park_call
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 
     runtime = queue_lab
     entry = config_entry(runtime.hass)
@@ -257,7 +285,7 @@ async def test_parking_commits_canonical_application_party_to_original_card(queu
     remove = runtime.hass.bus.async_listen(CALL_EVENT, lambda event: projections.append(dict(event.data)))
     try:
         async with incoming_card_call(runtime, card) as (_caller, _audio, session):
-            await park_call(runtime.hass, session.call_id, card.endpoint_id, slot="701")
+            await park_call(runtime.hass, session, card.endpoint_id, slot="701")
             async with asyncio.timeout(1):
                 while not any(p.get("endpoint_id") == card.endpoint_id
                               and p.get("reason") == "forwarded" for p in projections):

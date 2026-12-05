@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
 import importlib.util
 import struct
 import sys
@@ -984,7 +986,7 @@ class H264SdpTest(unittest.TestCase):
                 self.assertEqual(sdp.offered_video_formats(offer), [])
 
     def test_offer_and_answer_negotiate_h264_mode_one(self) -> None:
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.10",
             "192.168.1.10",
             40000,
@@ -1006,7 +1008,7 @@ class H264SdpTest(unittest.TestCase):
         self.assertEqual(parsed["media_port"], 40002)
 
     def test_h264_answer_may_use_a_different_dynamic_payload_type(self) -> None:
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -1054,7 +1056,7 @@ class H264SdpTest(unittest.TestCase):
             sdp.DEFAULT_VIDEO_FORMATS[2].fmtp,
             "max-fr=20;max-fs=3600",
         )
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.10",
             "192.168.1.10",
             40000,
@@ -1089,7 +1091,7 @@ class H264SdpTest(unittest.TestCase):
                 "max-fs=1200;max-mbps=36000;x-example=kept"
             ),
         )
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -1115,7 +1117,7 @@ class H264SdpTest(unittest.TestCase):
         self.assertIn("max-mbps=36000", reparsed[0].fmtp)
 
     def test_answer_rejects_video_with_port_zero_when_disabled(self) -> None:
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.20",
             "192.168.1.20",
             41000,
@@ -1124,7 +1126,7 @@ class H264SdpTest(unittest.TestCase):
             video_port=41002,
             video_format=sdp.DEFAULT_H264_FORMAT,
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         assert audio is not None
         answer = sdp.build_answer_directional(
             "192.168.1.10",
@@ -1157,7 +1159,7 @@ class H264SdpTest(unittest.TestCase):
             "a=sendrecv\r\n"
         )
         video = sdp.negotiate_h264(offer)
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         assert video is not None and audio is not None
         answer = sdp.build_answer_directional(
             "192.168.1.10",
@@ -1240,7 +1242,7 @@ class H264SdpTest(unittest.TestCase):
             "m=video 41002 RTP/AVPF 103\r\n"
             "a=rtpmap:103 VP8/90000\r\na=rtcp-mux\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         video = sdp.negotiate_video(offer)
         self.assertIsNotNone(audio)
         self.assertIsNotNone(video)
@@ -1270,7 +1272,7 @@ class H264SdpTest(unittest.TestCase):
             "a=rtpmap:103 VP8/90000\r\n"
             "a=rtcp-mux\r\na=rtcp-mux-only\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
 
         self.assertIsNotNone(audio)
         self.assertIsNone(sdp.parse_video_sdp(offer))
@@ -1297,7 +1299,7 @@ class H264SdpTest(unittest.TestCase):
             "m=audio 41000 RTP/AVP 96\r\n"
             "a=rtpmap:96 L16/16000/1\r\na=ptime:20\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         assert audio is not None
 
         answer = sdp.build_answer_directional(
@@ -1336,7 +1338,7 @@ class H264SdpTest(unittest.TestCase):
             "a=rtcp:53020 IN IP6 2001:db8::22\r\n"
         )
         self.assertIsNotNone(
-            sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+            media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         )
         self.assertIsNone(sdp.parse_video_sdp(offer))
 
@@ -1349,7 +1351,7 @@ class H264SdpTest(unittest.TestCase):
             "a=rtpmap:103 VP8/90000\r\n"
             "a=rtcp-fb:103 nack pli\r\na=sendonly\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         video = sdp.negotiate_video(offer)
         assert audio is not None and video is not None
         answer = sdp.build_answer_directional(
@@ -1378,7 +1380,7 @@ class H264SdpTest(unittest.TestCase):
             "a=rtcp-fb:103 goog-remb\r\n"
             "a=rtcp-fb:103 NACK PLI\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         video = sdp.negotiate_video(offer)
         assert audio is not None and video is not None
         self.assertEqual(video.rtcp_feedback, ("nack pli", "ccm fir"))
@@ -1409,7 +1411,7 @@ class H264SdpTest(unittest.TestCase):
             "a=rtpmap:105 H263-1998/90000\r\n"
             "a=sendonly\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         video = sdp.negotiate_video(offer, accepted_encodings=("H263P",))
         assert audio is not None and video is not None
         answer = sdp.build_answer_directional(
@@ -1482,7 +1484,7 @@ class H264SdpTest(unittest.TestCase):
             "a=fmtp:103 profile-level-id=42e01f;packetization-mode=1\r\n"
         )
         self.assertEqual(sdp.offered_h264_formats(offer), [])
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         assert audio is not None
         answer = sdp.build_answer_directional(
             "192.168.1.10",
@@ -1540,7 +1542,7 @@ class H264SdpTest(unittest.TestCase):
             max_framerate=3,
         )
 
-        answer = sdp.build_offer_directional(
+        answer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -2046,7 +2048,7 @@ class H264SdpTest(unittest.TestCase):
             "a=rtpmap:102 H264/90000\r\n"
             "a=fmtp:102 packetization-mode=1;profile-level-id=42e01f\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         self.assertIsNotNone(audio)
         self.assertEqual(sdp.negotiate_h264(offer), None)
         assert audio is not None
@@ -2085,7 +2087,7 @@ class H264SdpTest(unittest.TestCase):
             "m=audio 41002 RTP/AVP 97\r\n"
             "a=rtpmap:97 L16/16000/1\r\na=ptime:20\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         assert audio is not None
         answer = sdp.build_answer_directional(
             "192.168.1.10",
@@ -2107,7 +2109,7 @@ class H264SdpTest(unittest.TestCase):
             "m=audio 41000 RTP/AVP 97\r\n"
             "a=rtpmap:97 L16/16000/1\r\na=ptime:20\r\n"
         )
-        audio = sdp.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
+        audio = media_inputs.negotiate_directional(offer, self.AUDIO_FORMATS, self.AUDIO_FORMATS)
         assert audio is not None
         answer = sdp.build_answer_directional(
             "192.168.1.10",

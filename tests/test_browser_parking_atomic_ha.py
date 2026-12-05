@@ -4,10 +4,12 @@ import asyncio
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack import parking, media_connections
-from custom_components.voip_stack.local_call_media import LocalCallMedia
-from custom_components.voip_stack.media_leg import MediaConnection
-from custom_components.voip_stack.parking_lot import ParkingError
+from custom_components.voip_stack.ha.composition import parking
+from custom_components.voip_stack.pbx import park as parking_owner
+from custom_components.voip_stack.ha.media import media_connections
+from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
+from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
+from custom_components.voip_stack.pbx.park import ParkingError
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations,
     verify_browser_media, verify_picked_up_pcm,
@@ -29,14 +31,15 @@ async def test_browser_parking_fault_restores_live_worker_policy_and_public_retr
     state = source_call
     calls = state.lab.calls
     session = calls.get_session(state.call_id)
+    control = session.control
     media_owner = calls.get_leg_media(state.call_id, state.client.dialog_ids.call_id)
     before = identity(media_owner)
     original_descriptor = calls.resource_for(state.call_id, 'softphone_media')
     original_relay = calls.resource_for(state.call_id, 'relay')
     policy = (session.owner, session.state, dict(session.metadata), dict(session.endpoint_claims), dict(session.legs))
-    pool = set(state.lab.runtime.rtp_port_pool['used'])
+    pool = set(state.lab.runtime.rtp_port_pool.snapshot().used_ports)
     await verify_browser_media(state)
-    original_publish = parking._attach_parking_application
+    original_publish = parking_owner.commit_parking
     original_flush = MediaConnection.flush
     reached = []
 
@@ -61,13 +64,14 @@ async def test_browser_parking_fault_restores_live_worker_policy_and_public_retr
 
     with monkeypatch.context() as fault:
         if failure == 'policy':
-            fault.setattr(parking, '_attach_parking_application', publish)
+            fault.setattr(parking_owner, 'commit_parking', publish)
         else:
             fault.setattr(MediaConnection, 'flush', flush)
         with pytest.raises(ServiceValidationError, match='injected browser parking commit failure'):
             await state.lab.hass.services.async_call('voip_stack', 'park',
                 {'device_id': state.endpoint.device_id}, blocking=True)
     assert reached == [True]
+    assert session.control is control and session.committed_state.owner == "ha_softphone"
     assert calls.get_session(state.call_id) is session and session.live
     assert (session.owner, session.state, dict(session.metadata), dict(session.endpoint_claims), dict(session.legs)) == policy
     assert calls.resource_for(state.call_id, 'softphone_media') is original_descriptor
@@ -75,7 +79,7 @@ async def test_browser_parking_fault_restores_live_worker_policy_and_public_retr
     assert identity(media_owner) == before
     assert before[3].current and before[7].current
     assert not before[6].released and not before[10].released
-    assert state.lab.runtime.rtp_port_pool['used'] == pool
+    assert state.lab.runtime.rtp_port_pool.snapshot().used_ports == pool
     assert state.lab.runtime.endpoints.get(state.endpoint.endpoint_id).active_call_id == state.call_id
     assert not parking.get_parking_lot(state.lab.hass).calls
     assert not any(request.method == 'BYE' for request in state.peer.phone.requests)
@@ -86,9 +90,12 @@ async def test_browser_parking_fault_restores_live_worker_policy_and_public_retr
     application = calls.resource_for(state.call_id, 'parking')
     assert application.media.audio_leg is media_owner.audio
     assert application.media.video_hold.stream is media_owner.video
+    from .retained_video_peer import decline_picker_video
+    declined_video = decline_picker_video(state.lab.phones[1], monkeypatch)
     await state.lab.hass.services.async_call('voip_stack', 'pickup',
         {'device_id': 'device-bedroom1', 'slot': '701', 'answer_timeout': 3}, blocking=True)
     await verify_picked_up_pcm(state)
+    assert declined_video and len({request.header("Call-ID") for request in declined_video}) == 1
 
 
 @pytest.mark.parametrize('source_call', [False, True], indirect=True)
@@ -96,10 +103,11 @@ async def test_prepared_browser_parking_has_no_claimable_slot(source_call, monke
     state = source_call
     calls = state.lab.calls
     session = calls.get_session(state.call_id)
+    control = session.control
     media_owner = calls.get_leg_media(state.call_id, state.client.dialog_ids.call_id)
     before = identity(media_owner)
     entered, release = asyncio.Event(), asyncio.Event()
-    native = media_connections.prepare_source_application
+    native = media_connections.LocalMediaEndpoint.prepare_application
 
     async def prepare(*args, **kwargs):
         prepared = await native(*args, **kwargs)
@@ -107,7 +115,7 @@ async def test_prepared_browser_parking_has_no_claimable_slot(source_call, monke
         await release.wait()
         return prepared
 
-    monkeypatch.setattr(media_connections, 'prepare_source_application', prepare)
+    monkeypatch.setattr(media_connections.LocalMediaEndpoint, 'prepare_application', prepare)
     task = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park',
         {'device_id': state.endpoint.device_id}, blocking=True, return_response=True))
     try:
@@ -117,6 +125,7 @@ async def test_prepared_browser_parking_has_no_claimable_slot(source_call, monke
         with pytest.raises(ParkingError, match='No call is parked'):
             lot.claim('701', 'concurrent-picker')
         assert session.owner == 'ha_softphone' and identity(media_owner) == before
+        assert session.control is control and session.committed_state.owner == 'ha_softphone'
         await verify_browser_media(state)
         release.set()
         assert (await asyncio.wait_for(task, 3))['slot'] == '701'
@@ -132,6 +141,7 @@ async def test_failed_browser_parking_withdraws_slot_before_async_worker_cleanup
     state = source_call
     calls = state.lab.calls
     session = calls.get_session(state.call_id)
+    control = session.control
     media_owner = calls.get_leg_media(state.call_id, state.client.dialog_ids.call_id)
     before = identity(media_owner)
     cleaning, release = asyncio.Event(), asyncio.Event()
@@ -156,6 +166,7 @@ async def test_failed_browser_parking_withdraws_slot_before_async_worker_cleanup
         assert not task.done()
         lot = parking.get_parking_lot(state.lab.hass)
         assert not lot.calls and session.owner == 'ha_softphone'
+        assert session.control is control and session.committed_state.owner == 'ha_softphone'
         with pytest.raises(ParkingError, match='No call is parked'):
             lot.claim('701', 'concurrent-picker-during-cleanup')
         assert identity(media_owner) == before

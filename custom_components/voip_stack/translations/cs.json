@@ -2820,6 +2820,14 @@
         "accept_video": {
           "name": "Přijmout video",
           "description": "Přijímá nabídnuté video na telefonu v prohlížeči. Vypnutím přijmete pouze zvuk nezávisle na nastavení místní kamery."
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
@@ -2852,6 +2860,18 @@
         },
         "decline_reason": {
           "name": "Důvod automatizace"
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
+        },
+        "media_client_id": {
+          "name": "Dokument prohlížeče",
+          "description": "Identita dokumentu prohlížeče. Pokud je zadána, odmítne pouze čekající nabídku tohoto dokumentu."
         }
       },
       "sections": {
@@ -2976,6 +2996,14 @@
         "replaces_call_id": {
           "name": "ID konzultačního hovoru",
           "description": "Použijte navázaný konzultační hovor pro přepojení s konzultací."
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
@@ -3006,6 +3034,14 @@
         "expected_sequence": {
           "name": "Očekávaná sekvence",
           "description": "Volitelná ochrana proti zastaralé automatizaci převzatá z události hovoru."
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
@@ -3021,6 +3057,14 @@
       "fields": {
         "call_id": {
           "name": "ID hovoru"
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
@@ -3064,6 +3108,14 @@
         "trunk_id": {
           "name": "Odchozí SIP trunk",
           "description": "Volitelná nakonfigurovaná odchozí linka pro tento cíl."
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
@@ -3097,6 +3149,14 @@
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
+        },
+        "dial_id": {
+          "name": "Pokus o volání",
+          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
@@ -3349,8 +3409,8 @@
         }
       }
     },
-    "set_ha_softphone_settings": {
-      "name": "Nastavit telefon Home Assistant",
+    "set_account_settings": {
+      "name": "Nastavení účtu",
       "description": "Set persistent account preferences. Ring membership updates the same native group records used by the group editor.",
       "fields": {
         "device_id": {

@@ -65,7 +65,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
@@ -74,7 +74,7 @@ def _load_module(name: str):
     return module
 
 
-device_resolver = _load_module("device_resolver")
+device_resolver = _load_module("ha.directory.device_resolver")
 
 
 class NativeEntityRoleTest(unittest.TestCase):

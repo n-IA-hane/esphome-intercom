@@ -1,6 +1,9 @@
 """Native account diagnostics read real relay operations and keep call ownership."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 import logging
 from datetime import timedelta
@@ -12,13 +15,14 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
 import pytest
 
-from custom_components.voip_stack import call_projection
-from custom_components.voip_stack import pbx_media_diagnostics as diagnostics
+from custom_components.voip_stack.ha.diagnostics import media_route
+from custom_components.voip_stack.ha.presentation import call_projection as call_projection
+from custom_components.voip_stack.ha.diagnostics import pbx_media_diagnostics as diagnostics
 from custom_components.voip_stack.core import rtp, sdp
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer
 from .permanent_media_support import make_memory_relay, close_relay
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 from tests.test_managed_phones_ha import custom_integration_path as custom_integration_path
 from tests.test_phone_state_ha import phones as phones
 
@@ -110,9 +114,9 @@ async def test_video_uses_committed_transcoder_direction_and_hold(monkeypatch):
 def attach(phones, media, call_id="one", *, source="office", target="kitchen", source_role="caller"):
     calls = phones.calls
     session = calls.upsert(call_id, state="in_call", source_endpoint_id=source, dest_endpoint_id=target)
-    calls.observe_leg(call_id, call_id + "-source", role=source_role, state="in_call", endpoint_id=source,
+    calls.observe_leg(call_id, call_id + "-source", kind=LegKind.BROWSER if source_role == "ha_softphone" else LegKind.SIP, role=source_role, state="in_call", endpoint_id=source,
                       sip_call_id=call_id + "-source")
-    calls.observe_leg(call_id, call_id + "-dest", role="callee", state="in_call", endpoint_id=target,
+    calls.observe_leg(call_id, call_id + "-dest", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id=target,
                       sip_call_id=call_id + "-dest")
     calls.attach_relay(call_id, media)
     return session
@@ -133,7 +137,7 @@ async def add_sensor(hass, phones, endpoint_id):
 async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, phones):
     source, target = fmt(16000, ms=10), fmt(48000, ms=10, pt=110)
     media = relay(left=peer(source, "192.0.2.1", 40000), right=peer(target, "192.0.2.2", 41000))
-    from custom_components.voip_stack.phone_state import PHONE_STATE_CHANGED
+    from custom_components.voip_stack.ha.runtime.event_types import PHONE_STATE_CHANGED
 
     events = []
     unsubscribe = hass.bus.async_listen(PHONE_STATE_CHANGED, lambda event: events.append(event))
@@ -142,7 +146,7 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
     try:
         assert hass.states.get(first.entity_id).state == "idle"
         session = attach(phones, media)
-        call_projection.publish_media_route(hass, session.call_id, media.media_route)
+        media_route.publish_media_route(hass, session.call_id, media.media_route)
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).state == "unknown"
         events.clear()
@@ -176,7 +180,7 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).attributes["calls"][0]["audio_tx"] == "inactive"
         assert hass.states.get(first.entity_id).attributes["calls"][0]["audio_rx"] == "resampled"
-        await phones.calls.request_termination(session.call_id, TerminationIntent.from_external("done"))
+        await phones.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "done"))
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).state == "idle"
         assert hass.states.get(first.entity_id).attributes["calls"] == []
@@ -187,7 +191,7 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
 
 
 async def test_multiple_calls_stay_distinct_and_unsupported_adapters_stay_unknown(hass, phones):
-    from custom_components.voip_stack.phone_state import phone_states
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states
 
     first = relay()
     first.left_to_right_clock.observe_format(first.left.inbound_rtp_format)
@@ -201,8 +205,8 @@ async def test_multiple_calls_stay_distinct_and_unsupported_adapters_stay_unknow
     assert state == "mixed"
     assert {item["call_id"] for item in attributes["calls"]} == {one.call_id, two.call_id}
     assert attributes["call_count"] == 2
-    await phones.calls.request_termination(one.call_id, TerminationIntent.from_external("done"))
-    await phones.calls.request_termination(two.call_id, TerminationIntent.from_external("done"))
+    await phones.calls.request_termination(one.call_id, legacy_intent_from(TerminationIntent, "done"))
+    await phones.calls.request_termination(two.call_id, legacy_intent_from(TerminationIntent, "done"))
     browser = attach(phones, relay(), "browser", source_role="ha_softphone")
     state, attributes = diagnostics.account_media_processing(phones.runtime, "office", phone_states(hass)["office"]["calls"])
     assert state == "unknown"
@@ -214,15 +218,15 @@ async def test_relay_handoff_rejects_old_processing_callback(hass, phones):
     entity, platform = await add_sensor(hass, phones, "office")
     media = relay()
     first = attach(phones, media)
-    call_projection.publish_media_route(hass, first.call_id, media.media_route)
+    media_route.publish_media_route(hass, first.call_id, media.media_route)
     retired = media.on_media_processing_changed
     first.release_resource(f"relay:{first.call_id}", value=media)
     second = attach(phones, media, "two")
-    call_projection.publish_media_route(hass, second.call_id, media.media_route)
+    media_route.publish_media_route(hass, second.call_id, media.media_route)
     active = media.on_media_processing_changed
     try:
         assert active is not retired
-        await phones.calls.request_termination(first.call_id, TerminationIntent.from_external("replaced"))
+        await phones.calls.request_termination(first.call_id, legacy_intent_from(TerminationIntent, "replaced"))
         media.left_to_right_clock.observe_format(media.left.inbound_rtp_format)
         media.right_to_left_clock.observe_format(media.right.inbound_rtp_format)
         retired()

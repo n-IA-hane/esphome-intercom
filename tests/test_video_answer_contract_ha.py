@@ -6,9 +6,9 @@ import pytest
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.local_call_media import ApplicationCallSource
-from custom_components.voip_stack.media_renegotiation import _project_passthrough_receiver_framerate
-from custom_components.voip_stack.sip_client import PreparedDialogMediaUpdate, SipCallClient
+from custom_components.voip_stack.drivers.sip.application_source import application_source_from_dialog
+from custom_components.voip_stack.drivers.sip.bridge_contract import project_passthrough_receiver_framerate
+from custom_components.voip_stack.drivers.sip.sip_client import PreparedDialogMediaUpdate, SipCallClient
 from .test_atomic_bridge_media_ha import _invite
 from .test_source_video_updates_ha import _dialog
 
@@ -24,7 +24,7 @@ def test_current_decoder_budget_replaces_old_answer_without_limiting_reverse_cam
         video_format=replace(camera.send_video_format, max_framerate=camera_receive_limit),
         local_video_format=replace(camera.recv_video_format, max_framerate=2),
         video_answer_format=replace(camera.answer_video_format, max_framerate=2))
-    updated = _project_passthrough_receiver_framerate(camera,
+    updated = project_passthrough_receiver_framerate(camera,
         replace(camera.send_video_format, max_framerate=receiver_limit))
     assert updated.answer_video_format.max_framerate == receiver_limit
     assert updated.recv_video_format.max_framerate == receiver_limit
@@ -82,7 +82,7 @@ async def test_remote_video_answer_keeps_both_imageattr_directions_when_port_is_
         assert selected.y.minimum == selected.y.maximum == 800
         assert client.dialog.video_answer_format is not None
         assert client.dialog.answer_video_format.image_attributes == answer.image_attributes
-        projected = ApplicationCallSource.from_peer_dialog(client.dialog,
+        projected = application_source_from_dialog(client.dialog,
             call_id="logical", caller="camera", target="browser", allow_video=True)
         assert projected.answer_video_format is client.dialog.answer_video_format
         assert projected.recv_video_format is client.dialog.recv_video_format

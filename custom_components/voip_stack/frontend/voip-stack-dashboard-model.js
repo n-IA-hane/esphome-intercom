@@ -22,55 +22,16 @@ export function parseDashboardRoster(value) {
   } catch (_) { return []; }
 }
 
-export class DashboardPhoneStore {
-  constructor() { this.reset(); }
-  reset() { this.revision = -1; this.ready = false; this.error = ""; this.phones = new Map(); }
-  apply(event = {}) {
-    if (event.kind === "reset") { this.reset(); return true; }
-    if (event.kind === "error") {
-      this.ready = false;
-      this.error = String(event.error || "Phone state is unavailable.");
-      return true;
-    }
-    const revision = event.revision;
-    if (!Number.isSafeInteger(revision) || revision < 0) return false;
-    if (!["snapshot", "delta"].includes(event.kind)) return false;
-    if (event.kind === "delta" && (!this.ready || revision <= this.revision)) return false;
-    if (event.kind === "snapshot") this.phones.clear();
-    for (const id of event.removed || []) this.phones.delete(String(id));
-    for (const phone of event.phones || []) {
-      if (!phone?.endpoint_id) continue;
-      this.phones.set(String(phone.endpoint_id), {
-        ...phone,
-        calls: Array.isArray(phone.calls) ? phone.calls : [],
-        mailbox: phone.mailbox || {},
-      });
-    }
-    this.revision = revision;
-    this.ready = true;
-    this.error = "";
-    return true;
-  }
-}
-
-export function ownerDeviceInfo(devices, phones, deviceId, clientSnapshot = null) {
+export function ownerDeviceInfo(devices, phones, deviceId) {
   if (!deviceId) return null;
   const device = devices.find((entry) => entry.device_id === deviceId);
   if (!device) return null;
   const phone = [...phones.values()].find((entry) => entry.device_id === deviceId);
   const kind = phone?.kind || device.kind || device.endpoint_type || (device.softphone ? "browser" : "esphome");
   if (!["browser", "ha_softphone", "sip_account", "esphome"].includes(kind)) return null;
-  const owner = { ...device, ...phone, kind, softphone: kind !== "esphome", calls: phone?.calls || [] };
-  // SIP reachability stays global; the selected idle HA client can pick up
-  // without first originating another call or concealing an account dialog.
-  if (owner.softphone && phone?.state === "unavailable" && phone.availability === "offline" &&
-      Array.isArray(phone.calls) && phone.calls.length === 0 && !phone.dnd &&
-      clientSnapshot?.device_id === deviceId && clientSnapshot.endpoint_id === phone.endpoint_id &&
-      clientSnapshot.state === "idle" && clientSnapshot.enabled === true &&
-      clientSnapshot.ha_client_supported === true && clientSnapshot.can_control === true && !clientSnapshot.dnd) {
-    owner.state = "idle";
-  }
-  return owner;
+  return { ...device, ...phone, kind, softphone: kind !== "esphome",
+    state: phone?.state || "unavailable", availability: phone?.availability || "unavailable",
+    calls: phone?.calls || [] };
 }
 
 export function dashboardSections(phones, roster, ownerId) {

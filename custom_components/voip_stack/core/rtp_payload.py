@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from typing import Protocol, runtime_checkable
+
 from . import g711
 from .sdp_types import RtpPcmFormat
 from .audio_format import AudioFormat, PcmFormat
@@ -10,7 +13,7 @@ from .opus_codec import OpusDecoder, OpusEncoder
 from .g726_codec import G726Decoder, G726Encoder
 from .g723_codec import G723Decoder, G723Encoder
 from .comfort_noise import ComfortNoiseDecoder, ComfortNoiseEncoder
-from .media.codecs import CODECS
+from .rtp_codecs import CODECS
 
 _S24_SIGN_EXTENSION = bytes(0xFF if value & 0x80 else 0x00 for value in range(256))
 
@@ -124,6 +127,11 @@ def rtp_payload_to_pcm(payload: bytes, fmt: AudioFormat | RtpPcmFormat) -> bytes
     raise ValueError(f"{fmt.pcm_format.value} has no RTP mapping")
 
 
+@runtime_checkable
+class _ClosableCodec(Protocol):
+    def close(self) -> None: ...
+
+
 class RtpPayloadDecoder:
     def __init__(self, fmt: RtpPcmFormat) -> None:
         self.fmt = fmt
@@ -147,30 +155,30 @@ class RtpPayloadDecoder:
             return self._codec.decode(payload)
         return rtp_payload_to_pcm(payload, self.fmt)
 
-    def close(self):
-        close = getattr(self._codec, "close", None)
-        if close is not None:
-            close()
+    def close(self) -> None:
+        if isinstance(self._codec, _ClosableCodec):
+            self._codec.close()
 
-    def generate_comfort_noise(self, samples=None):
+    def generate_comfort_noise(self, samples: int | None = None) -> bytes:
         """Continue the current SID period without creating another decoder."""
-        if self.fmt.encoding != "CN":
+        if not isinstance(self._codec, ComfortNoiseDecoder):
             raise ValueError("The decoder does not own a comfort-noise mapping")
         return self._codec.generate(samples)
 
-    def end_comfort_noise(self):
-        if self.fmt.encoding == "CN":
+    def end_comfort_noise(self) -> None:
+        if isinstance(self._codec, ComfortNoiseDecoder):
             self._codec.reset()
 
 
 class RtpPayloadEncoder:
-    def __init__(self, fmt: RtpPcmFormat, *, send_formats=(), match_received_codec=False,
+    def __init__(self, fmt: RtpPcmFormat, *, send_formats: Iterable[RtpPcmFormat] = (), match_received_codec: bool = False,
                  input_format: AudioFormat | None = None) -> None:
         self.input_format = input_format or fmt.audio_format
         if self.input_format.frame_ms != fmt.audio_format.frame_ms:
             raise ValueError("Encoder input must preserve the RTP packet duration")
         self.send_formats = tuple(send_formats) or (fmt,)
         self.match_received_codec = bool(match_received_codec)
+        self._codec: OpusEncoder | G722Encoder | G726Encoder | G723Encoder | ComfortNoiseEncoder | None = None
         self._converter = None
         self._set_format(fmt)
         if self.input_format != fmt.audio_format:
@@ -193,23 +201,18 @@ class RtpPayloadEncoder:
             if fmt.encoding == "CN"
             else None
         )
-        previous = getattr(self, "_codec", None)
+        previous = self._codec
         self.fmt = fmt
         self._codec = codec
-        close = getattr(previous, "close", None)
-        if close is not None:
-            close()
+        if isinstance(previous, _ClosableCodec):
+            previous.close()
 
     @property
     def has_pending_pcm(self) -> bool:
         """Keep a retired input fragment ahead of any direct payload relay."""
         return self._converter is not None and self._converter.has_pending_pcm
 
-    def retarget_input(self, input_format):
-        """Change PCM input while retaining the effective native encoder state."""
-        self.prepare_retarget_input(input_format)()
-
-    def prepare_retarget_input(self, input_format):
+    def prepare_retarget_input(self, input_format: AudioFormat) -> Callable[[], None]:
         """Prepare input conversion without draining the current encoder FIFO."""
         from copy import deepcopy
         from .audio_pcm import PcmFrameConverter
@@ -220,7 +223,7 @@ class RtpPayloadEncoder:
         previous = deepcopy(self._converter)
         pending = previous.drain_pending_pcm() if previous is not None else b""
         converter.prepend_pending_pcm(pending)
-        def commit():
+        def commit() -> None:
             self.input_format = input_format
             self._converter = converter if input_format != self.fmt.audio_format or pending else None
         return commit
@@ -266,7 +269,6 @@ class RtpPayloadEncoder:
             return self._codec.encode(pcm)
         return pcm_to_rtp_payload(pcm, self.fmt)
 
-    def close(self):
-        close = getattr(self._codec, "close", None)
-        if close is not None:
-            close()
+    def close(self) -> None:
+        if isinstance(self._codec, _ClosableCodec):
+            self._codec.close()

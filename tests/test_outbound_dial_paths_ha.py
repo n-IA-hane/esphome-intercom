@@ -4,19 +4,25 @@ The listener, routing, registry, outgoing driver and lifecycle are production
 objects. A UDP peer controls the final answer independently of those owners.
 """
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import socket
 
 import pytest
 
-from custom_components.voip_stack import outbound_dial
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.drivers.sip import outbound_dial
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.fsm import TerminalReason
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
 from .test_bridge_failure_status_ha import ObservedCallerProtocol
@@ -59,7 +65,10 @@ async def test_browser_origination_returns_before_shared_attempt_completes(
     try:
         await wait_until(lambda: bool(started))
         dial, = started
-        assert dial.client is lab.calls.sip_client_for(session.call_id)
+        native = sip_calls.client_leg_for(lab.calls, dial.client, call_id=session.call_id)
+        assert native is not None and session.legs[native.leg_id] is native
+        assert native.sip_call_id == dial.client.dialog_ids.call_id
+        assert sip_calls.sip_client_for(lab.calls, native.sip_call_id) is dial.client
         assert dial.initial_result == "ringing" and dial.client.dialog is None
         assert session.state == "remote_ringing" and not session.answer_committed
         assert not completed, "The public call action must return before final answer"
@@ -107,7 +116,7 @@ async def test_inbound_bridge_returns_180_before_shared_attempt_completes(
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip=listener[0],
         local_sip_port=listener[1], trunk_id="attempt-provider")
     lab.runtime.trunk_configs["attempt-provider"] = config
-    lab.calls.adopt_component("trunk:attempt-provider", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:attempt-provider", provider, closer=provider.stop)
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.42", 0))
     caller = SipCallClient(local_ip="127.0.0.42", local_name="Independent caller",
@@ -126,7 +135,7 @@ async def test_inbound_bridge_returns_180_before_shared_attempt_completes(
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         assert session is not None and session.live
         token = session.token
-        assert lab.calls.sip_client_for(dial.client.dialog_ids.call_id) is dial.client
+        assert sip_calls.sip_client_for(lab.calls, dial.client.dialog_ids.call_id) is dial.client
         assert dial.initial_result == "ringing" and dial.client.dialog is None
         assert not session.answer_committed and not completed
         assert any(response.status_code == 180 for response in caller.protocol.invite_responses)

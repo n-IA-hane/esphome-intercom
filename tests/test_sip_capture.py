@@ -18,9 +18,9 @@ PKG = "voip_capture_test"
 package = types.ModuleType(PKG)
 package.__path__ = [str(Path(__file__).parents[1] / "custom_components/voip_stack")]
 sys.modules[PKG] = package
-capture_module = importlib.import_module(f"{PKG}.sip_capture")
-udp = importlib.import_module(f"{PKG}.sip_udp_io")
-tcp = importlib.import_module(f"{PKG}.sip_tcp_io")
+capture_module = importlib.import_module(f"{PKG}.drivers.sip.sip_capture")
+udp = importlib.import_module(f"{PKG}.drivers.sip.sip_udp_io")
+tcp = importlib.import_module(f"{PKG}.drivers.sip.sip_tcp_io")
 
 INVITE = (
     b"INVITE sip:callee@example.test SIP/2.0\r\n"

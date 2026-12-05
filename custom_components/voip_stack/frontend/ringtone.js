@@ -42,9 +42,77 @@ function transpose(note, semitones) {
   return noteHz(note) * Math.pow(2, semitones / 12);
 }
 
-function scheduleTone(ctx, when, frequency, duration, level, type, pulse = false) {
+class ScheduledRingtone {
+  constructor(context) {
+    this.context = context;
+    this.resources = new Set();
+    this.sealed = false;
+    this.stopped = false;
+    this.errors = [];
+    this.drained = new Promise((resolve, reject) => {
+      this.resolveDrain = resolve;
+      this.rejectDrain = reject;
+    });
+    // The caller receives this same result, including real cleanup failures.
+    // Observe it during synchronous construction before returning the handle.
+    void this.drained.catch(() => {});
+  }
+
+  track(oscillator) {
+    const resource = { oscillator, gain: null, started: false };
+    this.resources.add(resource);
+    oscillator.onended = () => this.release(resource);
+    return resource;
+  }
+
+  release(resource) {
+    if (!this.resources.delete(resource)) return;
+    resource.oscillator.onended = null;
+    for (const node of [resource.oscillator, resource.gain]) {
+      try {
+        node?.disconnect();
+      } catch (error) {
+        this.errors.push(error);
+      }
+    }
+    this.finish();
+  }
+
+  finish() {
+    if (!this.sealed || this.resources.size) return;
+    if (this.errors.length) {
+      this.rejectDrain(new AggregateError(this.errors, "Ringtone cleanup failed"));
+    } else {
+      this.resolveDrain();
+    }
+  }
+
+  stop() {
+    if (this.stopped) return this.drained;
+    this.stopped = true;
+    for (const resource of [...this.resources]) {
+      try {
+        if (resource.started) resource.oscillator.stop(this.context.currentTime);
+      } catch (error) {
+        this.errors.push(error);
+        this.release(resource);
+        continue;
+      }
+      // Suspended/closed contexts cannot deliver an ended callback now.
+      // The exact stopped nodes can be disconnected without retaining them
+      // until this document resumes its audio clock.
+      if (!resource.started || this.context.state !== "running") this.release(resource);
+    }
+    this.finish();
+    return this.drained;
+  }
+}
+
+function scheduleTone(ctx, playback, when, frequency, duration, level, type, pulse = false) {
   const osc = ctx.createOscillator();
+  const resource = playback.track(osc);
   const gain = ctx.createGain();
+  resource.gain = gain;
   osc.type = type;
   osc.frequency.setValueAtTime(frequency, when);
   gain.gain.setValueAtTime(0, when);
@@ -58,29 +126,37 @@ function scheduleTone(ctx, when, frequency, duration, level, type, pulse = false
   gain.gain.linearRampToValueAtTime(0, when + duration);
   osc.connect(gain).connect(ctx.destination);
   osc.start(when);
+  resource.started = true;
   osc.stop(when + duration + 0.02);
-  osc.onended = () => {
-    osc.disconnect();
-    gain.disconnect();
-  };
 }
 
-function scheduleVoice(ctx, baseTime, notes, voice) {
+function scheduleVoice(ctx, playback, baseTime, notes, voice) {
   let cursor = 0;
   for (const [note, duration] of notes) {
     const when = baseTime + cursor;
     const frequency = voice.transpose
       ? transpose(note, voice.transpose)
       : noteHz(note);
-    scheduleTone(ctx, when, frequency, duration * voice.gate, voice.level, voice.type, voice.pulse);
+    scheduleTone(ctx, playback, when, frequency, duration * voice.gate, voice.level, voice.type, voice.pulse);
     cursor += duration;
   }
 }
 
+/** Schedule the normal ringtone and return its exact, repeatable retirement. */
 export function playVoipRingtone(ctx) {
-  if (!ctx || ctx.state === "closed") return;
+  if (!ctx || ctx.state === "closed") return null;
+  const playback = new ScheduledRingtone(ctx);
   const start = ctx.currentTime + 0.01;
-  scheduleVoice(ctx, start, DOORBELL, { type: "sine", level: 0.085, gate: 0.96 });
-  scheduleVoice(ctx, start, DOORBELL, { type: "triangle", level: 0.035, gate: 0.92, transpose: 12 });
-  scheduleVoice(ctx, start, DOORBELL, { type: "sine", level: 0.028, gate: 0.98, transpose: -12 });
+  try {
+    scheduleVoice(ctx, playback, start, DOORBELL, { type: "sine", level: 0.085, gate: 0.96 });
+    scheduleVoice(ctx, playback, start, DOORBELL, { type: "triangle", level: 0.035, gate: 0.92, transpose: 12 });
+    scheduleVoice(ctx, playback, start, DOORBELL, { type: "sine", level: 0.028, gate: 0.98, transpose: -12 });
+  } catch (error) {
+    void playback.stop();
+    throw error;
+  } finally {
+    playback.sealed = true;
+    playback.finish();
+  }
+  return Object.freeze({ stop: () => playback.stop(), drained: playback.drained });
 }

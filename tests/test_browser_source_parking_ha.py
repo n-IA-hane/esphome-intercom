@@ -1,5 +1,11 @@
 """The receiving SIP phone can park its existing browser caller."""
 
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import struct
 from types import SimpleNamespace
@@ -8,14 +14,14 @@ from aiohttp import WSMsgType
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
-from custom_components.voip_stack import audio_ws
+from custom_components.voip_stack.core.media import audio_ws
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat, parse_audio_format_token
-from custom_components.voip_stack.endpoint_session import LegKind
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.parking_lot import ParkingError
-from custom_components.voip_stack.routing_facts import CallPermissions
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.pbx.park import ParkingError
+from custom_components.voip_stack.pbx.call.origin import CallPermissions
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
 from .test_browser_retained_refer_ha import browser_call, wait_for
 from .test_retained_browser_video_handoff_ha import attach_recipient_audio
@@ -31,7 +37,8 @@ async def assert_duplex(lab, browser, active, phone, *, sequence=100):
             queue.get_nowait()
     frame = next(item for item in reversed(browser.json) if "tx_format" in item)
     browser_format = parse_audio_format_token(frame["tx_format"])
-    wire = active.audio_leg.contract.recv_format
+    native = lab.calls.get_leg_media(active.call_id, lab.calls.bridge_link_for(active.call_id)).audio
+    wire = native.contract.recv_format
     assert wire.encoding == "L16"
     capture = audio_ws.encode_audio_frame(struct.pack(f"<{browser_format.nominal_frame_samples}h",
         *([3911] * browser_format.nominal_frame_samples)))
@@ -42,7 +49,7 @@ async def assert_duplex(lab, browser, active, phone, *, sequence=100):
         packet = rtp.RtpPacket(wire.payload_type, sequence + index, (sequence + index) * samples,
             517, struct.pack(f">{samples}h", *([7711] * samples)))
         await lab.hass.loop.sock_sendto(phone.rtp_socket, rtp.build_packet(packet),
-            ("127.0.0.1", active.audio_leg.local_port))
+            ("127.0.0.1", native.local_port))
         await asyncio.sleep(wire.frame_ms / 1000)
     received = []
     async with asyncio.timeout(2):
@@ -78,17 +85,20 @@ async def test_receiving_native_phone_parks_direct_browser_source(lab, monkeypat
         "parking": {**entry.data["parking"], "enabled": True}})
     session = await browser_call(lab, monkeypatch)
     token = session.token
-    retained = session.browser_participant("retained")
+    retained = find_document_participant(session, "retained")
     native = lab.runtime.endpoints.require("bedroom0")
-    native_leg = lab.calls.client_leg_for(lab.calls.sip_client_for(token.call_id), call_id=token.call_id)
+    native_leg = sip_calls.client_leg_for(lab.calls,
+        sip_calls.sip_client_for(lab.calls, lab.calls.bridge_link_for(token.call_id)), call_id=token.call_id)
     assert native_leg.kind is LegKind.SIP and native_leg.role == "callee"
     state = SimpleNamespace(lab=lab, call_id=token.call_id, tasks=[])
     active, browser = await attach_recipient_audio(state, lab.runtime.endpoints.require("retained"),
         client_id="retained-owner")
     worker = state.tasks[-1]
+    frames, document = active.frame_audio, active.frame_audio.document
+    grant = session.controllers.document_grant_for(retained.leg_id)
     try:
         await assert_duplex(lab, browser, active, lab.phones[0])
-        original_control, original_audio = session.control, active.audio_leg
+        original_control, original_audio = session.control, native_leg.media.audio
         lot = get_parking_lot(lab.hass)
         async def park():
             return await lab.hass.services.async_call("voip_stack", "park", {
@@ -102,7 +112,8 @@ async def test_receiving_native_phone_parks_direct_browser_source(lab, monkeypat
                 with pytest.raises(ServiceValidationError, match="reservation unavailable at commit"):
                     await park()
             assert session.control is original_control and not lot.calls
-            assert active.audio_leg is original_audio and not original_audio.closed
+            assert native_leg.media.audio is original_audio and not original_audio.closed
+            assert frames.document is document and document.current
             assert lab.runtime.endpoints.require("bedroom0").active_call_id == token.call_id
             assert not lab.phones[0].bye.is_set()
             await assert_duplex(lab, browser, active, lab.phones[0], sequence=200)
@@ -124,9 +135,10 @@ async def test_receiving_native_phone_parks_direct_browser_source(lab, monkeypat
             await assert_duplex(lab, browser, active, lab.phones[1], sequence=300)
             assert not worker.done()
         assert session.live and session.token == token
-        assert session.browser_participant("retained") is retained
+        assert find_document_participant(session, "retained") is retained
         assert lab.runtime.endpoints.require("retained").active_call_id == token.call_id
-        assert lab.runtime.media.sessions_for("audio")[(token.call_id, "retained")] is active
+        assert active.frame_audio is frames and frames.document is document and document.current
+        assert session.controllers.document_grant_for(retained.leg_id) is grant
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": "device-retained", "call_id": token.call_id}, blocking=True)
         await asyncio.wait_for(worker, 2)
@@ -141,8 +153,13 @@ async def test_receiving_native_phone_parks_direct_browser_source(lab, monkeypat
 @pytest.mark.parametrize("successor", [False, True], ids=["same-control", "new-control"])
 async def test_failed_pickup_cannot_restore_revoked_parking_control(lab, monkeypatch, successor):
     """The outer pickup rollback also respects a completed control handoff."""
-    from custom_components.voip_stack.call_control import CallControl
-    from custom_components.voip_stack.endpoint_session import SessionHandoff
+    from homeassistant.core import ServiceCall
+    from custom_components.voip_stack.ha.services.pickup_receiver import pickup_receiver
+    from custom_components.voip_stack.pbx.call.control import CallControl
+    from custom_components.voip_stack.pbx.call.session import SessionHandoff
+    from custom_components.voip_stack.pbx.dial.pickup_admission import PickupAdmission
+    from custom_components.voip_stack.pbx.dial.pickup_recovery import RetainedPickupApplication, restore_failed_pickup
+    from custom_components.voip_stack.pbx.park import pickup_reservation
 
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
@@ -153,6 +170,7 @@ async def test_failed_pickup_cannot_restore_revoked_parking_control(lab, monkeyp
     active, browser = await attach_recipient_audio(state, lab.runtime.endpoints.require("retained"),
         client_id="retained-owner")
     worker = state.tasks[-1]
+    frames, document = active.frame_audio, active.frame_audio.document
     claim = None
     try:
         await assert_duplex(lab, browser, active, lab.phones[0])
@@ -165,31 +183,41 @@ async def test_failed_pickup_cannot_restore_revoked_parking_control(lab, monkeyp
         application = session.control.application
         previous_control = session.control
         claim = lot.claim(parked["slot"], "failed-pickup")
-        if successor:
-            # A real synchronous cutover can preserve the media and parking
-            # reservation while revoking the operation that awaited pickup.
-            with SessionHandoff(lab.calls, session):
-                next_control = CallControl(session, "next-operation")
+        picker = lab.runtime.endpoints.require("bedroom1")
+        command = ServiceCall(lab.hass, "voip_stack", "pickup",
+            {"device_id": picker.ha_device_id, "slot": parked["slot"]})
+        admission = PickupAdmission.for_receiver(session, pickup_receiver(command, picker),
+            reservation=pickup_reservation(claim))
+        media = application.media
+        retained = RetainedPickupApplication(application.commit_receipt,
+            application.contact.display_name, lambda: not media.closed.is_set(), application.resume)
+        previous_participants, previous_membership = tuple(session.legs.values()), session.participants
+        with SessionHandoff(lab.calls, session):
+            # Both attempts change the projected destination. Only the current
+            # parking receipt may restore its callee and resume its audio.
+            next_control = CallControl(session, "next-operation") if successor else previous_control
+            if successor:
                 next_control.application = application
-                lab.calls.transition(token.call_id, control=next_control,
-                    state="in_call", callee="Successor destination",
-                    expected_control=previous_control, expected_generation=token.generation)
+            assert lab.calls.transition(token.call_id, control=next_control,
+                state="in_call", callee="Successor destination" if successor else picker.name,
+                expected_control=previous_control, expected_generation=token.generation) is session
         current_control = session.control
         current_metadata = dict(session.metadata)
         current_revision = session.revision
         current_callee = session.callee
-        media = application.media
-        await application.restore_failed_pickup(claim, "bedroom1", previous_control)
+        await restore_failed_pickup(session, admission, retained, previous_participants, previous_membership)
         assert session.control is current_control
         if successor:
             assert session.metadata == current_metadata
             assert session.revision == current_revision
             assert session.callee == current_callee
+        else:
+            assert session.callee == retained.callee and session.callee != current_callee
         assert session.live and session.token == token
         assert lab.calls.resource_for(token.call_id, "parking") is application
         assert lab.calls.resource_for(token.call_id, "relay") is media
         assert claim.current and not media.closed.is_set()
-        assert lab.runtime.media.sessions_for("audio")[(token.call_id, "retained")] is active
+        assert active.frame_audio is frames and frames.document is document and document.current
         await assert_application_audio(application, browser)
         assert not worker.done()
     finally:

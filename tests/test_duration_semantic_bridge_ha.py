@@ -25,7 +25,7 @@ async def test_partial_duration_state_converges_without_losing_choices(hass, min
     hass.config_entries.async_add_subentry(entry, row)
     assert await async_migrate_entry(hass, entry)
     assert (entry.version, entry.minor_version) == (7, 7)
-    from custom_components.voip_stack.duration_policy import SERVICE_TIMEOUT_LIMITS, configured_service_timeout
+    from custom_components.voip_stack.pbx.plan.durations import SERVICE_TIMEOUT_LIMITS, configured_service_timeout
     assert set(SERVICE_TIMEOUT_LIMITS) <= set(entry.data["service_timeouts"])
     assert configured_service_timeout(entry.data, "contact_step_timeout") > 0
     assert entry.data["service_timeouts"]["media_timeout"] == 91

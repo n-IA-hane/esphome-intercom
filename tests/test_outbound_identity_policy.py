@@ -2,8 +2,8 @@
 
 import pytest
 
-from custom_components.voip_stack.outbound_identity import normalized_outbound_identity_config, resolve_trunk_caller
-from custom_components.voip_stack.phone_policy import PhonePolicy
+from custom_components.voip_stack.drivers.sip.outbound_identity import normalized_outbound_identity_config, resolve_trunk_caller
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
 
 @pytest.mark.parametrize("mode,expected", [("caller", "sip:+39061234101@origin.example"),

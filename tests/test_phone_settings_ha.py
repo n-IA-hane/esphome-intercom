@@ -7,13 +7,15 @@ import pytest
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components import voip_stack
-from custom_components.voip_stack import phone_config, services
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
-from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships_service
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.runtime import phonebook
+from custom_components.voip_stack.ha.configuration import phone_config
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+from custom_components.voip_stack.ha.services.group_membership_commands import async_set_phone_memberships_service
 
 
 pytestmark = pytest.mark.ha
@@ -23,8 +25,8 @@ pytestmark = pytest.mark.ha
 async def phones(hass, monkeypatch):
     from homeassistant.helpers import entity_registry as er
 
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
 
     entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}))
     entry.add_to_hass(hass)
@@ -33,25 +35,28 @@ async def phones(hass, monkeypatch):
         transport_config=entry_transport_config(entry), assist_config={}, trunk_config={}, endpoints=registry,
         phones=PhoneAdapterRegistry(hass, registry),
     )
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    compose_call_runtime(hass, entry.runtime_data)
     for name in ("Kitchen", "Bedroom", 'ESP'):
         phone_config._add_phone_subentry(hass, entry, data={
             "endpoint_id": name.lower(), 'username': name.lower(), 'password': 'fixture-phone-password',
             "kind": "sip_account", "name": name,
         }, title=name)
     phone_config.sync_registry_from_entry(hass, entry)
-    from custom_components.voip_stack.group_config import reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records
     reconcile_group_records(hass, entry)
     er.async_get(hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event")
     for name in ("Kitchen", "Bedroom", 'ESP'):
         registry.update(name.lower(), device_id="device-" + name.lower(),
             entity_ids={"sensor." + name.lower() + "_state"})
     push = AsyncMock()
-    monkeypatch.setattr(voip_stack, "_refresh_directory", push)
+    monkeypatch.setattr(phonebook, "async_refresh_directory", push)
     await services.async_register_services(hass, {
         "set_phone_settings": voip_stack._handle_set_phone_settings_service,
         "set_phone_memberships": async_set_phone_memberships_service,
     })
-    return SimpleNamespace(entry=entry, registry=registry, push=push)
+    yield SimpleNamespace(entry=entry, registry=registry, push=push)
+    await entry.runtime_data.services.shutdown(entry.runtime_data.sip)
 
 
 async def settings(hass, device="device-kitchen", **values):
@@ -62,7 +67,7 @@ async def settings(hass, device="device-kitchen", **values):
 
 @pytest.mark.parametrize("selector", ["Banco@Hotel", "Banco%40Hotel", "office", "204", "device-kitchen", "kitchen"])
 async def test_phone_settings_resolves_the_selected_phone(hass, phones, selector):
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
     row = phone_config.phone_subentry_by_endpoint_id(phones.entry, 'kitchen')
     await async_migrate_account_identities(hass, phones.entry,
         account_updates={row.subentry_id: {**row.data, 'name': 'Banco@Hotel', 'username': 'office', 'extension': '204'}})
@@ -101,8 +106,8 @@ async def test_forward_destination_keeps_public_alias_over_another_device_id(has
 
 
 async def test_current_phone_username_precedes_an_external_contact_number(hass, phones):
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     phones.entry.runtime_data.directory = PhoneDirectory([
         RosterEntry("external", name="External", number="Bedroom"),
@@ -200,7 +205,7 @@ async def test_explicit_phone_selection_is_required(hass, phones):
 
 
 async def test_esp_policy_update_does_not_reload_sip_transport(hass, phones, monkeypatch):
-    from custom_components.voip_stack.config_entry_runtime import (
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import (
         async_config_entry_updated, entry_runtime_signature, entry_phone_signature,
     )
     runtime = phones.entry.runtime_data
@@ -271,7 +276,7 @@ async def test_no_answer_can_explicitly_terminate_without_a_destination(hass, ph
 
 def add_paging(hass, phones, identity, members, **extra):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.paging_config import normalize_paging_group
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group
 
     data = {**normalize_paging_group({"name": identity, "extension": "402",
         "members": members, "answer_timeout": 7, "timeout": 41}, identity=identity), **extra}
@@ -289,14 +294,14 @@ async def paging_memberships(hass, selected, *, phone="device-kitchen", context=
 
 async def test_paging_membership_updates_canonical_groups_and_one_projection(hass, phones, hass_admin_user):
     from homeassistant.core import Context
-    from custom_components.voip_stack.paging_config import paging_group_entries
+    from custom_components.voip_stack.ha.configuration.paging_config import paging_group_entries
 
     first = add_paging(hass, phones, "first", ["bedroom", "kitchen"], retained="setting")
     second = add_paging(hass, phones, "second", ["bedroom"])
     solo = add_paging(hass, phones, "solo", ["kitchen"])
     originals = {record.subentry_id: dict(record.data) for record in (first, second, solo)}
     observer = SimpleNamespace(refresh=Mock())
-    phones.entry.runtime_data.sip = SimpleNamespace(component=lambda name: observer if name == "phone_state" else None)
+    phones.entry.runtime_data.services.attach("phone_state", observer)
     admin = Context(user_id=hass_admin_user.id)
 
     await paging_memberships(hass, ["first", "second"], context=admin)
@@ -356,8 +361,8 @@ async def test_paging_membership_requires_admin_even_for_own_phone(hass, phones,
 
 
 async def test_paging_memberships_are_projected_from_canonical_groups(hass, phones):
-    from custom_components.voip_stack.phone_state import phone_states, phone_state_dto
-    from custom_components.voip_stack.websocket_api import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_dto
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 
     first = add_paging(hass, phones, "first", ["kitchen", "esp"])
     add_paging(hass, phones, "second", ["kitchen"])
@@ -375,10 +380,13 @@ async def test_paging_memberships_are_projected_from_canonical_groups(hass, phon
 
 
 async def test_paging_batch_uses_one_native_directory_refresh(hass, phones, monkeypatch):
-    from custom_components.voip_stack import config_entry_runtime as updates
-    from custom_components.voip_stack import trunk_runtime, phone_services, mailbox, physical_phone_runtime
-    from custom_components.voip_stack.group_config import group_records, membership_signature
-    from custom_components.voip_stack.paging_config import paging_group_configs
+    from custom_components.voip_stack.ha.composition import config_entry_runtime as updates
+    from custom_components.voip_stack.ha.sip import trunk_runtime
+    from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
+    from custom_components.voip_stack.ha.device import phone_services
+    from custom_components.voip_stack.ha.composition import physical_phone_runtime
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, membership_signature
+    from custom_components.voip_stack.ha.configuration.paging_config import paging_group_configs
 
     add_paging(hass, phones, "first", ["kitchen"])
     add_paging(hass, phones, "second", ["bedroom"])
@@ -393,7 +401,7 @@ async def test_paging_batch_uses_one_native_directory_refresh(hass, phones, monk
     monkeypatch.setattr(updates, "async_refresh_directory", refresh)
     for module, name in ((trunk_runtime, "async_reconcile_trunks"),
                          (phone_services, "async_reconcile_phone_services"),
-                         (mailbox, "async_refresh_mailbox_state"),
+                         (mailbox_observers, "async_refresh_mailbox_state"),
                          (physical_phone_runtime, "async_reconcile_physical_phone_runtime")):
         monkeypatch.setattr(module, name, AsyncMock())
     remove = phones.entry.add_update_listener(updates.async_config_entry_updated)
@@ -407,11 +415,11 @@ async def test_paging_batch_uses_one_native_directory_refresh(hass, phones, monk
 
 
 async def test_existing_phone_observer_emits_one_paging_delta_for_mirror(hass, phones):
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.phone_state import phone_state_observer
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer
 
     add_paging(hass, phones, "first", ["bedroom"])
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     calls.activate()
     calls.bind_endpoint_registry(phones.registry)
     phones.entry.runtime_data.sip = calls
@@ -428,3 +436,31 @@ async def test_existing_phone_observer_emits_one_paging_delta_for_mirror(hass, p
     finally:
         unsubscribe()
         await calls.shutdown()
+
+
+async def test_overlapping_authorized_settings_preserve_both_policy_edits(hass, phones, monkeypatch):
+    import asyncio
+    from custom_components.voip_stack.ha.web import authorization
+
+    entered, finish = asyncio.Event(), asyncio.Event()
+    resolve_user = authorization._service_user
+
+    async def hold_first(hass, call):
+        user = await resolve_user(hass, call)
+        if "busy_to" in call.data:
+            entered.set()
+            await finish.wait()
+        return user
+
+    monkeypatch.setattr(authorization, "_service_user", hold_first)
+    pending = asyncio.create_task(settings(hass, busy_to="bedroom"))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await settings(hass, ringing_timeout=11)
+    finally:
+        finish.set()
+        await pending
+    policy = phones.registry.require("kitchen").policy
+    assert policy.busy.target == "bedroom" and policy.ringing_timeout == 11
+    account = phone_config.phone_subentry_by_endpoint_id(phones.entry, "kitchen")
+    assert account.data[phone_config.CONF_PHONE_POLICY] == policy.as_data()

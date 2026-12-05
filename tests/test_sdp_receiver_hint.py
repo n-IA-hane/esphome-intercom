@@ -1,4 +1,6 @@
 """Receiver packet-time hints never invent lower or upper packet-size bounds."""
+
+from tests import media_negotiation_inputs as media_inputs
 from pathlib import Path
 
 import pytest
@@ -15,7 +17,7 @@ def test_recorded_answer_accepts_declared_tx10_below_receiver_preference20(bound
     answer = (FIXTURES / "tx10_receiver20_answer.sdp").read_text()
     if not bounded:
         answer = answer.replace("a=maxptime:32\n", "")
-    selected = sdp.negotiate_answer_directional(answer,
+    selected = media_inputs.negotiate_answer_directional(answer,
         [audio_format.AudioFormat(16000, frame_ms=10)],
         [audio_format.AudioFormat(48000, frame_ms=10), audio_format.AudioFormat(16000, frame_ms=10)],
         local_offer_sdp=offer)
@@ -37,7 +39,7 @@ def test_only_explicit_receiver_bounds_constrain_declared_packet_time(ptime, min
              "c=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 40000 RTP/AVP 96\r\n"
              f"a=rtpmap:96 L16/16000/1\r\na=ptime:{ptime}\r\n"
              f"{bounds}a=recvonly\r\n")
-    selected = sdp.negotiate_directional(offer,
+    selected = media_inputs.negotiate_directional(offer,
         [audio_format.AudioFormat(16000, frame_ms=local_ms)], [])
     # minptime is a preference when no producible duration reaches it. A
     # receiver's explicit maximum remains a hard limit.
@@ -50,7 +52,7 @@ def test_only_explicit_receiver_bounds_constrain_declared_packet_time(ptime, min
 def test_requested_packet_time_is_preferred_when_declared_in_same_mapping():
     offer = (FIXTURES / "tx10_receiver20_offer.sdp").read_text()
     answer = (FIXTURES / "tx10_receiver20_answer.sdp").read_text()
-    selected = sdp.negotiate_answer_directional(answer,
+    selected = media_inputs.negotiate_answer_directional(answer,
         [audio_format.AudioFormat(16000, frame_ms=10), audio_format.AudioFormat(16000, frame_ms=20)],
         [audio_format.AudioFormat(16000, frame_ms=10)], local_offer_sdp=offer)
     assert selected is not None
@@ -63,5 +65,5 @@ def test_hint_does_not_override_rtp_mapping_or_udp_payload_budget(rate, channels
     offer = ("v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=Mapping\r\n"
              "c=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 40000 RTP/AVP 96\r\n"
              f"a=rtpmap:96 L16/{rate}/{channels}\r\na=ptime:20\r\na=recvonly\r\n")
-    assert sdp.negotiate_directional(offer,
+    assert media_inputs.negotiate_directional(offer,
         [audio_format.AudioFormat(local_rate, frame_ms=local_ms)], []) is None

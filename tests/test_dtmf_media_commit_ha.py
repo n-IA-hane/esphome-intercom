@@ -1,17 +1,21 @@
 """The actual media commit owner waits for a digit before replacing its leg."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import struct
 from types import SimpleNamespace as SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack import bridge_media_updates as bridge_media_updates
+from custom_components.voip_stack.ha.media import bridge_media_updates as bridge_media_updates
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_bridge import dialog_rtp_peer
-from custom_components.voip_stack.sip_client import SipCallClient
-from .permanent_media_support import make_relay, make_memory_relay, close_relay
+from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from .permanent_media_support import make_audio_leg, make_memory_relay, close_relay
 from .test_automation_originate_ha import lab as lab
 from .test_dialog_payload_lifetime_ha import dialog
 
@@ -46,15 +50,21 @@ async def test_same_dialog_reinvite_commits_after_three_terminal_reports(lab, mo
     request = sip.parse_message(sip.build_request("INVITE", "sip:HA@127.0.0.1", [
         ("Content-Type", "application/sdp"), ("Contact", "<sip:Door@127.0.0.1>")], body.encode()))
     candidate, _ = client._answer_remote_offer(request)
-    relay = make_relay(dialog_rtp_peer(previous), dialog_rtp_peer(previous))
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
+    peer = dialog_rtp_peer(previous)
+    relay = SipRtpRelay(left_media=make_audio_leg(peer),
+        right_media=make_audio_leg(peer, contract=audio_contract_from_negotiated(previous)))
     session = lab.calls.upsert(previous.call_id, state="in_call", owner="sip_bridge")
     client.dialog_ids.call_id = previous.call_id
-    lab.calls.attach_sip_client(session.call_id, previous.call_id, client)
+    sip_calls.attach_sip_client(lab.calls, session.call_id, previous.call_id, client)
     lab.calls.attach_leg_media(session.call_id, previous.call_id, "audio", relay.right_media)
-    lab.calls.add_leg(session.call_id, "source-fixture", role="caller", state="in_call")
+    lab.calls.add_leg(session.call_id, "source-fixture", kind=LegKind.SIP, role="caller", state="in_call")
     lab.calls.attach_leg_media(session.call_id, "source-fixture", "audio", relay.left_media)
     lab.calls.attach_relay(session.call_id, relay)
-    relay.prepare_signaling(lab.hass, session.call_id, "source-fixture", previous.call_id)
+    from custom_components.voip_stack.ha.media.media_signaling import prepare_bridge_audio_strategies
+    relay.prepare_signaling(lambda prepared: prepare_bridge_audio_strategies(
+        lab.hass, session.call_id, prepared, "source-fixture", previous.call_id))
     await relay.start()
     prepared = await client.on_media_update(previous, candidate, "INVITE")
     assert prepared is not None
@@ -125,7 +135,7 @@ async def test_same_dialog_reinvite_commits_after_three_terminal_reports(lab, mo
 
 
 async def test_two_owner_barrier_uses_one_order_and_releases_on_cancellation():
-    from custom_components.voip_stack.sip_rtp_bridge import audio_reconfiguration_guard, RtpPeer
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import audio_reconfiguration_guard, RtpPeer
     pcmu = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
     def relay():
         return make_memory_relay(left=RtpPeer("127.0.0.1", 10000, 0, pcmu.audio_format, rtp_format=pcmu, send_rtp_format=pcmu),

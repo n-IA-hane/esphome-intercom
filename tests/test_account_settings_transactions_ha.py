@@ -17,8 +17,8 @@ pytestmark = pytest.mark.ha
 
 
 async def account(lab, identity, username, extension, **settings):
-    from custom_components.voip_stack.phone_config import endpoint_from_subentry, phone_subentry_data
-    from custom_components.voip_stack.websocket_api import _async_load_ha_softphone_store
+    from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry, phone_subentry_data
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_ha_softphone_store
 
     data = {"endpoint_id": identity, "kind": "sip_account", "name": username.title(),
             "username": username, "extension": extension,
@@ -32,21 +32,49 @@ async def account(lab, identity, username, extension, **settings):
     return sub
 
 
+async def test_account_preferences_service_persists_and_requires_admin(phone_lab, hass_admin_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services as _async_register_services
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+
+    lab = phone_lab
+    sub = await account(lab, "201", "201", "201")
+    device = async_ensure_endpoint_device(lab.hass, lab.entry, lab.runtime.endpoints.require("201"), lab.runtime.endpoints)
+    payload = {"device_id": device.id, "send_video": True}
+    await _async_register_services(lab.hass)
+    assert not lab.hass.services.has_service("voip_stack", "set_ha_softphone_settings")
+    user = await lab.hass.auth.async_create_user("Phone user")
+    with pytest.raises(Unauthorized):
+        await lab.hass.services.async_call(
+            "voip_stack", "set_account_settings", payload, blocking=True,
+            context=Context(user_id=user.id),
+        )
+    assert not sub.data.get("send_video")
+    await lab.hass.services.async_call(
+        "voip_stack", "set_account_settings", payload, blocking=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    assert sub.data["send_video"] is True
+    assert sub.data["extension"] == "201"
+
+
 def isolate_listener_integrations(monkeypatch):
     """Keep this configuration test away from network/provisioning work."""
-    from custom_components.voip_stack import (
-        config_entry_runtime, mailbox, phone_services, physical_phone_runtime,
-    )
+    from custom_components.voip_stack.ha.composition import config_entry_runtime
+    from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
+    from custom_components.voip_stack.ha.device import phone_services
+    from custom_components.voip_stack.ha.composition import physical_phone_runtime
 
     monkeypatch.setattr(config_entry_runtime, "async_refresh_directory", AsyncMock())
-    monkeypatch.setattr(mailbox, "async_refresh_mailbox_state", AsyncMock())
+    monkeypatch.setattr(mailbox_observers, "async_refresh_mailbox_state", AsyncMock())
     monkeypatch.setattr(phone_services, "async_reconcile_phone_services", AsyncMock())
     monkeypatch.setattr(physical_phone_runtime, "async_reconcile_physical_phone_runtime", AsyncMock())
 
 
 def capture_applied_signatures(lab):
-    from custom_components.voip_stack.phone_config import phone_endpoint_id, phone_subentry_data
-    from custom_components.voip_stack.config_entry_runtime import (
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id, phone_subentry_data
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import (
         entry_phone_signature, entry_runtime_signature,
     )
 
@@ -61,8 +89,8 @@ def capture_applied_signatures(lab):
 
 @pytest.mark.parametrize("field", ["extension", "ring_group", "conference_group"])
 async def test_rejected_text_edit_keeps_saved_runtime_and_client_state(phone_lab, field):
-    from custom_components.voip_stack.phone_config import endpoint_from_subentry
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
 
     lab = phone_lab
@@ -88,7 +116,7 @@ async def test_rejected_text_edit_keeps_saved_runtime_and_client_state(phone_lab
 
 @pytest.mark.parametrize("preference", ["auto_answer", "send_video", "dnd"])
 async def test_preference_patch_preserves_native_edit_while_listener_waits(phone_lab, monkeypatch, preference):
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
     from custom_components.voip_stack.switch import (
         PhoneEndpointAutoAnswerSwitch, PhoneEndpointDndSwitch, PhoneEndpointSendVideoSwitch,
     )
@@ -125,14 +153,14 @@ async def test_preference_patch_preserves_native_edit_while_listener_waits(phone
 
 
 async def test_competing_account_alias_edits_commit_only_one_candidate(phone_lab):
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
-    from custom_components.voip_stack.websocket_api import async_set_ha_softphone_settings
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
 
     lab = phone_lab
     first = await account(lab, "201", "201", "201")
     second = await account(lab, "202", "202", "202")
     outcomes = await asyncio.gather(*(
-        async_set_ha_softphone_settings(lab.hass, endpoint_id=identity, extension="301")
+        async_set_account_settings(lab.hass, endpoint_id=identity, extension="301")
         for identity in ("201", "202")), return_exceptions=True)
     assert sum(isinstance(result, ValueError) for result in outcomes) == 1
     assert sorted(sub.data["extension"] for sub in (first, second)).count("301") == 1
@@ -142,8 +170,8 @@ async def test_competing_account_alias_edits_commit_only_one_candidate(phone_lab
 
 @pytest.mark.parametrize("owner", ["contact", "ring", "queue", "paging", "assist", "esphome", "mailbox"])
 async def test_partial_account_edits_share_every_existing_route_namespace(phone_lab, owner):
-    from custom_components.voip_stack.phone_config import update_phone_subentry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 
     lab = phone_lab
     sub = await account(lab, "201", "201", "201")
@@ -174,7 +202,7 @@ async def test_partial_account_edits_share_every_existing_route_namespace(phone_
 
 
 async def test_existing_ring_group_is_reused_as_membership_but_not_as_account_alias(phone_lab):
-    from custom_components.voip_stack.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
 
     lab = phone_lab
     sub = await account(lab, "201", "201", "201")
@@ -188,14 +216,15 @@ async def test_existing_ring_group_is_reused_as_membership_but_not_as_account_al
 
 
 async def test_clearing_conference_membership_clears_ring_without_call_events(phone_lab):
-    from custom_components.voip_stack.websocket_api import CALL_EVENT, async_set_ha_softphone_settings
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
 
     lab = phone_lab
     sub = await account(lab, "201", "201", "201", conference_group="Staff", conference_ring=True)
     events = []
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
     try:
-        await async_set_ha_softphone_settings(lab.hass, endpoint_id="201", conference_group="")
+        await async_set_account_settings(lab.hass, endpoint_id="201", conference_group="")
         await lab.hass.async_block_till_done()
     finally:
         unsubscribe()
@@ -206,7 +235,7 @@ async def test_clearing_conference_membership_clears_ring_without_call_events(ph
 
 async def test_v7_uses_the_softphone_name_once_and_preserves_its_groups(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_subentry_data
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_data
 
     entry = MockConfigEntry(domain="voip_stack", version=6, minor_version=4,
                             data={"initial_phone_created": True})
@@ -225,7 +254,7 @@ async def test_v7_uses_the_softphone_name_once_and_preserves_its_groups(hass):
 
 
 async def test_recreate_waits_for_deleted_accounts_existing_aliases_to_drain(phone_lab):
-    from custom_components.voip_stack.phone_config import (
+    from custom_components.voip_stack.ha.configuration.phone_config import (
         async_setup_endpoint_registry, sync_registry_from_entry,
     )
     from .support.ha_frontend import prepare_frontend_dependency
@@ -258,8 +287,8 @@ async def test_recreate_waits_for_deleted_accounts_existing_aliases_to_drain(pho
 
 @pytest.mark.parametrize("busy", [False, True])
 async def test_native_delete_reserves_aliases_before_parent_listener_reconciles(phone_lab, monkeypatch, busy):
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
     from .support.ha_frontend import prepare_frontend_dependency
 
     lab = phone_lab
@@ -312,8 +341,8 @@ async def test_native_delete_reserves_aliases_before_parent_listener_reconciles(
 @pytest.mark.parametrize("writer", ["text", "native_flow"])
 async def test_alias_handover_waits_for_native_edit_to_reconcile_before_save(phone_lab, monkeypatch, writer):
     from homeassistant.config_entries import SOURCE_RECONFIGURE
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
     from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
     from .support.ha_frontend import prepare_frontend_dependency
 
@@ -374,8 +403,8 @@ async def test_alias_handover_waits_for_native_edit_to_reconcile_before_save(pho
 
 
 async def test_failed_registry_sync_does_not_mark_phone_configuration_applied(phone_lab, monkeypatch):
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated, entry_phone_signature
-    from custom_components.voip_stack.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated, entry_phone_signature
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
 
     lab = phone_lab
     old = await account(lab, "alice", "alice", "201")
@@ -402,15 +431,15 @@ async def test_failed_registry_sync_does_not_mark_phone_configuration_applied(ph
 
 
 async def test_configured_settings_use_the_canonical_entry_before_projection_bootstrap(phone_lab):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.websocket_api import async_set_ha_softphone_settings
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
 
     lab = phone_lab
     sub = _add_phone_subentry(lab.hass, lab.entry, title="Desk", data={"endpoint_id": "desk",
         "kind": "sip_account", "name": "Desk", "username": "desk", "password": "fixture-kept-password"})
     sync_registry_from_entry(lab.hass, lab.entry)
     assert "desk" not in lab.runtime.softphones
-    await async_set_ha_softphone_settings(lab.hass, endpoint_id="desk", auto_answer=True)
+    await async_set_account_settings(lab.hass, endpoint_id="desk", auto_answer=True)
     assert sub.data["auto_answer"] is True
     assert sub.data["password"] == "fixture-kept-password"
     assert lab.runtime.softphones["desk"]["auto_answer"] is True
@@ -418,13 +447,13 @@ async def test_configured_settings_use_the_canonical_entry_before_projection_boo
 
 async def test_unconfigured_settings_have_a_service_error_and_create_no_hidden_configuration(phone_lab):
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.websocket_api import async_set_ha_softphone_settings
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
 
     lab = phone_lab
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="retired", name="Retired", kind="sip_account",
                                                 username="retired"))
     with pytest.raises(ServiceValidationError, match="configured"):
-        await async_set_ha_softphone_settings(lab.hass, endpoint_id="retired", auto_answer=True)
+        await async_set_account_settings(lab.hass, endpoint_id="retired", auto_answer=True)
     assert not lab.entry.subentries
     assert "retired" not in lab.runtime.softphones

@@ -1,6 +1,8 @@
 """Account state and per-user controls stay distinct from global diagnostics."""
 
 from copy import deepcopy
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from types import SimpleNamespace
 
 import pytest
@@ -13,9 +15,10 @@ pytestmark = pytest.mark.ha
 
 
 async def test_subscription_projects_each_users_control_without_mutating_account(hass, phones):
-    from custom_components.voip_stack import websocket_api as api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.web import websocket_api as api
+    from custom_components.voip_stack.ha.presentation import browser_phone_data
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
 
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen",
                             entity_ids={"sensor.account_kitchen"})
@@ -45,7 +48,7 @@ async def test_subscription_projects_each_users_control_without_mutating_account
         await hass.async_block_till_done()
         assert connections[0].messages[-1][1]["can_control"] is False
         assert connections[1].messages[-1][1]["can_control"] is True
-        assert "can_control" not in api._ha_softphone_store(hass, "kitchen")
+        assert "can_control" not in browser_phone_data._ha_softphone_store(hass, "kitchen")
     finally:
         for connection in connections:
             for unsubscribe in connection.subscriptions.values():
@@ -53,9 +56,10 @@ async def test_subscription_projects_each_users_control_without_mutating_account
 
 
 async def test_idle_account_never_inherits_another_trunks_sip_outcome(hass, phones, monkeypatch):
-    from custom_components.voip_stack import websocket_api as api
+    from custom_components.voip_stack.ha.presentation import browser_phone_data
+    from custom_components.voip_stack.ha.presentation import browser_phone_projection
 
-    from custom_components.voip_stack import browser_phone_projection as projection
+    from custom_components.voip_stack.ha.presentation import browser_phone_projection as projection
 
     original = projection._sip_runtime_snapshot
 
@@ -64,13 +68,13 @@ async def test_idle_account_never_inherits_another_trunks_sip_outcome(hass, phon
                 "last_sip_event": "foreign_trunk_failed", "last_sip_reason": "Service Unavailable"}
 
     monkeypatch.setattr(projection, "_sip_runtime_snapshot", foreign_diagnostics)
-    state = api._ha_softphone_state(hass, "kitchen")
+    state = browser_phone_projection._ha_softphone_state(hass, "kitchen")
     assert state["sip_status_code"] == ""
     assert state["last_sip_event"] == ""
     assert state["last_sip_reason"] == ""
-    api._ha_softphone_store(hass, "kitchen").update(sip_status_code=486,
+    browser_phone_data._ha_softphone_store(hass, "kitchen").update(sip_status_code=486,
         last_sip_event="account_response", last_sip_reason="Busy Here")
-    state = api._ha_softphone_state(hass, "kitchen")
+    state = browser_phone_projection._ha_softphone_state(hass, "kitchen")
     assert (state["sip_status_code"], state["last_sip_event"], state["last_sip_reason"]) == (486, "account_response", "Busy Here")
 
 
@@ -80,9 +84,9 @@ async def test_idle_account_never_inherits_another_trunks_sip_outcome(hass, phon
 async def test_account_subscription_retracts_revoked_read_access(hass, phones, producer, notice, revoked_entity):
     from homeassistant.auth import EVENT_USER_UPDATED
     from homeassistant.helpers.entity_registry import EVENT_ENTITY_REGISTRY_UPDATED
-    from custom_components.voip_stack import websocket_api as api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_state import phone_state_observer
+    from custom_components.voip_stack.ha.web import websocket_api as api
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer
 
     phones.endpoints.update("kitchen", entity_ids={"sensor.account_kitchen"})
     er.async_get(hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event")
@@ -96,7 +100,7 @@ async def test_account_subscription_retracts_revoked_read_access(hass, phones, p
         send_event=lambda identity, state: messages.append(deepcopy(state)),
     )
     api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 4, "endpoint_id": "kitchen"})
-    assert phones.runtime.softphone_presence["kitchen"] == 1
+    assert phones.runtime.browser_documents.count("kitchen") == 0
     readable.remove("sensor.account_kitchen" if revoked_entity == "account" else shared)
     if notice == "user":
         hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": connection.user.id})
@@ -117,7 +121,7 @@ async def test_account_subscription_retracts_revoked_read_access(hass, phones, p
         assert messages[-1].get("kind") == "closed"
         assert messages[-1]["reason"] == "permissions_revoked"
         assert not any(item.get("call_id") == "private-call" for item in messages)
-        assert not phones.runtime.softphone_presence.get("kitchen")
+        assert not phones.runtime.browser_documents.counts.get("kitchen")
         observer = phone_state_observer(hass)
         assert not observer.listeners and not observer.projection_listeners
         count = len(messages)
@@ -132,9 +136,9 @@ async def test_account_subscription_retracts_revoked_read_access(hass, phones, p
 @pytest.mark.parametrize("action", ["control_only", "removed", "unload"])
 async def test_account_subscription_access_lifecycle(hass, phones, action):
     from homeassistant.auth import EVENT_USER_REMOVED, EVENT_USER_UPDATED
-    from custom_components.voip_stack import websocket_api as api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_state import phone_state_observer
+    from custom_components.voip_stack.ha.web import websocket_api as api
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer
 
     phones.endpoints.update("kitchen", entity_ids={"sensor.account_kitchen"})
     er.async_get(hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event")
@@ -152,7 +156,7 @@ async def test_account_subscription_access_lifecycle(hass, phones, action):
     # Closing a view never releases someone else's live phone claim.
     call = phones.calls.upsert("other-owner", state="in_call", owner="router", dest_endpoint_id="kitchen")
     phones.calls.claim_endpoint(call.call_id, "kitchen", role="destination")
-    phones.calls.observe_leg(call.call_id, "callee:kitchen", role="callee", endpoint_id="kitchen", state="in_call")
+    phones.calls.observe_leg(call.call_id, "callee:kitchen", kind=LegKind.SIP, role="callee", endpoint_id="kitchen", state="in_call")
     if action == "control_only":
         policies.remove("control")
         hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": "account-user"})
@@ -169,6 +173,6 @@ async def test_account_subscription_access_lifecycle(hass, phones, action):
         assert messages[-1]["reason"] == ("runtime_unloaded" if action == "unload" else "permissions_revoked")
     assert phones.calls.get_session("other-owner") is call
     assert phones.endpoints.get("kitchen").active_call_id == "other-owner"
-    assert not phones.runtime.softphone_presence.get("kitchen")
+    assert not phones.runtime.browser_documents.counts.get("kitchen")
     connection.subscriptions[4]()
     connection.subscriptions[4]()

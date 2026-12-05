@@ -1,5 +1,10 @@
 """Shared discovery never makes a registrar Contact or endpoint policy stale."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 from uuid import uuid4
@@ -8,13 +13,15 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack import automation_originate, automation_routing
+from custom_components.voip_stack.ha.automation import automation_routing
+from custom_components.voip_stack.ha.composition import automation_dial
+from custom_components.voip_stack.ha.directory.application_targets import async_prepare_application_calls
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.inbound_routing import automation as route_automation
-from custom_components.voip_stack.peer import Peer
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.automation import inbound as route_automation
+from custom_components.voip_stack.pbx.plan.peer import Peer
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from .test_automation_originate_ha import lab as lab, PHONE_PASSWORD, assert_call_resources_released
 
 pytestmark = pytest.mark.ha
@@ -22,7 +29,7 @@ pytestmark = pytest.mark.ha
 
 async def register_contact(lab, *, contact, address, expires):
     """Apply an authenticated REGISTER through the real production registrar."""
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
     identity = "fresh-contact-" + uuid4().hex
 
@@ -45,7 +52,7 @@ async def register_contact(lab, *, contact, address, expires):
 async def prepared_call(lab):
     for phone in lab.phones:
         phone.direction = "recvonly"
-    preparation = await automation_originate.async_prepare_application_calls(lab.hass)
+    preparation = await async_prepare_application_calls(lab.hass)
     endpoint = lab.runtime.endpoints.by_username("bedroom0")
     address = lab.phones[0].transport.get_extra_info("sockname")
     # Exercise stale physical discovery too, not just the saved roster row.
@@ -56,9 +63,9 @@ async def prepared_call(lab):
 
 
 async def originate(lab, preparation):
-    return await automation_originate.async_originate_application_call(
+    return await automation_dial.async_originate_application_call(
         ServiceCall(lab.hass, "voip_stack", "call", {"destination": "bedroom0", "answer_timeout": 1}, context=Context()),
-        source=RosterEntry("paging:test", name="Announcement", metadata={"virtual_endpoint": "paging", "automation_timeout": 120}),
+        routes=lab.runtime.automation_commands, source=RosterEntry("paging:test", name="Announcement", metadata={"virtual_endpoint": "paging", "automation_timeout": 120}),
         answer_mode="Auto", audio_direction="sendonly", preparation=preparation)
 
 
@@ -91,7 +98,7 @@ async def test_prepared_paging_dials_current_contact_after_registration_moves(la
         endpoint = lab.runtime.endpoints.by_username("bedroom0")
         assert endpoint.active_call_id == token["call_id"]
     finally:
-        await lab.calls.terminate_call_wait(token["call_id"], intent=TerminationIntent.from_external("test_done"))
+        await lab.calls.terminate_call_wait(token["call_id"], intent=legacy_intent_from(TerminationIntent, "test_done"))
     assert_call_resources_released(lab)
 
 

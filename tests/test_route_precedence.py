@@ -13,8 +13,8 @@ PACKAGE = "voip_stack_route_precedence_test"
 package = ModuleType(PACKAGE)
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack")]
 sys.modules[PACKAGE] = package
-module = importlib.import_module(f"{PACKAGE}.route_precedence")
-matching = importlib.import_module(f"{PACKAGE}.automation_routing")
+module = importlib.import_module(f"{PACKAGE}.pbx.plan.route_precedence")
+matching = importlib.import_module(f"{PACKAGE}.ha.automation.automation_routing")
 
 
 @pytest.mark.parametrize("options", [

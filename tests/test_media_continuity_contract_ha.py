@@ -1,25 +1,26 @@
 """Independent witnesses for media contract continuity and RTP epochs."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 from dataclasses import replace
 import math
 import struct
-from types import SimpleNamespace
-
 import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, sip
-from custom_components.voip_stack.core.audio_format import AudioFormat
+from custom_components.voip_stack.core.audio_format import AudioFormat, BROWSER_CAPTURE_FORMAT
+from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
+from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
 from custom_components.voip_stack.core.media import negotiator
-from custom_components.voip_stack.dtmf import RtpDtmfDecoder, build_telephone_event_payload, parse_sip_info_duration
-from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay, _PayloadRelayClock
-from custom_components.voip_stack.sip_server_state import SipInvite, SipInviteResult, _PendingInvite, answered_media_contract
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.core.dtmf import RtpDtmfDecoder, build_telephone_event_payload, parse_sip_info_duration
+from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay, _PayloadRelayClock
+from custom_components.voip_stack.drivers.sip.sip_server_state import SipInvite, SipInviteResult, _PendingInvite, answered_media_contract
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 from .permanent_media_support import (
     make_memory_relay, close_relay, MemoryDatagramTransport as MemoryDatagramTransport, connect_memory_video,
 )
@@ -178,7 +179,7 @@ def test_partial_options_remains_advisory_without_inventing_transmit_quanta():
     facts = sdp.options_capabilities(body)
     assert facts["sip_audio_tx_formats"] == ["L16/16000/1"]
     assert "sip_audio_tx_geometry_complete" not in facts
-    profile = sip_target_rtp_audio_profile(SimpleNamespace(metadata={"sip_capabilities_known": True, **facts}))
+    profile = sip_target_rtp_audio_profile(ContactEntry("contact", metadata={"sip_capabilities_known": True, **facts}))
     assert {fmt.encoding for fmt in profile.send_rtp_formats} >= {"L16", "PCMU", "PCMA"}
     assert all(not value.times.fixed for value in profile.evidence.sends)
 
@@ -273,7 +274,7 @@ async def test_explicit_keyframe_request_rearms_an_exhausted_bounded_budget(monk
     connect_memory_video(relay)
     sent = relay.left_stream.rtcp_transport.sent
     relay._keyframe_attempts["left"] = (99, 3, 10.0)
-    monkeypatch.setattr("custom_components.voip_stack.sip_video_relay.monotonic", lambda: 10.6)
+    monkeypatch.setattr("custom_components.voip_stack.drivers.sip.sip_video_relay.monotonic", lambda: 10.6)
     assert relay.request_keyframe("left")
     assert len(sent) == 1
     assert relay.request_keyframe("left")
@@ -282,11 +283,15 @@ async def test_explicit_keyframe_request_rearms_an_exhausted_bounded_budget(monk
 
 
 def test_browser_loopback_contract_and_info_duration_are_real_not_wire_codec_defaults():
-    browser = negotiator.browser_media_contract()
-    assert browser.send.sample_rate == browser.recv.sample_rate == 48000
-    assert browser.send_formats == (browser.send,) and browser.recv_formats == (browser.recv,)
-    assert browser.recv.max_frame_ms >= 20
-    assert browser.dtmf_direction.send.sample_rate == 48000
+    assert BROWSER_CAPTURE_FORMAT.wire_token() == "48000:s16le:1:10"
+    # RTP bounds and telephone events belong to the SIP offer, not PCM capture.
+    offer = negotiator.create_offer([BROWSER_CAPTURE_FORMAT], [BROWSER_CAPTURE_FORMAT],
+        codec_policy=CodecPolicy(audio=("L16",)), capabilities=HA_AUDIO_CAPABILITIES)
+    send, receive = offer.send_formats[0], offer.receive_formats[0]
+    assert send.sample_rate == receive.sample_rate == 48000
+    assert offer.send_formats == (send,) and offer.receive_formats == (receive,)
+    assert receive.max_frame_ms >= 20
+    assert next(event for event in offer.events if event.sample_rate == send.sample_rate).sample_rate == 48000
     assert parse_sip_info_duration(b"Signal=5\r\nDuration=900\r\n") == 900
     assert parse_sip_info_duration(b"Signal=5\r\n") == 160
 

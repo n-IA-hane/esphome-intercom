@@ -1,5 +1,8 @@
 """Physical discovery starts and stops around the real SIP listener owner."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import socket
 from dataclasses import replace
@@ -27,9 +30,11 @@ pytestmark = pytest.mark.ha
 @pytest.fixture
 async def pnp_listener(phone_lab, monkeypatch, socket_enabled, unused_tcp_port_factory):
     """Use the real PBX listener without unrelated registered trunk clients."""
-    from custom_components.voip_stack import endpoint_runtime, peer_snapshot
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.phone_profile_catalog import PhoneProfileCatalog
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.runtime.services import ServicePhase
+    from custom_components.voip_stack.pbx.runtime.state import RuntimePhase
+    from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog
 
     async def local_profile(_self, identity, *, commit=""):
         if identity == "snom/360":
@@ -46,8 +51,11 @@ async def pnp_listener(phone_lab, monkeypatch, socket_enabled, unused_tcp_port_f
     monkeypatch.setattr(PhoneProfileCatalog, "async_profile", local_profile)
 
     lab = phone_lab
-    await lab.runtime.sip.shutdown()
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
+    previous_calls, previous_services = lab.runtime.sip, lab.runtime.services
+    await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
+    assert previous_calls.phase is RuntimePhase.STOPPED
+    assert previous_services.phase is ServicePhase.CLOSED
+    assert lab.runtime.sip is None
     for _ in range(16):
         port = unused_tcp_port_factory()
         try:
@@ -59,10 +67,14 @@ async def pnp_listener(phone_lab, monkeypatch, socket_enabled, unused_tcp_port_f
         break
     else:
         raise RuntimeError("No free UDP/TCP port for the PnP test listener")
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     snapshot = AsyncMock(return_value=[])
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", snapshot)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
+    assert lab.calls is not previous_calls
+    assert lab.runtime.services is not previous_services
+    assert lab.runtime.services.get("state_publisher").registry is lab.calls
     try:
         yield lab
     finally:
@@ -100,7 +112,7 @@ async def assert_no_notify(peer):
 
 
 def adopt_candidate(hass, entry, candidate, vendor):
-    from custom_components.voip_stack.physical_phone import draft_physical_subentry, normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import draft_physical_subentry, normalize_physical_phone
 
     seed = candidate.setup_data()
     data = normalize_physical_phone({**seed, "name": "Adopted phone",
@@ -114,7 +126,7 @@ def adopt_candidate(hass, entry, candidate, vendor):
 
 @pytest.mark.parametrize("user", ["MAC%3a00135E000001", "mac%3A00135e000001", "00135E000001"])
 def test_pnp_identity_decodes_only_the_complete_uri_user(user):
-    from custom_components.voip_stack.physical_phone_discovery import pnp_identity
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import pnp_identity
 
     uri = f"sip:{user}@localhost"
     request = sip.SipMessage(method="SUBSCRIBE", uri=uri, headers=(
@@ -126,7 +138,7 @@ def test_pnp_identity_decodes_only_the_complete_uri_user(user):
 @pytest.mark.parametrize("user", ["ordinary", "phone-00135e000001", "00135e000001-tail",
                                   "MAC%253a00135e000001", "00135e000001:password"])
 def test_pnp_does_not_mistake_hosts_tags_display_names_or_partial_users_for_mac(user):
-    from custom_components.voip_stack.physical_phone_discovery import pnp_identity
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import pnp_identity
 
     request = sip.SipMessage(method="SUBSCRIBE", uri=f"sip:{user}@00135e000001", headers=(
         ("From", '"00135e000001" <sip:ordinary@localhost>;tag=00135e000001'),
@@ -137,7 +149,7 @@ def test_pnp_does_not_mistake_hosts_tags_display_names_or_partial_users_for_mac(
 
 
 def test_pnp_explicit_mac_parameter_and_conflicting_structured_identities():
-    from custom_components.voip_stack.physical_phone_discovery import pnp_identity
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import pnp_identity
 
     request = sip.SipMessage(method="SUBSCRIBE", uri="sip:provision@localhost", headers=(
         ("From", "<sip:ordinary@localhost>;tag=any"), ("Contact", "<sip:192.168.10.67:5060>"),
@@ -149,8 +161,8 @@ def test_pnp_explicit_mac_parameter_and_conflicting_structured_identities():
 
 
 async def test_missing_ipv4_discovery_is_nonfatal_and_releases_partial_resources(pnp_listener, monkeypatch):
-    from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     lab = pnp_listener
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     original = lab.runtime.sip
@@ -179,14 +191,14 @@ async def test_missing_ipv4_discovery_is_nonfatal_and_releases_partial_resources
 async def test_real_pnp_wire_follows_feature_toggle_without_reloading_sip_transport(
         pnp_listener, monkeypatch, path, vendor, unused_tcp_port, disable_http_server):
     from aiohttp import ClientSession
-    from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
-    from custom_components.voip_stack import physical_phone_discovery as module
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
+    from custom_components.voip_stack.ha.device import physical_phone_discovery as module
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     from homeassistant.components import network
     lab = pnp_listener
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     original = lab.runtime.sip
-    endpoint = original.component("udp_listener")
+    endpoint = _integration_services(lab.hass).get("udp_listener")
     udp = endpoint.udp_server.transport
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     assert await async_setup_component(lab.hass, "http", {
@@ -281,8 +293,8 @@ async def test_real_pnp_wire_follows_feature_toggle_without_reloading_sip_transp
 
 
 async def test_snom_wire_adoption_keeps_source_token_and_native_identity_binding(pnp_listener, monkeypatch):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
     from homeassistant.components import network
 
     lab = pnp_listener
@@ -339,10 +351,10 @@ async def test_real_snom_udp_creates_native_ha_proposal_without_provisioning_or_
     """A real datagram reaches Core's actual discovery flow while delivery is off."""
     from homeassistant.components import network
     from custom_components.voip_stack import async_setup
-    from custom_components.voip_stack.const import DOMAIN
-    from custom_components.voip_stack.phone_profile_catalog import PhoneProfileCatalog
-    from custom_components.voip_stack.physical_phone import physical_phone_records
-    from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
+    from custom_components.voip_stack.ha.configuration.const import DOMAIN
+    from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog
+    from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_records
+    from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
     from .support.ha_frontend import prepare_frontend_dependency
 
     lab = pnp_listener
@@ -364,7 +376,7 @@ async def test_real_snom_udp_creates_native_ha_proposal_without_provisioning_or_
     await async_reconcile_physical_phone_runtime(lab.hass, entry)
     discovery = lab.runtime.phone_discovery
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
-    original_udp = lab.calls.component("udp_listener").udp_server.transport
+    original_udp = _integration_services(lab.hass).get("udp_listener").udp_server.transport
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
         lambda: Peer("00135e000001"), local_addr=("127.0.0.4", 0))
     manager = lab.hass.config_entries.flow
@@ -404,7 +416,7 @@ async def test_real_snom_udp_creates_native_ha_proposal_without_provisioning_or_
         assert manager.async_get(unrelated["flow_id"])
         assert ignored["result"] in lab.hass.config_entries.async_entries(DOMAIN)
         assert not discovery.candidates and not discovery._tasks
-        assert lab.calls.component("udp_listener").udp_server.transport is original_udp
+        assert _integration_services(lab.hass).get("udp_listener").udp_server.transport is original_udp
         assert not lab.calls.sessions
     finally:
         transport.close()
@@ -416,8 +428,8 @@ async def test_real_snom_udp_creates_native_ha_proposal_without_provisioning_or_
 
 async def test_close_aborts_a_real_flow_during_async_init_before_returned_flow_id(phone_lab, monkeypatch):
     from custom_components.voip_stack.config_flow import VoipStackConfigFlow
-    from custom_components.voip_stack.const import DOMAIN
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.configuration.const import DOMAIN
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     from .support.ha_frontend import prepare_frontend_dependency
 
     lab = phone_lab
@@ -455,7 +467,7 @@ async def test_close_aborts_a_real_flow_during_async_init_before_returned_flow_i
 
 
 async def test_repeated_unknown_announcements_share_one_flow_task_and_candidate_slots_are_bounded(phone_lab, monkeypatch):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
 
     lab = phone_lab
     discovery = PhoneDiscovery(lab.hass, lab.entry)
@@ -491,8 +503,8 @@ async def test_repeated_unknown_announcements_share_one_flow_task_and_candidate_
 
 
 async def test_disable_during_discovery_start_does_not_attach_late_callbacks(pnp_listener, monkeypatch):
-    from custom_components.voip_stack.physical_phone_runtime import async_reconcile_physical_phone_runtime
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phone_runtime
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     lab = pnp_listener
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     assert await async_setup_component(lab.hass, "http", {})
@@ -527,7 +539,7 @@ async def test_disable_during_discovery_start_does_not_attach_late_callbacks(pnp
 
 @pytest.mark.parametrize("stage", ["network", "transport"])
 async def test_retired_discovery_never_keeps_a_late_udp_transport(pnp_listener, monkeypatch, stage):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     from homeassistant.components import network
     lab = pnp_listener
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]

@@ -3,21 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 
 
-MODULE = (
-    Path(__file__).resolve().parents[1]
-    / "custom_components"
-    / "voip_stack"
-    / "media_session_updates.py"
-)
-SPEC = importlib.util.spec_from_file_location("voip_stack_media_session_updates_test", MODULE)
-assert SPEC is not None and SPEC.loader is not None
-MEDIA_SESSION_UPDATES = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MEDIA_SESSION_UPDATES)
+from tests.support.module_loader import load_voip_stack_module
+
+MEDIA_SESSION_UPDATES = load_voip_stack_module("drivers.ws.media_session_updates")
 commit_audio_session_update = MEDIA_SESSION_UPDATES.commit_audio_session_update
 commit_video_session_update = MEDIA_SESSION_UPDATES.commit_video_session_update
 

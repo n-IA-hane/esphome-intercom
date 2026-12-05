@@ -1,13 +1,15 @@
 """A retired parking startup cannot terminate the phone that picked it up."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import json
 import struct
 
 import pytest
 
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.parking import ParkingCall, get_parking_lot
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.composition.parking import ParkingCall, get_parking_lot
 from .test_automation_originate_ha import lab as lab
 from .test_prebound_media_consumers_ha import make_caller
 from .test_voicemail_ha import custom_integrations as custom_integrations
@@ -45,7 +47,7 @@ async def parkable_call(lab, tmp_path):
             {"method": request.method, "call_id": request.header("Call-ID"), "cseq": request.header("CSeq")}
             for request in lab.phones[0].requests], indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         await caller.close()
         if watcher is not None:
             watcher.cancel()
@@ -108,7 +110,7 @@ async def test_immediate_public_pickup_survives_delayed_parking_startup(parkable
         await verify_pcm(lab, caller, audio)
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": "device-bedroom0"}, blocking=True)
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool["used"]
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release_startup.set()
 
@@ -121,5 +123,5 @@ async def test_current_parking_startup_failure_terminates_only_its_owned_call(pa
     await lab.hass.services.async_call("voip_stack", "park", {
         "device_id": "device-bedroom0"}, blocking=True, return_response=True)
     await asyncio.wait_for(session.terminated.wait(), 2)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool["used"]
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     assert not get_parking_lot(lab.hass).calls

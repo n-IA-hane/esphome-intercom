@@ -1,0 +1,349 @@
+"""Native HA Chromium fixture with a passive output tap and bounded MAIN stall.
+
+The native authentication/card bootstrap follows shared_codec_chromium. No media
+transport is replaced. RX evidence comes from the actual playback worklet output,
+so it also works when the media WebSocket belongs to a DedicatedWorker target.
+"""
+
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+from chromium_driver_input import input_lines
+from worker_websocket_observer import observe_websockets
+
+base, wav, output, user_id = sys.argv[1:5]
+device_id = sys.argv[5] if len(sys.argv) > 5 else "browser-casa"
+native_access_token = os.environ.get("VOIP_TEST_NATIVE_HA_ACCESS_TOKEN")
+session_identity = {"userId": user_id, "accessToken": native_access_token,
+                    "isAdmin": os.environ.get("VOIP_TEST_NATIVE_HA_IS_ADMIN", "1") == "1"}
+assert urlsplit(base).hostname in {"127.0.0.1", "localhost"}
+output = Path(output)
+with sync_playwright() as runner:
+    browser = runner.chromium.launch(
+        executable_path=shutil.which("chromium"),
+        headless=True,
+        args=[
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            "--use-file-for-fake-audio-capture=" + wav,
+            "--autoplay-policy=no-user-gesture-required",
+            "--mute-audio",
+        ],
+    )
+    context = browser.new_context(
+        permissions=["microphone"], viewport={"width": 480, "height": 900}
+    )
+    page = context.new_page()
+    page.add_init_script("window.__voipTestDeviceId=" + json.dumps(device_id))
+    errors = []
+    messages = []
+    formats = {}
+    audio = {}
+    media = set()
+    document_media = set()
+    closed_media = set()
+    calls = {}
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "console",
+        lambda message: (
+            print("BROWSER " + message.text, file=sys.stderr, flush=True)
+            if message.type in {"warning", "error"} or (
+                os.environ.get("VOIP_TEST_ENGINE_TRACE") and message.text.startswith("ENGINE_TRACE")
+            )
+            else None
+        ),
+    )
+    cdp = context.new_cdp_session(page)
+    observer = None
+    def created(event):
+        if "/api/voip_stack/ws?" in event["url"]:
+            media.add(event["requestId"])
+            document_media.add(event["requestId"])
+
+    # CDP can omit websocketClosed when navigation destroys the old document.
+    # Count the current document here; backend release is asserted separately.
+    page.on("framenavigated", lambda frame: document_media.clear() if frame == page.main_frame else None)
+
+    def frame(event, direction):
+        request = event["requestId"]
+        if request not in media:
+            return
+        data = event["response"]
+        if data.get("opcode") == 1 and direction == "rx":
+            value = json.loads(data.get("payloadData") or "{}")
+            if value.get("tx_format"):
+                formats[request] = (value["tx_format"], value["rx_format"])
+                calls[request] = value.get("call_id")
+                messages.append(value)
+        if data.get("opcode") == 2:
+            value = base64.b64decode(data["payloadData"])
+            assert value[0] == 1
+            audio.setdefault((request, direction), bytearray()).extend(value[1:])
+
+    try:
+        observer = observe_websockets(cdp, created=created,
+            closed=lambda event: closed_media.add(event["requestId"]),
+            frame_received=lambda event: frame(event, "rx"),
+            frame_sent=lambda event: frame(event, "tx"))
+        page.goto(base)
+        bootstrap = """async ({userId, accessToken, isAdmin}) => {
+          const ws=new WebSocket(location.origin.replace('http','ws')+(accessToken?'/api/websocket':'/control/ws'));
+          window.nativeAuth=[];
+          if (accessToken) {
+            await new Promise((resolve,reject)=>{
+              ws.onerror=()=>reject(Error('Native HA control websocket failed'));
+              ws.onmessage=event=>{
+                const message=JSON.parse(event.data);window.nativeAuth.push(message.type);
+                if(message.type==='auth_required')ws.send(JSON.stringify({type:'auth',access_token:accessToken}));
+                else if(message.type==='auth_ok')resolve();
+                else reject(Error('Native HA authentication rejected: '+message.type));
+              };
+            });
+          } else await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
+          let nextId=1000;const pending=new Map(),subscriptions=new Map();
+          window.controlEvents=[];
+          ws.onmessage=event=>{const message=JSON.parse(event.data);window.controlEvents.push(message);
+            if(message.type==='result'&&pending.has(message.id)){
+              const {resolve,reject}=pending.get(message.id);pending.delete(message.id);
+              message.success?resolve(message.result):reject(Error(JSON.stringify(message.error)));
+            }else if(message.type==='event')subscriptions.get(message.id)?.(message.event);};
+          const call=(command,callback)=>new Promise((resolve,reject)=>{
+            const id=++nextId;if(callback)subscriptions.set(id,callback);
+            pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,...command}));});
+          const connection={connected:true,sendMessagePromise:command=>call(command),
+            subscribeMessage:async(callback,command)=>{
+              const id=nextId+1;await call(command,callback);
+              return()=>{subscriptions.delete(id);void call({type:'unsubscribe_events',subscription:id});};},
+            subscribeEvents:async(callback,event_type)=>connection.subscribeMessage(callback,{type:'subscribe_events',...(event_type?{event_type}:{})}),
+            addEventListener(){},removeEventListener(){}};
+          const hass=window.hass={language:'en',locale:{language:'en'},user:{id:userId,is_admin:isAdmin},states:{},
+            config:{components:['voip_stack'],location_name:'Isolated shared account'},connection,
+            callWS:command=>call(command),callService:(domain,service,service_data)=>call({type:'call_service',domain,service,service_data}),localize:key=>key};
+          await import('/voip-stack/voip-stack-card.js');
+          const card=window.card=document.createElement('voip-stack-card');
+          card.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Home reception'});
+          card.hass=hass;document.getElementById('card').append(card);
+          window.engine=(await import('/voip-stack/voip-stack-engine.js?v=dev')).voipStackEngine;
+        }"""
+        page.evaluate(bootstrap, session_identity)
+        if os.environ.get("VOIP_TEST_ENGINE_TRACE"):
+            page.evaluate("""() => {
+              let count = 0;
+              const snapshot = () => ({call: engine._callId,
+                claim: engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
+                cleanup: !!engine._mediaCleanupPromise, socket: engine._ws?.readyState,
+                direction:engine._audioDirection, mode:engine._audioMode,
+                capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream,
+                acceptedCall:engine.softphoneStateFor({endpoint_id:engine.endpointId})?.call_id,
+                acceptedVideo:engine.softphoneStateFor({endpoint_id:engine.endpointId})?.video_active,
+                videoCall:engine._video?.callId, videoActive:engine.videoActive,
+                videoAttachGeneration:engine._videoAttachGeneration});
+              for (const name of ['_adoptSoftphoneReplacement','resumeSession','_resumeSessionLocked',
+                  '_setupAudioOrAbort','_setupAudio','_reconcileAudioMedia',
+                  '_publishSoftphoneSnapshot','reconcileSession','_ensureVideo',
+                  '_connect','close','releaseLocalMedia','_mediaAttachState','_waitForMediaCleanup']) {
+                const original = engine[name];
+                engine[name] = function(...args) {
+                  const id = ++count;
+                  if (id < 300) console.log('ENGINE_TRACE', JSON.stringify({id,name,event:'enter',
+                    wanted:args.find(x=>x && typeof x==='object' && x.call_id)?.call_id,
+                    inputVideo:args.find(x=>x && typeof x==='object' && x.call_id)?.video_active,
+                    closeReason:name==='close'?args[0]:undefined,
+                    releasedCall:name==='releaseLocalMedia'?args[0]:undefined,
+                    inputDirection:args.find(x=>x && typeof x==='object' && x.audio_direction)?.audio_direction,
+                    inputMode:args.find(x=>x && typeof x==='object' && x.audio_mode)?.audio_mode,...snapshot()}));
+                  const result = original.apply(this,args);
+                  if (result?.then) result.then(value => {
+                    if (id < 300) console.log('ENGINE_TRACE',JSON.stringify({id,name,event:'done',
+                      resultCall:value?.call_id,resultState:value?.state,owner:value?.media_owner,...snapshot()}));
+                  }, error => {
+                    if (id < 300) console.log('ENGINE_TRACE',JSON.stringify({id,name,event:'error',
+                      error:error?.message,...snapshot()}));
+                  });
+                  return result;
+                };
+              }
+            }""")
+        print(json.dumps({"result": "ready"}), flush=True)
+        for line in input_lines(page, sys.stdin):
+            command = json.loads(line)
+            action = command["action"]
+            try:
+                if action == "wait-answer":
+                    page.get_by_role("button", name="Answer", exact=True).wait_for(
+                        timeout=8000
+                    )
+                    result = True
+                elif action == "tap-playback":
+                    result = page.evaluate("""async () => {
+                      const session=engine._audioSession, context=session.audioContext;
+                      if(!context||!session.playbackNode)throw Error('Actual playback worklet is unavailable');
+                      const code=`class ContinuityTap extends AudioWorkletProcessor {
+                        constructor(){super();this.n=0;this.sum=0;this.real=0;this.imag=0;
+                          this.start=0;this.width=Math.round(sampleRate/50);}
+                        process(inputs){const values=inputs[0]?.[0];if(!values)return true;
+                          for(let i=0;i<values.length;i++){
+                            if(this.n===0)this.start=(currentFrame+i)/sampleRate;
+                            const value=values[i],phase=2*Math.PI*450*this.n/sampleRate;
+                            this.sum+=value*value;this.real+=value*Math.cos(phase);this.imag+=value*Math.sin(phase);
+                            if(++this.n===this.width){this.port.postMessage({start:this.start,
+                              end:this.start+this.width/sampleRate,samples:this.width,
+                              rms:Math.sqrt(this.sum/this.width)*32768,
+                              tone_ratio:this.sum?2*(this.real*this.real+this.imag*this.imag)/(this.width*this.sum):0});
+                              this.n=0;this.sum=0;this.real=0;this.imag=0;}
+                          }return true;
+                        }}registerProcessor('continuity-output-tap',ContinuityTap);`;
+                      const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+                      try{await context.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+                      const tap=new AudioWorkletNode(context,'continuity-output-tap');
+                      const sink=context.createGain();sink.gain.value=0;
+                      window.outputTap={frames:[],context,tap,sink,overflow:0};
+                      tap.port.onmessage=event=>{if(outputTap.frames.length<1000)outputTap.frames.push(event.data);
+                        else outputTap.overflow++;};
+                      session.playbackNode.connect(tap);tap.connect(sink);sink.connect(context.destination);
+                      return {sampleRate:context.sampleRate,actualPlaybackNode:true};
+                    }""")
+                elif action == "block-main":
+                    assert command["milliseconds"] in (160, 200)
+                    result = page.evaluate("""milliseconds => {
+                      const start=performance.now(),audioStart=outputTap.context.currentTime;
+                      while(performance.now()-start<milliseconds){}
+                      return {requestedMs:milliseconds,elapsedMs:performance.now()-start,
+                        audioStart,audioEnd:outputTap.context.currentTime};
+                    }""", command["milliseconds"])
+                elif action == "tap-stats":
+                    if command.get("through") is not None:
+                        page.wait_for_function("time=>outputTap.frames.some(frame=>frame.end>=time)",
+                            arg=command["through"], timeout=5000)
+                    result = page.evaluate("""()=>({frames:outputTap.frames,overflow:outputTap.overflow,
+                      contextTime:outputTap.context.currentTime})""")
+                elif action == "answer":
+                    # The real button deliberately pulses. A user's center click
+                    # does not require Playwright's animation-stability gate.
+                    box = page.get_by_role(
+                        "button", name="Answer", exact=True
+                    ).bounding_box()
+                    page.mouse.click(
+                        box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                    )
+                    result = True
+                elif action == "microphone":
+                    label = "Mute microphone" if command["muted"] else "Unmute microphone"
+                    button = page.get_by_role("button", name=label, exact=True)
+                    button.scroll_into_view_if_needed()
+                    box = button.bounding_box()
+                    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                    result = True
+                elif action == "hangup":
+                    box = page.get_by_role(
+                        "button", name="Hang up call", exact=True
+                    ).bounding_box()
+                    page.mouse.click(
+                        box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                    )
+                    result = True
+                elif action == "dial":
+                    page.get_by_role("button", name="Keypad", exact=True).click()
+                    page.get_by_role(
+                        "textbox", name="Number, name or SIP URI", exact=True
+                    ).fill(command["destination"])
+                    page.get_by_role("button", name="Call", exact=True).click()
+                    result = True
+                elif action == "screenshot":
+                    page.screenshot(path=command["path"])
+                    result = True
+                elif action == "snapshot":
+                    result = page.evaluate("""()=>hass.callWS({type:'voip_stack/ha_softphone_state',
+                        device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
+                elif action == "reload":
+                    before = page.evaluate("()=>engine.mediaClientId")
+                    page.reload()
+                    page.evaluate(bootstrap, session_identity)
+                    result = {"before": before, "after": page.evaluate("()=>engine.mediaClientId"),
+                              "navigation": page.evaluate("()=>performance.getEntriesByType('navigation')[0].type")}
+                elif action == "add-card":
+                    result = page.evaluate("""() => {
+                      const sibling=document.createElement('voip-stack-card');
+                      sibling.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Second view'});
+                      sibling.hass=hass;document.getElementById('card').append(sibling);
+                      window.siblingCard=sibling;
+                      return {mediaClientId:engine.mediaClientId};
+                    }""")
+                    page.wait_for_function("""()=>siblingCard._softphoneSnapshot?.state==='in_call'
+                      && siblingCard._softphoneSnapshot?.call_id===card._softphoneSnapshot?.call_id""", timeout=5000)
+                elif action == "control":
+                    result = page.evaluate("""async command => {
+                      try {return {success:true,result:await hass.callWS(command)};}
+                      catch(error) {return {success:false,error:error.message};}
+                    }""", command["command"])
+                elif action == "signed-fetch":
+                    result = page.evaluate("""async path => {
+                      const signed=await hass.callWS({type:'auth/sign_path',path});
+                      const response=await fetch(signed.path);
+                      return {status:response.status,signed:!!new URL(signed.path,location.origin).searchParams.get('authSig')};
+                    }""", command["path"])
+                elif action == "reset-audio":
+                    audio.clear()
+                    result = True
+                elif action == "stats":
+                    page.wait_for_timeout(10)
+                    browser_state = page.evaluate("""() => ({
+                      native_auth: nativeAuth,
+                      control_events: controlEvents.filter(message=>message.type==='event'||message.success===false),
+                      card: {state:card._softphoneSnapshot?.state,mediaHandoff:card._softphoneSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive,videoCallId:engine._video?.callId,videoEndpointId:engine._video?.endpointId}
+                    })""")
+                    observer.check()
+                    files = []
+                    for (identity, direction), data in audio.items():
+                        path = output / (
+                            identity.replace(".", "_") + "-" + direction + ".pcm"
+                        )
+                        path.write_bytes(data)
+                        files.append(
+                            {
+                                "request_id": identity,
+                                "direction": direction,
+                                "file": str(path),
+                                "bytes": len(data),
+                            }
+                        )
+                    result = {
+                        "formats": dict(formats),
+                        "calls": dict(calls),
+                        "streams": files,
+                        "messages": list(messages),
+                        "errors": list(errors),
+                        "worker_observer": observer.snapshot(),
+                        "media_connections": len(media),
+                        "active_media": list(document_media - closed_media),
+                        **browser_state,
+                    }
+                elif action == "close":
+                    page.evaluate("()=>card.remove()")
+                    result = True
+                else:
+                    raise ValueError(action)
+                print(json.dumps({"result": result}), flush=True)
+                if action == "close":
+                    break
+            except Exception as error:
+                print(json.dumps({"error": str(error)}), flush=True)
+    except Exception as error:
+        print(json.dumps({"error": str(error)}), flush=True)
+        raise
+    finally:
+        try:
+            if observer is not None:
+                observer.close()
+                (output / "worker-websocket-observer.json").write_text(
+                    json.dumps(observer.snapshot(), indent=2) + "\n")
+        finally:
+            browser.close()

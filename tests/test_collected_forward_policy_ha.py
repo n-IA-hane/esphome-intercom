@@ -1,5 +1,12 @@
 """Caller-selected keypad destinations cannot silently select an outgoing trunk."""
 
+from custom_components.voip_stack.drivers.ws.dial import DocumentOffers
+
+from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 
 import pytest
@@ -9,17 +16,32 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack import automation_call, trigger
-from custom_components.voip_stack.const import DOMAIN
-from custom_components.voip_stack.routing_selection import DestinationSelection, DestinationScope
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.automation import automation_call
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.ha.configuration.const import DOMAIN
+from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection, DestinationScope
+from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.plan.route_precedence import RouteProposalWindow
+from custom_components.voip_stack.drivers.sip.sip_client import SipDatagramQueueProtocol
 
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
 from .test_trunk_calls_ha import trunks as trunks, sip_test_account
 
 pytestmark = pytest.mark.ha
+
+
+def route_execution(session, pending, digits):
+    """Use the production proposal window owned by a native route trigger."""
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution
+
+    actor = object()
+    window = RouteProposalWindow({actor: {}}, valid=lambda: session.live,
+        ambiguous=lambda: pytest.fail("A single routing execution cannot be ambiguous"))
+    pending.proposals = window
+    return CallExecution(session.token, {}, route_actor=actor, route_window=window,
+        dtmf_result={"status": "received", "digits": digits})
 
 
 @pytest.mark.parametrize("digits", ["12025550123", "*21*12345#"])
@@ -87,7 +109,7 @@ async def test_collected_digits_require_permission_and_preserve_phone_restrictio
         outcomes = await asyncio.wait_for(asyncio.gather(*runs, return_exceptions=True), 3)
         # If this regresses, retain proof of the real INVITE, not just a route
         # decision or mocked dispatch that never reached the provider socket.
-        if not any(isinstance(outcome, ServiceValidationError) for outcome in outcomes):
+        if not any(isinstance(outcome, BaseException) for outcome in outcomes):
             await asyncio.wait_for(lab.phones[0].invited.wait(), 3)
         assert len(outcomes) == 1
         if allow_external and not blocked_account:
@@ -114,7 +136,7 @@ async def test_collected_digits_require_permission_and_preserve_phone_restrictio
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         await caller.close()
@@ -122,9 +144,9 @@ async def test_collected_digits_require_permission_and_preserve_phone_restrictio
 
 @pytest.mark.parametrize("target", ["public", "service", "number_alias", "uri_alias", "domain_alias"])
 @pytest.mark.parametrize("pending_kind", ["ordinary", "ring_group", "outgoing_automation"])
-async def test_collected_pending_route_rejects_before_mutating_call(trunks, target, pending_kind):
-    from custom_components.voip_stack.automation_context import CallExecution, current_execution
-    from custom_components.voip_stack.roster import RosterEntry
+async def test_collected_pending_route_rejects_before_mutating_call(trunks, target, pending_kind, monkeypatch):
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     lab = trunks
     first = lab.runtime.trunk_configs["home"]
@@ -139,15 +161,28 @@ async def test_collected_pending_route_rejects_before_mutating_call(trunks, targ
     session = lab.calls.upsert("pending-collected", owner="router", state="ringing",
         caller="Caller", callee="Original")
     future = lab.hass.loop.create_future()
-    pending = {"future": future}
+    pending = PendingRoute(future=future)
+    source = None
     if pending_kind == "ring_group":
-        pending["ring_group_endpoint_ids"] = ("bedroom0",)
+        from custom_components.voip_stack.pbx.dial.dial_attempt import DialAttempt
+        from tests.support.reference_driver import PortDriver
+
+        pending.ring_group_endpoint_ids = ("bedroom0",)
+        with monkeypatch.context() as composition:
+            composition.setattr(lab.calls, "leg_driver_factory",
+                lambda owner, leg: PortDriver(lab.calls, owner, leg))
+            lab.calls.add_leg(session.call_id, "caller", kind=LegKind.SIP, role="caller", state="ringing")
+        leg = session.legs["caller"]
+        source = leg.driver
+        lab.calls.attach_leg_media(session.call_id, leg.leg_id, "audio", source.port)
+        dial = DialAttempt(session, offers=DocumentOffers(current=lambda *_: True))
     elif pending_kind == "outgoing_automation":
-        pending["outgoing_automation"] = True
-    lab.calls.set_pending_route(session.call_id, pending)
+        pending.outgoing_automation = True
+    pending.publish(lab.calls, session.call_id)
     before = (session.owner, session.state, session.callee, session.revision, dict(session.metadata))
-    execution = CallExecution(session.token, {},
-        dtmf_result={"status": "received", "digits": choices[target]})
+    execution = (route_execution(session, pending, choices[target]) if pending_kind == "ordinary"
+        else CallExecution(session.token, {},
+            dtmf_result={"status": "received", "digits": choices[target]}))
     token = current_execution.set(execution)
     try:
         if pending_kind == "ordinary":
@@ -156,15 +191,19 @@ async def test_collected_pending_route_rejects_before_mutating_call(trunks, targ
         else:
             # These internal owners can bypass the service's early pending
             # branch. Verify their real canonical dispatcher retains the original selection.
-            action = lab.calls.forward_call(call_id=session.call_id,
+            action = lab.runtime.forwarding.forward(call_id=session.call_id,
                 destination=choices[target], selection=DestinationSelection.collected(choices[target]))
-        with pytest.raises(ServiceValidationError) as caught:
+        with pytest.raises(ServiceValidationError if pending_kind == "ordinary" else PlanAdmissionError) as caught:
             await action
-        assert caught.value.translation_key == "collected_external_destination_denied"
+        assert (caught.value.translation_key if pending_kind == "ordinary" else caught.value.code
+            ) == "collected_external_destination_denied"
         assert (session.owner, session.state, session.callee, session.revision, dict(session.metadata)) == before
         assert not future.done()
-        assert not pending.get("forward_handoff")
+        assert not pending.forward_handoff
         assert not any(phone.invites for phone in lab.phones)
+        if source is not None:
+            assert dial.accepting and session.artifacts.dial_attempt is dial
+            assert session.legs[source.leg_id].driver is source and not source.port.closed
     finally:
         current_execution.reset(token)
 
@@ -180,9 +219,9 @@ async def test_forward_schema_rejects_private_marker_and_unrelated_permission(la
 
 
 async def test_local_collected_pending_decision_keeps_restriction_for_its_consumer(trunks):
-    from custom_components.voip_stack.automation_context import CallExecution, current_execution
-    from custom_components.voip_stack.inbound_routing.automation import AutomationRoute
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.automation.automation_context import current_execution
+    from custom_components.voip_stack.ha.automation.inbound import AutomationRoute
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     lab = trunks
     lab.runtime.directory.replace([*lab.roster, RosterEntry("111",
@@ -190,9 +229,9 @@ async def test_local_collected_pending_decision_keeps_restriction_for_its_consum
     session = lab.calls.upsert("local-pending-selection", owner="router", state="ringing",
         caller="Caller", callee="Original")
     future = lab.hass.loop.create_future()
-    lab.calls.set_pending_route(session.call_id, {"future": future})
-    token = current_execution.set(CallExecution(session.token, {},
-        dtmf_result={"status": "received", "digits": "111"}))
+    pending = PendingRoute(future=future)
+    pending.publish(lab.calls, session.call_id)
+    token = current_execution.set(route_execution(session, pending, "111"))
     try:
         await lab.hass.services.async_call(DOMAIN, "forward",
             {"use_collected_digits": True}, blocking=True)

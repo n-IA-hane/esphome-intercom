@@ -1,5 +1,10 @@
 """A bridged re-offer retains the current receiver's frame-rate budget."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import inspect
@@ -13,13 +18,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
+from custom_components.voip_stack.ha.composition import endpoint_runtime
+from custom_components.voip_stack.ha.sip import invite_router
+from custom_components.voip_stack.ha.directory import peer_snapshot
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_trunk_calls_ha import sip_test_account
 
@@ -64,7 +70,6 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
 ):
     """A receiver-originated real SIP call must resize the opposite RTP path."""
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     # Match the laboratory fixtures: both transports need the same free port,
     # outside the peer media and OS ephemeral ranges.
     for _ in range(128):
@@ -81,11 +86,12 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
     lab.runtime.transport_config.update({
         "sip_port": listener_port, CONF_SIP_VIDEO: True, CONF_VIDEO_TRANSCODING: transcoding,
     })
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
     lab.runtime.endpoints.update("bedroom0", availability="available")
     camera = lab.phones[0]
     remote_video = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -158,7 +164,7 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
             "call_id": call_id, "receiver_hint": receiver_hint,
             "source_declares_imageattr": peer_attributes,
             "transcoding_opt_in": transcoding,
-            "transcoder_hass_configured": relay._transcode_hass is not None,
+            "transcoder_hass_configured": relay._codecs is not None,
             "leg_contracts": hints,
             "loaded_relay_owner": inspect.getfile(type(relay)),
         }
@@ -432,7 +438,7 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
         barrier = lab.calls.request_termination(call_id, session.termination_intent)
         if barrier is not None:
             await barrier
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not lab.runtime.media.transcoders
     finally:
         if sender is not None:
@@ -443,7 +449,7 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
             await asyncio.gather(video_receiver, return_exceptions=True)
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         remote_video.close()
         caller_video.close()
@@ -496,18 +502,18 @@ async def test_unknown_jpeg_size_changes_keep_one_dialog_and_restore_passthrough
 ])
 async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, direction, receiver_limit, expected_invites, caller_fps):
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
         udp.bind(("127.0.0.1", 0))
         listener_port = udp.getsockname()[1]
         tcp.bind(("127.0.0.1", listener_port))
     lab.runtime.transport_config.update(sip_port=listener_port)
     lab.runtime.transport_config[CONF_SIP_VIDEO] = True
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
     lab.runtime.endpoints.update("bedroom0", availability="available")
     receiver = lab.phones[0]
     sockets = []
@@ -563,7 +569,7 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         assert sdp.offered_video_formats(answers[-1].body)[0].max_framerate == 2
         call_id = caller.dialog_ids.call_id
         relay = lab.calls.resource_for(call_id, "relay")
-        destination = lab.calls.sip_client_for(lab.calls.bridge_for(call_id)[1])
+        destination = sip_calls.sip_client_for(lab.calls, lab.calls.bridge_for(call_id)[1])
         # This is the actual asymmetric contract: the decoder answer is 2,
         # while the distinct local receive contract still comes from our offer.
         assert destination.dialog.send_video_format.max_framerate == 2
@@ -655,11 +661,11 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         barrier = lab.calls.request_termination(call_id, session.termination_intent)
         if barrier is not None:
             await barrier
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for media_socket in sockets:
             media_socket.close()

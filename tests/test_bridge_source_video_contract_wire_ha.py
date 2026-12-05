@@ -13,18 +13,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack.audio_media_leg import AudioMediaLeg
-from custom_components.voip_stack.bridge_media_updates import BridgeMediaUpdateBinder
-from custom_components.voip_stack.const import CONF_SIP_VIDEO
+from custom_components.voip_stack.drivers.sip.audio_media_leg import AudioMediaLeg
+from custom_components.voip_stack.ha.media.bridge_media_updates import bridge_media_binder
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
 from custom_components.voip_stack.core import sdp, sip, rtp, video_rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.local_call_media import LocalAudioContract
-from custom_components.voip_stack.media_leg import MediaStream
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
-from custom_components.voip_stack.sip_bridge import dialog_video_rtp_peer
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
-from custom_components.voip_stack.video_media_leg import video_leg
+from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
+from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_video_rtp_peer
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
+from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 from .permanent_media_support import registered_relay, publish_relay_strategies
 from .sip_peer_sockets import bind_media_pair
 from .test_bridge_video_framerate_wire_ha import _jpeg_frame
@@ -132,7 +132,7 @@ async def connected(initial_video):
             assert await client.invite(target="peer", remote_host="127.0.0.1",
                 remote_sip_port=transport.get_extra_info("sockname")[1], timeout=1) == "in_call"
             watchers.append(asyncio.create_task(client.wait_for_dialog_termination()))
-            audio.append(AudioMediaLeg(LocalAudioContract.from_dialog(client.dialog), audio_stream))
+            audio.append(AudioMediaLeg(audio_contract_from_negotiated(client.dialog), audio_stream))
             client.audio_media, client.audio_stream = audio[-1], audio_stream
             client.video_stream = stream
         relay = SipRtpRelay(left_media=audio[0], right_media=audio[1])
@@ -141,13 +141,15 @@ async def connected(initial_video):
                 right=dialog_video_rtp_peer(clients[1].dialog), left_stream=streams[0], right_stream=streams[1])
             await video.start()
             relay.attach_video_relay(video)
-        context = registered_relay(relay, tuple(client.dialog for client in clients), clients=clients)
-        from custom_components.voip_stack.runtime_data import require_runtime_data
+        context = registered_relay(relay, tuple(client.dialog for client in clients), clients=clients,
+            compose_drivers=True)
+        assert all(leg.accepted_media_receipt.current for leg in context.session.legs.values())
+        from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
         require_runtime_data(context.hass).transport_config[CONF_SIP_VIDEO] = True
         for client, stream in zip(clients, streams, strict=True):
             context.registry.attach_leg_media(context.session.call_id, client.dialog_ids.call_id, "video", stream)
             await stream.start()
-        builder = BridgeMediaUpdateBinder(context.hass)
+        builder = bridge_media_binder(context.hass)
         await publish_relay_strategies(context.hass, relay, {side: (client,
             builder.prepare_side(client, relay, source_call_id=context.session.call_id, side=side))
             for side, client in zip(("left", "right"), clients, strict=True)})
@@ -170,7 +172,7 @@ async def connected(initial_video):
 @pytest.mark.parametrize("side", [0, 1], ids=["source-left", "source-right"])
 @pytest.mark.parametrize("initial_video", [False, True], ids=["add", "remove"])
 async def test_remote_uac_source_add_remove_keeps_owners_and_full_audio(socket_enabled, monkeypatch, tmp_path, side, initial_video):
-    from custom_components.voip_stack import call_projection
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
     monkeypatch.setattr(call_projection, "publish_bridge_projection", lambda *a, **k: None)
     async with connected(initial_video) as state:
         other = 1 - side
@@ -249,7 +251,7 @@ async def test_remote_uac_source_add_remove_keeps_owners_and_full_audio(socket_e
 @pytest.mark.parametrize("side", [0, 1], ids=["source-left", "source-right"])
 @pytest.mark.parametrize("published", [False, True], ids=["prepared", "media-published"])
 async def test_source_video_compensation_applies_fresh_full_answer(socket_enabled, monkeypatch, side, published):
-    from custom_components.voip_stack import call_projection
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
     monkeypatch.setattr(call_projection, "publish_bridge_projection", lambda *a, **k: None)
     async with connected(False) as state:
         other = 1 - side
@@ -279,7 +281,7 @@ async def test_source_video_compensation_applies_fresh_full_answer(socket_enable
         assert client.dialog is previous
         assert state.relay.video_relay is None
         assert state.audio[side].contract == old_audio
-        assert state.audio[other].contract == LocalAudioContract.from_dialog(state.clients[other].dialog)
+        assert state.audio[other].contract == audio_contract_from_negotiated(state.clients[other].dialog)
         assert state.audio[other].contract.send_format.frame_ms == 10
         assert state.clients[other].dialog.video_format is None
         assert all(video_leg(stream).peer is None and not stream.closed for stream in state.streams)

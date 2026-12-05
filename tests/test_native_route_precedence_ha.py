@@ -9,11 +9,16 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components import voip_stack
-from custom_components.voip_stack import services
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack.ha.automation.automation_context import current_execution
 from custom_components.voip_stack.trigger import VoipCallTrigger
 
-from .test_pbx_route_gate_ha import browser_route_lab as browser_route_lab
+from .test_pbx_route_gate_ha import (
+    assert_route_document_drained,
+    browser_route_lab as browser_route_lab,
+    call_from_browser,
+)
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
 pytestmark = pytest.mark.ha
@@ -22,9 +27,13 @@ pytestmark = pytest.mark.ha
 async def attach(lab, options, actions, *, gate=None):
     script = Script(lab.hass, await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(actions)),
                     "Ordered initial route", "automation", script_mode="parallel")
-    run = SimpleNamespace(tasks=[], snapshots=[], started=asyncio.Event(), completed=asyncio.Event())
+    run = SimpleNamespace(
+        tasks=[], snapshots=[], executions=[],
+        started=asyncio.Event(), completed=asyncio.Event(),
+    )
 
     async def execute(payload, context):
+        run.executions.append(current_execution.get())
         run.started.set()
         if gate is not None:
             await gate.wait()
@@ -53,11 +62,13 @@ async def cleanup(lab, source, runs):
     active = lab.runtime.endpoints.require(source.endpoint_id).active_call_id
     if active:
         await lab.hass.services.async_call("voip_stack", "hangup", {
-            "device_id": source.device_id, "call_id": active}, blocking=True)
+            "device_id": source.device_id, "call_id": active},
+            blocking=True, context=lab.route_context)
     for run in runs:
         run.detach()
         await asyncio.gather(*run.tasks)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+    await assert_route_document_drained(lab)
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("exact_first", [False, True])
@@ -78,21 +89,20 @@ async def test_exact_conditional_rule_and_generic_fallback_ignore_task_order(bro
     observer = await attach(lab, {"destination": "bedroom0", "caller": source.name}, [
         {"event": "route_observation", "event_data": {"observed": True}}])
     runs.append(observer)
-    call = lab.hass.async_create_task(lab.hass.services.async_call("voip_stack", "call", {
-        "device_id": source.device_id, "destination": "bedroom0"}, blocking=True))
+    call = lab.hass.async_create_task(call_from_browser(lab, source, "bedroom0"))
     try:
         await asyncio.wait_for(fallback.completed.wait(), 2)
         await asyncio.wait_for(exact.started.wait(), 2)
         assert not call.done() and not any(peer.invites for peer in lab.phones)
         session, = lab.calls.sessions.values()
         assert session.callee == "bedroom0"
-        assert session.metadata["outbound_trunk_id"] == "home"
+        assert session.policy.outbound_trunk_id == "home"
         gate.set()
         await asyncio.wait_for(call, 4)
         await asyncio.wait_for(observer.completed.wait(), 2)
         index = 1 if condition else 0
         assert len(lab.phones[index].invites) == 1 and not lab.phones[1 - index].invites
-        assert session.metadata["outbound_trunk_id"] == ("work" if condition else "home")
+        assert session.policy.outbound_trunk_id == ("work" if condition else "home")
         assert all(len(run.snapshots) == 1 for run in runs)
     finally:
         gate.set()
@@ -107,13 +117,11 @@ async def test_equal_rules_reject_conflicting_choices_and_deduplicate_identical_
             for line in ("home", "home" if same_destination else "work")]
     try:
         if same_destination:
-            await lab.hass.services.async_call("voip_stack", "call", {
-                "device_id": source.device_id, "destination": "bedroom0"}, blocking=True)
+            await call_from_browser(lab, source, "bedroom0")
             assert len(lab.phones[0].invites) == 1 and not lab.phones[1].invites
         else:
             with pytest.raises(ServiceValidationError):
-                await lab.hass.services.async_call("voip_stack", "call", {
-                    "device_id": source.device_id, "destination": "bedroom0"}, blocking=True)
+                await call_from_browser(lab, source, "bedroom0")
             assert not any(peer.invites for peer in lab.phones)
     finally:
         await cleanup(lab, source, runs)
@@ -134,15 +142,18 @@ async def test_explicit_priority_selects_route_and_slow_forward_cannot_retarget_
         await attach(lab, {"destination": "bedroom0", "priority": 10}, [select("work")]),
     ]
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "bedroom0"}, blocking=True)
+        await call_from_browser(lab, source, "bedroom0")
         session, = lab.calls.sessions.values()
         assert len(lab.phones[1].invites) == 1 and not lab.phones[0].invites
-        assert lab.calls.artifact_for(session.call_id, "pending_route") is None
+        window = runs[0].executions[0].route_window
+        assert window is not None and window.closed
+        assert runs[1].executions[0].route_window is window
+        pending = lab.calls.artifact_for(session.call_id, "pending_route")
+        assert pending is None or pending.proposals is not window
         late.set()
         await asyncio.gather(*runs[0].tasks)
         assert len(lab.phones[1].invites) == 1 and not lab.phones[0].invites
-        assert session.live and session.metadata["outbound_trunk_id"] == "work"
+        assert session.live and session.policy.outbound_trunk_id == "work"
     finally:
         late.set()
         await cleanup(lab, source, runs)
@@ -157,8 +168,7 @@ async def test_slow_observer_uses_existing_route_deadline_without_discarding_rec
         await attach(lab, {}, [select("work")]),
     ]
     try:
-        await asyncio.wait_for(lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "bedroom0"}, blocking=True), 4)
+        await asyncio.wait_for(call_from_browser(lab, source, "bedroom0"), 4)
         assert len(lab.phones[1].invites) == 1 and not lab.phones[0].invites
         assert not runs[0].completed.is_set()
         late.set()

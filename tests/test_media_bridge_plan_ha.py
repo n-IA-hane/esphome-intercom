@@ -1,5 +1,7 @@
 """The pure bridge planner preserves leg contracts and explains adaptation."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import math
 import struct
 
@@ -10,7 +12,7 @@ from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABI
 from custom_components.voip_stack.core.audio_format import AudioFormat, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media.bridge import AudioOperation, plan_audio_flow, plan_caller_audio
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 
 pytestmark = pytest.mark.ha
 
@@ -45,7 +47,7 @@ def test_free_pcm_caller_keeps_48k_receive_contract_and_resamples_both_direction
     body = ("v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 40000 RTP/AVP 96 97\r\n"
             "a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\n"
             "a=ptime:10\r\n").encode()
-    caller = sdp.negotiate_directional(body, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS))
+    caller = media_inputs.negotiate_directional(body, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS))
     assert caller is not None
     callee = sdp.RtpPcmDirection(fmt(48000, ms=10), fmt(16000, pt=97))
     plan = plan_caller_audio(body, caller, callee, send_capabilities=HA_SIP_PCM_TX_FORMATS,
@@ -86,7 +88,7 @@ def test_admitted_generic_caller_survives_no_feasible_bridge_optimization():
             "a=rtpmap:96 L16/32000/1\r\na=ptime:10\r\na=sendrecv\r\n").encode()
     send_preferences = (AudioFormat(48000, frame_ms=10),)
     receive_preferences = (AudioFormat(16000, frame_ms=20),)
-    caller = sdp.negotiate_directional(body, list(send_preferences), list(receive_preferences),
+    caller = media_inputs.negotiate_directional(body, list(send_preferences), list(receive_preferences),
                                      local_capabilities=HA_AUDIO_CAPABILITIES)
     assert caller is not None and caller.send.sample_rate == 32000
     assert caller.send.audio_format not in send_preferences
@@ -105,7 +107,7 @@ def test_bridge_keeps_the_admitting_backend_receive_envelope_instead_of_preset_t
             "a=rtpmap:96 L16/48000/1\r\na=ptime:10\r\na=maxptime:60\r\n").encode()
     preferences = (AudioFormat(48000, frame_ms=10),)
     backend = AudioCapabilities(receive_payload_bytes=receive_bytes)
-    caller = sdp.negotiate_directional(body, list(preferences), list(preferences), local_capabilities=backend)
+    caller = media_inputs.negotiate_directional(body, list(preferences), list(preferences), local_capabilities=backend)
     callee = sdp.RtpPcmDirection(fmt(16000, ms=10), fmt(48000, ms=10))
     plan = plan_caller_audio(body, caller, callee, send_capabilities=preferences,
                              receive_capabilities=preferences, capabilities=backend)
@@ -125,7 +127,7 @@ def test_bridge_tx_candidates_stay_configured_while_backend_rx_remains_independe
     transmit = (AudioFormat(16000, frame_ms=20), AudioFormat(48000, frame_ms=10))
     receive = (AudioFormat(48000, frame_ms=10),)
     backend = AudioCapabilities(receive_payload_bytes=receive_bytes)
-    caller = sdp.negotiate_directional(body, list(transmit), list(receive), local_capabilities=backend)
+    caller = media_inputs.negotiate_directional(body, list(transmit), list(receive), local_capabilities=backend)
     assert caller.send.audio_format == AudioFormat(16000, frame_ms=10)  # Dynamic initial admission.
     callee = sdp.RtpPcmDirection(fmt(48000, ms=10), fmt(16000))
     plan = plan_caller_audio(body, caller, callee, send_capabilities=transmit,
@@ -142,7 +144,7 @@ def test_retained_receive_mapping_cannot_restore_bounds_above_the_actual_backend
     body = ("v=0\r\nc=IN IP4 192.0.2.1\r\nm=audio 40000 RTP/AVP 96\r\n"
             "a=rtpmap:96 L16/48000/1\r\na=ptime:10\r\na=maxptime:60\r\n").encode()
     preferences = (AudioFormat(48000, frame_ms=10),)
-    caller = sdp.negotiate_directional(body, list(preferences), list(preferences),
+    caller = media_inputs.negotiate_directional(body, list(preferences), list(preferences),
                                      local_capabilities=HA_AUDIO_CAPABILITIES)
     assert caller.recv.max_frame_ms == 128
     plan = plan_caller_audio(body, caller, caller, send_capabilities=preferences,

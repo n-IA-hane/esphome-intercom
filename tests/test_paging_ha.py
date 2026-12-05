@@ -1,5 +1,11 @@
 """Paging uses real SIP/RTP calls, one PCM producer, and joined teardown."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
+from .browser_document_test_inputs import connect_browser
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -8,21 +14,23 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack import paging
+from custom_components.voip_stack.ha.composition.paging_runtime import PagingRuntime
+from custom_components.voip_stack.ha.services import paging
 from custom_components.voip_stack.core import rtp
 from .test_automation_originate_ha import lab as lab, tts_fixture
 
 pytestmark = pytest.mark.ha
 
 
-def manager(lab, monkeypatch):
-    from custom_components.voip_stack.phone_endpoint import EndpointAvailability
+def manager(lab):
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointAvailability
     lab.calls.bind_endpoint_registry(lab.runtime.endpoints)
-    owner = paging.PagingRuntime(lab.hass, SimpleNamespace(subentries={}))
-    lab.calls.adopt_component("paging", owner, closer=owner.close)
-    monkeypatch.setattr(paging, "paging_group_configs", lambda _entry: {
-        "all": {"paging_group_id": "all", "name": "All", "members": ["bedroom0", "bedroom1"]},
-    })
+    group = SimpleNamespace(
+        subentry_type="paging", subentry_id="all",
+        data={"paging_group_id": "all", "name": "All", "members": ["bedroom0", "bedroom1"]},
+    )
+    owner = PagingRuntime(lab.hass, SimpleNamespace(subentries={"all": group}))
+    _integration_services(lab.hass).adopt("paging", owner, closer=owner.close)
     for phone in lab.phones:
         phone.direction = "recvonly"
     for endpoint in lab.runtime.endpoints.endpoints:
@@ -38,10 +46,11 @@ def announce(lab, **kwargs):
 
 @pytest.mark.parametrize("contact_removed", [False, True])
 async def test_registered_account_with_saved_ha_card_receives_paging(lab, monkeypatch, contact_removed):
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.composition import paging_dial
     from .test_automation_originate_ha import assert_call_resources_released
 
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab)
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     subentry = next(value for value in entry.subentries.values()
@@ -51,15 +60,14 @@ async def test_registered_account_with_saved_ha_card_receives_paging(lab, monkey
     bindings = lab.runtime.ha_bindings = HaCardBindings(lab.hass, entry, lab.runtime, lambda _changed: None)
     await bindings.async_start()
     assert bindings.has_binding("bedroom0")
-    assert lab.calls.component("registrar").registered_contacts("bedroom0")
+    assert _integration_services(lab.hass).get("registrar").registered_contacts("bedroom0")
     assert lab.runtime.endpoints.require("bedroom0").supports_ha_client
     browser = Mock(side_effect=ServiceValidationError("browser path witness"))
+    monkeypatch.setattr(paging_dial, "stage_browser_paging", browser)
     if contact_removed:
-        from custom_components.voip_stack.account_runtime import recompute_account_availability
-        from custom_components.voip_stack import browser_paging
-        monkeypatch.setattr(browser_paging, "stage_browser_paging", browser)
-        lab.calls.component("registrar").remove_registration("bedroom0")
-        lab.runtime.softphone_presence["bedroom0"] = 1
+        from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+        _integration_services(lab.hass).get("registrar").remove_registration("bedroom0")
+        connect_browser(lab.runtime, "bedroom0")
         recompute_account_availability(lab.hass)
     try:
         result = await asyncio.wait_for(paging.async_announce(announce(lab, targets=["bedroom0"])), 8)
@@ -75,12 +83,12 @@ async def test_registered_account_with_saved_ha_card_receives_paging(lab, monkey
             assert_call_resources_released(lab)
             return
         browser.assert_not_called()
-        assert result["state"] == "partial", result
+        # A saved HA binding does not invent an offline document output.
+        # The account has one currently registered SIP recipient here.
+        assert not lab.runtime.browser_documents.documents_for("bedroom0")
+        assert result["state"] == "completed", result
         target = result["targets"][0]
-        assert target["endpoint_id"] == "bedroom0" and target["status"] == "partial"
-        clients = {client["transport"]: client for client in target["clients"]}
-        assert clients["sip"]["status"] == "completed"
-        assert clients["ha"]["status"] == "skipped" and clients["ha"]["reason"] == "browser_offline"
+        assert target == {"endpoint_id": "bedroom0", "status": "completed"}
         assert len(stream.calls) == 1
         assert len(lab.phones[0].invites) == 1
         assert lab.phones[0].invites[0].header("Answer-Mode") == "Auto"
@@ -102,7 +110,7 @@ async def test_registered_account_with_saved_ha_card_receives_paging(lab, monkey
 
 @pytest.mark.parametrize("override,expected", [(None, 3), (2, 2)])
 async def test_announcement_duration_uses_configured_owner_or_action_override(lab, monkeypatch, override, expected):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     tts_fixture(monkeypatch, lab)
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
@@ -120,7 +128,7 @@ async def test_announcement_duration_uses_configured_owner_or_action_override(la
 
 
 async def test_two_phones_receive_one_complete_synthesis_and_release_claims(lab, monkeypatch):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab)
     result = await asyncio.wait_for(paging.async_announce(announce(lab)), 8)
     assert result["state"] == "completed", result
@@ -149,16 +157,16 @@ async def test_two_phones_receive_one_complete_synthesis_and_release_claims(lab,
 
 
 async def test_wait_false_stop_closes_output_consumers_and_both_calls_idempotently(lab, monkeypatch):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab, block=True)
     pending = await paging.async_announce(announce(lab, wait=False))
     await asyncio.wait_for(stream.started.wait(), 3)
     job = owner.jobs[pending["announcement_id"]]
     async with asyncio.timeout(3):
-        while len(job.output_tasks) < 2:
+        while len(job.delivery.output_tasks) < 2:
             await asyncio.sleep(0)
-    assert set(job.output_tasks.values()) <= set(job.session.tasks)
-    assert all(not task.done() for task in job.output_tasks.values())
+    assert set(job.delivery.output_tasks.values()) <= set(job.session.tasks)
+    assert all(not task.done() for task in job.delivery.output_tasks.values())
     stop = ServiceCall(lab.hass, "voip_stack", "stop_announcement", {"announcement_id": pending["announcement_id"]}, context=Context())
     first = await asyncio.wait_for(paging.async_stop_announcement(stop), 4)
     second = await paging.async_stop_announcement(stop)
@@ -172,21 +180,21 @@ async def test_wait_false_stop_closes_output_consumers_and_both_calls_idempotent
 
 
 async def test_parent_session_termination_drains_paging_children_and_both_dialogs(lab, monkeypatch):
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab, block=True)
     pending = await paging.async_announce(announce(lab, wait=False))
     await asyncio.wait_for(stream.started.wait(), 3)
     job = owner.jobs[pending["announcement_id"]]
-    barrier = lab.calls.request_termination(job.session.call_id, TerminationIntent.from_external("test_parent_ended"))
+    barrier = lab.calls.request_termination(job.session.call_id, legacy_intent_from(TerminationIntent, "test_parent_ended"))
     try:
         await asyncio.wait_for(asyncio.shield(barrier), 2)
         assert stream.cancelled.is_set()
         assert job.task.done() and not owner.jobs
         assert all(phone.bye.is_set() for phone in lab.phones)
         assert not lab.calls.sessions and not job.session.tasks
-        assert not lab.calls.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool["used"]
+        assert not lab.calls.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         # Only needed to unwind an original candidate's demonstrated cycle.
         for task in asyncio.all_tasks():
@@ -199,7 +207,7 @@ async def test_parent_session_termination_drains_paging_children_and_both_dialog
 
 
 async def test_busy_phone_is_skipped_without_interrupting_it(lab, monkeypatch):
-    manager(lab, monkeypatch)
+    manager(lab)
     tts_fixture(monkeypatch, lab)
     lab.calls.upsert("other", state="in_call", owner="bridge")
     lab.calls.claim_endpoint("other", "bedroom0", role="callee")
@@ -212,7 +220,7 @@ async def test_busy_phone_is_skipped_without_interrupting_it(lab, monkeypatch):
 
 
 async def test_no_answer_is_cancelled_and_does_not_get_partial_speech(lab, monkeypatch):
-    manager(lab, monkeypatch)
+    manager(lab)
     stream = tts_fixture(monkeypatch, lab)
     lab.phones[1].auto_answer = False
     result = await asyncio.wait_for(paging.async_announce(announce(lab, answer_timeout=1)), 8)
@@ -225,8 +233,8 @@ async def test_no_answer_is_cancelled_and_does_not_get_partial_speech(lab, monke
 
 
 async def test_answer_budget_starts_at_wire_invite_after_transport_preparation(lab, monkeypatch):
-    from custom_components.voip_stack.sip_client import SipCallClient
-    manager(lab, monkeypatch)
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    manager(lab)
     stream = tts_fixture(monkeypatch, lab)
     original = SipCallClient._send_raw
     delayed = set()
@@ -243,11 +251,11 @@ async def test_answer_budget_starts_at_wire_invite_after_transport_preparation(l
 
 
 async def test_media_is_decoded_once_for_both_phone_outputs(lab, monkeypatch):
-    from custom_components.voip_stack import announcement_media
+    from custom_components.voip_stack.ha.media import announcement_media
     from homeassistant.setup import async_setup_component
     assert await async_setup_component(lab.hass, "ffmpeg", {"ffmpeg": {"ffmpeg_bin": "/usr/bin/ffmpeg"}})
     assert await async_setup_component(lab.hass, "tts", {"tts": []})
-    manager(lab, monkeypatch)
+    manager(lab)
     calls = []
     async def decoded(hass, identity):
         calls.append(identity)
@@ -260,7 +268,7 @@ async def test_media_is_decoded_once_for_both_phone_outputs(lab, monkeypatch):
 
 
 async def test_all_recipients_hangup_closes_delivery_consumers(lab, monkeypatch):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab, block=True)
     result = await paging.async_announce(announce(lab, wait=False))
     await asyncio.wait_for(stream.started.wait(), 3)
@@ -280,7 +288,7 @@ async def test_all_recipients_hangup_closes_delivery_consumers(lab, monkeypatch)
     {"message": ""}, {"targets": []}, {"timeout": 0}, {"busy_policy": "interrupt"},
 ])
 async def test_invalid_input_never_calls_a_phone(lab, monkeypatch, extra):
-    manager(lab, monkeypatch)
+    manager(lab)
     with pytest.raises(ServiceValidationError):
         await paging.async_announce(announce(lab, **extra))
     assert not any(phone.invites for phone in lab.phones)

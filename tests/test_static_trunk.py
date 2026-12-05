@@ -65,7 +65,7 @@ def test_static_trunk_does_not_advertise_an_unavailable_tls_listener():
 
 @pytest.mark.parametrize("transport", ["udp", "tcp"])
 def test_static_inbound_acl_does_not_depend_on_outbound_options_success(transport):
-    policy = _load_intercom_module("trunk_policy")
+    policy = _load_intercom_module("drivers.sip.trunk_identity")
     trunk = sip_trunk.SipTrunkClient(config=replace(config(transport=transport), options_interval=30),
         local_ip="127.0.0.1", local_sip_port=15060)
     assert not trunk.ready
@@ -77,7 +77,7 @@ def test_static_inbound_acl_does_not_depend_on_outbound_options_success(transpor
 
 
 def test_static_digest_peer_cannot_bypass_its_account_on_an_owned_options_flow():
-    policy = _load_intercom_module("trunk_policy")
+    policy = _load_intercom_module("drivers.sip.trunk_identity")
     trunk = sip_trunk.SipTrunkClient(config=replace(config(transport="tcp"),
         inbound_account="remote-pbx", allowed_ips=(), options_interval=30),
         local_ip="127.0.0.1", local_sip_port=15060)

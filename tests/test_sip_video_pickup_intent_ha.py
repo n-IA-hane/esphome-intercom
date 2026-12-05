@@ -1,5 +1,17 @@
 """A replacement SIP phone owns its video intent independently of an old card."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port, document_video_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -10,15 +22,16 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack import audio_ws_view, video_ws_view
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import sdp
-from custom_components.voip_stack.parking import get_parking_lot
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.sip_listener import SipInviteResult
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
-from custom_components.voip_stack.store import config_entry
-from tests.test_local_video_parking_ha import Browser
+from custom_components.voip_stack.ha.composition.parking import get_parking_lot
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from .native_document_test_inputs import (
+    answer_call, begin_call, connect_video, register_documents,
+)
 from tests.test_sip_phone_transfers_ha import (
     assert_h264_color_bars, assert_peer_audio_tones, registered_phones as registered_phones,
 )
@@ -35,11 +48,9 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize('source_role', ['uas', 'uac'])
 async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
     registered_phones, trunks, monkeypatch, tmp_path, source_intent, source_role,
+    hass_admin_user,
 ):
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.sip_leg_control import inbound_server as _inbound_server
-    from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
-    from unittest.mock import AsyncMock
+    from custom_components.voip_stack.ha.sip.signaling import inbound_sip_dialog
 
     runtime = trunks
     source, video_picker, audio_picker = registered_phones
@@ -50,12 +61,10 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
     browser = PhoneEndpoint(endpoint_id='video-intent-browser', username='video_intent_browser',
         name='Video intent browser', device_id='video-intent-browser-device',
         kind=EndpointKind.BROWSER, availability='available', capabilities=frozenset({'audio', 'video', 'dtmf'}))
-    runtime.runtime.endpoints.register(browser)
-    runtime.roster.append(RosterEntry(browser.name,
-        metadata={'local_ha': True, 'endpoint_id': browser.endpoint_id}))
-    runtime.hass.states.async_set('sensor.voip_phonebook', 'ready', {'roster_json': dump_roster_json(runtime.roster)})
-    monkeypatch.setattr(softphone_originate, '_ha_advertise_host', AsyncMock(return_value='127.0.0.1'))
-    monkeypatch.setattr(softphone_originate, '_resolve_target_device', AsyncMock(return_value=None))
+    document_id = 'video-intent-card'
+    context = await register_documents(
+        runtime, (browser,), hass_admin_user, (document_id,)
+    )
     captured = defaultdict(list)
     native_activate = SipVideoRtpRelay.activate
 
@@ -92,25 +101,50 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
             await asyncio.to_thread(source.command,
                 f'/dialdir sip:video_intent_browser@127.0.0.1:{runtime.runtime.transport_config["sip_port"]} audio=sendrecv video={initial}')
             await wait_for(lambda: runtime.runtime.endpoints.get(browser.endpoint_id).active_call_id)
-            await runtime.hass.services.async_call('voip_stack', 'answer', {'device_id': browser.device_id,
-                'media_client_id': 'video-intent-card', 'send_video': False}, blocking=True)
+            call_id = runtime.runtime.endpoints.get(browser.endpoint_id).active_call_id
+            session = runtime.calls.get_session(call_id)
+            document = await answer_call(
+                runtime, session, browser, document_id, context, tasks,
+                send_video=False, accept_video=True,
+            )
         else:
-            await runtime.hass.services.async_call('voip_stack', 'call', {'device_id': browser.device_id,
-                'destination': 'transfer_a', 'media_client_id': 'video-intent-card', 'send_video': False}, blocking=True)
-        call_id = runtime.runtime.endpoints.get(browser.endpoint_id).active_call_id
+            session, document, command = await begin_call(
+                runtime, browser, 'transfer_a', document_id, context, tasks,
+                send_video=False, receive_video=True,
+            )
+            await command
+            call_id = session.call_id
         await wait_for(lambda: runtime.calls.get_session(call_id).state == 'in_call')
         session = runtime.calls.get_session(call_id)
         original_generation = session.generation
-        source_client = runtime.calls.sip_client_for(call_id)
-        source_server, _ = _inbound_server(runtime.runtime, call_id)
+        browser_leg = find_document_participant(session,
+            browser.endpoint_id, media_client_id=document_id
+        )
+        assert browser_leg is not None
+        assert document_audio_port(browser_leg) is document.media.frame_audio
+        assert document.media.frame_audio.attachment.current
+        if source_role == 'uac':
+            source_leg, = (leg for leg in session.legs.values()
+                if leg.endpoint_id == 'transfer_a' and leg.dialog is not None)
+            source_client = source_leg.dialog
+            source_wire = source_leg.sip_call_id or source_leg.leg_id
+            source_server = None
+        else:
+            source_client = None
+            source_server, source_wire, _uri = inbound_sip_dialog(
+                runtime.runtime, call_id
+            )
+            source_leg, = (leg for leg in session.legs.values()
+                if (leg.sip_call_id or leg.leg_id) == source_wire)
+        assert source_leg.driver is not None
         source_endpoint = (next(endpoint for endpoint in source_server._dialog_endpoints()
-            if call_id in endpoint.active_dialogs) if source_client is None else None)
+            if source_wire in endpoint.active_dialogs) if source_client is None else None)
         def source_dialog():
-            return source_client.dialog if source_client is not None else source_server.invite_for_call(call_id)
+            return source_client.dialog if source_client is not None else source_server.invite_for_call(source_wire)
         def peer_offer():
-            return source_client.dialog.peer_offer_sdp if source_client is not None else source_server.peer_offer_for_call(call_id)
+            return source_client.dialog.peer_offer_sdp if source_client is not None else source_server.peer_offer_for_call(source_wire)
         if source_role == 'uas':
-            active = source_endpoint.active_dialogs[call_id]
+            active = source_endpoint.active_dialogs[source_wire]
             evidence['source_initial_offer'] = active.request.body.decode()
             evidence['browser_initial_answer'] = active.answer_sdp
             assert sdp.parse_video_sdp(active.request.body)['direction'] == initial
@@ -138,21 +172,20 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
                 evidence['rejected_remote_offer'] = True
         accepted_offer = peer_offer()
         evidence['accepted_peer_offer_before_hold'] = accepted_offer.decode() if accepted_offer is not None else None
-        audio = audio_ws_view._active_softphone_media_session(runtime.hass, browser.endpoint_id)
-        video = video_ws_view._active_video_session(runtime.hass, browser.endpoint_id)
-        assert video is not None and not video.can_send and video.can_receive
-        if source_client is not None:
-            source_client.audio_rtp_socket = None
-        video_ws_view._bind_video_stream(runtime.hass, video)
-        audio_writer, video_writer = Browser(), Browser()
+        video, video_writer = await connect_video(
+            runtime, session, browser.endpoint_id, document_id, tasks
+        )
+        assert video is not None
+        assert not video.port.document_can_send and video.port.document_can_receive
+        assert video.port is document_video_port(browser_leg)
+        audio_writer = document.socket
         writers.extend((audio_writer, video_writer))
-        tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, audio_writer, audio,
-            endpoint_id=browser.endpoint_id)))
-        tasks.append(asyncio.create_task(video_ws_view._run_video_session(runtime.hass, video_writer, video,
-            endpoint_id=browser.endpoint_id)))
         await asyncio.wait_for(audio_writer.frames.get(), 2)
         assert len(await asyncio.wait_for(video_writer.frames.get(), 6)) > 6
-        await runtime.hass.services.async_call('voip_stack', 'park', {'device_id': browser.device_id}, blocking=True)
+        await runtime.hass.services.async_call(
+            'voip_stack', 'park', {'device_id': browser.device_id},
+            blocking=True, context=context,
+        )
         await asyncio.wait_for(asyncio.gather(*tasks), 3)
         lot = get_parking_lot(runtime.hass)
         await asyncio.to_thread(audio_picker.dial, '701')
@@ -173,15 +206,17 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
         await wait_for(lambda: not lot.calls)
         relay = runtime.calls.resource_for(call_id, 'relay')
         expected = 'sendrecv' if source_intent == 'sendrecv' else 'sendonly'
-        picker_wire = runtime.calls.bridge_link_for(call_id)
-        picker_server, _ = _inbound_server(runtime.runtime, picker_wire)
+        picker_leg, = (leg for leg in session.legs.values()
+            if leg.endpoint_id == 'transfer_b' and not leg.closed)
+        picker_wire = picker_leg.sip_call_id or picker_leg.leg_id
+        picker_server, _wire, _uri = inbound_sip_dialog(runtime.runtime, picker_wire)
         picker_active = next(endpoint.active_dialogs[picker_wire] for endpoint in picker_server._dialog_endpoints()
             if picker_wire in endpoint.active_dialogs)
         picker_answer = picker_active.answer_sdp
         evidence.update(call_id=call_id, generation=session.generation, source_role=source_role,
             source_intent=source_intent, final_source_direction=source_dialog().video_format.direction,
             final_source_offer=(source_client.dialog.local_sdp_body if source_client is not None
-                else source_endpoint.active_dialogs[call_id].local_sdp_body),
+                else source_endpoint.active_dialogs[source_wire].local_sdp_body),
             picker_answer=picker_answer, video_source=repr(held.leg.peer))
         (tmp_path / 'intent-wire.json').write_text(json.dumps(evidence, indent=2) + '\n')
         assert source_dialog().video_format.direction == expected
@@ -198,7 +233,7 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
         assert session.generation == original_generation and source.read().count('Call established') == 1
         await asyncio.to_thread(video_picker.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not lot.calls and not runtime.runtime.rtp_port_pool['used']
+        assert not lot.calls and not runtime.runtime.rtp_port_pool.snapshot().used_ports
         for peer in registered_phones:
             await asyncio.to_thread(peer.close)
         assert_peer_audio_tones(tmp_path, (('transfer_a', 550), ('transfer_b', 450)))
@@ -211,16 +246,17 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        assert not runtime.runtime.rtp_port_pool.get('used')
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, monkeypatch):
-    from custom_components.voip_stack.bridge_media_updates import BridgeMediaUpdateBinder
+    from custom_components.voip_stack.ha.media.bridge_media_updates import bridge_media_binder
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.audio_media_leg import acquire_audio_leg, acquire_client_audio
-    from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
-    from custom_components.voip_stack.sip_bridge import acquire_leg_video, dialog_video_rtp_peer
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+    from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg, acquire_client_audio
+    from custom_components.voip_stack.ha.media.media_ports import attach_leg_media, reserve_rtp_ports
+    from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_video
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
 
     client, peer = source_uac
     hass, calls = lab.hass, lab.calls
@@ -228,11 +264,11 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
     original_id = previous.call_id
     assert previous.peer_offer_sdp is None
     calls.upsert(original_id, state='in_call', owner='bridge', source_endpoint_id='bedroom0', dest_endpoint_id='bedroom1')
-    calls.attach_sip_client(original_id, original_id, client, role='caller', state='in_call')
+    sip_calls.attach_sip_client(calls, original_id, original_id, client, role='caller', state='in_call')
     left = acquire_client_audio(hass, client, call_id=original_id)
     other_id = "independent-media-destination"
-    calls.add_leg(original_id, other_id, role='destination', state='in_call')
-    reservation = RtpPortReservation.allocate(hass)
+    calls.add_leg(original_id, other_id, kind=LegKind.SIP, role='destination', state='in_call')
+    reservation = reserve_rtp_ports(hass)
     try:
         right = acquire_audio_leg(hass, previous, reservation.ports[0], reservation=reservation)
         attach_leg_media(hass, original_id, other_id, 'audio', right)
@@ -246,11 +282,11 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
     calls.attach_relay(original_id, relay)
     await relay.start()
     from .permanent_media_support import publish_relay_strategies
-    from custom_components.voip_stack.media_signaling import incoming_media_strategy
+    from custom_components.voip_stack.ha.media.media_signaling import incoming_media_strategy
     await publish_relay_strategies(hass, relay, {
-        "left": (client, BridgeMediaUpdateBinder(hass).prepare_side(client, relay,
+        "left": (client, bridge_media_binder(hass).prepare_side(client, relay,
             source_call_id=original_id, side="left")),
-        "right": (None, incoming_media_strategy("bridge")),
+        "right": (None, incoming_media_strategy(hass, "bridge")),
     })
     responses = asyncio.Queue()
     receive = peer.datagram_received
@@ -261,7 +297,7 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
         receive(raw, address)
     monkeypatch.setattr(peer, 'datagram_received', observe)
     peer_port = peer.transport.get_extra_info('sockname')[1]
-    body = sdp.build_offer_directional('127.0.0.1', '127.0.0.1', previous.remote_rtp_port,
+    body = media_inputs.build_offer_directional('127.0.0.1', '127.0.0.1', previous.remote_rtp_port,
         [previous.recv_format.audio_format], [previous.send_format.audio_format],
         send_rtp_formats=(previous.recv_format,), recv_rtp_formats=(previous.send_format,),
         video_port=previous.remote_video_rtp_port, video_formats=(replace(previous.video_format, direction='sendonly'),),
@@ -290,7 +326,7 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
     await calls.terminate_call_wait(original_id, intent=legacy_intent_for(calls.terminate_call_wait, 'test_done'))
     assert client.dialog is None and 'peer_offer_sdp' not in vars(client)
     assert first.peer_offer_sdp == body.encode()
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     fresh = SipCallClient(local_ip='127.0.0.1', local_name='next-call', local_sip_port=0,
         local_rtp_port=42000, local_video_rtp_port=44000, video_formats=(previous.video_format,),
         supported_formats=(previous.send_format.audio_format,))

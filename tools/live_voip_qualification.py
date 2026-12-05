@@ -741,7 +741,7 @@ async def set_baseline(ctx: LiveContext) -> dict[str, Any]:
         await wait_phonebook_contains(ctx.ha, ctx.args.conference_group)
         await ctx.ha.service(
             "voip_stack",
-            "set_ha_softphone_settings",
+            "set_account_settings",
             {
                 "extension": ctx.args.ha_extension,
                 "ring_group": "",
@@ -773,7 +773,7 @@ async def restore_baseline(ctx: LiveContext, original: dict[str, Any]) -> None:
         await ctx.esp.number("master_volume", float(original["master_volume"]))
     await ctx.ha.service(
         "voip_stack",
-        "set_ha_softphone_settings",
+        "set_account_settings",
         {
             "extension": original["ha_extension"],
             "ring_group": original["ha_ring_group"],

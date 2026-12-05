@@ -2820,6 +2820,14 @@
         "accept_video": {
           "name": "Video annehmen",
           "description": "Angebotenes Video auf einem Browsertelefon annehmen. Für reine Audioanrufe deaktivieren. Die Einstellung der eigenen Kamera bleibt davon unabhängig."
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
@@ -2852,6 +2860,18 @@
         },
         "decline_reason": {
           "name": "Begründung der Automation"
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
+        },
+        "media_client_id": {
+          "name": "Browserdokument",
+          "description": "Identität des Browserdokuments. Wenn angegeben, wird nur das ausstehende Angebot dieses Dokuments abgelehnt."
         }
       },
       "sections": {
@@ -2976,6 +2996,14 @@
         "replaces_call_id": {
           "name": "Anruf-ID des Rückfragegesprächs",
           "description": "Verwendet das bestehende Rückfragegespräch zum Vermitteln mit Rückfrage."
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
@@ -3006,6 +3034,14 @@
         "expected_sequence": {
           "name": "Erwartete Sequenznummer",
           "description": "Optionale Absicherung gegen veraltete Automationsaktionen. Den Wert aus dem Anrufereignis übernehmen."
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
@@ -3021,6 +3057,14 @@
       "fields": {
         "call_id": {
           "name": "Anruf-ID"
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
@@ -3064,6 +3108,14 @@
         "trunk_id": {
           "name": "Abgehender SIP-Trunk",
           "description": "Optionale konfigurierte abgehende Leitung für dieses Ziel."
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
@@ -3097,6 +3149,14 @@
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
+        },
+        "dial_id": {
+          "name": "Anrufversuch",
+          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
@@ -3349,8 +3409,8 @@
         }
       }
     },
-    "set_ha_softphone_settings": {
-      "name": "Home-Assistant-Telefon konfigurieren",
+    "set_account_settings": {
+      "name": "Kontoeinstellungen konfigurieren",
       "description": "Legt dauerhafte Kontoeinstellungen fest. Änderungen an Rufgruppenmitgliedschaften aktualisieren dieselben nativen Gruppendatensätze wie der Gruppen-Editor.",
       "fields": {
         "device_id": {

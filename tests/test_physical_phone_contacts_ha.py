@@ -19,13 +19,13 @@ pytestmark = pytest.mark.ha
 async def test_programmed_contact_uses_current_route_permissions_and_duplex_media(trunks, allowed, previously_provisioned):
     from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_profile import resolve_phone_keys
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+    from custom_components.voip_stack.ha.configuration.profile_keys import resolve_phone_keys
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
     state = trunks
     state.runtime.endpoints.register(PhoneEndpoint(endpoint_id="source", name="Source",
@@ -94,4 +94,4 @@ async def test_programmed_contact_uses_current_route_permissions_and_duplex_medi
         await client.close()
         audio.close()
         assert not state.calls.sessions and not state.calls.endpoint_claims_snapshot()
-        assert not state.calls.relays_snapshot() and not state.runtime.rtp_port_pool.get("used")
+        assert not state.calls.relays_snapshot() and not state.runtime.rtp_port_pool.snapshot().used_ports

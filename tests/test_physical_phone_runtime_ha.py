@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+
+from custom_components.voip_stack.ha.composition.physical_phone_runtime import async_reconcile_physical_phones
 from homeassistant.components.http import KEY_HASS
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
@@ -35,7 +37,7 @@ def disable_http_server(request):
 
 
 def phone(**overrides):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
     return normalize_physical_phone({"name": "Desk", "mac": "00:11:22:33:44:55", "profile_id": "fanvil/x3u-pro",
         "lines": [{"slot": "1", "endpoint_id": "sip:first"}], "keys": [], **overrides})
 
@@ -56,16 +58,16 @@ def cached_profile():
 
 
 def register_cached_account(lab):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="sip:first", name="First",
         kind=EndpointKind.SIP_ACCOUNT, username="first"))
     lab.registrar.update_accounts([SipAccount("first", "First", "fixture-only-password")])
 
 
 async def test_discovered_address_is_only_a_hint_and_manual_management_override_can_be_cleared():
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
-    from custom_components.voip_stack.physical_phone_discovery import PhoneCandidate
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneCandidate
 
     candidate = PhoneCandidate("", "000413000001", "192.168.10.67", "snom", "snom360")
     seed = candidate.setup_data()
@@ -85,9 +87,9 @@ async def test_snom_pnp_adoption_delivery_survives_dhcp_hint_change_without_auth
     from dataclasses import replace
     from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.physical_phone import draft_physical_subentry, normalize_physical_phone
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.physical_phone_enrollment import phone_dhcp_host
+    from custom_components.voip_stack.ha.configuration.physical_phone import draft_physical_subentry, normalize_physical_phone
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_dhcp_host
     from .test_physical_phone_dhcp_ha import native_cache
 
     lab = phone_lab
@@ -134,9 +136,9 @@ async def test_snom_pnp_adoption_delivery_survives_dhcp_hint_change_without_auth
 
 
 async def test_dhcp_address_hint_does_not_choose_management_target_or_receive_admin_credentials(phone_lab, monkeypatch):
-    from custom_components.voip_stack.physical_phone_enrollment import phone_dhcp_host
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.sip_registrar import SipRegistration
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_dhcp_host
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistration
     from .test_physical_phone_dhcp_ha import native_cache
 
     lab = phone_lab
@@ -163,8 +165,8 @@ async def test_dhcp_address_hint_does_not_choose_management_target_or_receive_ad
 
 async def test_provisioning_off_keeps_discovery_without_importing_catalog_worker_or_http(phone_lab, monkeypatch):
     import builtins
-    from custom_components.voip_stack import physical_phone_runtime as module
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition import physical_phone_runtime as module
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
 
     start = AsyncMock()
     monkeypatch.setattr(PhoneDiscovery, "async_start", start)
@@ -184,8 +186,9 @@ async def test_provisioning_off_keeps_discovery_without_importing_catalog_worker
 
 
 async def test_disabled_provisioning_account_edit_keeps_bindings_without_catalog(phone_lab, monkeypatch):
-    from custom_components.voip_stack.physical_phone import async_prepare_account_bindings, account_physical_bindings
-    from custom_components.voip_stack import phone_profile_catalog
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
+    from custom_components.voip_stack.ha.configuration.physical_phone import account_physical_bindings
+    from custom_components.voip_stack.ha.runtime import phone_profile_catalog
 
     data = phone()
     add(phone_lab, data)
@@ -200,7 +203,7 @@ async def test_disabled_provisioning_account_edit_keeps_bindings_without_catalog
 
 
 async def test_physical_device_has_own_identity_and_preserves_logical_endpoint_device(phone_lab):
-    from custom_components.voip_stack.physical_phone import sync_physical_phone_devices, physical_phone_for_device
+    from custom_components.voip_stack.ha.configuration.physical_phone import sync_physical_phone_devices, physical_phone_for_device
     data = phone()
     add(phone_lab, data)
     sync_physical_phone_devices(phone_lab.hass, phone_lab.entry)
@@ -212,7 +215,7 @@ async def test_physical_device_has_own_identity_and_preserves_logical_endpoint_d
 
 
 async def test_inventory_edit_keeps_identity_token_and_binding_ownership():
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
     before = phone()
     after = normalize_physical_phone({**before, "name": "Changed", "provisioning_token": "attacker"}, previous=before)
     assert after["phone_id"] == before["phone_id"]
@@ -221,9 +224,9 @@ async def test_inventory_edit_keeps_identity_token_and_binding_ownership():
 
 
 async def test_prepare_waits_for_idle_and_drops_stale_async_result(phone_lab, monkeypatch):
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     data = phone()
     sub = add(phone_lab, data)
     phone_lab.hass.config_entries.async_update_entry(phone_lab.entry, data={**phone_lab.entry.data,
@@ -245,7 +248,7 @@ async def test_prepare_waits_for_idle_and_drops_stale_async_result(phone_lab, mo
         phone_lab.hass.config_entries.async_update_subentry(phone_lab.entry, sub, data={**data, "name": "New revision"})
         return {"physical": {"language_code": ""}}
     manager.async_context = context
-    monkeypatch.setattr("custom_components.voip_stack.physical_phone_provisioning.render_phone_bundle", lambda *_: ({"001122334455.cfg": b"safe"}, "revision"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.device.physical_phone_provisioning.render_phone_bundle", lambda *_: ({"001122334455.cfg": b"safe"}, "revision"))
     await manager.async_prepare(data)
     assert manager.files == {}
     await manager.async_close()
@@ -265,7 +268,7 @@ async def test_delivery_authentication_busy_guard_and_no_false_applied_status(ca
 
 
 async def test_http_uses_ha_app_key_and_never_serves_bundle_sources(phone_lab):
-    from custom_components.voip_stack.physical_phone_http import PhysicalPhoneView
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
     manager = SimpleNamespace(async_file=AsyncMock(return_value=b"ok"), states={})
     phone_lab.runtime.physical_phones = manager
     request = SimpleNamespace(app={KEY_HASS: phone_lab.hass},
@@ -285,7 +288,7 @@ def subscribe():
 
 
 async def test_pnp_is_only_candidate_and_never_claims_an_authenticated_endpoint(phone_lab):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery, pnp_identity
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery, pnp_identity
     request = subscribe()
     assert pnp_identity(request, ("192.168.1.12", 5060)) == ("001122334455", "Fanvil", "X3U Pro")
     with pytest.raises(ValueError):
@@ -308,7 +311,6 @@ async def test_pnp_is_only_candidate_and_never_claims_an_authenticated_endpoint(
 
 
 async def test_disabling_provisioning_releases_owner_files_and_cache_but_preserves_associations(cached_physical_config):
-    from custom_components.voip_stack.physical_phone_provisioning import async_reconcile_physical_phones
     fixture = cached_physical_config
     phone_lab, data, manager = fixture.lab, fixture.data, fixture.manager
     manager.catalog.async_clear = AsyncMock()
@@ -321,9 +323,9 @@ async def test_disabling_provisioning_releases_owner_files_and_cache_but_preserv
 
 
 async def test_context_supports_profiles_without_language_and_preserves_supported_locale_on_ha_change(phone_lab, monkeypatch):
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     data = phone()
     add(phone_lab, data)
     phone_lab.hass.config_entries.async_update_entry(phone_lab.entry, data={**phone_lab.entry.data,
@@ -345,7 +347,7 @@ async def test_context_supports_profiles_without_language_and_preserves_supporte
 
 
 async def test_start_reconcile_and_disable_cancel_one_worker_and_keep_ordinary_sip_owner(phone_lab, monkeypatch, socket_enabled):
-    from custom_components.voip_stack import physical_phone_provisioning as module
+    from custom_components.voip_stack.ha.device import physical_phone_provisioning as module
     from homeassistant.setup import async_setup_component
     assert await async_setup_component(phone_lab.hass, "http", {})
     data = phone()
@@ -354,7 +356,7 @@ async def test_start_reconcile_and_disable_cancel_one_worker_and_keep_ordinary_s
         "phone_provisioning": {"enabled": True}})
     prepare = AsyncMock()
     monkeypatch.setattr(module.PhysicalPhoneProvisioner, "async_prepare", prepare)
-    await module.async_reconcile_physical_phones(phone_lab.hass, phone_lab.entry)
+    await async_reconcile_physical_phones(phone_lab.hass, phone_lab.entry)
     await phone_lab.hass.async_block_till_done()
     manager = phone_lab.runtime.physical_phones
     assert not hasattr(manager, "discovery")
@@ -369,15 +371,15 @@ async def test_start_reconcile_and_disable_cancel_one_worker_and_keep_ordinary_s
     manager.catalog.async_clear = AsyncMock()
     original = phone_lab.runtime.sip
     phone_lab.hass.config_entries.async_update_entry(phone_lab.entry, data={**phone_lab.entry.data, "phone_provisioning": {"enabled": False}})
-    await module.async_reconcile_physical_phones(phone_lab.hass, phone_lab.entry)
+    await async_reconcile_physical_phones(phone_lab.hass, phone_lab.entry)
     assert phone_lab.runtime.sip is original and phone_lab.runtime.physical_phones is None
     assert not phone_lab.hass.services.has_service("voip_stack", "provision_phone")
 
 
 async def test_discovery_flags_reconcile_without_replacing_sip_or_creating_a_worker(phone_lab, monkeypatch):
     import asyncio
-    from custom_components.voip_stack import physical_phone_runtime as module
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition import physical_phone_runtime as module
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
 
     start = AsyncMock()
     monkeypatch.setattr(PhoneDiscovery, "async_start", start)
@@ -404,9 +406,9 @@ async def test_discovery_flags_reconcile_without_replacing_sip_or_creating_a_wor
 
 async def test_discovery_start_failure_is_independent_of_provisioning_worker(phone_lab, monkeypatch, caplog):
     from homeassistant.setup import async_setup_component
-    from custom_components.voip_stack import physical_phone_runtime as module
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.composition import physical_phone_runtime as module
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
 
     assert await async_setup_component(phone_lab.hass, "http", {})
     monkeypatch.setattr(PhoneDiscovery, "async_start", AsyncMock(side_effect=OSError("no multicast")))
@@ -428,8 +430,8 @@ async def test_discovery_start_failure_is_independent_of_provisioning_worker(pho
 
 
 async def test_disabling_provisioning_preserves_the_independent_discovery(cached_physical_config, monkeypatch):
-    from custom_components.voip_stack import physical_phone_runtime as module
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition import physical_phone_runtime as module
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
 
     state = cached_physical_config
     lab = state.lab
@@ -449,9 +451,9 @@ async def test_disabling_provisioning_preserves_the_independent_discovery(cached
 
 
 async def test_setup_retry_closes_old_discovery_before_the_entry_is_visible(phone_lab, monkeypatch):
-    from custom_components import voip_stack
-    from custom_components.voip_stack import phone_config
-    from custom_components.voip_stack.const import CONF_INITIAL_PHONE_CREATED
+    from custom_components.voip_stack.ha.composition import integration as voip_stack
+    from custom_components.voip_stack.ha.configuration import phone_config
+    from custom_components.voip_stack.ha.configuration.const import CONF_INITIAL_PHONE_CREATED
 
     class StopBeforeNewRuntime(Exception):
         pass
@@ -471,9 +473,9 @@ async def test_setup_retry_closes_old_discovery_before_the_entry_is_visible(phon
 async def test_provisioning_opt_in_after_real_http_start_serves_only_current_owner(phone_lab, monkeypatch, socket_enabled, unused_tcp_port, disable_http_server):
     from aiohttp import ClientSession
     from homeassistant.setup import async_setup_component
-    from custom_components.voip_stack import physical_phone_provisioning as module
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.phone_profile_catalog import PhoneProfileCatalog
+    from custom_components.voip_stack.ha.device import physical_phone_provisioning as module
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog
     lab = phone_lab
     data = phone()
     add(lab, data)
@@ -493,14 +495,14 @@ async def test_provisioning_opt_in_after_real_http_start_serves_only_current_own
             assert lab.runtime.physical_phones is None
             lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
                 "phone_provisioning": {"enabled": True}})
-            await module.async_reconcile_physical_phones(lab.hass, lab.entry)
+            await async_reconcile_physical_phones(lab.hass, lab.entry)
             await lab.hass.async_block_till_done()
             manager = lab.runtime.physical_phones
             async with client.get(url) as response:
                 assert response.status == 200 and await response.read() == b"sip.username=first\nsip.password=fixture-only-password\n"
             lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
                 "phone_provisioning": {"enabled": False}})
-            await module.async_reconcile_physical_phones(lab.hass, lab.entry)
+            await async_reconcile_physical_phones(lab.hass, lab.entry)
             async with client.get(url) as response:
                 assert response.status == 404
             assert lab.runtime.sip is original_sip and lab.runtime.physical_phones is None
@@ -513,14 +515,14 @@ async def test_provisioning_opt_in_after_real_http_start_serves_only_current_own
 
 
 async def test_existing_sip_application_admits_only_opted_in_discovery_before_account_auth(phone_lab):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.sip_application import SipApplicationMethods
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
     phone_lab.hass.config_entries.async_update_entry(phone_lab.entry, data={**phone_lab.entry.data,
         "phone_provisioning": {"enabled": True, "base_url": "https://ha.example.test"}})
     discovery = PhoneDiscovery(phone_lab.hass, phone_lab.entry)
     discovery._start_flow = AsyncMock()
     phone_lab.runtime.phone_discovery = discovery
-    application = SipApplicationMethods(phone_lab.hass, phone_lab.registrar)
+    application = compose_sip_application(phone_lab.hass, phone_lab.registrar)
     request = subscribe()
     accepted = await application.handle(request, ("192.168.1.12", 5060), "UDP")
     assert accepted.status == 200 and accepted.follow_up is None
@@ -531,7 +533,7 @@ async def test_existing_sip_application_admits_only_opted_in_discovery_before_ac
 
 
 async def test_untrusted_mac_announcement_cannot_redisclose_existing_download_credential(phone_lab):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     data = phone()
     add(phone_lab, data)
     phone_lab.hass.config_entries.async_update_entry(phone_lab.entry, data={**phone_lab.entry.data,
@@ -545,7 +547,7 @@ async def test_untrusted_mac_announcement_cannot_redisclose_existing_download_cr
 
 async def test_ignored_discovery_metadata_is_never_the_pbx_configuration_owner(hass):
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     ignored = MockConfigEntry(domain="voip_stack", source="ignore", unique_id="physical_phone:001122334455", data={})
     ignored.add_to_hass(hass)
     pbx = MockConfigEntry(domain="voip_stack", source="user", data={"sip_port": 5060})
@@ -556,7 +558,7 @@ async def test_ignored_discovery_metadata_is_never_the_pbx_configuration_owner(h
 @pytest.fixture
 async def cached_physical_config(phone_lab):
     """Prepare genuine renderer output before testing a later authorization change."""
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
     from homeassistant.helpers.storage import Store
 
     lab = phone_lab
@@ -597,7 +599,7 @@ async def dependency_config(cached_physical_config):
 
 
 async def test_automatic_provisioning_url_error_reaches_sensor_and_recovers_without_exposing_secrets(cached_physical_config):
-    from custom_components.voip_stack.physical_phone_entity import PhysicalPhoneProvisioningSensor
+    from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
     from homeassistant.helpers.translation import async_get_translations
 
     state = cached_physical_config
@@ -701,7 +703,7 @@ async def test_ha_timezone_update_event_invalidates_and_regenerates_only_support
 async def test_timezone_change_during_render_discards_stale_clock(timezone_config, monkeypatch):
     import asyncio
     from dataclasses import replace
-    from custom_components.voip_stack.physical_phone_provisioning import render_phone_bundle
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import render_phone_bundle
     state = timezone_config
     state.lab.runtime.endpoints.upsert(replace(state.lab.runtime.endpoints.get("sip:first"), name="Changed First"))
     entered, resume = asyncio.Event(), asyncio.Event()
@@ -753,7 +755,6 @@ async def test_legacy_or_unmapped_timezone_preserves_existing_projection(cached_
 
 @pytest.mark.parametrize("dependency", ["url", "ldap_port"])
 async def test_shared_configuration_callback_regenerates_unchanged_phone(dependency_config, dependency):
-    from custom_components.voip_stack.physical_phone_provisioning import async_reconcile_physical_phones
     state = dependency_config
     data = dict(state.lab.entry.data)
     if dependency == "url":
@@ -785,7 +786,7 @@ async def test_shared_change_invalidates_delivery_before_worker(dependency_confi
 async def test_global_change_while_render_waits_drops_stale_bytes(dependency_config, monkeypatch):
     import asyncio
     from dataclasses import replace
-    from custom_components.voip_stack.physical_phone_provisioning import render_phone_bundle
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import render_phone_bundle
     state = dependency_config
     state.lab.runtime.endpoints.upsert(replace(state.lab.runtime.endpoints.get("sip:first"), name="Changed First"))
     entered, resume = asyncio.Event(), asyncio.Event()
@@ -828,7 +829,6 @@ async def test_dependency_snapshot_is_immutable_secret_free_and_coalesces_identi
 
 
 async def test_unchanged_callback_skips_catalog_but_global_change_still_renders(dependency_config):
-    from custom_components.voip_stack.physical_phone_provisioning import async_reconcile_physical_phones
     state = dependency_config
     count = state.manager.catalog.async_profile.await_count
     state.manager._language_changed(SimpleNamespace(data={"unrelated": True}))
@@ -846,8 +846,8 @@ async def test_unchanged_callback_skips_catalog_but_global_change_still_renders(
 
 @pytest.fixture
 async def managed_slot_config(cached_physical_config):
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     state = cached_physical_config
     state.lab.registrar.update_accounts([SipAccount("first", "First", "fixture-only-password"),
         SipAccount("second", "Second", "second-fixture-password")])
@@ -941,8 +941,8 @@ async def test_footprint_write_must_finish_before_new_file_is_published(managed_
 
 async def test_retirement_survives_real_store_restart_without_inventing_unknown_slots(managed_slot_config, monkeypatch):
     from homeassistant.helpers.storage import Store
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
     state = managed_slot_config
     await state.manager.async_close()
     manager = PhysicalPhoneProvisioner(state.lab.hass, state.lab.entry)
@@ -993,7 +993,7 @@ async def test_failed_footprint_write_cannot_claim_or_publish_new_slot(managed_s
 async def test_real_store_write_error_cannot_publish_unpersisted_ownership(managed_slot_config, monkeypatch):
     from homeassistant.helpers.storage import Store
     from homeassistant.util.file import WriteError
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
     state = managed_slot_config
     await state.manager.async_close()
     manager = PhysicalPhoneProvisioner(state.lab.hass, state.lab.entry)
@@ -1154,7 +1154,7 @@ async def test_owned_slots_cannot_be_lost_by_mac_or_profile_edit(managed_slot_co
 
 async def test_restarted_inventory_cannot_transfer_retired_slots_to_another_mac(managed_slot_config):
     from copy import deepcopy
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
     state = managed_slot_config
     saved = deepcopy(state.manager.states)
     await state.manager.async_close()
@@ -1222,7 +1222,7 @@ async def test_transient_profile_failure_keeps_valid_file_without_hiding_error(c
 
 
 async def test_revoked_bound_account_cannot_serve_last_known_good_credentials(cached_physical_config):
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
     state = cached_physical_config
     state.lab.registrar.update_accounts([SipAccount("first", "First",
         "fixture-only-password", enabled=False)])
@@ -1237,8 +1237,8 @@ async def test_revoked_bound_account_cannot_serve_last_known_good_credentials(ca
 async def test_password_rotation_during_render_cannot_publish_old_credentials(cached_physical_config, monkeypatch):
     import asyncio
     from dataclasses import replace
-    from custom_components.voip_stack.physical_phone_provisioning import render_phone_bundle
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import render_phone_bundle
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     state = cached_physical_config
     state.lab.runtime.endpoints.upsert(replace(state.lab.runtime.endpoints.get("sip:first"), name="Renamed First"))
@@ -1271,8 +1271,8 @@ async def test_password_rotation_during_render_cannot_publish_old_credentials(ca
 
 
 async def test_changed_binding_cannot_serve_previous_enabled_account_credentials(cached_physical_config):
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     state = cached_physical_config
     state.lab.registrar.update_accounts([
@@ -1297,9 +1297,9 @@ async def test_entry_store_lifetime_reuses_owners_and_cancels_delayed_writes(
     from homeassistant.helpers.storage import Store
     from homeassistant.util import dt as dt_util
     from pytest_homeassistant.common import async_fire_time_changed_exact
-    from custom_components import voip_stack
-    from custom_components.voip_stack.call_queues import QueueManager
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.composition import integration as voip_stack
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
 
     state = cached_physical_config
     lab = state.lab
@@ -1316,7 +1316,7 @@ async def test_entry_store_lifetime_reuses_owners_and_cancels_delayed_writes(
     before = dict(lab.entry.data)
     monkeypatch.setattr(lab.hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True))
     monkeypatch.setattr(voip_stack, "_async_apply_assist_intents", AsyncMock())
-    monkeypatch.setattr("custom_components.voip_stack.browser_phone_runtime._async_shutdown_all", AsyncMock())
+    monkeypatch.setattr("custom_components.voip_stack.ha.presentation.browser_phone_runtime._async_shutdown_all", AsyncMock())
     async def stop_sip(_hass):
         assert lab.runtime.phone_discovery is None
         discovery.async_close.assert_awaited_once()
@@ -1339,3 +1339,18 @@ async def test_entry_store_lifetime_reuses_owners_and_cancels_delayed_writes(
     else:
         for store in originals:
             assert await Store(lab.hass, 1, store.key).async_load() is not None
+
+
+async def test_profile_cache_is_shared_by_the_editor_and_entry_provisioner(phone_lab):
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.runtime.entry import phone_profile_catalog
+
+    lab = phone_lab
+    editor = phone_profile_catalog(lab.hass)
+    manager = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    try:
+        assert manager.catalog is editor and phone_profile_catalog(lab.hass) is editor
+        assert not editor.root.exists()
+        assert editor.manifest is None
+    finally:
+        await manager.async_close()

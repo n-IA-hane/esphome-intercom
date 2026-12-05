@@ -1,4 +1,6 @@
 """Remote video preparation preserves the actual media socket and its owner."""
+
+from tests import media_negotiation_inputs as media_inputs
 import asyncio
 from dataclasses import replace
 import socket
@@ -10,8 +12,8 @@ from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.media_address import MediaEndpoint, apply_media_endpoints
-from custom_components.voip_stack.sip_client import SipCallClient, SipDialog, PreparedDialogMediaUpdate
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDialog, PreparedDialogMediaUpdate
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
 pytestmark = [pytest.mark.ha, pytest.mark.integration]
 
@@ -62,12 +64,12 @@ async def confirmed(socket_enabled, hass):
         'video': MediaEndpoint(old_video.getsockname()[1], '198.51.100.23', 51003),
         'video_rtcp': MediaEndpoint(old_rtcp.getsockname()[1], '198.51.100.23', 51999),
     }
-    initial = sdp.build_offer_directional('127.0.0.1', '127.0.0.1', audio.getsockname()[1], [pcm], [pcm],
+    initial = media_inputs.build_offer_directional('127.0.0.1', '127.0.0.1', audio.getsockname()[1], [pcm], [pcm],
         local_capabilities=HA_AUDIO_CAPABILITIES)
     fmt = sdp.RtpPcmFormat(96, 'L16', 16000, 1, 20, max_frame_ms=20)
     initial_answer = sdp.build_answer_directional('127.0.0.1', '127.0.0.1', remote_audio.getsockname()[1],
         fmt, fmt, remote_sdp=initial)
-    negotiated = sdp.negotiate_answer_directional(initial_answer, [pcm], [pcm], local_offer_sdp=initial,
+    negotiated = media_inputs.negotiate_answer_directional(initial_answer, [pcm], [pcm], local_offer_sdp=initial,
         local_capabilities=HA_AUDIO_CAPABILITIES)
     assert negotiated is not None
     current = SipDialog(target='Zoiper418', remote_host='127.0.0.1', remote_sip_port=peer_transport.get_extra_info('sockname')[1],
@@ -93,7 +95,7 @@ async def confirmed(socket_enabled, hass):
 
 async def remote_video_offer(client, peer, *, cseq=2, video=True):
     pcm = AudioFormat(16000, 's16le', 1, 20)
-    description = sdp.build_offer_directional('127.0.0.1', '127.0.0.1', client.dialog.remote_rtp_port, [pcm], [pcm],
+    description = media_inputs.build_offer_directional('127.0.0.1', '127.0.0.1', client.dialog.remote_rtp_port, [pcm], [pcm],
         video_port=44002, video_formats=(sdp.DEFAULT_H264_FORMAT,))
     if not video:
         description = sdp.build_video_reoffer(description, video_port=0, video_formats=(sdp.DEFAULT_H264_FORMAT,), video_direction='inactive')
@@ -150,7 +152,7 @@ async def test_unadvertised_new_video_socket_rolls_back_before_failure_response(
 
 @pytest.mark.parametrize('delayed_proposal', ['same', 'new_port', 'new_binding', 'reject_video', 'rollback_current', 'rollback_replaced', 'commit_rollback_current', 'commit_rollback_replaced'])
 async def test_new_video_answer_uses_fresh_socket_bindings_and_keeps_audio(confirmed, delayed_proposal):
-    from custom_components.voip_stack.trunk_media import discover_pending_media
+    from custom_components.voip_stack.drivers.sip.trunk_media import discover_pending_media
     from tests.test_media_stun import _Server, _response
     client, previous, peer, audio, remote_audio, stage = confirmed
     old_endpoints = client.media_endpoints
@@ -240,7 +242,7 @@ async def test_new_video_answer_uses_fresh_socket_bindings_and_keeps_audio(confi
             async def rollback():
                 stage.rollbacks += 1
                 if 'rollback_' in delayed_proposal:
-                    from custom_components.voip_stack.sip_video_relay import VideoTranscodeRestoreError
+                    from custom_components.voip_stack.drivers.sip.sip_video_relay import VideoTranscodeRestoreError
                     if delayed_proposal.endswith('replaced'):
                         stage.replacement = replace(client.dialog,
                             local_sdp_session_version=client.dialog.local_sdp_session_version + 1)
@@ -255,7 +257,7 @@ async def test_new_video_answer_uses_fresh_socket_bindings_and_keeps_audio(confi
                 answer_media_endpoints=endpoints)
         client.on_media_update = after_delayed
         if 'rollback_' in delayed_proposal:
-            from custom_components.voip_stack.sip_video_relay import VideoTranscodeRestoreError
+            from custom_components.voip_stack.drivers.sip.sip_video_relay import VideoTranscodeRestoreError
             with pytest.raises(VideoTranscodeRestoreError, match='previous converter restoration failure'):
                 await delayed_offer_answer(client, peer, cseq=6)
             requests = []

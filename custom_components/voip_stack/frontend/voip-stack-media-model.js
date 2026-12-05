@@ -57,6 +57,23 @@ export function resolveSessionFormats(negotiated = null) {
   };
 }
 
+export function mergeAudioSessionPayload(previous, update) {
+  const merged = { ...(previous || {}), ...(update || {}) };
+  for (const direction of ["tx", "rx"]) {
+    const plain = `${direction}_format`;
+    const selected = `selected_${direction}_format`;
+    if (Object.hasOwn(update || {}, plain) && !Object.hasOwn(update || {}, selected)) {
+      delete merged[selected];
+    }
+  }
+  return merged;
+}
+
+export function hasAudioSessionContract(value) {
+  return Boolean(value) && ["tx_format", "rx_format", "selected_tx_format",
+    "selected_rx_format", "audio_direction", "audio_mode"].some((key) => Object.hasOwn(value, key));
+}
+
 export function normaliseAudioMode(value) {
   const mode = String(value || "").trim().toLowerCase();
   return ["full_duplex", "mic_only", "speaker_only"].includes(mode)

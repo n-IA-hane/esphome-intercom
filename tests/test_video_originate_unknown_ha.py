@@ -1,6 +1,13 @@
 """A compliant independent UDP peer proves unknown-video offer policy publicly."""
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
+import json
 import re
 import secrets
 import socket
@@ -9,20 +16,21 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import sdp
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
 from tests.test_automation_originate_ha import lab as lab, register_shared_phone
+from .native_document_test_inputs import begin_call, drain_tasks, register_documents
 
 pytestmark = pytest.mark.ha
 
 
 def set_configured_video_policy(lab, username, enabled):
     """Exercise persisted account policy through the canonical directory owner."""
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.phone_config import endpoint_from_subentry, phone_subentries
-    from custom_components.voip_stack.runtime_data import sip_registrar
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry, phone_subentries
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     entry = config_entry(lab.hass)
     subentry = next(row for row in phone_subentries(entry) if row.data.get("username") == username)
@@ -54,12 +62,17 @@ def source_account(lab, username, display_name):
 
 @pytest.mark.parametrize("request_video", [False, True])
 @pytest.mark.parametrize("policy", ["unknown_compliant", "known_audio_only", "unknown_bad_profile"])
-async def test_public_unknown_video_negotiates_without_relaxing_profile_validation(lab, monkeypatch, policy, request_video):
+async def test_public_unknown_video_negotiates_without_relaxing_profile_validation(
+    lab, monkeypatch, hass_admin_user, policy, request_video,
+):
     lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: False})
     source = PhoneEndpoint(endpoint_id="browser:unknown-video", device_id="unknown-video-browser",
         name="Unknown video browser", kind=EndpointKind.BROWSER,
         capabilities=frozenset({"audio", "dtmf", "video"}))
     lab.runtime.endpoints.register(source)
+    document_id = "unknown-video-document"
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
+    tasks = []
     capabilities = ["audio", "dtmf"] if policy == "known_audio_only" else []
     destination_index = next(index for index, row in enumerate(lab.roster)
         if row.metadata.get("endpoint_id") == "bedroom0")
@@ -68,7 +81,7 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
     if policy == "known_audio_only":
         set_configured_video_policy(lab, "bedroom0", False)
     lab.runtime.directory.replace(lab.roster)
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
     lab.runtime.endpoints.update("bedroom0", availability="available")
     phone = lab.phones[0]
@@ -95,15 +108,15 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
     monkeypatch.setattr(phone, "answer", answer)
     call_id = ""
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "bedroom0", "send_video": False,
-            "receive_video": request_video,
-        }, blocking=True)
+        session, _document, command = await begin_call(lab, source, "bedroom0",
+            document_id, context, tasks, receive_video=request_video)
+        call_id = session.call_id
+        await command
         async with asyncio.timeout(3):
-            while not (call_id := lab.runtime.endpoints.get(source.endpoint_id).active_call_id):
+            while not session.answer_committed:
                 await asyncio.sleep(0)
-            while (client := lab.calls.sip_client_for(call_id)).dialog is None:
-                await asyncio.sleep(0)
+        sip_leg, = (leg for leg in session.legs.values() if leg.dialog is not None)
+        client = sip_leg.dialog
         dialog = client.dialog
         assert bool(offered[0]) is (request_video and policy != "known_audio_only")
         assert dialog.send_format.sample_rate == dialog.recv_format.sample_rate == 16000
@@ -120,14 +133,15 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
         if call_id:
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": source.device_id, "call_id": call_id,
-            }, blocking=True)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+            }, blocking=True, context=context)
+        await drain_tasks(tasks)
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.fixture
 def occupied_transcoder_rtcp(request, monkeypatch):
     """Another UDP owner acquires the first adjacent port before FFmpeg opens it."""
-    from custom_components.voip_stack import video_transcoder
+    from custom_components.voip_stack.drivers.ws import video_transcoder
 
     if not request.param:
         yield
@@ -162,17 +176,18 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
 ):
     """Real forward O/A and RTP replace legacy source-text capability prerequisites."""
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import call_forwarder, endpoint_runtime, invite_router, peer_snapshot
-    from custom_components.voip_stack.const import CONF_VIDEO_TRANSCODING
+    from custom_components.voip_stack.ha.composition.routing import call_forwarder
+    from custom_components.voip_stack.ha.sip import invite_router
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_TRANSCODING
     from custom_components.voip_stack.core import rtp, video_rtp
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     # The endpoint owns UDP and TCP at one address. Keep its listener outside
     # the OS ephemeral range used by earlier outgoing TCP connections.
     for _ in range(128):
@@ -190,9 +205,9 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
         "sip_port": listener, CONF_SIP_VIDEO: video_enabled,
         CONF_VIDEO_TRANSCODING: transcoding,
     })
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers",
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers",
                         lambda *_args: lab.roster)
     for module in (invite_router, call_forwarder):
         monkeypatch.setattr(module, "_roster_from_peers", lambda *_args: lab.roster)
@@ -207,8 +222,16 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
     for name in ("bedroom0", "bedroom1"):
         lab.runtime.endpoints.update(name, availability="available")
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
     for index in range(2):
         await register_shared_phone(lab, index, network=True)
+    # The listener restart creates new registrations for the same Contact URIs.
+    # Route against the current registrar receipts, exactly as a directory refresh does.
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    registered = sip_registrar(lab.hass).registered_roster_entries()
+    lab.roster[:] = compose_directory_entries(lab.hass, [], registered)
+    lab.runtime.directory.replace(lab.roster)
     if known_audio_only:
         set_configured_video_policy(lab, "bedroom1", False)
     account = source_account(lab, "plain-source", "Standard source")
@@ -249,10 +272,19 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
         assert await caller.invite(target="bedroom0", remote_host="127.0.0.1",
             remote_sip_port=listener, timeout=2) == "ringing"
         call_id = caller.dialog_ids.call_id
-        await lab.calls.forward_call(call_id=call_id, destination="bedroom1", on_failure="terminate")
+        session = lab.calls.get_session(lab.calls.resolve_session_id(call_id))
+        assert session is not None
+        source_leg = session.legs[call_id]
+        source_driver, source_media = source_leg.driver, source_leg.media
+        token = session.token
+        assert source_leg.sip_call_id == call_id and source_driver.current()
+        await lab.runtime.forwarding.forward(call_id=session.call_id, destination="bedroom1", on_failure="terminate")
         assert await caller.wait_for_final(timeout=3) == "in_call"
         await asyncio.wait_for(destination.answered.wait(), 2)
-        relay = lab.calls.resource_for(call_id, "relay")
+        assert lab.calls.get_session(session.call_id) is session and session.owns(token)
+        assert session.legs[source_leg.leg_id] is source_leg and source_leg.driver is source_driver
+        assert source_leg.media is source_media and caller.dialog_ids.call_id == call_id
+        relay = lab.calls.resource_for(session.call_id, "relay")
         video = relay.video_relay
         assert caller.dialog.send_format.sample_rate == caller.dialog.recv_format.sample_rate == 16000
         assert bool(offered) is (video_enabled and not known_audio_only)
@@ -333,18 +365,17 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
                 assert video.transcoded_output_packets == 0
             else:
                 assert video.transcoded_output_packets > 0
-            assert relay is lab.calls.resource_for(call_id, "relay")
+            assert relay is lab.calls.resource_for(session.call_id, "relay")
         assert caller.bye()
-        session = lab.calls.get_session(call_id)
-        if session is not None:
+        if lab.calls.get_session(session.call_id) is session:
             await asyncio.wait_for(session.termination_started.wait(), 3)
-            await lab.calls.request_termination(call_id, session.termination_intent)
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+            await lab.calls.request_termination(session.call_id, session.termination_intent)
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         assert not lab.runtime.media.transcoders
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for sock in sockets:
             sock.close()
@@ -356,24 +387,24 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
     ('options_native_jpeg', 'sendrecv'), ('options_native_audio_only', 'sendrecv'),
     ('answer_audio_only', 'sendrecv'),
 ])
-async def test_registered_managed_target_negotiates_video_after_audio_only_discovery(lab, monkeypatch, policy, direction):
+async def test_registered_managed_target_negotiates_video_after_audio_only_discovery(lab, monkeypatch, tmp_path, policy, direction):
     """REGISTER, partial OPTIONS and the real resolver must reach second-leg SDP."""
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack import endpoint_runtime
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
     from custom_components.voip_stack.core import rtp, sip, video_rtp
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.managed_phones import ManagedPhone, managed_records, save_managed_account
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot
-    from custom_components.voip_stack.endpoint_routing import peer_video_codec, ha_router_decision
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.router import RouteAction, RouteReason
-    from custom_components.voip_stack.runtime_data import sip_registrar
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.store import config_entry, sip_accounts
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.configuration.managed_phones import ManagedPhone, managed_records, save_managed_account
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+    from custom_components.voip_stack.pbx.plan.peer_media_profile import peer_video_codec
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import ha_router_decision
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteReason
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.ha.configuration.store import config_entry, sip_accounts
     from tests.test_sip_capabilities_ha import RegisteredPeer, register_peer, wait_until
     import pytest_socket
 
@@ -382,13 +413,13 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
     pytest_socket.socket_allow_hosts(['127.0.0.1', '127.0.0.2', '127.0.0.3'])
 
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
         udp.bind(('127.0.0.1', 0))
         listener = udp.getsockname()[1]
         tcp.bind(('127.0.0.1', listener))
     lab.runtime.transport_config.update({"sip_port": listener, CONF_SIP_VIDEO: True})
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
     sockets, transports = [], []
     def media_socket(host):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -417,6 +448,16 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
         supported_recv_rtp_formats=(sdp.RtpPcmFormat(96, 'L16', 48000, 1, 10, max_frame_ms=20), sdp.RtpPcmFormat(97, 'L16', 16000, 1, 20, max_frame_ms=20)),
         local_video_rtp_port=source_video.getsockname()[1], video_formats=(jpeg,), video_direction=direction)
     observed = {}
+    caller_invites = []
+    send_raw = caller._send_raw
+
+    async def observe_caller_offer(raw, host, port):
+        message = sip.parse_message(raw)
+        await send_raw(raw, host, port)
+        if message.method == 'INVITE':
+            caller_invites.append(message)
+
+    monkeypatch.setattr(caller, '_send_raw', observe_caller_offer)
 
     class CallerWire(RegisteredPeer):
         def datagram_received(self, raw, address):
@@ -507,13 +548,13 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
         await register_peer(lab, source, 'caller', contact=f'sip:opaque-caller@127.0.0.2:{caller.local_sip_port}')
         await wait_until(lambda: all(registrar.registered_contacts(name)[0].capabilities is not None
                                     for name in ['managed_sink', 'caller']))
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get('used')
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         peers = await async_build_peer_snapshot(lab.hass)
         rows = compose_directory_entries(lab.hass, peers, registrar.registered_roster_entries())
         # Reproduce the measured fixture defect without changing unknown-target policy.
         stale = ha_router_decision(lab.hass, '101', stale_static_roster, source_endpoint_id='caller')
         assert stale.entry is None and stale.action is RouteAction.REJECT
-        assert stale.status == 503 and stale.reason is RouteReason.TRUNK_UNAVAILABLE
+        assert route_refusal_response(stale).status == 503 and stale.reason is RouteReason.TRUNK_UNAVAILABLE
         # Both consumers receive the same production projection and registration facts.
         lab.roster[:] = rows
         lab.runtime.directory.replace(lab.roster)
@@ -564,12 +605,19 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
         assert caller.dialog.recv_format.sample_rate == 48000
         assert caller.dialog.send_format.frame_ms == 20
         # The exact wire offer, rather than a PCM preset, authorizes RX10.
-        caller_offer = lab.calls.get_session(call_id).artifacts.caller_invite.remote_sdp
+        session = lab.calls.get_session(lab.calls.resolve_session_id(call_id))
+        assert session is not None and session.live
+        source_leg = session.legs[call_id]
+        assert source_leg.sip_call_id == call_id and source_leg.driver.current()
+        caller_request = caller_invites[-1]
+        caller_offer = caller_request.body
+        assert caller_request.header('Call-ID') == call_id
+        assert source_leg.driver.media_source().invite.remote_sdp == caller_offer
         assert b'x-voip-stack' not in caller_offer
         assert {fmt.sample_rate for fmt in sdp.offered_pcm_formats(caller_offer)} >= {16000, 48000}
         assert re.search(rb'^a=ptime:10\r?$', caller_offer, re.MULTILINE)
         assert caller.dialog.recv_format.frame_ms == 10
-        relay = lab.calls.resource_for(call_id, 'relay')
+        relay = lab.calls.resource_for(session.call_id, 'relay')
         if has_video:
             assert caller.dialog.local_video_direction == direction
             video = relay.video_relay
@@ -608,28 +656,32 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
         else:
             assert relay.video_relay is None
     finally:
+        (tmp_path / 'caller-invite-wire.json').write_text(json.dumps([
+            {'call_id': request.header('Call-ID'), 'cseq': request.header('CSeq'),
+             'uri': request.uri, 'body': request.body.decode(errors='replace')}
+            for request in caller_invites], indent=2))
         if caller.dialog is not None:
             caller.bye()
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'test_done'))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for transport in transports:
             transport.close()
         for sock in sockets:
             sock.close()
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get('used')
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize('video_enabled', [False, True])
 async def test_registered_sip_account_preserves_configured_video_policy_without_discovery(lab, video_enabled):
     """An absent peer must not erase the real account's explicit media policy."""
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.endpoint_routing import peer_video_codec
-    from custom_components.voip_stack.phone_config import endpoint_from_data, sip_account_phone_data
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.pbx.plan.peer_media_profile import peer_video_codec
+    from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_data, sip_account_phone_data
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_SIP_VIDEO: True})

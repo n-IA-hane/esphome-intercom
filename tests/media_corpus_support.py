@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import dataclass
 import json
+import re
 from pathlib import Path
 
 from custom_components.voip_stack.core import sdp, sip
@@ -13,8 +16,8 @@ from custom_components.voip_stack.core.audio_format import (
     HA_SIP_PCM_TX_FORMATS,
     HA_TRUNK_AUDIO_FORMATS,
 )
-from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 CORPUS = Path(__file__).parent / "media_corpus"
 GOLDEN = CORPUS / "golden" / "legacy.json"
@@ -136,14 +139,14 @@ def production_apply_answer(step: Step) -> dict:
     """Apply a remote answer to the description this side offered."""
     send, receive = POLICIES[step.policy]
     try:
-        selected = sdp.negotiate_answer_directional(
+        selected = media_inputs.negotiate_answer_directional(
             step.sdp, list(send), list(receive), local_offer_sdp=step.local_offer,
             compatibility=legacy_pcm_compatibility(step.profile == "dahua_pcm"), local_capabilities=HA_AUDIO_CAPABILITIES)
     except Exception as error:  # noqa: BLE001
         return {"outcome": "error", "error": type(error).__name__}
     if selected is None:
         return {"outcome": "reject"}
-    dtmf = sdp.negotiate_dtmf_answer_directional(step.sdp, step.local_offer)
+    dtmf = media_inputs.negotiate_dtmf_answer_directional(step.sdp, step.local_offer)
     return {
         "outcome": "accept",
         "send": _describe(selected.send),
@@ -216,6 +219,7 @@ CC_FIELDS = {
     "CC-11": ("send.ptime",),
     "CC-12": ("outcome",),
     "RFC3556": ("answer.rtcp_bandwidth",),
+    "RFC3264_RECEIVER_PREFERENCE": ("send.codec", "send.ptime", "send.payload"),
     "RFC3264_ACCEPTED_G711_ALIASES": ("answer.payloads",),
     "LOCAL_CAPABILITIES": ("send.codec", "send.ptime", "send.payload", "recv.codec", "recv.payload"),
 }
@@ -321,6 +325,25 @@ def _value(data, field: str):
     return data
 
 
+def peer_receive_preference(step: Step, field: str):
+    """Independent wire fact for the P1 ledger's ordinary mono audio cases."""
+    order, mappings = audio_wire_facts(step.sdp)
+    payload = order[0]
+    encoding, rate, channels = mappings[payload]
+    duration = re.search(rb"^a=ptime:([0-9.]+)\r?$", step.sdp, re.MULTILINE)
+    if duration is None:
+        raise ValueError("A receiver-preference declaration needs an explicit wire ptime")
+    return {"send.payload": payload, "send.codec": f"{encoding}/{rate}/{channels}",
+            "send.ptime": float(duration[1])}[field]
+
+
+def retained_preference_history(row):
+    """Keep a superseded local override visible when P1 returns to the reference."""
+    return (row.get("cc") == "RFC3264_RECEIVER_PREFERENCE"
+            and "previous_intended" in row
+            and row["previous_intended"] != row.get("intended") == row.get("prior"))
+
+
 def ledger_problems(ledger: list[dict], steps: list[Step], observed: dict[str, dict]) -> list[str]:
     """Check every ledger row against the engine and the case, and find what it leaves out.
 
@@ -355,6 +378,16 @@ def ledger_problems(ledger: list[dict], steps: list[Step], observed: dict[str, d
             problems.append(f"{key}: prior is {prior!r}, the row says {row.get('prior')!r}")
         if row.get("intended") != intended:
             problems.append(f"{key}: intended is {intended!r}, the row says {row.get('intended')!r}")
+        if row.get("cc") == "RFC3264_RECEIVER_PREFERENCE" and field in CC_FIELDS[row["cc"]]:
+            try:
+                peer = peer_receive_preference(step, field)
+            except (IndexError, KeyError, ValueError) as error:
+                problems.append(f"{key}: invalid receiver preference: {error}")
+            else:
+                if row.get("intended") != peer:
+                    problems.append(f"{key}: receiver preference is {peer!r}")
+        if "previous_intended" in row and not retained_preference_history(row):
+            problems.append(f"{key}: invalid retained preference history")
         if field == "outcome" and (row.get("prior"), row.get("intended")) != ("reject", "accept"):
             problems.append(f"{key}: only a refusal that becomes an acceptance may be declared")
     for step in steps:
@@ -368,6 +401,7 @@ def ledger_problems(ledger: list[dict], steps: list[Step], observed: dict[str, d
             if _value(observed[name], field) == {"RS": 0, "RR": 0}:
                 problems.append(f"stale row: {name} {field}")
             continue
-        if step is not None and field not in {item.split(":", 1)[0] for item in mismatches(step.expect, observed[name])}:
+        if (step is not None and not retained_preference_history(row)
+                and field not in {item.split(":", 1)[0] for item in mismatches(step.expect, observed[name])}):
             problems.append(f"stale row: {name} {field}")
     return problems

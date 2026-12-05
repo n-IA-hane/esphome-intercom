@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.voip_stack.core.media.payload_map import (
+from custom_components.voip_stack.core.rtp_payload_map import (
     PayloadConflict,
     PayloadMap,
     PayloadsExhausted,

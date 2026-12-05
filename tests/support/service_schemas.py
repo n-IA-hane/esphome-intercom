@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from pathlib import Path
+import sys
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import voluptuous as vol
@@ -12,7 +15,7 @@ from .module_loader import load_voip_stack_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = ROOT / "custom_components" / "voip_stack" / "services.py"
+SERVICES = ROOT / "custom_components" / "voip_stack" / "ha/services/services.py"
 
 
 def _boolean(value: object) -> bool:
@@ -31,59 +34,38 @@ def load_service_schemas() -> dict[str, vol.Schema]:
 
     # Load the actual pure configuration boundary and let services retain its
     # normal relative imports. The facade supplies HA registration, not policy.
-    duration_config = load_voip_stack_module("duration_config")
+    duration_config = load_voip_stack_module("ha.configuration.duration_config")
     configured_entry = SimpleNamespace(data=duration_config.initialize_duration_config({}))
-    source = SERVICES.read_text()
-    source = source.replace(
-        "from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse\n",
-        "HomeAssistant = object\nServiceCall = object\n"
-        "SupportsResponse = SimpleNamespace(OPTIONAL='optional', ONLY='only')\n",
-    )
-    source = source.replace(
-        "from homeassistant.helpers import config_validation as cv\n",
-        "",
-    )
-    source = source.replace(
-        "from .authorization import (\n"
-        "    async_require_service_admin,\n"
-        "    async_require_service_control,\n"
-        ")\n",
-        "async def async_require_service_admin(_hass, _call):\n"
-        "    return None\n\n"
-        "async def async_require_service_control(_hass, _call):\n"
-        "    return None\n",
-    )
-    source = source.replace(
-        "from .const import DOMAIN\n",
-        'DOMAIN = "voip_stack"\n',
-    )
-    source = source.replace(
-        "    from homeassistant.helpers.selector import MediaSelector\n",
-        "",
-    )
-    source = source.replace(
-        "from homeassistant.helpers.selector import MediaSelector\n",
-        "",
-    )
-    # HA runtime tests exercise the actual selector. This facade only keeps
-    # non-HA service/field contract tests independent from HA dependencies.
-    namespace = {
-        "__name__": "voip_stack_services_schema_test",
-        "__package__": duration_config.__package__,
-        "SimpleNamespace": SimpleNamespace,
-        "MediaSelector": lambda _config: vol.Schema({
+    def media_selector(_config):
+        return vol.Schema({
             vol.Required("media_content_id"): str,
             vol.Required("media_content_type"): str,
             vol.Optional("entity_id"): str,
             vol.Remove("metadata"): dict,
-        }),
-        "cv": SimpleNamespace(
-            string=str,
-            entity_id=str,
-            boolean=_boolean,
+        })
+
+    def unexpected_command(*args, **kwargs):
+        raise AssertionError("Schema registration executed a service command")
+
+    adapters = {
+        "homeassistant.core": SimpleNamespace(
+            HomeAssistant=object, ServiceCall=object,
+            SupportsResponse=SimpleNamespace(OPTIONAL="optional", ONLY="only"),
+        ),
+        "homeassistant.helpers": SimpleNamespace(
+            config_validation=SimpleNamespace(string=str, entity_id=str, boolean=_boolean),
+        ),
+        "homeassistant.helpers.selector": SimpleNamespace(MediaSelector=media_selector),
+        "custom_components.voip_stack.ha.web.authorization": SimpleNamespace(
+            async_require_service_admin=unexpected_command,
+            async_require_service_control=unexpected_command,
         ),
     }
-    exec(compile(source, str(SERVICES), "exec"), namespace)
+    spec = importlib.util.spec_from_file_location(
+        "custom_components.voip_stack.ha.services.schema_test", SERVICES
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
 
     schemas: dict[str, vol.Schema] = {}
 
@@ -104,7 +86,9 @@ def load_service_schemas() -> dict[str, vol.Schema]:
         services=ServiceRegistry(),
         config_entries=SimpleNamespace(async_entries=lambda _domain: [configured_entry]),
     )
-    asyncio.run(namespace["async_register_services"](hass, {}))
+    with patch.dict(sys.modules, adapters):
+        spec.loader.exec_module(module)
+        asyncio.run(module.async_register_services(hass, {}))
     return schemas
 
 

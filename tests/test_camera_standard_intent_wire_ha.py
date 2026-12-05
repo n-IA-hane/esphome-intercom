@@ -1,5 +1,19 @@
 """Camera intent uses real SIP exchanges and retains one call's media leases."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port, document_video_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import json
 import errno
@@ -10,18 +24,19 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components import voip_stack
-from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.composition import endpoint_runtime
+from custom_components.voip_stack.ha.sip import invite_router
+from custom_components.voip_stack.ha.directory import peer_snapshot
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.media_leg import MediaConnection
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from tests.test_automation_originate_ha import lab as lab
-from tests.test_camera_intent_wire_ha import bootstrap_camera_phone_configuration
+from tests.test_camera_intent_wire_ha import bootstrap_camera_phone_configuration, observe_camera_offers
+from .native_document_test_inputs import begin_call, drain_tasks, register_documents, until
 CAPS = (b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Standard PCM peer\r\n"
         b"c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\n"
         b"a=rtpmap:96 L16/16000/1\r\na=ptime:20\r\na=sendrecv\r\n")
@@ -30,10 +45,11 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("initial_video_capable", [False, True])
-async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(lab, monkeypatch, tmp_path, initial_video_capable):
+async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(
+    lab, monkeypatch, tmp_path, hass_admin_user, initial_video_capable,
+):
     """Wire and ownership proof; no browser or synthetic RTP counter is used."""
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
         udp.bind(("127.0.0.1", 0))
         listener_port = udp.getsockname()[1]
@@ -42,11 +58,12 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
         "sip_port": listener_port, "sip_registrar_enabled": True,
         CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True,
     })
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
+    monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
+    lab.calls = lab.runtime.sip
 
     source = PhoneEndpoint(endpoint_id="Camera caller", username="Camera caller", name="Camera caller",
         device_id="camera-wire-source", kind=EndpointKind.SIP_ACCOUNT,
@@ -58,8 +75,12 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
     await bootstrap_camera_phone_configuration(lab)
     source = lab.runtime.endpoints.require("Camera caller")
     receiver = lab.runtime.endpoints.require("camera-wire-receiver")
+    document_id = "standard-camera-document"
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
+    tasks = []
+    remove_observer = None
     assert not any(item.kind is EndpointKind.ESPHOME for item in lab.runtime.endpoints.endpoints)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount(receiver.username, receiver.name, "fixture-only")])
     lab.hass.services.async_register("voip_stack", "set_send_video", voip_stack._handle_set_send_video_service)
@@ -68,6 +89,8 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
     options = asyncio.Event()
     requests = []
     peer_errors = []
+    observations = []
+    observe_camera_offers(monkeypatch, observations)
     flags = {"reject_next_video": False}
     peer_media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer_media.bind(("127.0.0.1", 0))
@@ -148,7 +171,8 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
                     return reply
 
     async def action(name, **data):
-        await lab.hass.services.async_call("voip_stack", name, {"device_id": source.device_id, **data}, blocking=True)
+        await lab.hass.services.async_call("voip_stack", name, {"device_id": source.device_id, **data},
+            blocking=True, context=context)
 
     try:
         challenge = await register(1)
@@ -160,8 +184,8 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
         async with asyncio.timeout(2):
             while registrar.registered_contacts(receiver.username)[0].capabilities is None:
                 await asyncio.sleep(.01)
-        from custom_components.voip_stack.directory_runtime import async_refresh_directory
-        from custom_components.voip_stack.roster import dump_roster_json
+        from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+        from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
         directory = await async_refresh_directory(lab.hass)
         # Publish the entity platform's canonical directory result in this socket fixture.
         lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(directory)})
@@ -171,13 +195,16 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
             # later enables video, or a video-capable browser negotiates recvonly.
             lab.runtime.endpoints.update(source.endpoint_id, capabilities=frozenset(
                 {"audio", "dtmf", "video"} if initial_video_capable else {"audio", "dtmf"}))
-            await action("call", destination=receiver.name, send_video=False,
-                         receive_video=initial_video_capable)
+            session, document, command = await begin_call(lab, source, receiver.name,
+                document_id, context, tasks, receive_video=initial_video_capable)
+            await command
+            await until(lambda: session.answer_committed)
             initial_ack = await asyncio.wait_for(acks.get(), 2)
             call_id = initial_ack.header("Call-ID")
             call_ids.append(call_id)
-            client = lab.calls.sip_client_for(call_id)
+            client = sip_calls.sip_client_for(lab.calls, call_id)
             assert client.dialog is not None and client.dialog.local_video_direction == "inactive"
+            assert document_audio_port(find_document_participant(session, source.endpoint_id)) is document.media.frame_audio
             assert client.dialog.send_format.sample_rate == 16000 and client.dialog.recv_format.sample_rate == 16000
             assert client.dialog.send_format.frame_ms == 20
             initial_offer = next(request for request, _address in requests
@@ -194,12 +221,11 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
                 bound_transport = audio.transport
                 decoded = asyncio.Queue()
                 pcm_format = AudioFormat(16000, frame_ms=20)
-                prepared_audio = audio.prepare_consumer(decoded,
-                    on_pcm=lambda pcm, fmt: decoded.put_nowait((pcm, fmt)), pcm_format=pcm_format)
-                from custom_components.voip_stack.media_signaling import prepare_browser_audio_strategy
-                prepare_browser_audio_strategy(lab.hass, call_id, source.endpoint_id, prepared_audio)
-                connection = MediaConnection(prepared_audio)
-                connection.commit()
+                # Observe the actual decoder while the admitted native
+                # document connection retains its consumer and SIP strategy.
+                original_attachment = audio.attachment
+                remove_observer = audio.observe_pcm(lambda pcm, fmt: decoded.put_nowait((pcm, fmt)))
+                assert audio.attachment is original_attachment and original_attachment.current
                 lab.runtime.endpoints.update(source.endpoint_id, capabilities=frozenset({"audio", "dtmf", "video"}))
                 sequence = 0
 
@@ -228,7 +254,7 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
                     assert audio.transport is bound_transport and not bound_transport.is_closing()
 
                 previous = client.dialog
-                previous_ports = set(lab.runtime.rtp_port_pool["used"])
+                previous_ports = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
                 flags["reject_next_video"] = True
                 queue_audio(b"queued-before-rejected-video")
                 await action("set_send_video", send_video=True)
@@ -240,22 +266,34 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
                 rejected_video = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id).video
                 assert rejected_video is not None and not rejected_video.closed
                 rejected_video.validate_binding(require_bound=True)
-                assert set(lab.runtime.rtp_port_pool["used"]) == previous_ports | {rejected_video.local_port}
+                assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == previous_ports | {rejected_video.local_port}
                 await retained_audio(b"queued-before-rejected-video")
                 video_stream = rejected_video
-                for enabled in (True, False, True):
+                for step, enabled in enumerate((True, False, True)):
                     marker = b"queued-before-video-toggle:" + str(enabled).encode()
                     queue_audio(marker)
+                    previous_dialog, before_requests = client.dialog, len(requests)
                     await action("set_send_video", send_video=enabled)
                     await retained_audio(marker)
-                    ack = await asyncio.wait_for(acks.get(), 2)
-                    assert ack.header("Call-ID") == call_id
+                    if step == 0:
+                        ack = await asyncio.wait_for(acks.get(), 2)
+                        assert ack.header("Call-ID") == call_id
+                        assert len(requests) == before_requests + 2
+                    else:
+                        assert client.dialog is previous_dialog
+                        assert len(requests) == before_requests and acks.empty()
                     assert client.dialog.call_id == call_id
-                    assert client.dialog.local_video_direction == ("sendonly" if enabled else "inactive")
-                    from custom_components.voip_stack.video_ws_view import _active_video_session
-                    effective = _active_video_session(lab.hass, source.endpoint_id)
-                    assert effective is not None and effective.can_send is enabled
-                    assert not effective.can_receive
+                    assert client.dialog.local_video_direction == "sendonly"
+                    from custom_components.voip_stack.ha.web.video_ws_view import _active_video_session
+                    effective = _active_video_session(lab.hass, source.endpoint_id,
+                        document_id=document_id, call_id=session.call_id)
+                    frame_video = document_video_port(find_document_participant(session, source.endpoint_id))
+                    assert frame_video is not None and frame_video.document_can_send is enabled
+                    assert not frame_video.document_can_receive
+                    if enabled:
+                        assert effective is not None and effective.port is frame_video
+                    else:
+                        assert effective is None and frame_video.direction == "inactive"
                     assert client.local_rtp_port == audio_port
                     assert (client.dialog.send_format, client.dialog.recv_format) == audio_formats
                     media = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id)
@@ -263,13 +301,16 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
                     if video_stream is not None:
                         assert media.video is video_stream
                     video_stream = media.video
-                    assert set(lab.runtime.rtp_port_pool["used"]) == {audio.local_port, media.video.local_port}
-            await action("hangup", call_id=call_id)
-            assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+                    assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == {audio.local_port, media.video.local_port}
+            if remove_observer is not None:
+                remove_observer()
+                remove_observer = None
+            await action("hangup", call_id=session.call_id)
+            assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
             assert not peer_errors
         assert call_ids[0] != call_ids[1]
         observed = [(request.method, request.header("Call-ID")) for request, _address in requests]
-        assert [method for method, _call in observed] == ["INVITE", "ACK"] * 5 + ["BYE", "INVITE", "ACK", "BYE"]
+        assert [method for method, _call in observed] == ["INVITE", "ACK"] * 3 + ["BYE", "INVITE", "ACK", "BYE"]
         trace = [{"method": request.method, "call_id": request.header("Call-ID"),
                   "cseq": request.header("CSeq"), "via": request.header("Via"), "source": list(address)}
                  for request, address in requests]
@@ -290,9 +331,20 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
         assert [int(request.header("CSeq").split()[0]) for request in first] == sorted({int(request.header("CSeq").split()[0]) for request in first})
         assert len({re.search(rb"m=audio (\d+)", request.body)[1] for request in first}) == 1
     finally:
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        (tmp_path / "camera-offer-outcomes.json").write_text(json.dumps({
+            "operations": observations,
+            "wire": [{"method": request.method, "call_id": request.header("Call-ID"),
+                "cseq": request.header("CSeq"), "source": list(address),
+                "body": request.body.decode(errors="replace")} for request, address in requests],
+            "peer_errors": [repr(error) for error in peer_errors],
+        }, indent=2))
+        if remove_observer is not None:
+            remove_observer()
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+        await drain_tasks(tasks)
+        lab.runtime.browser_documents.close()
         transport.close()
         peer_media.close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)

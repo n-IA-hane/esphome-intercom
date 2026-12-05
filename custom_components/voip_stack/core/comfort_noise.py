@@ -16,13 +16,13 @@ class ComfortNoiseDecoder:
     reflection coefficients and synthesizes the allowed zeroth-order model.
     """
 
-    def __init__(self, sample_rate=8000, frame_ms=20, *, seed=None):
+    def __init__(self, sample_rate: int = 8000, frame_ms: float = 20, *, seed: int | None = None) -> None:
         self.audio_format = AudioFormat(sample_rate, PcmFormat.S16LE, 1, frame_ms)
         self._random = np.random.default_rng(seed)
         self.level = 127
         self.active = False
 
-    def update(self, payload: bytes):
+    def update(self, payload: bytes) -> None:
         if not 1 <= len(payload) <= MAX_CN_PAYLOAD_BYTES or payload[0] & 0x80:
             raise ValueError("Invalid RFC 3389 noise level or payload length")
         if 255 in payload[1:]:
@@ -30,7 +30,7 @@ class ComfortNoiseDecoder:
         self.level = payload[0]
         self.active = True
 
-    def generate(self, samples=None) -> bytes:
+    def generate(self, samples: int | None = None) -> bytes:
         count = self.audio_format.nominal_frame_samples if samples is None else samples
         if not isinstance(count, int) or not 0 <= count <= self.audio_format.sample_rate:
             raise ValueError("Comfort-noise output exceeds one second")
@@ -44,7 +44,7 @@ class ComfortNoiseDecoder:
         self.update(payload)
         return self.generate()
 
-    def reset(self):
+    def reset(self) -> None:
         """End the silence period when primary audio resumes or the leg ends."""
         self.active = False
 
@@ -52,7 +52,7 @@ class ComfortNoiseDecoder:
 class ComfortNoiseEncoder:
     """Analyze one mono PCM packet and emit a valid zeroth-order SID."""
 
-    def __init__(self, sample_rate=8000, frame_ms=20):
+    def __init__(self, sample_rate: int = 8000, frame_ms: float = 20) -> None:
         self.audio_format = AudioFormat(sample_rate, PcmFormat.S16LE, 1, frame_ms)
 
     def encode(self, pcm: bytes) -> bytes:

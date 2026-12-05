@@ -73,6 +73,19 @@ class RecorderProcessor extends AudioWorkletProcessor {
     this._bufferIndex = 0;
     this._buffer = this._buffers[this._bufferIndex];
     this._view = this._views[this._bufferIndex];
+    this._transport = null;
+    this.port.onmessage = ({ data }) => {
+      if (data.type !== "attach_transport") return;
+      const port = this._transport = data.port;
+      port.onmessage = ({ data: command }) => {
+        if (command.type !== "closed") return;
+        if (this._transport === port) this._transport = null;
+        port.postMessage({ type: "closed" });
+        port.close();
+      };
+      port.start();
+      port.postMessage({ type: "ready" });
+    };
     this._writeSample = 0;
     this._position = 0;
     this._lastSample = 0;
@@ -126,7 +139,7 @@ class RecorderProcessor extends AudioWorkletProcessor {
     if (this._writeSample !== this._format.frameSamples) return;
 
     const frame = this._buffer;
-    this.port.postMessage({ type: "audio", buffer: frame });
+    this._transport?.postMessage({ type: "audio", buffer: frame });
     this._bufferIndex = (this._bufferIndex + 1) % this._buffers.length;
     this._buffer = this._buffers[this._bufferIndex];
     this._view = this._views[this._bufferIndex];

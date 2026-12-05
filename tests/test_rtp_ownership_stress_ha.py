@@ -4,6 +4,9 @@ Each cycle uses real RTP/RTCP sockets and the common bridge/application/pickup
 transactions. SIP policy and remote dialogs are covered by the native peers.
 """
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace as replace
 import secrets
@@ -12,17 +15,18 @@ import struct
 
 import pytest
 
-from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
+from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.sip_stun import is_stun_message
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.local_call_media import LocalCallMedia
-from custom_components.voip_stack.media_connections import PreparedMediaConnection, connect_application
-from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
-from custom_components.voip_stack.sip_bridge import acquire_leg_video, invite_video_rtp_peer
-from custom_components.voip_stack.sip_listener import SipInvite
-from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+from custom_components.voip_stack.ha.media.media_connections import PreparedMediaConnection
+from custom_components.voip_stack.ha.media.media_ports import attach_leg_media, reserve_rtp_ports
+from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_video
+from custom_components.voip_stack.drivers.sip.bridge_contract import invite_video_rtp_peer
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import SipRtpRelay
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
 from .test_automation_originate_ha import lab as lab
 
 pytestmark = pytest.mark.ha
@@ -55,12 +59,12 @@ def _invite(call_id, peer, *, video=False):
 
 
 async def _new_audio_relay(lab, call_id, wire_ids, peers, owners):
-    allocation = RtpPortReservation.allocate(lab.hass)
+    allocation = reserve_rtp_ports(lab.hass)
     try:
         allocation.bind_audio_sockets()
         legs = []
         for wire_id, peer, port in zip(wire_ids, peers, allocation.ports, strict=True):
-            lab.calls.observe_leg(call_id, wire_id, role="caller", state="in_call")
+            lab.calls.observe_leg(call_id, wire_id, kind=LegKind.SIP, role="caller", state="in_call")
             audio = acquire_audio_leg(lab.hass, _invite(wire_id, peer), port, reservation=allocation)
             attach_leg_media(lab.hass, call_id, wire_id, "audio", audio)
             legs.append(audio)
@@ -99,16 +103,18 @@ def _assert_bound(ports):
 async def test_application_first_rtp_uses_permanent_clock_with_native_eager_tasks(lab):
     """The leg sender exists before HA can run the new PCM consumer."""
     peer = _peer_socket()
-    allocation = RtpPortReservation.allocate(lab.hass)
+    allocation = reserve_rtp_ports(lab.hass)
     call_id = "eager-connection-clock"
     lab.calls.upsert(call_id, owner="ha_softphone", state="in_call")
-    lab.calls.observe_leg(call_id, call_id, role="caller", state="in_call")
+    lab.calls.observe_leg(call_id, call_id, kind=LegKind.SIP, role="caller", state="in_call")
     contract = _invite(call_id, peer)
     sender = rtp.AudioRtpSenderState(501, 123456, 0x12345678, 16000)
     audio = acquire_audio_leg(lab.hass, contract, allocation.ports[0], reservation=allocation, sender=sender)
     attach_leg_media(lab.hass, call_id, call_id, "audio", audio)
-    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=audio.local_port,
-        reservation=allocation, audio_leg=audio, on_complete=lambda _reason: None)
+    media = bind_local_call_media(
+        lab.hass, invite=contract, port=audio, reservation=allocation,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=lambda _reason: None,
+    )
     try:
         await media.start()
         async with asyncio.timeout(2):
@@ -118,7 +124,7 @@ async def test_application_first_rtp_uses_permanent_clock_with_native_eager_task
         assert not audio.transport.is_closing()
     finally:
         await media.stop()
-        await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
+        await lab.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "test_done"))
         peer.close()
 
 
@@ -126,9 +132,9 @@ async def test_application_first_rtp_uses_permanent_clock_with_native_eager_task
 async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_leases(lab):
     runtime = lab.runtime
     runtime.transport_config["rtp_port"] = 20000 + 2 * secrets.randbelow(2000)
-    baseline_owner = RtpPortReservation.allocate(lab.hass)
+    baseline_owner = reserve_rtp_ports(lab.hass)
     baseline_owner.bind_audio_sockets()
-    baseline = set(runtime.rtp_port_pool["used"])
+    baseline = set(runtime.rtp_port_pool.snapshot().used_ports)
     baseline_fds = tuple(sock.fileno() for sock in baseline_owner._audio_sockets)
     peers = [_peer_socket() for _ in range(3)]
     owners = []
@@ -142,7 +148,7 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
             first = await _new_audio_relay(lab, call_id, (source_id, first_target), peers[:2], owners)
             second = await _new_audio_relay(lab, call_id, (second_source, final_target), peers[1:], owners)
             all_audio_ports = {first.left_port, first.right_port, second.left_port, second.right_port}
-            assert runtime.rtp_port_pool["used"] == baseline | all_audio_ports
+            assert runtime.rtp_port_pool.snapshot().used_ports == baseline | all_audio_ports
             source = first.left_media
             identity = (source.transport, source.stream.rtcp_transport, source.receiver, source.encoder,
                         source.sender, source.stream.rtp_socket.fileno())
@@ -152,10 +158,10 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
             await first.stop()
             await second.stop()
             # Retired routes own no ports; the abandoned signaling legs still do.
-            assert runtime.rtp_port_pool["used"] == baseline | all_audio_ports
+            assert runtime.rtp_port_pool.snapshot().used_ports == baseline | all_audio_ports
             await lab.calls.close_leg(call_id, first_target, reason="transfer_complete")
             await lab.calls.close_leg(call_id, second_source, reason="transfer_complete")
-            assert runtime.rtp_port_pool["used"] == baseline | {combined.left_port, combined.right_port}
+            assert runtime.rtp_port_pool.snapshot().used_ports == baseline | {combined.left_port, combined.right_port}
             _assert_bound((combined.left_port, combined.right_port))
             await _exchange(combined, peers[0], peers[2], "left", 1, 1500 + cycle, 10000 + cycle)
             await _exchange(combined, peers[2], peers[0], "right", 1, -2000 - cycle, 20000 + cycle)
@@ -173,16 +179,23 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
                               video_stream.rtp_socket.fileno(), video_stream.rtcp_socket.fileno())
             async def complete(_reason):
                 raise AssertionError("A connection change must retain its signaling leg")
-            parked = await connect_application(lab.hass, combined, "left", contract, complete,
-                owner_leg_id=source_id)
+            driver = lab.calls.get_session(call_id).legs[source_id].driver
+            driver.bind_incoming_contract(contract)
+            prepared = await driver.prepare_application(complete)
+            try:
+                parked = prepared.commit()
+            except BaseException:
+                await prepared.rollback()
+                raise
+            assert parked.audio_leg is source
             owners.append(parked)
             await combined.stop()
             assert parked.video_hold.current and not video_stream.rtp_transport.is_closing()
             await lab.calls.close_leg(call_id, final_target, reason="parked_destination_ended")
-            assert runtime.rtp_port_pool["used"] == baseline | {source.local_port, video_stream.local_port}
+            assert runtime.rtp_port_pool.snapshot().used_ports == baseline | {source.local_port, video_stream.local_port}
 
             pickup_id = call_id + "-pickup"
-            lab.calls.observe_leg(call_id, pickup_id, role="callee", state="in_call")
+            lab.calls.observe_leg(call_id, pickup_id, kind=LegKind.SIP, role="callee", state="in_call")
             pickup = await PreparedMediaConnection.prepare(parked, _invite(pickup_id, peers[2], video=True))
             resumed = pickup.commit()
             owners.append(resumed)
@@ -195,15 +208,15 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
             assert resumed.video_relay.left_stream is video_stream
             expected_live = baseline | {source.local_port, video_stream.local_port,
                 resumed.right_port, resumed.video_relay.right_stream.local_port}
-            assert runtime.rtp_port_pool["used"] == expected_live
+            assert runtime.rtp_port_pool.snapshot().used_ports == expected_live
             _assert_bound([port + offset for port in expected_live for offset in (0, 1)])
             await _exchange(resumed, peers[0], peers[2], "left", 2, 1700 + cycle, 10000 + cycle)
             await _exchange(resumed, peers[2], peers[0], "right", 2, -2200 - cycle, 20000 + cycle)
             await resumed.stop()
             await resumed.stop()
-            assert runtime.rtp_port_pool["used"] == expected_live
-            await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_cycle_complete"))
-            assert runtime.rtp_port_pool["used"] == baseline
+            assert runtime.rtp_port_pool.snapshot().used_ports == expected_live
+            await lab.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "test_cycle_complete"))
+            assert runtime.rtp_port_pool.snapshot().used_ports == baseline
             assert source.stream.rtp_socket.fileno() < 0 and video_stream.rtp_socket.fileno() < 0
             assert tuple(sock.fileno() for sock in baseline_owner._audio_sockets) == baseline_fds
             _assert_bound(baseline)
@@ -214,8 +227,8 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
         for owner in reversed(owners):
             await owner.stop()
         if call_id in lab.calls.sessions:
-            await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_cleanup"))
+            await lab.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         baseline_owner.release()
         for peer in peers:
             peer.close()
-    assert not runtime.rtp_port_pool["used"]
+    assert not runtime.rtp_port_pool.snapshot().used_ports

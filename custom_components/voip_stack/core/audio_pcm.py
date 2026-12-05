@@ -11,6 +11,7 @@ from __future__ import annotations
 from math import gcd
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .audio_format import AudioFormat, PcmFormat
 
@@ -63,7 +64,8 @@ def _encode_frame(channels: np.ndarray, dst: AudioFormat) -> bytes:
 def _map_channels(channels: np.ndarray, out_channels: int) -> np.ndarray:
     in_channels = channels.shape[0]
     if out_channels == 1 and in_channels > 1:
-        return channels.mean(axis=0, keepdims=True)
+        mono: NDArray[np.float64] = channels.mean(axis=0, keepdims=True)
+        return mono
     if out_channels <= in_channels:
         return channels[:out_channels]
     pad = np.repeat(channels[-1:], out_channels - in_channels, axis=0)
@@ -128,7 +130,7 @@ class _PolyphaseResampler:
         self._prepare_plan(channels.shape[1])
         x = np.concatenate([self._tail, channels], axis=1)
         self._tail = x[:, -self._history:]
-        output = np.einsum("ot,cot->co", self._coeffs, x[:, self._gather], optimize=True)
+        output: NDArray[np.float64] = np.einsum("ot,cot->co", self._coeffs, x[:, self._gather], optimize=True)
         self._position += output.shape[1] * self._down - channels.shape[1] * self._up
         return output
 
@@ -148,7 +150,7 @@ class PcmFrameConverter:
         return self.same_pcm_format(self.src, self.dst)
 
     @staticmethod
-    def same_pcm_format(source, target) -> bool:
+    def same_pcm_format(source: AudioFormat, target: AudioFormat) -> bool:
         return (
             source.sample_rate == target.sample_rate
             and source.pcm_format is target.pcm_format
@@ -168,7 +170,7 @@ class PcmFrameConverter:
     def pending_samples(self) -> int:
         return self._pending.shape[1]
 
-    def convert(self, data: bytes, *, final_fragment=False, variable_input=False) -> list[bytes]:
+    def convert(self, data: bytes, *, final_fragment: bool = False, variable_input: bool = False) -> list[bytes]:
         """Convert a quantum; retirement may supply one aligned final fragment."""
         variable_packet = not self.requires_fixed_input or final_fragment or variable_input
         if variable_packet:

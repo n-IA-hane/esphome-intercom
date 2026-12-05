@@ -1,15 +1,17 @@
 """Real SIP outcomes project canonical causes, wire details and released calls."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 
 import pytest
 
-from custom_components.voip_stack.const import CALL_EVENT
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
-from custom_components.voip_stack.fsm import TerminalReason
-from custom_components.voip_stack.websocket_api import _ha_softphone_state
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 
 from .test_automation_originate_ha import assert_call_resources_released, lab as lab
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
@@ -97,7 +99,7 @@ async def test_authoritative_cause_ignores_stale_phone_view_and_releases_candida
         # delivered view must likewise never replace the owner's final cause.
         lab.runtime.softphones["browser"].update(reason="stale feature diagnostic",
             terminal_reason="stale feature diagnostic", terminal_detail="stale feature diagnostic")
-        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent.from_external(raw))
+        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, legacy_intent_from(TerminationIntent, raw))
         await finished(lab, session, events, reason, detail=detail)
         assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
     finally:

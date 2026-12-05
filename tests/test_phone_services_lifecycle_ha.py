@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
 
 async def start(lab, **config):
-    from custom_components.voip_stack.phone_services import async_setup_phone_services
+    from custom_components.voip_stack.ha.device.phone_services import async_setup_phone_services
     directory_actions(lab.native.runtime_data)
     # These lifecycle tests start with a configured account, as a loaded entry
     # does before an LDAP listener is reconciled.
@@ -84,8 +84,8 @@ async def test_account_revocation_closes_authenticated_socket_before_next_search
         elif change == "runtime":
             lab.entry.runtime_data = replace(lab.runtime, ldap_server=None, phone_services=None)
         elif change == "suspend":
-            from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
-            from custom_components.voip_stack.phone_config import update_phone_subentry
+            from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+            from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
             async def updated(hass, entry):
                 await async_config_entry_updated(hass, entry)
             remove_listener = lab.entry.add_update_listener(updated)
@@ -243,7 +243,7 @@ async def test_directory_change_immediately_coalesces_refresh_and_unchanged_reco
         await lab.controller.async_sync()
         assert calls() == before
         # Canonical generation observer invokes the existing coalescing coordinator.
-        from custom_components.voip_stack.roster import RosterEntry
+        from custom_components.voip_stack.pbx.plan.roster import RosterEntry
         async with lab.controller._lock:
             directory.upsert(RosterEntry("public-desk", name="One", number="+391234"))
             directory.upsert(RosterEntry("public-desk", name="Two", number="+391234"))

@@ -1,5 +1,8 @@
 """PBX controls real registered SIP legs without claiming hardware control."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from types import SimpleNamespace
 
@@ -7,11 +10,14 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 
-from custom_components.voip_stack.call_queues import QueueDefinition, QueueManager, QueuePolicy
-from custom_components.voip_stack.phone_control import CallControlRequest, PhoneOperation
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.router import RouteAction, resolve_esp_origin
-from custom_components.voip_stack.sip_capture import SipCapture
+from custom_components.voip_stack.apps.queue.coordinator import QueueDefinition
+from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, PhoneOperation
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.routing import RouteAction
+from custom_components.voip_stack.pbx.plan.router import resolve_esp_origin
+from custom_components.voip_stack.drivers.sip.sip_capture import SipCapture
 from .test_sip_phone_transfers_ha import assert_peer_audio_tones, registered_phones as registered_phones
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 from .test_sip_capabilities_ha import wait_until
@@ -28,12 +34,12 @@ async def test_authenticated_account_opens_only_its_native_route_window(
 ):
     from homeassistant.core import callback
     from homeassistant.helpers.trigger import TriggerConfig
-    from custom_components.voip_stack.const import CONF_AUTOMATION_ROUTING_ENABLED
+    from custom_components.voip_stack.ha.configuration.const import CONF_AUTOMATION_ROUTING_ENABLED
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from custom_components.voip_stack.trigger import VoipCallTrigger
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
     from .test_trunk_calls_ha import sip_test_account
 
     lab = trunks
@@ -45,7 +51,7 @@ async def test_authenticated_account_opens_only_its_native_route_window(
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=identity, name=identity, username=identity,
             kind=EndpointKind.SIP_ACCOUNT))
         sip_test_account(lab, identity)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     assert bool(registrar.registered_contacts(identity)) == registered
     route_events, native_events = [], []
     @callback
@@ -94,7 +100,7 @@ async def test_authenticated_account_opens_only_its_native_route_window(
 @pytest.mark.parametrize("offered", [False, True])
 async def test_initial_invite_challenges_before_session_or_media(trunks, transport, offered):
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
     from .test_inbound_did_identity import wire_invite
     from .test_mwi_unregister_ha import MwiPeer, TcpMwiPeer
 
@@ -130,7 +136,7 @@ async def test_initial_invite_challenges_before_session_or_media(trunks, transpo
         cancelled, _ = await peer.receive()
         assert cancelled.status_code == 481 and cancelled.header("CSeq") == "1 CANCEL"
         assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()
-        assert not lab.calls.relays_snapshot() and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.relays_snapshot() and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         connection.close()
         if transport == "TCP":
@@ -140,9 +146,9 @@ async def test_initial_invite_challenges_before_session_or_media(trunks, transpo
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("from_display", ["Mario Rossi", ""])
 async def test_local_account_can_authenticate_on_an_ambiguous_provider_address(trunks, from_display):
-    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from .test_inbound_did_identity import wire_invite
     from .test_mwi_unregister_ha import MwiPeer
     from .test_trunk_calls_ha import sip_test_account
@@ -192,8 +198,8 @@ async def test_local_account_can_authenticate_on_an_ambiguous_provider_address(t
 async def test_trunk_incoming_display_uses_the_published_directory(trunks, number, display, privacy, expected):
     from dataclasses import replace
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.runtime_data import sip_trunks
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.runtime.entry import sip_trunks
     from .test_inbound_did_identity import wire_invite
 
     lab = trunks
@@ -206,7 +212,7 @@ async def test_trunk_incoming_display_uses_the_published_directory(trunks, numbe
     if privacy:
         headers += (("Privacy", privacy),)
     request = replace(request, uri=request.uri + ";line=" + work.contact_line, headers=headers)
-    listener = lab.calls.component("udp_listener").udp_server.endpoint
+    listener = _integration_services(lab.hass).get("udp_listener").udp_server.endpoint
     invite = listener._parse_initial_invite(request, ("127.0.0.1", 5060), authorize=True)
     assert invite.received_via_trunk and not invite.identified_source_endpoint_id
     assert (invite.caller, invite.caller_number, invite.caller_name) == (expected, number, display)
@@ -216,7 +222,7 @@ async def test_trunk_incoming_display_uses_the_published_directory(trunks, numbe
 async def test_provider_contact_line_keeps_its_route_with_foreign_authorization(trunks):
     from dataclasses import replace
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.runtime_data import sip_trunks
+    from custom_components.voip_stack.ha.runtime.entry import sip_trunks
     from .test_inbound_did_identity import wire_invite
 
     lab = trunks
@@ -224,7 +230,7 @@ async def test_provider_contact_line_keeps_its_route_with_foreign_authorization(
     request = sip.parse_message(wire_invite(body=False))
     request = replace(request, uri=request.uri + ";line=" + work.contact_line,
         headers=(*request.headers, ("Authorization", 'Digest realm="provider.example", username="gateway"')))
-    listener = lab.calls.component("udp_listener").udp_server.endpoint
+    listener = _integration_services(lab.hass).get("udp_listener").udp_server.endpoint
     initial = listener._parse_initial_invite(request, ("127.0.0.1", 5060), authorize=True)
     assert initial.trunk_id == "work" and initial.received_via_trunk
     assert not initial.identified_source_endpoint_id
@@ -242,7 +248,7 @@ async def test_authenticated_invite_retransmission_and_cancel_share_one_ringing_
     address = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     connection, peer = await asyncio.get_running_loop().create_datagram_endpoint(
         MwiPeer, local_addr=("127.0.0.24", 0))
-    account = lab.calls.component("registrar").accounts["transfer_a"]
+    account = _integration_services(lab.hass).get("registrar").accounts["transfer_a"]
     uri = f"sip:transfer_b@127.0.0.1:{address[1]}"
     body = sip.parse_message(wire_invite()).body
 
@@ -271,7 +277,7 @@ async def test_authenticated_invite_retransmission_and_cancel_share_one_ringing_
 
         denied = await peer.exchange(request("INVITE", 2, digest("incorrect")), address)
         assert denied.status_code == 401 and not lab.calls.sessions
-        assert not lab.calls.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool.snapshot().used_ports
         peer.transport.sendto(request("ACK", 2, to_tag=sip.extract_tag(denied.header("To"))), address)
         authorized = request("INVITE", 3, digest(account.password))
         trying = await peer.exchange(authorized, address)
@@ -288,7 +294,7 @@ async def test_authenticated_invite_retransmission_and_cancel_share_one_ringing_
         peer.transport.sendto(request("ACK", 3, to_tag=sip.extract_tag(ringing.header("To"))), address)
         await wait_until(lambda: not lab.calls.sessions)
         assert not lab.calls.endpoint_claims_snapshot() and not lab.calls.relays_snapshot()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         connection.close()
 
@@ -302,11 +308,11 @@ async def test_authenticated_invite_retransmission_and_cancel_share_one_ringing_
 async def test_registered_call_to_literal_name_keeps_the_registered_sip_identity(
     registered_phones, trunks, tmp_path, label, wire_user,
 ):
-    from custom_components.voip_stack.endpoint_routing import roster_from_peers
+    from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
 
     caller, handset, other = registered_phones
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     previous = registrar.accounts["transfer_b"]
     lab.runtime.endpoints.update("transfer_b", name=label)
     lab.roster[:] = roster_from_peers(lab.hass, [], registrar.registered_roster_entries())
@@ -334,7 +340,7 @@ async def test_registered_call_to_literal_name_keeps_the_registered_sip_identity
     assert registrar.accounts["transfer_b"] == previous
     assert not lab.calls.endpoint_claims_snapshot()
     assert not lab.calls.relays_snapshot()
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     # The PBX can be idle before the independent peers finalize their WAV headers.
     for peer in (caller, handset):
         await asyncio.to_thread(peer.close)
@@ -386,7 +392,7 @@ async def test_esp_group_destination_reaches_the_member_over_sip(
             capture.clear()
     assert not lab.calls.endpoint_claims_snapshot()
     assert not lab.calls.relays_snapshot()
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     for peer in (caller, phone):
         await asyncio.to_thread(peer.close)
     assert_peer_audio_tones(tmp_path, (("transfer_a", tone), (member, 450)))
@@ -401,7 +407,7 @@ async def ringing_group(trunks, registered_phones, request):
         entry = lab.hass.config_entries.async_entries("voip_stack")[0]
         manager = QueueManager(lab.hass, entry)
         manager.definitions["controlled-queue"] = QueueDefinition("controlled-queue", "Controlled", ("transfer_b", "transfer_c"))
-        from custom_components.voip_stack.queue_config import initial_queue_policy
+        from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
         manager.policies["controlled-queue"] = QueuePolicy.from_data(initial_queue_policy({"ring_timeout": 5}))
         manager.agent_states["controlled-queue"] = {"transfer_b": "available", "transfer_c": "available"}
         lab.runtime.queues = manager
@@ -437,7 +443,7 @@ async def test_sip_caller_control_ends_every_owned_offer(ringing_group, operatio
     assert not env.lab.calls.sessions and not session.tasks
     assert session.terminal_reason == ("local_hangup" if operation == "hangup" else "declined")
     assert all(not endpoint.active_call_id for endpoint in env.lab.runtime.endpoints.endpoints)
-    assert not env.lab.runtime.rtp_port_pool.get("used")
+    assert not env.lab.runtime.rtp_port_pool.snapshot().used_ports
     if env.manager is not None:
         assert not env.manager.waiting and not env.manager.reservations
     # A repeated command cannot affect another call or revive this generation.
@@ -454,20 +460,22 @@ async def test_sip_group_terminal_barrier_waits_for_fork_cleanup(
     ringing_group, operation, monkeypatch,
 ):
     """Public terminal state cannot outrun a real fork's signaling cleanup."""
-    from custom_components.voip_stack import ring_group_fork
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     env = ringing_group
     session = env.session
-    attempts = tuple(env.lab.calls.resource_for(session.call_id, "fork_answer").attempts)
+    attempts = tuple(session.artifacts.dial_attempt.attempts)
+    clients = {attempt.client for attempt in attempts}
     closing, release = asyncio.Event(), asyncio.Event()
-    original = ring_group_fork.async_close_outbound_leg
+    original = SipCallClient.close
 
-    async def close(attempt, **kwargs):
-        closing.set()
-        await release.wait()
-        await original(attempt, **kwargs)
+    async def close(client):
+        if client in clients:
+            closing.set()
+            await release.wait()
+        await original(client)
 
-    monkeypatch.setattr(ring_group_fork, "async_close_outbound_leg", close)
+    monkeypatch.setattr(SipCallClient, "close", close)
     command = asyncio.create_task(
         asyncio.to_thread(env.caller.hangup) if operation == "cancel" else
         env.lab.hass.services.async_call("voip_stack", operation, {
@@ -479,13 +487,13 @@ async def test_sip_group_terminal_barrier_waits_for_fork_cleanup(
         assert session.termination_started.is_set()
         assert not session.terminated.is_set()
         assert env.lab.calls.get_session(session.call_id) is session
-        assert env.lab.runtime.rtp_port_pool["used"]
+        assert env.lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()
         await asyncio.wait_for(command, 3)
         await asyncio.wait_for(session.terminated.wait(), 3)
     assert not env.lab.calls.sessions and not session.tasks
-    assert not env.lab.runtime.rtp_port_pool["used"]
+    assert not env.lab.runtime.rtp_port_pool.snapshot().used_ports
     assert all(attempt.client._close_task.done() for attempt in attempts)
     assert all(attempt.client.audio_rtp_socket is None for attempt in attempts)
     await asyncio.to_thread(env.caller.command, "/dial Controlled")
@@ -500,7 +508,24 @@ async def test_sip_group_terminal_barrier_waits_for_fork_cleanup(
     assert next_session.live and next_session.generation > session.generation
     await asyncio.to_thread(env.caller.hangup)
     await asyncio.wait_for(next_session.terminated.wait(), 3)
-    assert not env.lab.calls.sessions and not env.lab.runtime.rtp_port_pool["used"]
+    assert not env.lab.calls.sessions and not env.lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.fixture
+async def terminal_document(trunks, hass_admin_user, origin):
+    if origin == "sip":
+        yield None
+        return
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from .test_udp_outbound_flow_ha import document_contact
+
+    endpoint = PhoneEndpoint(
+        endpoint_id="terminal-browser", name="Terminal browser",
+        device_id="terminal-browser-device", kind=EndpointKind.BROWSER, availability="available",
+    )
+    trunks.runtime.endpoints.register(endpoint)
+    async with document_contact(trunks, endpoint, hass_admin_user, "terminal-document") as context:
+        yield context
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -508,48 +533,49 @@ async def test_sip_group_terminal_barrier_waits_for_fork_cleanup(
 @pytest.mark.parametrize("origin", ["sip", "browser"])
 @pytest.mark.parametrize("ending", ["busy", "timeout", "unavailable", "preparation_error", "prepared_error"])
 async def test_ring_group_worker_terminal_outcomes_allow_next_call(
-    trunks, registered_phones, origin, ending, monkeypatch,
+    trunks, registered_phones, origin, ending, monkeypatch, terminal_document,
 ):
     """A worker can terminate its own call and release the next generation."""
-    from custom_components.voip_stack import ring_group_orchestrator
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.composition.routing import forward_group
 
     lab = trunks
     caller, first, second = registered_phones
-    group = RosterEntry("TerminalGroup", ha_bridge=True, metadata={
-        "group_type": "ring", "members": ["transfer_b", "transfer_c"],
-        "overall_timeout": .3 if ending == "timeout" else 1,
-        "step_timeout": .3 if ending == "timeout" else 1,
-    })
-    if ending == "unavailable":
-        group.metadata["members"] = ["missing-member"]
-    lab.roster.append(group)
-    lab.runtime.directory.replace(lab.roster)
-    if origin == "browser":
-        lab.runtime.endpoints.register(PhoneEndpoint(
-            endpoint_id="terminal-browser", name="Terminal browser",
-            device_id="terminal-browser-device", kind=EndpointKind.BROWSER,
-            availability="available",
-        ))
+
+    def configure_group(members, timeout):
+        entry = RosterEntry("TerminalGroup", ha_bridge=True, metadata={
+            "group_type": "ring", "members": members,
+            "overall_timeout": timeout, "step_timeout": timeout,
+        })
+        lab.roster[:] = [item for item in lab.roster if item.id != entry.id]
+        lab.roster.append(entry)
+        lab.runtime.directory.replace(lab.roster)
+        return entry
+
+    members = ["missing-member"] if ending == "unavailable" else ["transfer_b", "transfer_c"]
+    group = configure_group(members, .3 if ending == "timeout" else 1)
 
     async def start():
-        if origin == "sip":
-            created = asyncio.get_running_loop().create_future()
+        created = asyncio.get_running_loop().create_future()
 
-            def observe(snapshot):
-                current = lab.calls.get_session(snapshot.call_id)
-                if current is not None and not created.done():
-                    created.set_result(current)
+        def observe(snapshot):
+            current = lab.calls.get_session(snapshot.call_id)
+            if current is not None and not created.done():
+                created.set_result(current)
 
-            unsubscribe = lab.calls.subscribe_state(observe)
-            try:
+        unsubscribe = lab.calls.subscribe_state(observe)
+        try:
+            if origin == "sip":
                 await asyncio.to_thread(caller.command, "/dial TerminalGroup")
-                return await asyncio.wait_for(created, 3)
-            finally:
-                unsubscribe()
-        return await lab.calls.start_ring_group_from_ha(group, endpoint_id="terminal-browser")
+            else:
+                await lab.hass.services.async_call("voip_stack", "call", {
+                    "device_id": "terminal-browser-device", "destination": "TerminalGroup",
+                    "media_client_id": "terminal-document",
+                }, blocking=True, context=terminal_document)
+            return await asyncio.wait_for(created, 3)
+        finally:
+            unsubscribe()
 
-    prepare = ring_group_orchestrator.async_prepare_group_candidates
+    prepare = forward_group.async_prepare_group_candidates
 
     async def fail_preparation(*args, **kwargs):
         if ending == "prepared_error":
@@ -562,7 +588,7 @@ async def test_ring_group_worker_terminal_outcomes_allow_next_call(
 
     with monkeypatch.context() as patch:
         if ending in {"preparation_error", "prepared_error"}:
-            patch.setattr(ring_group_orchestrator, "async_prepare_group_candidates", fail_preparation)
+            patch.setattr(forward_group, "async_prepare_group_candidates", fail_preparation)
         session = await start()
         if ending == "busy":
             await wait_until(lambda: members_ringing(session))
@@ -575,10 +601,10 @@ async def test_ring_group_worker_terminal_outcomes_allow_next_call(
     }[ending]
     assert not lab.calls.sessions and not session.tasks
     assert not lab.calls.endpoint_claims_snapshot() and not lab.calls.relays_snapshot()
-    assert not lab.runtime.rtp_port_pool.get("used")
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
     # Reuse both member claims and the same RTP pool after self-termination.
-    group.metadata.update(members=["transfer_b", "transfer_c"], overall_timeout=5, step_timeout=5)
+    group = configure_group(["transfer_b", "transfer_c"], 5)
     next_session = await start()
     await wait_until(lambda: members_ringing(next_session))
     if origin == "sip":
@@ -590,7 +616,7 @@ async def test_ring_group_worker_terminal_outcomes_allow_next_call(
     await asyncio.wait_for(next_session.terminated.wait(), 3)
     assert next_session.generation > session.generation
     assert not lab.calls.sessions and not next_session.tasks
-    assert not lab.runtime.rtp_port_pool["used"]
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -617,14 +643,14 @@ async def test_sip_recipient_control_retires_only_its_fork_offer(ringing_group, 
         "device_id": "transfer_c", "call_id": session.call_id,
     }, blocking=True)
     await asyncio.wait_for(session.terminated.wait(), 3)
-    assert not env.lab.calls.sessions and not session.tasks and not env.lab.runtime.rtp_port_pool.get("used")
+    assert not env.lab.calls.sessions and not session.tasks and not env.lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_sip_control_rejects_wrong_endpoint_generation_acl_and_unsupported_hardware(trunks, registered_phones, hass_read_only_user):
     from homeassistant.config_entries import ConfigSubentry
     from homeassistant.helpers import device_registry as dr
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone, sync_physical_phone_devices
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone, sync_physical_phone_devices
     lab = trunks
     caller = registered_phones[0]
     await asyncio.to_thread(caller.command, "/dial transfer_b")
@@ -690,8 +716,8 @@ async def test_sip_control_rejects_wrong_endpoint_generation_acl_and_unsupported
 async def test_physical_device_line_resolution_never_guesses_or_changes_logical_device_ids(phone_lab):
     from homeassistant.config_entries import ConfigSubentry
     from homeassistant.helpers import device_registry as dr
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone, sync_physical_phone_devices
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone, sync_physical_phone_devices
     lab = phone_lab
     for identity in ("line-a", "line-b"):
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=identity, name=identity, username=identity,

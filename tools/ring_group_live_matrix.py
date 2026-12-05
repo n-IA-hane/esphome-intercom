@@ -339,7 +339,7 @@ def main(*, output: Path | None = None) -> int:
                 phone_settings.append(settings)
                 service(
                     "voip_stack",
-                    "set_ha_softphone_settings",
+                    "set_account_settings",
                     {
                         "device_id": settings["device_id"],
                         "ring_group": RING_GROUP_NAME,
@@ -739,7 +739,7 @@ def main(*, output: Path | None = None) -> int:
             with suppress(Exception):
                 service(
                     "voip_stack",
-                    "set_ha_softphone_settings",
+                    "set_account_settings",
                     settings,
                 )
         _set_esp_dnd(original_esp_dnd)

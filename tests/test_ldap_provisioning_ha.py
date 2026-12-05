@@ -20,7 +20,7 @@ pytestmark = pytest.mark.ha
 
 
 async def test_public_reconfigure_ldap_panel_validates_and_persists_without_imap(phone_lab, monkeypatch):
-    from custom_components.voip_stack.config_entry_runtime import entry_runtime_signature
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_runtime_signature
     lab = phone_lab
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
     prepare_frontend_dependency(lab.hass)

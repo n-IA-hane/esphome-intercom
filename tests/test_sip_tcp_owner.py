@@ -20,11 +20,11 @@ def test_transport_owner_import_does_not_load_the_request_protocol():
     package.__path__ = [str(Path(__file__).parents[1] / "custom_components/voip_stack")]
     sys.modules[name] = package
     try:
-        module = importlib.import_module(name + ".sip_tcp_server")
-        assert module.SipTcpServer.__module__ == name + ".sip_tcp_server"
-        assert name + ".sip_listener" not in sys.modules
-        assert name + ".sip_client" not in sys.modules
-        assert name + ".sip_endpoint" not in sys.modules
+        module = importlib.import_module(name + ".drivers.sip.sip_tcp_server")
+        assert module.SipTcpServer.__module__ == name + ".drivers.sip.sip_tcp_server"
+        assert name + ".drivers.sip.sip_listener" not in sys.modules
+        assert name + ".drivers.sip.sip_client" not in sys.modules
+        assert name + ".drivers.sip.sip_endpoint" not in sys.modules
     finally:
         for key in tuple(sys.modules):
             if key == name or key.startswith(name + "."):
@@ -113,7 +113,7 @@ async def test_one_protocol_handles_fragmented_and_pipelined_requests_on_two_str
         assert await asyncio.wait_for(first_reader.read(), 1) == b""
         assert await asyncio.wait_for(second_reader.read(), 1) == b""
         assert not server._client_tasks and not server._writers and not server._tcp_writers
-        assert not server._connections_by_host and not server.endpoints and server.endpoint is None
+        assert not server.endpoints and server.endpoint is None
     finally:
         for writer in (first_writer, second_writer):
             writer.close()

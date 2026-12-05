@@ -1,5 +1,8 @@
 """Account announcements deliver complete speech to every available adapter."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -15,7 +18,7 @@ from homeassistant.components import tts
 from homeassistant.setup import async_setup_component
 import pytest
 
-from custom_components.voip_stack import paging
+from custom_components.voip_stack.ha.services import paging
 from custom_components.voip_stack.core import rtp, sip
 
 from .test_account_paging_ha import (
@@ -188,18 +191,18 @@ async def _register_additional_contact(lab):
     authorization = build_digest_authorization(challenge_header=challenge.header("WWW-Authenticate"),
         username="bedroom0", password=PHONE_PASSWORD, method="REGISTER", uri=uri)
     assert (await exchange(2, authorization)).status_code == 200
-    assert len(lab.calls.component("registrar").registered_contacts("bedroom0")) == 2
+    assert len(_integration_services(lab.hass).get("registrar").registered_contacts("bedroom0")) == 2
 
 
 async def test_same_account_ha_and_registered_sip_both_receive_complete_native_tts(account_lab, native_speech,
         monkeypatch):
-    from custom_components.voip_stack import group_candidates, ring_group_fork
+    from custom_components.voip_stack.ha.composition import paging_dial
 
     account, speech = account_lab, native_speech
     lab = account.lab
     shared_calls = []
-    original_prepare = group_candidates.async_prepare_account_candidates
-    original_offer = ring_group_fork.build_offer_candidates
+    original_prepare = paging_dial.async_prepare_account_candidates
+    original_offer = paging_dial.build_offer_candidates
 
     async def prepare(*args, **kwargs):
         shared_calls.append("prepare_account")
@@ -209,8 +212,8 @@ async def test_same_account_ha_and_registered_sip_both_receive_complete_native_t
         shared_calls.append("build_offer")
         return original_offer(*args, **kwargs)
 
-    monkeypatch.setattr(group_candidates, "async_prepare_account_candidates", prepare)
-    monkeypatch.setattr(ring_group_fork, "build_offer_candidates", offers)
+    monkeypatch.setattr(paging_dial, "async_prepare_account_candidates", prepare)
+    monkeypatch.setattr(paging_dial, "build_offer_candidates", offers)
     lab.phones[0].auto_answer = False
     result = await paging.async_announce(announce(lab, targets=["bedroom0"],
         tts_entity_id="tts.paging_native", wait=False, answer_timeout=2))
@@ -270,7 +273,7 @@ async def test_live_ha_and_every_registered_contact_receive_one_complete_synthes
 @pytest.mark.parametrize("sip_answer", ["late", "never", "late_after_cancel"])
 async def test_ready_ha_starts_before_sip_and_late_sip_replays_the_beginning(account_lab, native_speech, sip_answer,
         monkeypatch):
-    from custom_components.voip_stack.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
 
     account, speech = account_lab, native_speech
     lab = account.lab
@@ -332,7 +335,7 @@ async def test_ready_ha_starts_before_sip_and_late_sip_replays_the_beginning(acc
 
 
 async def test_media_pcm_split_at_odd_byte_boundaries_reaches_both_adapters(account_lab, native_speech, monkeypatch):
-    from custom_components.voip_stack import announcement_media
+    from custom_components.voip_stack.ha.media import announcement_media
 
     account, lab = account_lab, account_lab.lab
     lab.phones[0].auto_answer = False
@@ -406,7 +409,7 @@ async def test_browser_disconnect_keeps_sip_receiving_the_complete_source(accoun
 
 
 async def test_sip_disconnect_keeps_browser_receiving_the_complete_source(account_lab, native_speech, monkeypatch):
-    from custom_components.voip_stack.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
 
     account, speech = account_lab, native_speech
     lab = account.lab
@@ -505,7 +508,7 @@ async def test_ending_one_account_during_pending_sip_does_not_stop_another_accou
 @pytest.mark.parametrize("finish", ["stop", "decoded_byte_limit"])
 async def test_native_media_source_stops_owned_input_and_enforces_decoded_pcm_budget(account_lab, native_speech,
         monkeypatch, finish):
-    from custom_components.voip_stack import announcement_media
+    from custom_components.voip_stack.ha.media import announcement_media
     from homeassistant.core import Context, ServiceCall
 
     account, lab = account_lab, account_lab.lab

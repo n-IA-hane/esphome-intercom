@@ -1,6 +1,6 @@
 # Conversation identity and participant ownership
 
-`EndpointCallSession` owns the public conversation identity and lifecycle.
+`CallSession` owns the public conversation identity and lifecycle.
 `CallLeg` owns one participation and its permanent signaling and media resources.
 Account identity, public conversation ID, SIP wire Call-ID, participant ID and
 browser document ID have different lifetimes and must remain distinct.

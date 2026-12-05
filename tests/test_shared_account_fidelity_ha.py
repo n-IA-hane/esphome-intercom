@@ -1,5 +1,10 @@
 """Adversarial public-policy and unknown-peer checks for shared-account codecs."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import json
@@ -7,10 +12,10 @@ import re
 
 import pytest
 
-from custom_components.voip_stack.codec_settings import effective_codec_policy
+from custom_components.voip_stack.ha.configuration.codec_settings import effective_codec_policy
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from tests.test_canonical_account_calls_ha import (
     canonical_browser as canonical_browser,
     logical_browser as logical_browser,
@@ -56,8 +61,15 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
     canonical_browser,
     tmp_path,
     socket_enabled,
+    hass_admin_user,
 ):
+    from .native_document_test_inputs import drain_tasks, ready_audio, register_documents
+
     lab = canonical_browser
+    source = lab.runtime.endpoints.require(lab.browser_endpoint_id)
+    document_id = "unknown-l24-document"
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
+    tasks = []
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(
         entry,
@@ -83,7 +95,7 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
         await lab.hass.loop.create_datagram_endpoint(
             lambda: peer, local_addr=("127.0.0.1", 0)
         )
-        assert not lab.calls.component("registrar").registered_contacts("uncached")
+        assert not _integration_services(lab.hass).get("registrar").registered_contacts("uncached")
         target = (
             f"sip:uncached@127.0.0.1:{peer.transport.get_extra_info('sockname')[1]}"
         )
@@ -91,12 +103,16 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
             lab.hass.services.async_call(
                 "voip_stack",
                 "call",
-                {"device_id": "browser-casa", "destination": target},
+                {"device_id": "browser-casa", "destination": target, "media_client_id": document_id},
                 blocking=True,
                 return_response=True,
+                context=context,
             )
         )
-        await until(lambda: action.done() or peer.offered.is_set())
+        tasks.append(action)
+        await ready_audio(lab, source.endpoint_id, document_id, tasks, command=action)
+        # A service admission can finish before its native outgoing offer.
+        await until(lambda: peer.offered.is_set())
         if peer.offered.is_set():
             mapping = re.search(rb"a=rtpmap:\d+ L24/(\d+)(?:/(\d+))?", peer.offers[0])
             if mapping:
@@ -138,10 +154,11 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
             await asyncio.gather(action, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent.from_external("test_done")
+                session.call_id, legacy_intent_from(TerminationIntent, "test_done")
             )
             if barrier is not None:
                 await barrier
+        await drain_tasks(tasks)
         await peer.close()
         assert resources(lab)["call_scoped_quiescent"]
 
@@ -243,7 +260,7 @@ async def test_unknown_l24_public_card_call_has_independent_duplex_media(
         )
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent.from_external("test_done")
+                session.call_id, legacy_intent_from(TerminationIntent, "test_done")
             )
             if barrier is not None:
                 await barrier

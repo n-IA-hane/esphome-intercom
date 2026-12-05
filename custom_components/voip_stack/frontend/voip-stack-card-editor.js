@@ -218,36 +218,8 @@ class VoipStackCardEditor extends HTMLElement {
       : softphoneMode ? "Leave unselected to use the preferred SIP account." : "Required for ESP mirror mode.");
   }
 
-  _nameChanged(value) {
-    const key = (this._config.mode || this._config.card_mode) === "phonebook"
-      ? "title"
-      : "name";
-    this._valueChanged(key, value);
-  }
-
   _isSoftphoneDevice(device) {
     return supportsHaClient(device);
-  }
-
-  _deviceChanged(deviceId) {
-    const newConfig = { ...this._config };
-    if (deviceId) {
-      newConfig.device_id = deviceId;
-      delete newConfig.entity_id;
-      delete newConfig.endpoint_id;
-    } else {
-      delete newConfig.device_id;
-      delete newConfig.entity_id;
-      delete newConfig.endpoint_id;
-    }
-    this._dispatchConfig(newConfig);
-  }
-
-  _valueChanged(key, value) {
-    const newConfig = { ...this._config };
-    if (value) newConfig[key] = value;
-    else delete newConfig[key];
-    this._dispatchConfig(newConfig);
   }
 
   _modeChanged(value) {
@@ -265,13 +237,6 @@ class VoipStackCardEditor extends HTMLElement {
       delete newConfig.target_device_id;
       delete newConfig.endpoint_id;
     }
-    this._dispatchConfig(newConfig);
-  }
-
-  _boolChanged(key, checked) {
-    const newConfig = { ...this._config };
-    if (checked) newConfig[key] = true;
-    else delete newConfig[key];
     this._dispatchConfig(newConfig);
   }
 

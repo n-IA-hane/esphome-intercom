@@ -25,6 +25,11 @@
         "ptime": 20,
         "codec": "G722/8000/1",
         "payload": 9
+      },
+      "send": {
+        "codec": "PCMU/8000/1",
+        "ptime": 20,
+        "payload": 0
       }
     }
   ],

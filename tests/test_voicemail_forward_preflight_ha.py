@@ -1,5 +1,8 @@
 """Archive preparation cannot race a retired SIP leg or consume a new owner."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import signal
 from types import SimpleNamespace
@@ -12,10 +15,11 @@ from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.core.media_archive import MediaArchive
-from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_RECEIVED, get_archive
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.websocket_api import CALL_EVENT
+from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_RECEIVED
+from custom_components.voip_stack.ha.media.mailbox import get_archive
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 
@@ -92,9 +96,69 @@ async def ringing_call(fixture):
     await wait_until(lambda: any(session.state == "remote_ringing"
                                 for session in runtime.calls.sessions.values()))
     session = next(iter(runtime.calls.sessions.values()))
-    identity = runtime.calls.bridge_link_for(session.call_id)
-    leg = session.legs[identity]
+    await wait_until(lambda: any(leg.endpoint_id == "transfer_b" and leg.dialog is not None
+        for leg in session.legs.values()))
+    leg, = (leg for leg in session.legs.values()
+        if leg.endpoint_id == "transfer_b" and leg.dialog is not None)
     return session, leg, leg.dialog
+
+
+@pytest.mark.parametrize("boundary", ["attachment", "media"])
+async def test_failed_mailbox_publication_restores_the_original_control_and_media(
+    mailbox_route, monkeypatch, boundary,
+):
+    from custom_components.voip_stack.pbx.plan.plan import ApplicationRequest
+    from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
+
+    fixture, runtime = mailbox_route, mailbox_route.runtime
+    fixture.release_archive.set()
+    await get_archive(runtime.hass)
+    session, destination, client = await ringing_call(fixture)
+    source = next(leg for leg in session.legs.values() if leg.endpoint_id == "transfer_a")
+    supplied = await source.driver.acquire_source()
+    control, owner, phase, callee, route_kind = (
+        session.control, session.owner, session.phase, session.callee, session.route_kind)
+    media, attachment = source.media, source.media.audio.attachment
+    staged = []
+    prepare_state = runtime.calls._prepare_state
+
+    def fail_publication(candidate):
+        application = candidate.control.application
+        if (candidate is session and application is not None and application.owner == "voicemail"
+                and not staged and (boundary == "attachment" or application.media is not None)):
+            staged.append(application)
+            raise RuntimeError("Injected mailbox publication failure")
+        return prepare_state(candidate)
+
+    monkeypatch.setattr(runtime.calls, "_prepare_state", fail_publication)
+    plan = runtime.runtime.plan
+    selected = DestinationSelection("voicemail.transfer_b")
+    execution = plan.resolve(session.routing_origin, session.routing_permissions,
+        selected, selected.destination)
+    try:
+        with pytest.raises(RuntimeError):
+            await plan.execute(execution, ApplicationRequest(session, supplied.invite,
+                execution.step.decision, source_driver=source.driver, selection=selected))
+        assert staged
+        if staged[0]._run_task is not None:
+            await asyncio.gather(staged[0]._run_task, return_exceptions=True)
+        assert session.live and session.control is control
+        assert (session.owner, session.phase, session.callee, session.route_kind) == (
+            owner, phase, callee, route_kind)
+        assert session.legs[destination.leg_id] is destination and not client._cancel_sent
+        assert source.media is media and media.audio.attachment is attachment
+        assert runtime.calls.resource_for(session.call_id, "voicemail") is None
+        assert not fixture.recording.is_set() and fixture.saved.empty()
+        monkeypatch.setattr(runtime.calls, "_prepare_state", prepare_state)
+        await asyncio.to_thread(fixture.phones[1].command, "/accept")
+        await wait_until(lambda: session.state == "in_call")
+        relay = runtime.calls.resource_for(session.call_id, "relay")
+        await wait_until(lambda: relay.left_tx_packets >= 10 and relay.right_tx_packets >= 10)
+    finally:
+        monkeypatch.setattr(runtime.calls, "_prepare_state", prepare_state)
+        await asyncio.to_thread(fixture.phones[0].hangup)
+        await wait_until(lambda: not runtime.calls.sessions)
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("cancel_pending", [False, True])
@@ -116,7 +180,7 @@ async def test_noanswer_prepares_cold_archive_before_retiring_destination(
         assert session.legs.get(original_leg.leg_id) is original_leg, (
             "Cold archive IO must finish before consuming the ringing destination"
         )
-        assert session.owner == "bridge" and not client._cancel_sent
+        assert session.control.application is None and not client._cancel_sent
         assert runtime.calls.resource_for(session.call_id, "voicemail") is None
         if cancel_pending:
             # The actual peer cannot answer CANCEL until recording has started.
@@ -131,7 +195,8 @@ async def test_noanswer_prepares_cold_archive_before_retiring_destination(
         assert client._cancel_sent
         if cancel_pending:
             assert client._invite_transaction_active and not original_leg.closed
-            assert runtime.runtime.endpoints.get("transfer_b").active_call_id == session.call_id
+            assert not runtime.runtime.endpoints.get("transfer_b").active_call_id
+            assert "transfer_b" not in session.endpoint_claims
             original_phone.proc.send_signal(signal.SIGCONT)
             stopped = False
         await wait_until(lambda: original_leg.closed and not
@@ -149,7 +214,7 @@ async def test_noanswer_prepares_cold_archive_before_retiring_destination(
         peak = float(np.argmax(spectrum[1:]) + 1) * rate / len(samples)
         assert abs(peak - 450) < 5
         await wait_until(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
         assert not archive._active and archive._reserved == 0
     finally:
         fixture.release_archive.set()
@@ -164,14 +229,20 @@ async def test_archive_preflight_cannot_take_over_changed_call_or_disabled_mailb
     fixture = mailbox_route
     runtime = fixture.runtime
     session, original_leg, client = await ringing_call(fixture)
-    pending = asyncio.create_task(runtime.calls.forward_call(
-        call_id=session.call_id, destination="voicemail.transfer_b", on_failure="resume"))
+    endpoint = runtime.runtime.endpoints.require("transfer_b")
+    runtime.runtime.endpoints.update(endpoint.endpoint_id, device_id="mailbox-test-phone")
+    pending = asyncio.create_task(runtime.hass.services.async_call(
+        "voip_stack", "forward",
+        {"device_id": "mailbox-test-phone", "call_id": session.call_id,
+         "destination": "voicemail.transfer_b", "on_failure": "resume"},
+        blocking=True,
+    ))
     successor = None
     try:
         await asyncio.wait_for(fixture.archive_entered.wait(), 3)
         assert session.legs.get(original_leg.leg_id) is original_leg and not client._cancel_sent
         if change == "takeover":
-            assert runtime.calls.transition(session.call_id, owner="automation", route_kind="automation") is session
+            session.install_conversation_control("automation")
         elif change == "forward_task":
             successor = asyncio.create_task(asyncio.Event().wait())
             assert runtime.calls.own_task(session.call_id, successor, name="forward")
@@ -202,7 +273,7 @@ async def test_archive_preflight_cannot_take_over_changed_call_or_disabled_mailb
                 await wait_until(lambda: relay.left_tx_packets >= 10 and relay.right_tx_packets >= 10)
             await asyncio.to_thread(fixture.phones[0].hangup)
         await wait_until(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         fixture.release_archive.set()
         if not pending.done():
@@ -232,7 +303,7 @@ async def test_remote_bye_during_established_transfer_archive_preflight_wins(mai
         assert isinstance(result, BaseException) or not result.get("success", False), result
         assert not fixture.recording.is_set() and fixture.saved.empty()
         await wait_until(lambda: not runtime.calls.sessions)
-        assert not runtime.runtime.rtp_port_pool["used"]
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         fixture.release_archive.set()
         if not transfer.done():
@@ -249,7 +320,7 @@ async def test_cached_archive_does_not_yield_to_initialization_waiters(
     order, archives = [], []
     repair_entered, release_repair = asyncio.Event(), asyncio.Event()
     if repair_pending:
-        from custom_components.voip_stack import repairs
+        from custom_components.voip_stack.ha.runtime import archive_quarantine as repairs
 
         original_sync = repairs.async_sync_archive_record_issues
 
@@ -286,7 +357,7 @@ async def test_cached_archive_does_not_yield_to_initialization_waiters(
         fixture.release_archive.set()
         if repair_pending:
             await asyncio.wait_for(repair_entered.wait(), 3)
-            assert fixture.runtime.calls.component("media_archive") is not None
+            assert _integration_services(fixture.runtime.hass).get("media_archive") is not None
             entered_during_repair = asyncio.Event()
             reader = asyncio.create_task(queued_lookup(entered_during_repair))
             waiters.append(reader)

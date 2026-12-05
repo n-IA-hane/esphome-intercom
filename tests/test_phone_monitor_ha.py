@@ -1,5 +1,9 @@
 """Passive phone-monitor subscriptions over the shared authoritative projection."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from copy import deepcopy
 from types import SimpleNamespace
 from xml.etree import ElementTree
@@ -9,12 +13,13 @@ from homeassistant.auth import EVENT_USER_REMOVED, EVENT_USER_UPDATED
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity_registry import EVENT_ENTITY_REGISTRY_UPDATED
 
-from custom_components.voip_stack import phone_state, websocket_api
-from custom_components.voip_stack.dialog_info import document, snapshot
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.phone_state import phone_state_observer, phone_states
+from custom_components.voip_stack.ha.presentation import phone_state
+from custom_components.voip_stack.ha.web import websocket_api
+from custom_components.voip_stack.drivers.sip.dialog_info import document
+from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer, phone_states
 
-from .test_ha_call_transfer import _established
 from . import test_phone_state_ha
 
 phones = test_phone_state_ha.phones
@@ -75,7 +80,7 @@ def incoming(monitor, call_id="incoming"):
             call_id, state="ringing", owner="router", caller="Office", callee="Kitchen",
             source_endpoint_id="office", dest_endpoint_id="kitchen",
         )
-        monitor.calls.add_leg(call.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
+        monitor.calls.add_leg(call.call_id, 'recipient-kitchen', kind=LegKind.SIP, role='callee', state='ringing', endpoint_id='kitchen')
         monitor.calls.claim_endpoint(call.call_id, "kitchen", role="destination")
         monitor.calls.claim_endpoint(call.call_id, "office", role="source")
     return call
@@ -83,7 +88,7 @@ def incoming(monitor, call_id="incoming"):
 
 async def test_snapshot_schema_and_subscription_are_passive(hass, monitor, monkeypatch):
     monitor.endpoints.update("kitchen", availability="offline")
-    monkeypatch.setattr(websocket_api, "_update_browser_presence", lambda *_: pytest.fail("monitor changed presence"))
+    before_contacts = monitor.runtime.browser_documents.snapshot()
     connection = subscribe(hass, "sensor.kitchen_monitor", "sensor.office_monitor")
     assert connection.results == [20]
     assert payload(connection)["kind"] == "snapshot"
@@ -102,8 +107,9 @@ async def test_snapshot_schema_and_subscription_are_passive(hass, monitor, monke
     assert kitchen["paging_groups"] == []
     assert kitchen["availability"] == "offline" and kitchen["state"] == "unavailable"
     assert kitchen["mailbox"] == {"enabled": False, "waiting": False, "new": 0, "old": 0}
-    assert not monitor.calls.sessions and not monitor.runtime.softphone_presence
-    assert monitor.calls.component("media_archive") is None
+    assert not monitor.calls.sessions and not monitor.runtime.browser_documents.counts
+    assert monitor.runtime.browser_documents.snapshot() == before_contacts
+    assert _integration_services(monitor.hass).get("media_archive") is None
     assert not monitor.runtime.media.owners_for("audio")
     connection.subscriptions.pop(20)()
     assert not phone_state_observer(hass).unsubscribers
@@ -295,9 +301,9 @@ async def test_entry_reload_announces_ready_after_new_runtime_can_snapshot(
     """Actual setup/unload and command authorization on one non-admin socket."""
     from unittest.mock import AsyncMock
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components import voip_stack
-    from custom_components.voip_stack import phone_services
-    from custom_components.voip_stack.endpoint_lifecycle import call_registry
+    from custom_components.voip_stack.ha.composition import integration as voip_stack
+    from custom_components.voip_stack.ha.device import phone_services
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
 
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
@@ -343,7 +349,7 @@ async def test_entry_reload_announces_ready_after_new_runtime_can_snapshot(
         # A newly bootstrapped account has neither SIP Contacts nor a saved HA
         # card association. Snapshot readiness is independent of reachability.
         assert phone["state"] == "unavailable" and phone["availability"] == "offline"
-        assert not entry.runtime_data.softphone_presence
+        assert not entry.runtime_data.browser_documents.counts
         assert await voip_stack.async_unload_entry(hass, entry)
         assert installed_phonebooks[0].closed
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -363,7 +369,7 @@ async def test_entry_reload_announces_ready_after_new_runtime_can_snapshot(
         assert (restored["endpoint_id"], restored["device_id"], restored["state"]) == (
             phone["endpoint_id"], phone["device_id"], "unavailable")
         assert restored["availability"] == "offline"
-        assert not entry.runtime_data.softphone_presence
+        assert not entry.runtime_data.browser_documents.counts
         observer = phone_state_observer(hass)
         assert len(observer.projection_listeners) == 1
         # Endpoint-only readers do not inherit global call or activity access.
@@ -393,12 +399,24 @@ async def test_entry_reload_announces_ready_after_new_runtime_can_snapshot(
 
 
 async def test_multi_call_and_hold_preserve_the_blf_projection(hass, monitor):
+    from dataclasses import replace
+    from custom_components.voip_stack.drivers.sip.hold import PreparedSipHold
+    from .accepted_sip_test_inputs import accepted_sip_participant
+
     monitor.endpoints.update("office", kind="esphome")
     connection = subscribe(hass, "sensor.office_monitor", "sensor.kitchen_monitor")
     first = monitor.calls.upsert("held-call", state="in_call", owner="bridge", caller="Kitchen", callee="Office", dest_endpoint_id="office")
-    client = _established(first.call_id, "private-tag", "office")
-    client.dialog.remote_audio_direction = "sendonly"
-    monitor.calls.observe_leg(first.call_id, first.call_id, role="callee", state="in_call", endpoint_id="office", dialog=client)
+    participant = accepted_sip_participant(monitor.calls, first, endpoint_id="office",
+        local_tag="private-tag", remote_tag="private-remote-tag",
+        remote_uri="sip:office@192.0.2.20")
+    client, driver, audio = participant.client, participant.driver, participant.audio
+    actual = replace(client.dialog, remote_audio_direction="sendonly", local_audio_direction="recvonly")
+    preparation = PreparedSipHold(driver, audio, actual)
+    preparation.commit()
+    client.dialog = actual
+    preparation.commit_accepted(actual)
+    await preparation.retire()
+    assert driver.leg.accepted_media_receipt.current
     second = monitor.calls.upsert("consultation", state="in_call", owner="router", caller="Office", callee="Other", source_endpoint_id="office")
     monitor.calls.claim_endpoint(second.call_id, "office", role="source")
     await hass.async_block_till_done()

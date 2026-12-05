@@ -1,5 +1,8 @@
 """Behavioral tests for the canonical outbound SIP leg builder."""
 
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
+from custom_components.voip_stack.drivers.sip import peer_capabilities
+
 from types import SimpleNamespace
 from functools import partial
 from unittest.mock import Mock
@@ -13,9 +16,10 @@ ha_exceptions.ConfigEntryError = getattr(
     RuntimeError,
 )
 
-from custom_components.voip_stack import endpoint_dialing  # noqa: E402
-from custom_components.voip_stack import endpoint_routing  # noqa: E402
-from custom_components.voip_stack.peer import Peer  # noqa: E402
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.composition.routing import endpoint_dialing  # noqa: E402
+from custom_components.voip_stack.ha.composition.routing import endpoint_routing  # noqa: E402
+from custom_components.voip_stack.pbx.plan.peer import Peer  # noqa: E402
 from custom_components.voip_stack.core.sdp import RtpPcmFormat  # noqa: E402
 
 
@@ -30,11 +34,11 @@ def binding_capabilities(*, maximum=20, known=True):
         "a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\n"
         "a=rtpmap:110 OPUS/48000/2\r\na=ptime:10\r\n"
         f"a=maxptime:{maximum}\r\na=sendrecv\r\n")
-    return SimpleNamespace(metadata={"sip_capabilities_known": known, **sdp.options_capabilities(body)})
+    return ContactEntry("contact", metadata={"sip_capabilities_known": known, **sdp.options_capabilities(body)})
 
 
 def test_standard_rtp_profile_never_reuses_payload_for_different_formats():
-    profile = endpoint_routing.sip_target_rtp_audio_profile(binding_capabilities())
+    profile = peer_capabilities.sip_target_rtp_audio_profile(binding_capabilities())
     by_payload = {}
     for item in (*profile.send_rtp_formats, *profile.recv_rtp_formats):
         wire = (item.encoding, item.sample_rate, item.channels)
@@ -45,7 +49,7 @@ def test_standard_rtp_profile_never_reuses_payload_for_different_formats():
 def test_contact_receiver_ceiling_does_not_invent_fixed_transmit_quanta():
     from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 
-    profile = endpoint_routing.sip_target_rtp_audio_profile(binding_capabilities())
+    profile = peer_capabilities.sip_target_rtp_audio_profile(binding_capabilities())
     assert not profile.evidence.send_geometry_complete
     assert not profile.evidence.receive_geometry_complete
     assert all(not item.times.fixed for item in profile.evidence.sends)
@@ -57,7 +61,7 @@ def test_contact_receiver_ceiling_does_not_invent_fixed_transmit_quanta():
 
 @pytest.mark.parametrize("known", [False, True])
 def test_contact_geometry_alone_does_not_narrow_the_engine_offer(known):
-    profile = endpoint_routing.sip_target_rtp_audio_profile(binding_capabilities(known=known))
+    profile = peer_capabilities.sip_target_rtp_audio_profile(binding_capabilities(known=known))
     encodings = {fmt.encoding for fmt in profile.send_rtp_formats}
     assert {"PCMA", "PCMU", "L16"} <= encodings
     assert any(fmt.sample_rate == 48000 for fmt in profile.send_rtp_formats)
@@ -65,7 +69,7 @@ def test_contact_geometry_alone_does_not_narrow_the_engine_offer(known):
 
 
 def test_invalid_backend_shape_is_not_promoted_from_discovery():
-    profile = endpoint_routing.sip_target_rtp_audio_profile(SimpleNamespace(metadata={
+    profile = peer_capabilities.sip_target_rtp_audio_profile(ContactEntry("contact", metadata={
         "sip_capabilities_known": True,
         "sip_audio_tx_formats": ["PCMA/48000/2/10"],
         "sip_audio_rx_formats": ["PCMU/48000/2/10"],
@@ -76,7 +80,7 @@ def test_invalid_backend_shape_is_not_promoted_from_discovery():
 
 
 def test_empty_discovery_keeps_engine_preferences_and_truthful_alternatives():
-    profile = endpoint_routing.sip_target_rtp_audio_profile(None)
+    profile = peer_capabilities.sip_target_rtp_audio_profile(None)
     assert profile.send_rtp_formats[0].sample_rate == 48000
     assert {fmt.sample_rate for fmt in profile.recv_rtp_formats} >= {16000, 48000}
 
@@ -179,6 +183,52 @@ def _dialer(
         enable_reused_tcp_connection=reused,
     )
     return dialer, created, reused
+
+
+@pytest.mark.parametrize("peer_host,source_host,peer_port,source_port", [
+    ("192.0.2.9", "192.0.2.9", 5062, 5062),
+    ("192.0.2.9", "192.0.2.9", 0, 5060),
+    ("2001:db8::9", "2001:0db8:0:0:0:0:0:9", 5062, 5062),
+])
+def test_discovered_peer_cannot_be_dialed_back_on_its_source_socket(
+        monkeypatch, peer_host, source_host, peer_port, source_port):
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
+
+    dialer, created, reused = _dialer(monkeypatch)
+    reservation = SimpleNamespace(ports=(12000, 12002), release=Mock(), bind_audio_sockets=Mock())
+    peer = Peer(name="Door", host=peer_host, sip_port=peer_port)
+    with pytest.raises(PlanAdmissionError) as refused:
+        dialer.prepare_outbound_leg(member="Door", peers=[peer], roster_entries=[],
+            local_name="Anonymous caller", invite=SimpleNamespace(
+                source_host=source_host, source_port=source_port), port_reservation=reservation)
+    assert refused.value.cause is TerminalReason.BUSY
+    assert created == {}
+    reused.assert_not_called()
+    reservation.bind_audio_sockets.assert_not_called()
+    reservation.release.assert_not_called()
+
+
+@pytest.mark.parametrize("peer,override", [
+    (Peer(name="Door", host="192.0.2.9", sip_port=5062), ""),
+    (Peer(name="Door", host="192.0.2.9", sip_port=5060), "sip:door@192.0.2.9:5062"),
+    (None, "sip:external@192.0.2.9:5060"),
+])
+def test_source_host_does_not_exclude_a_different_contact_or_generic_uri(monkeypatch, peer, override):
+    dialer, created, _reused = _dialer(monkeypatch)
+    reservation = SimpleNamespace(ports=(12000, 12002), release=Mock(), bind_audio_sockets=Mock())
+    offer = dialer.prepare_outbound_leg(member="Door", peers=[peer] if peer else [], roster_entries=[],
+        local_name="Caller", uri_override=override, port_reservation=reservation,
+        invite=SimpleNamespace(caller="Caller", routing_caller="source", received_via_trunk=False,
+            source_host="192.0.2.9", source_port=5060, video_format=None, max_forwards=None,
+            send_format=RtpPcmFormat(96, "L16", 16000, 1, 20),
+            recv_format=RtpPcmFormat(96, "L16", 16000, 1, 20)))
+    assert offer is not None
+    assert offer.uri.host == "192.0.2.9"
+    assert offer.uri.port == (5062 if peer else 5060)
+    assert created["local_rtp_port"] == 12002
+    reservation.bind_audio_sockets.assert_called_once_with(ports=(12002,))
+    reservation.release.assert_not_called()
 
 
 def test_trunk_policy_uses_external_ports_and_common_builder(
@@ -292,7 +342,7 @@ def test_forwarded_trunk_preserves_caller_domain_with_explicit_identity_preceden
 @pytest.mark.parametrize("endpoint_kind", ["esphome", "sip_account"])
 def test_endpoint_kind_uses_the_same_engine_media_plan(monkeypatch, endpoint_kind):
     from custom_components.voip_stack.core import sdp
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     dialer, created, _reused = _dialer(monkeypatch)
     reservation = SimpleNamespace(ports=(12000, 12002), release=Mock(), bind_audio_sockets=Mock())
@@ -301,7 +351,7 @@ def test_endpoint_kind_uses_the_same_engine_media_plan(monkeypatch, endpoint_kin
     leg = dialer.prepare_outbound_leg(member="Phone", peers=[peer], roster_entries=[],
         local_name="Caller", local_rtp_port_index=0, port_reservation=reservation)
     assert leg is not None
-    expected = endpoint_routing.sip_target_rtp_audio_profile(None)
+    expected = peer_capabilities.sip_target_rtp_audio_profile(None)
     assert created["supported_send_rtp_formats"] == expected.send_rtp_formats
     assert created["supported_recv_rtp_formats"] == expected.recv_rtp_formats
     client = SipCallClient(**created)
@@ -309,6 +359,40 @@ def test_endpoint_kind_uses_the_same_engine_media_plan(monkeypatch, endpoint_kin
     body = client._local_sdp_body
     assert "x-voip-stack" not in body
     assert {fmt.sample_rate for fmt in sdp.offered_pcm_formats(body)} >= {16000, 48000}
+
+
+@pytest.mark.parametrize("disabled", ["", "global", "account", "route", "codecs"])
+def test_audio_only_counterpart_does_not_replace_target_video_admission(monkeypatch, disabled):
+    from custom_components.voip_stack.core import sdp
+    from custom_components.voip_stack.core.codec_policy import CodecPolicy
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    dialer, created, _ = _dialer(monkeypatch)
+    dialer.config[endpoint_dialing.CONF_SIP_VIDEO] = disabled != "global"
+    policy = CodecPolicy(video=() if disabled == "codecs" else ("H264",))
+    monkeypatch.setattr(endpoint_dialing, "effective_codec_policy", lambda *_args, **_kwargs: policy)
+    entry = RosterEntry("video-peer", sip_uri="sip:video-peer@192.0.2.31",
+        metadata={"sip_video_codec": "" if disabled == "account" else "h264"})
+    leg = dialer.prepare_outbound_leg(member=entry.id, peers=[], roster_entries=[entry],
+        local_name="Audio caller", port_reservation=SimpleNamespace(
+            ports=(12000, 12002), release=Mock(), bind_audio_sockets=Mock()),
+        invite=SimpleNamespace(video_format=None, max_forwards=None,
+            routing_caller="audio-source", received_via_trunk=False,
+            send_format=RtpPcmFormat(96, "L16", 16000, 1, 20),
+            recv_format=RtpPcmFormat(96, "L16", 16000, 1, 20)),
+        policy=endpoint_dialing.OutboundLegPolicy(allow_video=disabled != "route"))
+    assert leg is not None
+    client = SipCallClient(**created)
+    assert bool(client.admitted_video_formats) is (not disabled)
+    assert all(fmt.encoding == "H264" for fmt in client.admitted_video_formats)
+    assert not client.video_offer_formats and not client.video_receive_allowed
+    assert not client.video_formats and client.local_video_rtp_port == 0
+    client._prepare_initial_offer(delayed_offer=False, audio_direction="sendrecv")
+    assert sdp.parse_video_sdp(client._local_sdp_body) is None
+    # A later policy restriction can only narrow the captured capability.
+    client.set_codec_policy(CodecPolicy(video=()))
+    assert not client.admitted_video_formats and not client.video_offer_formats
 
 
 def test_failed_external_leg_keeps_caller_owned_reservation(
@@ -338,7 +422,7 @@ def test_unregistered_sip_peer_offers_opus_without_losing_pcm10(monkeypatch):
     """Registration must not decide codec support for an otherwise unknown SIP peer."""
     from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.codec_capabilities import codec_available
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     assert codec_available("OPUS") and codec_available("G722")
     dialer, created, _ = _dialer(monkeypatch)
@@ -363,10 +447,10 @@ def test_unregistered_sip_peer_offers_opus_without_losing_pcm10(monkeypatch):
 @pytest.mark.parametrize("kind", ["esphome", "sip_account", "browser", "assist"])
 @pytest.mark.parametrize("tx", [None, ["16000:s16le:1:10"]])
 def test_device_diagnostics_do_not_narrow_a_sip_contact_offer(kind, tx):
-    plain = endpoint_routing.sip_target_rtp_audio_profile(None)
-    diagnostics = SimpleNamespace(metadata={"endpoint_kind": kind, "tx_formats": tx,
+    plain = peer_capabilities.sip_target_rtp_audio_profile(None)
+    diagnostics = ContactEntry("contact", metadata={"endpoint_kind": kind, "tx_formats": tx,
         "sip_audio_tx_formats": ["OPUS/48000/2/20"]})
-    assert endpoint_routing.sip_target_rtp_audio_profile(diagnostics) == plain
+    assert peer_capabilities.sip_target_rtp_audio_profile(diagnostics) == plain
 
 
 @pytest.mark.parametrize("conference", [False, True])
@@ -376,22 +460,24 @@ def test_device_diagnostics_do_not_narrow_a_sip_contact_offer(kind, tx):
     (False, "sip:441234567890@198.51.100.8"),
 ])
 def test_restricted_group_member_is_rejected_before_allocating_media(monkeypatch, use_trunk, uri, conference):
-    from custom_components.voip_stack import runtime_data
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.ha.runtime import entry as runtime_data
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
     dialer, created, reused = _dialer(monkeypatch)
     dialer.config["external_call_blocked_endpoints"] = ["sip:restricted"]
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     session = calls.upsert("call", state="in_call", owner="bridge", source_endpoint_id="sip:restricted")
-    calls.attach_component("trunk", SimpleNamespace(active_registrar_target=("198.51.100.8", 5060)))
+    from custom_components.voip_stack.ha.runtime.services import RuntimeServices
+    services = RuntimeServices()
+    services.attach("trunk", SimpleNamespace(active_registrar_target=("198.51.100.8", 5060)))
     access_runtime = SimpleNamespace(
         transport_config=dialer.config,
         trunk_config={"trunk_server": "provider.example"},
-        sip=calls,
+        sip=calls, services=services,
     )
     monkeypatch.setattr(runtime_data, "require_runtime_data", lambda _: access_runtime)
     monkeypatch.setattr(endpoint_dialing, "sip_trunk", lambda _: SimpleNamespace(active_registrar_target=("198.51.100.8", 5060)))
     allocate = Mock(side_effect=AssertionError("must not allocate forbidden leg"))
-    monkeypatch.setattr(endpoint_dialing.RtpPortReservation, "allocate", allocate)
+    monkeypatch.setattr(endpoint_dialing, "reserve_rtp_ports", allocate)
     leg = dialer.prepare_outbound_leg(
         member="External", peers=[], roster_entries=[], local_name="HA",
         local_rtp_port_index=0, uri_override=uri,
@@ -408,15 +494,16 @@ def test_restricted_group_member_is_rejected_before_allocating_media(monkeypatch
 
 
 async def test_conference_retains_initiator_access_for_outbound_members(monkeypatch, hass):
-    from custom_components.voip_stack import conference_ringing
-    from custom_components.voip_stack.conference import ConferenceRoom, _ConferenceLeg, conference_manager
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.endpoint_lifecycle import call_registry
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.composition import conference_ringing
+    from custom_components.voip_stack.apps.conference.room import ConferenceLeg
+    from custom_components.voip_stack.ha.composition.conference import ConferenceRoom, conference_manager
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
     from pytest_homeassistant.common import MockConfigEntry
 
     dialer, created, reused = _dialer(monkeypatch)
@@ -425,13 +512,15 @@ async def test_conference_retains_initiator_access_for_outbound_members(monkeypa
     dialer.hass = hass
     dialer.config["external_call_blocked_endpoints"] = ["sip:restricted"]
     endpoints = EndpointRegistry()
-    registry = SipEndpointRuntime()
+    registry = CallRegistry()
     registry.activate()
     entry.runtime_data = VoipStackRuntime(
         dialer.config, {}, {"trunk_server": "provider.example"},
         endpoints, PhoneAdapterRegistry(hass, endpoints), sip=registry,
     )
     try:
+        from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+        assert compose_call_runtime(hass, entry.runtime_data) is registry
         assert call_registry(hass) is registry
         session = registry.upsert(
             "owner", state="in_call", owner="bridge", caller="Restricted", callee="Room",
@@ -442,22 +531,33 @@ async def test_conference_retains_initiator_access_for_outbound_members(monkeypa
         room = ConferenceRoom(hass, name="Room", local_ip=dialer.local_ip)
         # Supply the existing membership without starting audio for a permission test.
         from .permanent_media_support import make_memory_audio_leg
-        from custom_components.voip_stack.local_call_media import LocalAudioContract
+        from custom_components.voip_stack.core.media.audio_contract import LocalAudioContract
         from custom_components.voip_stack.core.sdp import RtpPcmFormat
         fmt = RtpPcmFormat(0, "PCMU", 8000, 1, 20)
         media = make_memory_audio_leg(LocalAudioContract(session.call_id, "192.0.2.30", 40000, fmt, fmt))
-        registry.add_leg(session.call_id, session.call_id, role="caller", state="in_call")
+        registry.add_leg(session.call_id, session.call_id, kind=LegKind.SIP, role="caller", state="in_call")
         registry.attach_leg_media(session.call_id, session.call_id, "audio", media)
-        membership = _ConferenceLeg(call_id=session.call_id, caller="Restricted", role="owner",
+        membership = ConferenceLeg(call_id=session.call_id, caller="Restricted", role="owner",
             media=media, control=session.control)
         room.legs[session.call_id] = membership
         manager.rooms[room.name] = room
         allocate = Mock(side_effect=AssertionError("conference must not allocate forbidden member"))
-        monkeypatch.setattr(endpoint_dialing.RtpPortReservation, "allocate", allocate)
-        prepare = Mock(wraps=dialer.prepare_outbound_leg)
+        monkeypatch.setattr(endpoint_dialing, "reserve_rtp_ports", allocate)
+        observed_children = []
+
+        def prepare_member(**kwargs):
+            child = registry.get_session(kwargs["source_call_id"])
+            assert child is not None and child is not session
+            assert child.relations.source_call_id == session.call_id
+            assert child.routing_origin is session.routing_origin
+            assert "sip:restricted" in child.routing_permissions.endpoint_ids
+            observed_children.append(child)
+            return dialer.prepare_outbound_leg(**kwargs)
+
+        prepare = Mock(side_effect=prepare_member)
         runtime = conference_ringing.ConferenceRingRuntime(
             hass=dialer.hass, config=dialer.config, local_ip=dialer.local_ip,
-            browser_leg_for_member=lambda *_: None,
+            browser_legs_for_member=lambda *_: (),
             prepare_outbound_leg=prepare,
         )
         await conference_ringing.async_ring_conference_members(
@@ -468,7 +568,8 @@ async def test_conference_retains_initiator_access_for_outbound_members(monkeypa
         )
         prepare.assert_called_once()
         assert prepare.call_args.kwargs["member"] == "External"
-        assert prepare.call_args.kwargs["source_call_id"] == session.call_id
+        assert prepare.call_args.kwargs["source_call_id"] == observed_children[0].call_id
+        assert observed_children[0].terminated.is_set()
         assert not created
         allocate.assert_not_called()
         reused.assert_not_called()

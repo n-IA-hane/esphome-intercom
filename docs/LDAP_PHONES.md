@@ -129,8 +129,8 @@ error. SASL authentication is not implemented. Searches and connections have
 bounded limits; the default result limit is 256, with standard paged results
 available to clients that support them. The protocol comes from
 [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html); the actual supported
-behavior is implemented in [the listener](../custom_components/voip_stack/ldap_server.py)
-and [its configuration owner](../custom_components/voip_stack/phone_services.py).
+behavior is implemented in [the listener](../custom_components/voip_stack/ha/device/ldap_server.py)
+and [its configuration owner](../custom_components/voip_stack/ha/device/phone_services.py).
 
 Check these independently:
 

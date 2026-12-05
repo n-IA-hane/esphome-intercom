@@ -12,16 +12,18 @@ PACKAGE = "voip_stack_terminal_causes_test"
 package = ModuleType(PACKAGE)
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack")]
 sys.modules[PACKAGE] = package
-fsm = importlib.import_module(f"{PACKAGE}.fsm")
-session_module = importlib.import_module(f"{PACKAGE}.endpoint_session")
+outcomes = importlib.import_module(f"{PACKAGE}.drivers.sip.outcomes")
+causes = importlib.import_module(f"{PACKAGE}.pbx.call.causes")
+session_module = importlib.import_module(f"{PACKAGE}.pbx.call.session")
+terminal = importlib.import_module(f"{PACKAGE}.drivers.sip.termination")
 
 
 def test_unknown_diagnostic_is_protocol_error_and_keeps_original_detail():
-    intent = session_module.TerminationIntent.from_external("decoder callback lost its owner")
+    intent = terminal.parse_sip_terminal("decoder callback lost its owner").intent
     assert intent.reason == "protocol_error"
     assert intent.detail == "decoder callback lost its owner"
-    assert intent.public_state == "transport_unreachable"  # Existing UI state vocabulary.
-    assert fsm.sip_terminal_reason("unrecognized result", "transport_unreachable") == "protocol_error"
+    assert intent.state == "transport_unreachable"  # Existing UI state vocabulary.
+    assert outcomes.sip_terminal_reason("unrecognized result", "transport_unreachable") == "protocol_error"
 
 
 @pytest.mark.parametrize("reason,state", [
@@ -34,10 +36,10 @@ def test_unknown_diagnostic_is_protocol_error_and_keeps_original_detail():
     ("local_hangup", "idle"), ("remote_hangup", "idle"), ("forwarded", "idle"),
 ])
 def test_known_terminal_semantics_remain_distinct(reason, state):
-    intent = session_module.TerminationIntent.from_external(reason)
-    assert intent.reason == reason and intent.public_state == state
+    intent = terminal.parse_sip_terminal(reason).intent
+    assert intent.reason == reason and intent.state == state
     assert intent.detail == ""
-    assert fsm.sip_terminal_reason(reason) == reason
+    assert outcomes.sip_terminal_reason(reason) == reason
 
 
 @pytest.mark.parametrize("wire,cause", [
@@ -49,12 +51,14 @@ def test_known_terminal_semantics_remain_distinct(reason, state):
     (600, "busy"), (603, "declined"), (606, "media_incompatible"),
 ])
 def test_wire_response_survives_canonical_reason(wire, cause):
-    intent = session_module.TerminationIntent.from_external(f"sip_{wire}", response_reason="Original remote phrase")
+    outcome = terminal.parse_sip_terminal(f"sip_{wire}", phrase="Original remote phrase")
+    intent = outcome.intent
     assert intent.reason == cause
     assert intent.detail == f"sip_{wire}"
-    assert intent.response_status == wire and intent.response_reason == "Original remote phrase"
-    assert fsm.sip_terminal_reason(f"sip_{wire}") == cause
-    assert fsm.sip_terminal_status(f"sip_{wire}")[1:] == (wire, cause)
+    assert outcome.observation.status == wire and outcome.observation.phrase == "Original remote phrase"
+    assert outcomes.sip_terminal_reason(f"sip_{wire}") == cause
+    fields = outcomes.terminal_reason_fields(f"sip_{wire}")
+    assert (fields["sip_status_code"], fields["terminal_reason"]) == (wire, cause)
 
 
 @pytest.mark.parametrize("detail,cause", [
@@ -70,10 +74,10 @@ def test_wire_response_survives_canonical_reason(wire, cause):
     ("ambiguous_extension", "ambiguous_destination"), ("invalid_dtmf", "invalid_input"),
 ])
 def test_feature_diagnostic_does_not_expand_public_cause_namespace(detail, cause):
-    intent = session_module.TerminationIntent.from_external(detail)
+    intent = terminal.parse_sip_terminal(detail).intent
     assert intent.reason == cause
     assert intent.detail == (detail if cause != detail else "")
-    assert intent.reason in set(fsm.TerminalReason)
+    assert intent.reason in set(causes.TerminalReason)
 
 
 @pytest.mark.parametrize("detail,cause", [
@@ -84,10 +88,11 @@ def test_feature_diagnostic_does_not_expand_public_cause_namespace(detail, cause
 ])
 @pytest.mark.parametrize("status,phrase", [(0, ""), (180, "Ringing")])
 def test_known_application_outcome_keeps_diagnostic_without_inventing_sip_final(detail, cause, status, phrase):
-    intent = session_module.TerminationIntent.from_external(detail, response_status=status, response_reason=phrase)
+    outcome = terminal.parse_sip_terminal(detail, status=status, phrase=phrase)
+    intent = outcome.intent
     assert intent.reason == cause and intent.detail == detail
-    assert intent.response_status == status and intent.response_reason == phrase
-    fields = fsm.terminal_reason_fields(detail, sip_status=status)
+    assert outcome.observation.status == status and outcome.observation.phrase == phrase
+    fields = outcomes.terminal_reason_fields(detail, sip_status=status)
     assert fields["reason"] == fields["terminal_reason"] == cause
     assert fields["terminal_detail"] == detail
     if status:
@@ -98,19 +103,23 @@ def test_known_application_outcome_keeps_diagnostic_without_inventing_sip_final(
 
 @pytest.mark.parametrize("detail", ["unregistered_menu_complete", "unregistered_menu_timeout", "unregistered_menu_failed"])
 def test_unknown_application_suffix_does_not_create_an_implicit_cause_mapping(detail):
-    intent = session_module.TerminationIntent.from_external(detail)
+    intent = terminal.parse_sip_terminal(detail).intent
     assert intent.reason == "protocol_error" and intent.detail == detail
-    assert intent.response_status == 0
+    assert terminal.parse_sip_terminal(detail).observation.status == 0
 
 
 @pytest.mark.asyncio
 async def test_claimed_termination_keeps_cause_detail_and_original_response_during_cleanup():
     seen = []
-    session = session_module.EndpointCallSession("cause-call", 1,
+    session = session_module.CallSession("cause-call", 1,
         termination_observer=lambda _session, intent: seen.append(intent))
-    original = session_module.TerminationIntent.from_external("sip_503", response_reason="Server restarting")
-    session.claim_termination(original)
-    await session.terminate(session_module.TerminationIntent.from_external("sip_503"))
+    original = terminal.parse_sip_terminal("sip_503", phrase="Server restarting")
+    preparation = terminal.prepare_termination(session, original.intent, observation=original.observation)
+    session.claim_termination(original.intent, preparation=preparation)
+    await session.terminate(terminal.parse_sip_terminal("sip_503").intent)
     assert session.terminal_reason == "unavailable"
+    assert seen[0] is original.intent
     assert seen[0].reason == "unavailable" and seen[0].detail == "sip_503"
-    assert seen[0].response_status == 503 and seen[0].response_reason == "Server restarting"
+    observed = terminal.observed_termination(session)
+    assert observed.status == 503 and observed.phrase == "Server restarting"
+    assert session.termination_preparation is preparation

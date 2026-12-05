@@ -6,7 +6,7 @@ import io
 import pytest
 from PIL import Image
 
-from custom_components.voip_stack import video_transcoder
+from custom_components.voip_stack.drivers.ws import video_transcoder
 from custom_components.voip_stack.core import sdp, video_rtp
 from .test_video_transcoder import _parse_multipart_jpegs
 

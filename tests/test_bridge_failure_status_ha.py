@@ -3,22 +3,25 @@
 Local account 302 forwarding is covered separately by test_local_redirect_ha.
 """
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import socket
 
 import pytest
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 from .test_browser_logical_availability_ha import resources
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
 pytestmark = pytest.mark.ha
 
@@ -126,15 +129,6 @@ async def _failure_on_caller_wire(
         monkeypatch.setattr(target, "datagram_received", receive)
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     remote_uri = f"sip:failure-target@127.0.0.1:{lab.phones[0].transport.get_extra_info('sockname')[1]}"
-    observed_routes = []
-    from custom_components.voip_stack import invite_router
-    original_bridge = invite_router.route_sip_bridge
-
-    async def observed_bridge(**kwargs):
-        observed_routes.append((kwargs["target_endpoint"], kwargs["bridge_to_trunk"], kwargs["decision"]))
-        return await original_bridge(**kwargs)
-
-    monkeypatch.setattr(invite_router, "route_sip_bridge", observed_bridge)
     config = normalized_trunk_config({
         "trunk_enabled": True, "trunk_register": False, "trunk_options_interval": 30,
         "trunk_server": "127.0.0.42", "trunk_allowed_ips": ["127.0.0.42/32"],
@@ -145,7 +139,7 @@ async def _failure_on_caller_wire(
         local_sip_port=listener[1], trunk_id="failure-provider",
     )
     lab.runtime.trunk_configs["failure-provider"] = config
-    lab.calls.adopt_component("trunk:failure-provider", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:failure-provider", provider, closer=provider.stop)
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media.bind(("127.0.0.42", 0))
     client = SipCallClient(
@@ -175,10 +169,9 @@ async def _failure_on_caller_wire(
         finals = [message for message in responses if message.status_code >= 200]
         assert {message.status_code for message in finals} == {expected_status}
         if not group:
-            assert len(observed_routes) == 1
-            target_endpoint, bridge_to_trunk, decision = observed_routes[0]
-            assert target_endpoint is None and bridge_to_trunk is False
-            assert decision.sip_uri == remote_uri and decision.entry is None
+            # Observe the real requested destination at the wire boundary;
+            # a removed route-specific dispatcher is no longer an authority.
+            assert lab.phones[0].invites[0].uri == remote_uri
         assert client.last_sip_status_code == expected_status
         if expected_status == 480:
             assert {message.reason for message in finals} == {"Temporarily Unavailable"}

@@ -26,7 +26,7 @@ def _load(name: str):
     # raising a different RosterError class under the same module name.
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[full_name] = module
@@ -34,10 +34,10 @@ def _load(name: str):
     return module
 
 
-const = _load("const")
-validation = _load("config_validation")
-roster = _load("roster")
-router = _load("router")
+const = _load("ha.configuration.const")
+validation = _load("ha.configuration.config_validation")
+roster = _load("pbx.plan.roster")
+router = _load("pbx.plan.router")
 
 
 def test_virtual_assist_route_resolves_by_extension_and_name() -> None:

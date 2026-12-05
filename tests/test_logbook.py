@@ -40,9 +40,9 @@ package.__path__ = [
 sys.modules.setdefault(PACKAGE_NAME, package)
 
 logbook = importlib.import_module(f"{PACKAGE_NAME}.logbook")
-const = importlib.import_module(f"{PACKAGE_NAME}.const")
+const = importlib.import_module(f"{PACKAGE_NAME}.ha.configuration.const")
 automation_routing = importlib.import_module(
-    f"{PACKAGE_NAME}.automation_routing"
+    f"{PACKAGE_NAME}.ha.automation.automation_routing"
 )
 DOMAIN = const.DOMAIN
 SIP_CALL_ENDED_EVENT = const.SIP_CALL_ENDED_EVENT

@@ -13,7 +13,7 @@ import hashlib
 import ipaddress
 import re
 from secrets import token_hex
-from typing import Iterable
+from typing import Iterable, Protocol
 from xml.etree import ElementTree
 from urllib.parse import quote, unquote
 
@@ -60,7 +60,7 @@ SUPPORTED_METHODS = frozenset(
 )
 SUPPORTED_OPTION_TAGS = frozenset({"100rel", "from-change", "replaces", "timer", "tdialog"})
 RECOGNIZED_OPTION_TAGS = SUPPORTED_OPTION_TAGS | {"gruu"}
-KNOWN_UNSUPPORTED_METHODS = frozenset()
+KNOWN_UNSUPPORTED_METHODS: frozenset[str] = frozenset()
 _TOKEN_SEPARATORS = set("()<>@,;:\\\"/[]?={} \t")
 _QUOTED_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 _TAG_RE = re.compile(r"(?:^|;)tag=([^;>\s]+)", re.IGNORECASE)
@@ -162,7 +162,13 @@ def extract_tag(header: str) -> str:
     return match.group(1) if match else ""
 
 
-def mark_sip_event(target: object, event: str, status: int = 0, reason: str = "") -> None:
+class SipEventState(Protocol):
+    last_sip_event: str
+    last_sip_status_code: int
+    last_sip_reason: str
+
+
+def mark_sip_event(target: SipEventState, event: str, status: int = 0, reason: str = "") -> None:
     target.last_sip_event = event
     if status:
         target.last_sip_status_code = int(status)
@@ -1202,7 +1208,7 @@ def is_merged_request(request: SipMessage, prior: SipMessage) -> bool:
             and parse_cseq(request.header("CSeq")) == parse_cseq(prior.header("CSeq")))
 
 
-def oversized_request_envelope(data: bytes, status: int = 0):
+def oversized_request_envelope(data: bytes, status: int = 0) -> tuple[SipMessage, int] | None:
     """Recover only bounded transaction headers for a size-limit response."""
     prefix = data[:MAX_SIP_MESSAGE_BYTES]
     end = prefix.find(b"\r\n\r\n")

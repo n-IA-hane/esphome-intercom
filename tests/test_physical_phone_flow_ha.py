@@ -58,10 +58,12 @@ class AssetCatalog:
 
 
 async def test_account_binding_validation_overlays_existing_account_draft(physical_flow):
-    from custom_components.voip_stack.physical_phone import (
-        normalize_physical_phone, async_prepare_account_bindings, account_physical_bindings,
+    from custom_components.voip_stack.ha.configuration.physical_phone import (
+        normalize_physical_phone,
+        account_physical_bindings,
     )
-    from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id, phone_subentry_data
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id, phone_subentry_data
 
     state = physical_flow
     data = normalize_physical_phone({**identity(), **bindings(), "catalog_commit": PIN})
@@ -80,8 +82,8 @@ async def test_account_binding_validation_overlays_existing_account_draft(physic
 
 @pytest.fixture
 def physical_flow(phone_lab, monkeypatch):
-    from custom_components.voip_stack import physical_phone_flow
-    from custom_components.voip_stack.phone_config import (
+    from custom_components.voip_stack.ha.configuration import physical_phone_flow
+    from custom_components.voip_stack.ha.configuration.phone_config import (
         _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry,
     )
 
@@ -96,12 +98,11 @@ def physical_flow(phone_lab, monkeypatch):
                                       "display_name": name, "extension": extension}, endpoint_id=identity)
         _add_phone_subentry(lab.hass, lab.entry, data=data, title=name)
     sync_registry_from_entry(lab.hass, lab.entry)
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
     for identity in ("481", "482"):
         async_ensure_endpoint_device(lab.hass, lab.entry, lab.runtime.endpoints.get(identity), lab.runtime.endpoints)
     catalog = AssetCatalog()
-    monkeypatch.setattr(physical_phone_flow, "PhoneProfileCatalog", lambda _hass: catalog)
-    monkeypatch.setattr("custom_components.voip_stack.phone_profile_catalog.PhoneProfileCatalog", lambda _hass: catalog)
+    monkeypatch.setattr("custom_components.voip_stack.ha.runtime.phone_profile_catalog.PhoneProfileCatalog", lambda _hass: catalog)
     reload_entry = AsyncMock()
     monkeypatch.setattr(lab.hass.config_entries, "async_reload", reload_entry)
     return SimpleNamespace(lab=lab, catalog=catalog, reload=reload_entry)
@@ -145,7 +146,7 @@ async def submit(state, result, data):
 
 
 def physical_phone_data(record):
-    from custom_components.voip_stack.physical_phone import physical_phone_data as data
+    from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_data as data
     return data(record)
 
 
@@ -209,7 +210,7 @@ async def test_manual_editor_has_native_multiple_objects_and_creates_only_invent
 
 @pytest.mark.parametrize("stored_label", [None, "Waveshare S3 Audio"])
 async def test_blf_editor_saves_auto_labels_and_keeps_custom_labels_on_reopen(physical_flow, stored_label):
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
     state = physical_flow
     peer = PhoneEndpoint(endpoint_id="direct:ws3", name="Waveshare S3 Audio",
@@ -263,11 +264,11 @@ async def test_editor_selects_external_contact_created_through_the_contact_flow(
 
 
 async def test_native_speed_dial_lists_the_callable_ring_group_and_provisions_its_number(physical_flow):
-    from custom_components.voip_stack.group_config import group_roster_entries, normalize_group_data
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.phone_profile import resolve_phone_keys
-    from custom_components.voip_stack.physical_phone_validation import physical_validation_runtime
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries, normalize_group_data
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.configuration.profile_keys import resolve_phone_keys
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import physical_validation_runtime
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     state = physical_flow
     lab = state.lab
@@ -332,10 +333,10 @@ async def test_removal_is_saved_only_when_the_selected_profile_can_clear_it(phys
 
 
 async def test_managed_lines_reject_tls_without_a_local_tls_listener(physical_flow):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
-    from custom_components.voip_stack.physical_phone_flow import PhysicalPhoneSubentryFlowHandler
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone_flow import PhysicalPhoneSubentryFlowHandler
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     state = physical_flow
     form = await binding_editor(state)
@@ -452,7 +453,7 @@ async def test_profile_without_language_omits_language_only(physical_flow):
 
 @pytest.mark.parametrize("refresh", [False, True])
 async def test_reconfigure_preserves_id_token_data_and_pin_unless_explicit(physical_flow, refresh):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
     state = physical_flow
     previous = normalize_physical_phone({**identity(), **bindings(), "catalog_commit": PIN})
     previous["future_option"] = "retained"
@@ -475,7 +476,7 @@ async def test_reconfigure_preserves_id_token_data_and_pin_unless_explicit(physi
 
 
 async def test_duplicate_mac_rejected_even_for_matching_discovery_identity(physical_flow):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
     state = physical_flow
     previous = normalize_physical_phone({**identity(), **bindings(), "catalog_commit": PIN})
     state.lab.hass.config_entries.async_add_subentry(state.lab.entry, ConfigSubentry(
@@ -488,7 +489,7 @@ async def test_duplicate_mac_rejected_even_for_matching_discovery_identity(physi
 
 
 async def test_assisted_account_stays_draft_until_final_inventory_validation(physical_flow):
-    from custom_components.voip_stack.physical_phone_flow import CREATE_ACCOUNT
+    from custom_components.voip_stack.ha.configuration.physical_phone_flow import CREATE_ACCOUNT
     state = physical_flow
     accounts_before = {item.subentry_id for item in state.lab.entry.subentries.values() if item.subentry_type == "phone"}
     form = await binding_editor(state)
@@ -507,7 +508,7 @@ async def test_assisted_account_stays_draft_until_final_inventory_validation(phy
     assert len([item for item in state.lab.entry.subentries.values() if item.subentry_type == "phone"]) == len(accounts_before)
     result = await submit(state, form, {**values, "keys": []})
     assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
-    from custom_components.voip_stack.phone_config import phone_subentry_data
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_data
     account = next(phone_subentry_data(item) for item in state.lab.entry.subentries.values()
                    if item.subentry_type == "phone" and item.data["username"] == "new")
     saved = physical_phone_data(physical_record(state))
@@ -526,7 +527,7 @@ async def test_disabling_provisioning_mid_flow_aborts_without_persisting(physica
 
 
 async def test_edit_preserves_valid_language_fallback_after_ha_locale_changes(physical_flow):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
     state = physical_flow
     previous = normalize_physical_phone({**identity(), **bindings(), "catalog_commit": PIN, "language": "it"})
     item = ConfigSubentry(subentry_type="physical_phone", title=previous["name"], data=previous,
@@ -553,7 +554,7 @@ async def test_verified_catalog_statuses_remain_selectable(physical_flow, status
 
 
 def cache_candidate(state, *, vendor="Fanvil", model="X3U Pro"):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneCandidate
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneCandidate
     candidate = PhoneCandidate("", "001122334455", "192.0.2.10", vendor, model)
     state.lab.runtime.physical_phones = SimpleNamespace(catalog=state.catalog)
     state.lab.runtime.phone_discovery = SimpleNamespace(candidates={candidate.mac: candidate}, _closed=False)
@@ -594,7 +595,7 @@ async def test_main_native_discovery_reuses_editor_without_child_flow_or_second_
 
 async def test_confirming_native_dhcp_card_arms_bounded_enrollment_for_that_phone(physical_flow):
     from homeassistant.config_entries import SOURCE_DHCP
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     from .test_physical_phone_dhcp_ha import HOST, MAC, info, native_cache
 
     state = physical_flow
@@ -811,7 +812,7 @@ async def test_discovery_preference_only_does_not_validate_url_or_load_catalog(p
     state.lab.hass.config_entries.async_update_entry(state.lab.entry, data={**state.lab.entry.data,
         "phone_provisioning": config})
     validate_url = Mock(side_effect=AssertionError("discovery must not validate a provisioning URL"))
-    monkeypatch.setattr("custom_components.voip_stack.physical_phone_provisioning.provisioning_base_url", validate_url)
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.physical_phone.provisioning_base_url", validate_url)
     form = await state.lab.hass.config_entries.flow.async_init("voip_stack",
         context={"source": "reconfigure", "entry_id": state.lab.entry.entry_id})
     form = await state.lab.hass.config_entries.flow.async_configure(form["flow_id"],
@@ -922,8 +923,8 @@ async def test_ignored_discovery_metadata_is_not_the_parent_pbx(physical_flow, m
 
 
 async def test_main_adapter_language_and_account_keep_one_editor_draft(physical_flow):
-    from custom_components.voip_stack.physical_phone_flow import CREATE_ACCOUNT
-    from custom_components.voip_stack.phone_config import phone_subentry_data
+    from custom_components.voip_stack.ha.configuration.physical_phone_flow import CREATE_ACCOUNT
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_data
     state = physical_flow
     candidate = cache_candidate(state)
     form = await state.lab.hass.config_entries.flow.async_init("voip_stack",
@@ -1012,7 +1013,7 @@ async def test_unmapped_line_account_form_value_is_rejected_without_saving(physi
 
 
 async def test_esphome_line_is_a_blf_target_and_preserves_its_own_credential(physical_flow):
-    from custom_components.voip_stack.esphome_provisioning import EspHomeProvisioner
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
     from .test_managed_phones_ha import account_service_device, phone_record
 
     state = physical_flow
@@ -1040,7 +1041,7 @@ async def test_esphome_line_is_a_blf_target_and_preserves_its_own_credential(phy
 
 
 async def test_account_without_a_registry_device_uses_its_name_in_the_form(physical_flow):
-    from custom_components.voip_stack.phone_config import (
+    from custom_components.voip_stack.ha.configuration.phone_config import (
         _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry,
     )
     state = physical_flow
@@ -1108,10 +1109,12 @@ async def test_single_position_edits_devices_inline_and_clears_only_supported_as
 
 async def test_single_position_queue_choice_is_scoped_to_queue_devices(physical_flow):
     from homeassistant.helpers import device_registry as dr
-    from custom_components.voip_stack.call_queues import QueueDefinition, QueueManager, QueuePolicy
-    from custom_components.voip_stack.group_config import normalize_group_data, sync_group_devices
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.phone_profile import resolve_phone_keys
+    from custom_components.voip_stack.apps.queue.coordinator import QueueDefinition
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, sync_group_devices
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.configuration.profile_keys import resolve_phone_keys
 
     state = physical_flow
     data = normalize_group_data({"kind": "queue", "name": "Support", "extension": "700"}, identity="stable-queue")

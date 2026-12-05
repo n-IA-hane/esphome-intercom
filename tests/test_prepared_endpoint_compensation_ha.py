@@ -38,7 +38,7 @@ class Endpoint:
 @pytest.mark.parametrize("uas", [False, True])
 @pytest.mark.parametrize("accepted_published", [False, True])
 async def test_compensation_returns_full_actual_answer_without_publishing_it(uas, accepted_published):
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
 
     previous, candidate, actual = contract(40000), contract(41000), contract(42000, video=None)
     endpoint = Endpoint(previous, actual)
@@ -71,7 +71,7 @@ async def test_compensation_returns_full_actual_answer_without_publishing_it(uas
 
 @pytest.mark.parametrize("uas", [False, True])
 async def test_reverse_sequence_uses_exact_fresh_compensation_identity(uas):
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
 
     previous, first, fresh, actual = (contract(port) for port in (40000, 41000, 42000, 43000))
     endpoint = Endpoint(fresh, actual)
@@ -87,7 +87,7 @@ async def test_reverse_sequence_uses_exact_fresh_compensation_identity(uas):
 
 @pytest.mark.parametrize("uas", [False, True])
 async def test_late_compensation_does_not_touch_a_different_current_dialog(uas):
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
 
     previous, candidate, newer = contract(40000), contract(41000), contract(42000)
     endpoint = Endpoint(newer, contract(43000))

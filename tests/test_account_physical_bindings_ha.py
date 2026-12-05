@@ -20,7 +20,7 @@ pytestmark = pytest.mark.ha
 
 
 def test_unassigned_inventory_has_no_implicit_line_or_account():
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
 
     data = normalize_physical_phone({"name": "Unassigned", "mac": "001122334455",
                                      "profile_id": "fanvil/x3u-pro", "lines": [], "keys": []})
@@ -44,10 +44,13 @@ async def test_discovery_editor_can_save_unassigned_without_creating_an_account(
 async def test_inverse_picker_limits_each_device_and_preserves_legacy_rest_rows(physical_flow):
     import json
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.physical_phone import (
-        account_physical_bindings_selector, account_physical_bindings_from_form,
-        async_account_physical_binding_options, async_prepare_account_bindings, normalize_physical_phone,
+    from custom_components.voip_stack.ha.configuration.physical_phone import (
+        account_physical_bindings_selector,
+        account_physical_bindings_from_form,
+        async_account_physical_binding_options,
+        normalize_physical_phone,
     )
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
 
     state = physical_flow
     phones = []
@@ -73,7 +76,7 @@ async def test_inverse_picker_limits_each_device_and_preserves_legacy_rest_rows(
 
 
 async def test_last_unbind_invalidates_old_credentials_and_serves_owned_disable_only(cached_physical_config):
-    from custom_components.voip_stack.physical_phone import normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
 
     state = cached_physical_config
     manager, old = state.manager, state.data
@@ -113,10 +116,12 @@ async def test_unassigned_hardware_context_needs_no_registrar_or_ldap(cached_phy
 
 async def test_inverse_account_edits_are_staged_and_keep_other_account_slots(physical_flow):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.physical_phone import (
-        account_physical_bindings, apply_account_bindings, async_prepare_account_bindings,
+    from custom_components.voip_stack.ha.configuration.physical_phone import (
+        account_physical_bindings,
+        apply_account_bindings,
         normalize_physical_phone,
     )
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
 
     state = physical_flow
     phone = normalize_physical_phone({"name": "Desk", "mac": "001122334455",
@@ -136,7 +141,8 @@ async def test_inverse_account_edits_are_staged_and_keep_other_account_slots(phy
 
 async def test_inverse_account_edit_cannot_overwrite_another_account_slot(physical_flow):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.physical_phone import async_prepare_account_bindings, normalize_physical_phone
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
+    from custom_components.voip_stack.ha.configuration.physical_phone import normalize_physical_phone
 
     state = physical_flow
     phone = normalize_physical_phone({"name": "Desk", "mac": "001122334455",

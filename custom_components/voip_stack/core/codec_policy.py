@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .media.codecs import CODECS
+from .rtp_codecs import CODECS
 
 DEFAULT_AUDIO_CODECS = ("OPUS", "G722", "PCMA", "PCMU", "L16", "L24", "PCM")
 AUDIO_CODECS = DEFAULT_AUDIO_CODECS + tuple(name for name in CODECS if name not in DEFAULT_AUDIO_CODECS)

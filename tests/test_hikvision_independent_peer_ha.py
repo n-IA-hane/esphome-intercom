@@ -1,5 +1,11 @@
 """Issue 165's registered incoming PCMU witness through a real SIPp process."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import hashlib
 import json
@@ -7,20 +13,18 @@ import os
 from pathlib import Path
 import shlex
 import socket
-import struct
 import subprocess
 
 import pytest
 
-from custom_components.voip_stack import audio_ws_view
-from custom_components.voip_stack.audio_ws import decode_audio_frame
-from custom_components.voip_stack.endpoint_routing import roster_from_peers
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import dump_roster_json
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from tests.test_community_independent_peer_ha import (
-    BrowserSink, captured_peer_tone, feed_browser_tone, media_pcap, registration_scenario, start_capture,
+    BrowserSink, assert_station_pcm, captured_peer_tone, media_pcap, registration_scenario, start_capture,
 )
+from tests.native_document_test_inputs import answer_call, drain_tasks, register_documents
 from tests.test_sip_capabilities_ha import wait_until
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks
 
@@ -74,9 +78,9 @@ Content-Length: 0
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_hikvision_reported_registered_incoming_40ms_after_20ms_sdp(trunks, tmp_path):
+async def test_hikvision_reported_registered_incoming_40ms_after_20ms_sdp(trunks, tmp_path, hass_admin_user):
     lab = trunks
-    from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs = {}
     lab.runtime.trunk_config = {}
@@ -89,7 +93,7 @@ async def test_hikvision_reported_registered_incoming_40ms_after_20ms_sdp(trunks
     lab.runtime.endpoints.register(browser_endpoint)
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="door", name="Community door",
         username="door", kind=EndpointKind.SIP_ACCOUNT))
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount("door", "Community door", "isolated-test-only")])
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -108,9 +112,10 @@ async def test_hikvision_reported_registered_incoming_40ms_after_20ms_sdp(trunks
     capture = start_capture(evidence)
     result["capture_pid"] = capture.pid
     peer = None
-    media_task = None
-    feed_task = None
+    tasks = []
     browser = BrowserSink()
+    document_id = "community-media-owner"
+    context = await register_documents(lab, (browser_endpoint,), hass_admin_user, (document_id,))
     try:
         registered = await asyncio.to_thread(subprocess.run, [*command, remote, "-sf", str(register),
             "-i", "127.0.0.1", "-p", str(peer_port), "-m", "1", "-timeout", "4s", "-nostdin",
@@ -134,32 +139,16 @@ async def test_hikvision_reported_registered_incoming_40ms_after_20ms_sdp(trunks
         result["peer_pid"] = peer.pid
         await wait_until(lambda: lab.runtime.endpoints.require(browser_endpoint.endpoint_id).active_call_id)
         call_id = lab.runtime.endpoints.require(browser_endpoint.endpoint_id).active_call_id
-        await lab.hass.services.async_call("voip_stack", "answer", {"device_id": browser_endpoint.device_id,
-            "call_id": call_id, "media_client_id": "community-media-owner"}, blocking=True)
-        session = audio_ws_view._active_softphone_media_session(lab.hass, browser_endpoint.endpoint_id)
+        session = lab.calls.get_session(call_id)
         assert session is not None
-        assert (session.recv_format.encoding, session.recv_format.payload_type, session.recv_format.frame_ms) == ("PCMU", 0, 20)
-        assert session.recv_format.max_frame_ms >= 40
-        media_task = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, session,
-            endpoint_id=browser_endpoint.endpoint_id))
-        await asyncio.wait_for(browser.ready.wait(), 2)
-        feed_task = asyncio.create_task(feed_browser_tone(browser, session.send_format.audio_format))
-        frames = [decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 2)) for _ in range(40)]
-        received = b"".join(frames)
-        assert all(len(frame) == 320 for frame in frames)
-        assert received == expected
-        samples = struct.unpack("<%dh" % (len(received) // 2), received)
-        crossings = [index for index in range(1, len(samples)) if samples[index - 1] <= 0 < samples[index]]
-        tone = 8000 * (len(crossings) - 1) / (crossings[-1] - crossings[0])
-        assert abs(tone - 500) < 1
-        (evidence / "browser-received.s16le").write_bytes(received)
-        result.update(received_frames=len(frames), received_samples=len(samples), measured_tone_hz=tone)
-        feed_task.cancel()
-        await asyncio.gather(feed_task, return_exceptions=True)
-        feed_task = None
-        await browser.messages.put(None)
-        await asyncio.wait_for(media_task, 2)
-        media_task = None
+        await answer_call(lab, session, browser_endpoint, document_id, context, tasks,
+            boundary=browser)
+        native = lab.calls.get_leg_media(call_id, call_id).audio
+        wire = native.contract.recv_format
+        assert (wire.encoding, wire.payload_type, wire.frame_ms) == ("PCMU", 0, 20)
+        result.update(await assert_station_pcm(browser, native, expected, evidence))
+        browser.force_close()
+        await drain_tasks(tasks)
         await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": browser_endpoint.device_id,
             "call_id": call_id}, blocking=True)
         await wait_until(lambda: not lab.calls.sessions)
@@ -167,17 +156,13 @@ async def test_hikvision_reported_registered_incoming_40ms_after_20ms_sdp(trunks
         assert registrar.registered_contacts("door")[0] is binding
         assert not lab.calls.endpoint_claims_snapshot()
         assert not lab.calls.relays_snapshot()
-        assert not lab.calls.sip_clients_snapshot()
+        assert not sip_calls.sip_clients_snapshot(lab.calls)
         assert not lab.calls.client_watchers_snapshot()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         result["resources_zero"] = result["passed"] = True
     finally:
-        if feed_task is not None:
-            feed_task.cancel()
-            await asyncio.gather(feed_task, return_exceptions=True)
-        if media_task is not None:
-            await browser.messages.put(None)
-            await asyncio.wait_for(media_task, 2)
+        browser.force_close()
+        await drain_tasks(tasks)
         active = lab.runtime.endpoints.require(browser_endpoint.endpoint_id).active_call_id
         if active:
             await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": browser_endpoint.device_id,

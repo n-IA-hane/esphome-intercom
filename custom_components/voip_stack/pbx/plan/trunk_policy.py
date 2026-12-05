@@ -1,0 +1,71 @@
+"""Trunk selection and per-account outbound permissions for the dial plan."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping
+from typing import TYPE_CHECKING
+
+from ..call.origin import CallPermissions
+
+if TYPE_CHECKING:
+    from ..call.session import CallSession
+    from ..call.registry import CallRegistryOperations
+
+
+CONF_TRUNK_INBOUND_DEFAULT_TARGET = "trunk_inbound_default_target"
+
+
+def trunk_default_target(config: Mapping[str, object], *, default: str = "") -> str:
+    """Read the selected trunk destination, preserving an explicit empty target."""
+    return str(config.get(CONF_TRUNK_INBOUND_DEFAULT_TARGET, default) or "").strip()
+
+
+def inbound_trunk_destination(config: Mapping[str, object], *, default: str = "HA") -> str:
+    """Retain the saved unknown-number decision across older trunk schemas."""
+    policy = str(config.get("trunk_inbound_unknown_target") or "fallback").strip()
+    if policy not in {"fallback", "reject"}:
+        raise ValueError("Invalid legacy trunk unknown-number policy")
+    if policy == "reject":
+        return ""
+    return trunk_default_target(config, default=default)
+
+
+def outbound_trunk_identity(
+    *, requested: str | None, inherited: str, phone_preference: str, default: str
+) -> str:
+    """Keep the first selected line even when it cannot complete the call."""
+    if requested is not None:
+        return requested
+    return inherited or phone_preference or default
+
+
+EXTERNAL_CALL_BLOCKED_ENDPOINTS = "external_call_blocked_endpoints"
+
+
+def external_call_denied(config: Mapping[str, object], *endpoint_ids: str, session: CallSession | None = None) -> str:
+    """Return a restricted stable phone identity, never match caller display text."""
+    blocked = config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())
+    if not isinstance(blocked, Collection):
+        raise TypeError("Blocked endpoint identities must be a collection")
+    return CallPermissions.for_session(session).denied(
+        tuple(identity for identity in blocked if isinstance(identity, str)), *endpoint_ids)
+
+
+def registry_external_call_denied(config: Mapping[str, object], calls: CallRegistryOperations | None,
+                                  call_id: str, *endpoint_ids: str) -> str:
+    """Follow canonical call owners, including source links expressed as legs."""
+    if denied := external_call_denied(config, *endpoint_ids):
+        return denied
+    seen = set()
+    while calls is not None and call_id:
+        session_id = calls.resolve_session_id(call_id)
+        if session_id in seen:
+            break
+        seen.add(session_id)
+        session = calls.get_session(session_id)
+        if session is None:
+            break
+        if denied := external_call_denied(config, session=session):
+            return denied
+        call_id = session.relations.source_call_id
+    return ""

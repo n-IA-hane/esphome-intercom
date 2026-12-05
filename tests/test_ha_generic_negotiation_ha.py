@@ -1,20 +1,29 @@
 """Public HA origination negotiates generic peers beyond preference tuples."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 import asyncio
 import re
 import socket
 import struct
-from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack import softphone_originate
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import dump_roster_json
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
 from .test_sip_capabilities_ha import lab as lab, trunks as trunks, wait_until
 
@@ -153,7 +162,10 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
     monkeypatch,
     discovery_known,
     record_property,
+    hass_admin_user,
 ):
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
+
     lab = trunks
     browser = PhoneEndpoint(
         endpoint_id="browser:generic",
@@ -163,7 +175,7 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
         availability="available",
     )
     lab.runtime.endpoints.register(browser)
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts(
         [*registrar.accounts.values(), SipAccount("caps", "Caps", "fixture-only")]
@@ -174,17 +186,15 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
         lambda: GenericRegisteredPeer(discovery_known, media.getsockname()[1]),
         local_addr=("127.0.0.1", 0),
     )
-    monkeypatch.setattr(
-        softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1")
-    )
-    monkeypatch.setattr(
-        softphone_originate, "_resolve_target_device", AsyncMock(return_value=None)
-    )
     client = None
+    tasks = []
 
     def current_client():
         call_id = lab.runtime.endpoints.require(browser.endpoint_id).active_call_id
-        return lab.calls.sip_client_for(call_id) if call_id else None
+        session = lab.calls.get_session(call_id) if call_id else None
+        clients = tuple(leg.dialog for leg in session.legs.values()
+            if leg.dialog is not None) if session is not None else ()
+        return clients[0] if len(clients) == 1 else None
 
     try:
         await register_generic_peer(lab, peer)
@@ -198,30 +208,25 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
             assert binding.capabilities["sip_audio_tx_formats"] == ["L16/8000/1"]
             assert binding.capabilities["sip_audio_rx_formats"] == ["L16/8000/1/32"]
         assert not lab.calls.sessions
-        lab.roster.extend(registrar.registered_roster_entries())
-        lab.hass.states.async_set(
-            "sensor.voip_phonebook",
-            "ready",
-            {
-                "roster_json": dump_roster_json(lab.roster),
-            },
+        document_id = 'generic-peer-document'
+        context = await register_documents(
+            lab, (browser,), hass_admin_user, (document_id,)
         )
-        await lab.hass.services.async_call(
-            "voip_stack",
-            "call",
-            {
-                "device_id": browser.device_id,
-                "destination": "caps",
-            },
-            blocking=True,
+        session, document, command = await begin_call(
+            lab, browser, 'caps', document_id, context, tasks
         )
+        await command
         await wait_until(
             lambda: (
                 (active := current_client()) is not None and active.dialog is not None
             )
         )
+        await wait_until(lambda: session.answer_committed)
         client = current_client()
         dialog = client.dialog
+        assert session.committed_state.answer_committed
+        assert document_audio_port(find_document_participant(session, browser.endpoint_id)) is document.media.frame_audio
+        assert document.media.frame_audio.attachment.current
         await asyncio.wait_for(peer.acked.wait(), 2)
         assert len(peer.offers) == len(peer.answers) == 1
         record_property("wire_options_status", 200 if discovery_known else 405)
@@ -270,14 +275,15 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
             "hangup",
             {
                 "device_id": browser.device_id,
-                "call_id": dialog.call_id,
+                "call_id": session.call_id,
             },
             blocking=True,
+            context=context,
         )
         await asyncio.wait_for(peer.bye.wait(), 2)
         await wait_until(lambda: not lab.calls.sessions)
         assert not lab.runtime.endpoints.require(browser.endpoint_id).active_call_id
-        assert not lab.calls.sip_clients_snapshot()
+        assert not sip_calls.sip_clients_snapshot(lab.calls)
         assert not lab.calls.client_watchers_snapshot()
         assert not lab.calls.leg_index
         assert not any(lab.runtime.media.active_sessions.values())
@@ -295,6 +301,8 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
                     "call_id": call_id,
                 },
                 blocking=True,
+                context=context,
             )
+        await drain_tasks(tasks)
         transport.close()
         media.close()

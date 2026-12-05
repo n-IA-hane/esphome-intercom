@@ -1,5 +1,7 @@
 """Direction-only offers retain the committed codec and parameter provenance."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import replace
 
 import pytest
@@ -9,7 +11,7 @@ from .voip_phase1_support import audio_format, sdp
 
 def local_description(*formats):
     audio = [audio_format.AudioFormat(8000)]
-    return sdp.build_offer_directional(
+    return media_inputs.build_offer_directional(
         "192.0.2.10", "192.0.2.10", 41000, audio, audio,
         video_port=41002, video_formats=tuple(formats), video_direction="sendrecv",
     )

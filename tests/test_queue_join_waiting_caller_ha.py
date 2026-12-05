@@ -1,5 +1,11 @@
 """Public agent login wakes an already waiting caller and retains duplex audio."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -13,17 +19,18 @@ from homeassistant.core import Context
 from homeassistant.helpers import entity_registry as er
 import pytest
 
-from custom_components import voip_stack
-from custom_components.voip_stack import audio_ws_view, services
-from custom_components.voip_stack.audio_ws import encode_audio_frame
-from custom_components.voip_stack.call_queues import async_set_queue_agent_state
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame
+from custom_components.voip_stack.ha.services.queue import async_set_queue_agent_state
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.audio_format import parse_audio_format_token
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner, async_release_media_owner
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.ha.configuration.store import config_entry
 
+from .browser_document_test_inputs import connect_browser
+from .native_document_test_inputs import ready_audio
 from .test_automation_originate_ha import assert_call_resources_released
 from .test_browser_paging_ha import Browser
 from .test_queue_call_ha import (
@@ -35,6 +42,8 @@ pytestmark = pytest.mark.ha
 
 
 class QueueBrowser(Browser):
+    send_ready = Browser.ready
+
     async def close(self, **_kwargs):
         self.force_close()
 
@@ -78,10 +87,13 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
     for peer in lab.phones:
         peer.auto_answer = False
     endpoint = lab.runtime.endpoints.require("bedroom0")
+    contact = None
     if agent_kind == "browser":
         endpoint = PhoneEndpoint(endpoint_id="joining-browser", name="Joining browser", username="joining-browser",
             device_id="joining-browser-device", kind=EndpointKind.BROWSER, availability="available")
         lab.runtime.endpoints.register(endpoint)
+        contact = connect_browser(lab.runtime, endpoint.endpoint_id, document_id="joining-agent",
+            user_id=hass_admin_user.id)
         lab.roster.append(RosterEntry(endpoint.name, metadata={"local_ha": True,
             "endpoint_id": endpoint.endpoint_id, "endpoint_kind": "browser"}))
         lab.runtime.directory.replace(lab.roster)
@@ -117,6 +129,7 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
     session = lab.calls.get_session(client.dialog_ids.call_id)
     application = lab.calls.resource_for(session.call_id, "queue")
     worker = None
+    tasks = []
     try:
         await wait_until(lambda: application.answered and not application.ticket.changed.is_set())
         assert session.owner == "queue" and session.live
@@ -160,34 +173,27 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
         else:
             async with asyncio.timeout(2):
                 await wait_until(lambda: lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") == "ringing")
-            forwarding = lab.calls.task_for(session.call_id, "forward")
-            await lab.hass.services.async_call("voip_stack", "answer", {
+            assert application.waiter is not None
+            queue_owner = application.waiter
+            answer = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
                 "device_id": endpoint.device_id, "call_id": session.call_id, "media_client_id": "joining-agent",
-            }, blocking=True, context=context)
-            await wait_until(lambda: lab.calls.resource_for(session.call_id,
-                f"softphone_media_endpoint:{endpoint.endpoint_id}") is not None)
-            live = audio_ws_view._active_softphone_media_session(lab.hass, endpoint.endpoint_id)
-            playback = lab.calls.resource_for(session.call_id, "browser_playback")
+            }, blocking=True, context=context))
+            tasks.append(answer)
             browser = QueueBrowser()
-            owner_key = f"{endpoint.endpoint_id}|{session.call_id}"
-            owner = MediaWebSocketOwner(websocket=browser, client_id="joining-agent")
-            lab.runtime.media.owners_for("audio")[owner_key] = owner
-            playback.attach(browser)
-
-            async def run_browser():
-                try:
-                    await audio_ws_view._run_audio_session(lab.hass, browser, live,
-                        endpoint_id=endpoint.endpoint_id, playback=playback,
-                        handoff_requested=owner.handoff_requested)
-                finally:
-                    playback.detach(browser)
-                    await async_release_media_owner(lab.runtime.media.owners_for("audio"),
-                        lab.runtime.media.owner_lock_for("audio"), owner_key, owner)
-
-            worker = asyncio.create_task(run_browser())
-            await wait_until(lambda: bool(browser.contracts))
-            browser.ready()
-            assert (await asyncio.wait_for(asyncio.shield(forwarding), 2)).status == "connected"
+            document = await ready_audio(lab, endpoint.endpoint_id, "joining-agent", tasks,
+                call_id=session.call_id, command=answer, boundary=browser)
+            worker = document.worker
+            await asyncio.wait_for(answer, 2)
+            await asyncio.wait_for(asyncio.shield(queue_owner), 2)
+            relay = lab.calls.resource_for(session.call_id, "relay")
+            assert session.answer_committed and relay.connected
+            assert document.media.frame_audio is document_audio_port(find_document_participant(session, endpoint.endpoint_id,
+                media_client_id="joining-agent"))
+            assert document.media.frame_audio.document.owner is document.owner
+            ticket = application.ticket
+            assert ticket.connected_at is not None
+            assert lab.calls.resource_for(session.call_id,
+                f"queue_conversation:{ticket.queue_id}:{ticket.entry_id}") == endpoint.endpoint_id
             await caller_audio(lab, client, audio, 2310)
             await wait_until(lambda: any(any(frame) for frame in browser.frames))
             received = next(frame for frame in browser.frames if any(frame))
@@ -215,6 +221,9 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
         await client.terminate()
         if session.live:
             await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
-        if worker is not None:
-            worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if contact is not None:
+            lab.runtime.browser_documents.withdraw(contact)

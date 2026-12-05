@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack import ldap_codec as codec
-from custom_components.voip_stack.ldap_server import LdapDirectoryServer, Limits, matches
-from custom_components.voip_stack.phone_directory import PhoneDirectory
-from custom_components.voip_stack.roster import RosterEntry, RosterError
+from custom_components.voip_stack.core.utilities import ldap_codec as codec
+from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer, Limits, matches
+from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, RosterError
 
 pytestmark = pytest.mark.ha
 BASE = "ou=phonebook,dc=voip"
@@ -511,3 +511,17 @@ async def test_optional_tls_listener_uses_standard_ssl_and_same_auth(socket_enab
         writer.close()
         await writer.wait_closed()
         await value.async_close()
+
+
+def test_unknown_v2_service_keeps_its_metadata_and_generic_ldap_category():
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json, parse_roster_json
+
+    metadata = {"virtual_endpoint": "future-service", "group_type": "ring", "future-key": {"item": 7}}
+    row, = parse_roster_json([{"id": "future", "name": "Future", "extension": "801", "metadata": metadata}])
+    directory = PhoneDirectory([row])
+    server = LdapDirectoryServer(directory, None)
+    dn, attributes = server._record(row)
+    assert row.service is None and row.addressing.service_label == "future-service"
+    assert attributes["ou"] == (b"service",) and ",ou=service," in dn
+    saved, = parse_roster_json(dump_roster_json([row]))
+    assert saved.metadata == metadata

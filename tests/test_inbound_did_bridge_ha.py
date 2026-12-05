@@ -1,5 +1,8 @@
 """Incoming DID wire reaches independent destinations through native HA routing."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -14,13 +17,14 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components import voip_stack
-from custom_components.voip_stack import services, trigger
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import rtp, sip
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
-from custom_components.voip_stack.runtime_data import sip_trunks
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
+from custom_components.voip_stack.ha.runtime.entry import sip_trunks
 
 from .test_automation_originate_ha import lab as lab
 from .test_trunk_calls_ha import trunks as trunks
@@ -31,13 +35,13 @@ pytestmark = pytest.mark.ha
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex_rtp(trunks, monkeypatch, caplog):
-    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.invite_router")
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.ha.sip.invite_router")
     lab = trunks
     hass, registry = lab.hass, lab.calls
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.sip_registrar import SipAccount
-    registrar = registry.component("registrar")
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    registrar = _integration_services(hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(),
         *(SipAccount(f"bedroom{index}", f"bedroom{index}", "fixture-only") for index in range(2))])
@@ -76,7 +80,7 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip="127.0.0.1",
                               local_sip_port=listener[1], trunk_id="did-provider")
     lab.runtime.trunk_configs["did-provider"] = config
-    registry.adopt_component("trunk:did-provider", provider, closer=provider.stop)
+    _integration_services(hass).adopt("trunk:did-provider", provider, closer=provider.stop)
     await services.async_register_services(hass, {
         "select_inbound_destination": voip_stack._handle_select_inbound_destination_service,
     })
@@ -155,7 +159,7 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
             assert snapshots[-1]["caller_number"] == caller
             assert snapshots[-1]["inbound_trunk_id"] == "did-provider"
             decisions = [record.getMessage() for record in caplog.records
-                         if record.name == "custom_components.voip_stack.invite_router"
+                         if record.name == "custom_components.voip_stack.ha.sip.invite_router"
                          and record.getMessage().endswith(f"[call_id={call_id}]")]
             identity_logs = [message for message in decisions if "received number" in message]
             assert len(identity_logs) == 1
@@ -202,7 +206,7 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
             async with asyncio.timeout(4):
                 while registry.sessions:
                     await asyncio.sleep(.001)
-            assert not lab.runtime.rtp_port_pool.get("used")
+            assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         await asyncio.gather(*tasks)
         assert len(snapshots) == 104
         assert all(client.ready for client in sip_trunks(hass).values())

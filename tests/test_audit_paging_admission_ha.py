@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 
-from custom_components.voip_stack import paging, automation_originate
+from custom_components.voip_stack.ha.services import paging
+from custom_components.voip_stack.ha.directory import application_targets
 from custom_components.voip_stack.core import rtp
 from .test_automation_originate_ha import lab as lab, tts_fixture
 from .test_paging_ha import manager, announce
@@ -14,7 +15,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("case", ["inherited-equal", "explicit-zero", "explicit-short", "saved-five"])
 async def test_paging_waits_for_admission_before_broadcast(lab, monkeypatch, case):
-    owner = manager(lab, monkeypatch)
+    owner = manager(lab)
     stream = tts_fixture(monkeypatch, lab)
     jobs = []
     start = owner.start
@@ -77,12 +78,12 @@ async def test_paging_waits_for_admission_before_broadcast(lab, monkeypatch, cas
 
 
 async def test_paging_targets_share_one_job_route_preparation(lab, monkeypatch):
-    manager(lab, monkeypatch)
+    manager(lab)
     tts_fixture(monkeypatch, lab)
     calls = {"peers": 0, "roster": 0, "advertise": 0}
-    old_peers = automation_originate.async_build_peer_snapshot
-    old_roster = automation_originate.roster_from_peers
-    old_advertise = automation_originate.async_advertise_host
+    old_peers = application_targets.async_build_peer_snapshot
+    old_roster = application_targets.roster_from_peers
+    old_advertise = application_targets.async_advertise_host
     async def peers(*args, **kwargs):
         calls["peers"] += 1
         return await old_peers(*args, **kwargs)
@@ -92,9 +93,9 @@ async def test_paging_targets_share_one_job_route_preparation(lab, monkeypatch):
     async def advertise(*args, **kwargs):
         calls["advertise"] += 1
         return await old_advertise(*args, **kwargs)
-    monkeypatch.setattr(automation_originate, "async_build_peer_snapshot", peers)
-    monkeypatch.setattr(automation_originate, "roster_from_peers", roster)
-    monkeypatch.setattr(automation_originate, "async_advertise_host", advertise)
+    monkeypatch.setattr(application_targets, "async_build_peer_snapshot", peers)
+    monkeypatch.setattr(application_targets, "roster_from_peers", roster)
+    monkeypatch.setattr(application_targets, "async_advertise_host", advertise)
     result = await paging.async_announce(announce(lab))
     print({"paging_targets": len(result["targets"]), "preparation_calls": calls})
     assert result["state"] == "completed"

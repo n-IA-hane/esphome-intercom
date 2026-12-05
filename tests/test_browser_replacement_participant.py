@@ -1,170 +1,203 @@
-"""Replacement admission keeps the actual live browser participation.
+"""Replacement selects current membership through the common transfer core.
 
-These tests use the real session, registry, claims and replacement membership.
-The browser admission tests stop before media preparation; they open no sockets
-and do not stand in for the native HA/Chromium handoff witness.
+The six historical browser cases retain their identity, ambiguity and rollback
+assertions. Reference ports exercise real Call/driver/media ownership without
+SIP or HA. The former ``sip_backed`` record is now explicitly unbound history:
+a dialog field alone does not grant participation authority. SIP status mapping
+and actual Replaces signaling remain covered by the native transfer tests.
 """
 
-import importlib
-from pathlib import Path
-import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
+
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.bridge.participation import select_participant
+from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
+from custom_components.voip_stack.pbx.call.phases import LegKind, LegPhase
+from custom_components.voip_stack.pbx.call.session import CallLeg
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.pbx.transfer import PreparedTransferConnection, attended_transfer
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from tests.support.reference_driver import BackendFactory, PortDriver
 
 
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture
-def replacement_modules(monkeypatch):
-    package_name = "voip_stack_browser_replacement_participant_test"
-    package = ModuleType(package_name)
-    package.__path__ = [str(Path(__file__).resolve().parents[1]
-                           / "custom_components" / "voip_stack")]
-    monkeypatch.setitem(sys.modules, package_name, package)
+async def conversations(*, history="closed", duplicate=False):
+    directory = EndpointRegistry()
+    directory.register(PhoneEndpoint("browser", "Browser", kind="browser", availability="available"))
+    registry = CallRegistry(allow_dark_sessions=True)
+    registry.bind_endpoint_registry(directory)
+    factory = registry.connection_factory = BackendFactory()
 
-    def install(name, **values):
-        module = ModuleType(f"{package_name}.{name}")
-        module.__dict__.update(values)
-        monkeypatch.setitem(sys.modules, module.__name__, module)
+    def participant(session, identity, role, endpoint_id=""):
+        registry.observe_leg(session.call_id, identity, kind=LegKind.SIP, role=role, state="in_call", endpoint_id=endpoint_id)
+        leg = session.legs[identity]
+        return leg.bind_driver(PortDriver(registry, session, leg))
 
-    def forbidden_allocation(*_args, **_kwargs):
-        raise AssertionError("The rejected participant reached media allocation")
-
-    install("call_projection", publish_phone_projection=lambda *_args, **_kwargs: None)
-    install("media_ports", allocate_sip_rtp_port=forbidden_allocation,
-            reserve_sip_video_media=forbidden_allocation)
-    install("media_reservation", release_media_reservation=lambda _descriptor: None)
-    install("endpoint_lifecycle", call_registry=lambda hass: hass.calls)
-    install("sip_runtime", sip_servers=lambda _hass: ())
-    records = importlib.import_module(f"{package_name}.sip_server_state")
-    install("sip_listener", SipInviteResult=records.SipInviteResult)
-    modules = SimpleNamespace(**{name: importlib.import_module(f"{package_name}.{name}")
-        for name in ("endpoint_session", "endpoint_registry", "phone_endpoint",
-                     "pbx_runtime", "call_replaces", "browser_replacement")})
-    yield modules
-    for name in tuple(sys.modules):
-        if name.startswith(package_name + "."):
-            monkeypatch.delitem(sys.modules, name, raising=False)
-
-
-def conversations(modules, *, history="closed", duplicate=False):
-    sessions = modules.endpoint_session
-    phones = modules.phone_endpoint
-    directory = modules.endpoint_registry.EndpointRegistry()
-    directory.register(phones.PhoneEndpoint(endpoint_id="browser", name="Browser",
-        kind=phones.EndpointKind.BROWSER, availability=phones.EndpointAvailability.AVAILABLE,
-        capabilities=frozenset({"audio"})))
-    calls = modules.pbx_runtime.SipEndpointRuntime(allow_dark_sessions=True)
-    calls.bind_endpoint_registry(directory)
-    original = calls.upsert("C1", state="in_call", owner="bridge")
-    source = original.add_leg(sessions.CallLeg("old-source", sessions.LegKind.SIP,
-        phase=sessions.LegPhase.ANSWERED, dialog=SimpleNamespace(
-            dialog_ids=SimpleNamespace(call_id="old-source", local_tag="local", remote_tag="remote"),
-            dialog=object(), incoming_refer_dialog=None, _incoming_refer_task=None, _closing=False)))
-    consultation = calls.upsert("C2", state="in_call", owner="bridge",
-                                dest_endpoint_id="browser")
-    historic = consultation.add_leg(sessions.CallLeg("browser:history", sessions.LegKind.BROWSER,
-        endpoint_id="browser", phase=(sessions.LegPhase.CLOSING if history == "closing"
-            else sessions.LegPhase.ANSWERED if history == "sip_backed" else sessions.LegPhase.CLOSED),
-        dialog=object() if history == "sip_backed" else None))
-    active = consultation.add_leg(sessions.CallLeg("browser:current", sessions.LegKind.BROWSER,
-        endpoint_id="browser", phase=sessions.LegPhase.ANSWERED, state="in_call"))
+    original = registry.upsert("C1", state="in_call")
+    source = participant(original, "retained-source", "caller")
+    departing = participant(original, "departing-original", "callee")
+    consultation = registry.upsert("C2", state="in_call")
+    operator = participant(consultation, "consultation-operator", "caller")
+    historic = consultation.add_leg(CallLeg("browser:history", LegKind.BROWSER,
+        endpoint_id="browser", role="callee", dialog=object() if history == "sip_backed" else None))
+    historic.observe("in_call" if history == "sip_backed" else "cancelled",
+        LegPhase.ANSWERED if history == "sip_backed" else LegPhase(history))
+    if history != "sip_backed":
+        historic.bind_driver(PortDriver(registry, consultation, historic))
+    active = participant(consultation, "browser:current", "callee", "browser")
+    relays = []
+    for session, left, right in ((original, source, departing), (consultation, operator, active)):
+        prepared = await prepare_participant_connection(session, left, right)
+        prepared.commit()
+        await prepared.complete()
+        relays.append(prepared.relay)
     if duplicate:
-        consultation.add_leg(sessions.CallLeg("browser:duplicate", sessions.LegKind.BROWSER,
-            endpoint_id="browser", phase=sessions.LegPhase.ANSWERED, state="in_call"))
-    assert calls.claim_endpoint(consultation.call_id, "browser", role="destination")
-    descriptor = {"endpoint_id": "browser", "media_client_id": "answered-document"}
-    calls.own_resource(consultation.call_id, "softphone_media:C2", descriptor, lambda _reason: None)
-    grant = modules.call_replaces.ReplacementGrant(original, consultation, "retained-source", None)
-    grant.attach()
-    invite = SimpleNamespace(call_id="new-wire", trunk_id="")
-    return SimpleNamespace(calls=calls, original=original, consultation=consultation,
-        source=source, historic=historic, active=active, grant=grant, invite=invite,
-        hass=SimpleNamespace(calls=calls), runtime=SimpleNamespace(sip=calls, endpoints=directory))
+        participant(consultation, "browser:duplicate", "callee", "browser")
+    return SimpleNamespace(registry=registry, directory=directory, factory=factory,
+        original=original, consultation=consultation, source=source, departing=departing,
+        operator=operator, historic=historic, active=active, relays=tuple(relays))
 
 
-class PreparationReached(Exception):
-    """Stop before socket/media allocation while observing the admitted object."""
+def assert_memberships_retained(context, original_legs, consultation_legs):
+    original, consultation = context.original, context.consultation
+    assert original.legs == original_legs and consultation.legs == consultation_legs
+    assert original.live and consultation.live
+    assert context.registry.control_session("C1") is original
+    assert context.registry.control_session("C2") is consultation
+    assert context.active.session is consultation
+    assert not original.retired_signaling_ids and not original.absorbed_call_ids
+    assert not consultation.absorbed_into_call_id
+    assert context.directory.require("browser").active_call_id == "C2"
+    for session, relay in zip((original, consultation), context.relays, strict=True):
+        assert context.registry.resource_for(session.call_id, "relay") is relay
+        assert relay.stops == 0
+        assert all(attachment.current for attachment in relay.media_connection.attachments)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("history", ["closed", "closing", "sip_backed"])
-async def test_browser_replacement_selects_live_participant_after_history(
-    replacement_modules, monkeypatch, history,
-):
-    modules = replacement_modules
-    context = conversations(modules, history=history)
-    selected = []
-
-    def prepare(_hass, _runtime, _invite, _grant, destination):
-        selected.append(destination)
-        raise PreparationReached
-
-    monkeypatch.setattr(modules.call_replaces, "ReplacementParticipants", prepare)
+async def test_browser_replacement_selects_live_participant_after_history(history):
+    context = await conversations(history=history)
+    original_legs, consultation_legs = dict(context.original.legs), dict(context.consultation.legs)
+    prepared = None
     try:
-        with pytest.raises(PreparationReached):
-            await modules.browser_replacement.prepare_browser_replacement(
-                context.hass, context.runtime, context.invite, "127.0.0.1",
-                context.consultation, context.grant)
-        assert selected == [context.active]
-        assert context.consultation.legs[context.historic.leg_id] is context.historic
-        assert context.consultation.legs[context.active.leg_id] is context.active
-        assert context.runtime.endpoints.require("browser").active_call_id == "C2"
-        assert not context.original.absorbed_call_ids
+        destination = select_participant(context.consultation, peer_of=context.operator.leg_id)
+        assert destination is context.active.leg
+        assert select_participant(context.consultation, endpoint_id="browser") is destination
+        prepared = PreparedTransferConnection(context.original,
+            context.source, destination.driver, authorize=lambda: True)
+        await prepared.prepare()
+        assert prepared.destination_driver is context.active
+        assert len(context.factory.prepared) == 3
+        assert_memberships_retained(context, original_legs, consultation_legs)
+        context.source.port.dispatch(b"retained audio during preparation", None)
+        context.operator.port.dispatch(b"consultation audio during preparation", None)
+        assert context.relays[0].received == [b"retained audio during preparation"]
+        assert context.relays[1].received == [b"consultation audio during preparation"]
+        assert prepared.prepared.relay.received == []
+        await prepared.rollback()
+        assert context.factory.prepared[-1].rollbacks == 1
+        assert_memberships_retained(context, original_legs, consultation_legs)
+        prepared = None
     finally:
-        await context.calls.shutdown()
+        if prepared is not None:
+            await prepared.rollback()
+        await context.registry.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_browser_replacement_rejects_ambiguous_live_participants_before_preparation(
-    replacement_modules, monkeypatch,
-):
-    modules = replacement_modules
-    context = conversations(modules, duplicate=True)
-
-    def forbidden_preparation(*_args):
-        raise AssertionError("An ambiguous participant reached preparation")
-
-    monkeypatch.setattr(modules.call_replaces, "ReplacementParticipants", forbidden_preparation)
+async def test_browser_replacement_rejects_ambiguous_live_participants_before_preparation():
+    context = await conversations(duplicate=True)
+    original_legs, consultation_legs = dict(context.original.legs), dict(context.consultation.legs)
+    notifications = []
+    unsubscribe = context.registry.subscribe_state(notifications.append)
     try:
-        result = await modules.browser_replacement.prepare_browser_replacement(
-            context.hass, context.runtime, context.invite, "127.0.0.1",
-            context.consultation, context.grant)
-        assert result.status == 488
-        assert not context.grant.current() and not context.grant.pending_call_id
-        assert context.runtime.endpoints.require("browser").active_call_id == "C2"
-        assert context.original.live and context.consultation.live
-        assert not context.original.absorbed_call_ids
+        with pytest.raises(RuntimeError, match="no unique selected participation"):
+            await attended_transfer(context.original, context.departing.leg,
+                context.consultation, consultation_operator=context.operator.leg, authorize=lambda: True)
+        assert len(context.factory.prepared) == 2, "Ambiguity must fail before media preparation"
+        assert not notifications
+        assert_memberships_retained(context, original_legs, consultation_legs)
     finally:
-        await context.calls.shutdown()
+        unsubscribe()
+        await context.registry.shutdown()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["closing", "closed"])
-async def test_prepared_replacement_rejects_destination_retirement_without_moving_calls(
-    replacement_modules, phase,
-):
-    modules = replacement_modules
-    context = conversations(modules)
-    participants = modules.call_replaces.ReplacementParticipants(context.hass, context.runtime,
-        context.invite, context.grant, context.active)
-    participants.stage()
+async def test_prepared_replacement_rejects_destination_retirement_without_moving_calls(phase):
+    context = await conversations()
+    original_legs, consultation_legs = dict(context.original.legs), dict(context.consultation.legs)
+    controls = context.original.control, context.consultation.control
+    prepared = PreparedTransferConnection(context.original,
+        context.source, context.active, authorize=lambda: True)
     try:
-        participants.validate()
-        context.active.phase = modules.endpoint_session.LegPhase(phase)
-        for action in (participants.validate, participants.commit):
-            with pytest.raises(RuntimeError, match="replacement dialog ownership changed"):
+        await prepared.prepare()
+        prepared.validate()
+        context.active.leg.observe("cancelled", LegPhase(phase))
+        for action in (prepared.validate, prepared.commit):
+            with pytest.raises(RuntimeError, match="participation has ended or moved"):
                 action()
-        assert context.original.legs[context.source.leg_id] is context.source
-        assert not context.original.retired_signaling_ids
-        assert not context.original.absorbed_call_ids
-        assert not context.consultation.absorbed_into_call_id
-        assert context.consultation.legs[context.active.leg_id] is context.active
-        assert context.runtime.endpoints.require("browser").active_call_id == "C2"
-        assert context.original.live and context.consultation.live
+        assert (context.original.control, context.consultation.control) == controls
+        assert_memberships_retained(context, original_legs, consultation_legs)
+        await prepared.rollback()
+        assert context.factory.prepared[-1].rollbacks == 1
+        assert_memberships_retained(context, original_legs, consultation_legs)
+        assert context.original.legs[context.source.leg_id] is context.source.leg
+        assert context.consultation.legs[context.active.leg_id] is context.active.leg
     finally:
-        await participants.rollback()
-        assert context.invite.call_id not in context.original.legs
-        await context.calls.shutdown()
+        await context.registry.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_consultation_cannot_move_a_new_claim_for_the_same_browser():
+    context = await conversations()
+    registry = context.registry
+    original, consultation = context.original, context.consultation
+    prepared = PreparedTransferConnection(original, context.source, context.active)
+    try:
+        await prepared.prepare()
+        predecessor = registry.endpoint_claim_receipt(consultation.call_id, "browser")
+        assert predecessor is not None
+        assert registry.claim_endpoint(consultation.call_id, "browser", role=predecessor.role)
+        successor = registry.endpoint_claim_receipt(consultation.call_id, "browser")
+        assert successor is not None and successor is not predecessor
+
+        with pytest.raises(RuntimeError, match="account admission changed"):
+            prepared.commit()
+        assert successor.current
+        assert registry.endpoint_claim_receipt(original.call_id, "browser") is None
+        assert context.active.session is consultation
+        assert not consultation.absorbed_into_call_id
+        for session, relay in zip((original, consultation), context.relays, strict=True):
+            assert registry.resource_for(session.call_id, "relay") is relay
+            assert all(item.current for item in relay.media_connection.attachments)
+    finally:
+        await prepared.rollback()
+        await registry.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_transfer_preserves_a_new_unrelated_claim_on_the_retained_call():
+    context = await conversations()
+    registry = context.registry
+    original = context.original
+    prepared = PreparedTransferConnection(original, context.source, context.active)
+    try:
+        await prepared.prepare()
+        context.directory.register(PhoneEndpoint("other", "Other", kind="sip_account"))
+        assert registry.claim_endpoint(original.call_id, "other", role="destination")
+        other = registry.endpoint_claim_receipt(original.call_id, "other")
+        assert other is not None
+        prepared.commit()
+        outcome = await prepared.complete()
+        assert outcome.accepted and outcome.receipt.current
+        assert registry.endpoint_claim_receipt(original.call_id, "other") is other
+        assert other.current and context.directory.require("other").active_call_id == original.call_id
+    finally:
+        await prepared.rollback()
+        await registry.shutdown()

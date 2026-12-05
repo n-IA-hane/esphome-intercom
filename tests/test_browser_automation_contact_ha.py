@@ -1,49 +1,41 @@
 """Browser origination to a local application keeps the caller's perspective."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
-import socket
-from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot, softphone_originate
-from custom_components.voip_stack.automation_call import automation_call
-from custom_components.voip_stack.config_entry_runtime import async_refresh_directory
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.ha_bindings import HaCardBindings
-from custom_components.voip_stack.local_softphone_runtime import async_setup_local_softphone_bridge
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.store import store_manual_roster_entries
-from custom_components.voip_stack.websocket_api import CALL_EVENT, HA_SOFTPHONE_STATE_EVENT, _ha_softphone_state
+from custom_components.voip_stack.ha.automation.automation_call import automation_call
+from custom_components.voip_stack.ha.runtime.phonebook import async_refresh_directory
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
+from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT, HA_SOFTPHONE_STATE_EVENT
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
+from .native_document_test_inputs import (
+    DocumentBoundary, answer_call, begin_call, drain_tasks, exchange_pcm,
+    register_documents, until,
+)
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("handled", [False, True, "video"])
 async def test_account_calls_automation_contact_then_accepts_an_independent_incoming_call(
-    lab, monkeypatch, unused_tcp_port_factory, handled,
+    lab, handled, hass_admin_user,
 ):
-    """Exercise the card's public service, real SIP loopback and application owner."""
-    await lab.calls.shutdown()
-    lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
-    for _ in range(16):
-        port = unused_tcp_port_factory()
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                probe.bind(("127.0.0.1", port))
-        except OSError:
-            continue
-        break
-    else:
-        raise RuntimeError("No shared UDP/TCP port available")
-    lab.runtime.transport_config.update(sip_port=port, sip_registrar_enabled=True)
+    """Exercise public services, native documents and the actual application owner."""
     caller = PhoneEndpoint(endpoint_id="sip:account-caller", name="Account caller",
         username="account-caller", device_id="account-caller-device", kind=EndpointKind.SIP_ACCOUNT,
         availability="available", capabilities=frozenset({"audio", "dtmf", "video"}))
@@ -64,7 +56,7 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
     await bindings.async_start()
     assert bindings.has_binding(caller.endpoint_id)
     if handled == "video":
-        from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+        from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
         lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
             CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
         lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
@@ -74,14 +66,9 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
     lab.roster.append(contact)
     lab.runtime.directory.replace(lab.roster)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
-    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
-    monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-    assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
-    async_setup_local_softphone_bridge(lab.hass)
+    context = await register_documents(lab, (caller, next_caller), hass_admin_user,
+        ("caller-browser-owner", "next-browser-owner"))
+    tasks = []
     requested = asyncio.Event()
     connected = asyncio.Event()
     events, snapshots = [], []
@@ -103,10 +90,9 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
         # Registration changes rebuild the directory from saved contacts. Finish
         # that real refresh so this test cannot depend on task scheduling.
         await async_refresh_directory(lab.hass)
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": caller.device_id, "destination": contact.name,
-            "media_client_id": "caller-browser-owner", "send_video": handled == "video",
-        }, blocking=True)
+        session, source, command = await begin_call(lab, caller, contact.name,
+            "caller-browser-owner", context, tasks, send_video=handled == "video")
+        await command
         await asyncio.wait_for(requested.wait(), 2)
         state = _ha_softphone_state(lab.hass, caller.endpoint_id)
         call_id = state["call_id"]
@@ -125,59 +111,63 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
         assert requested_events[0]["call_id"] == call_id
         assert not any(event.get("scope") == "session" and event.get("direction") == "incoming"
             for event in events)
-        with pytest.raises(ServiceValidationError, match="handled by an application"):
+        control, media, revision = session.control, application.media, session.revision
+        with pytest.raises(ServiceValidationError, match="no longer ringing") as refused:
             await lab.hass.services.async_call("voip_stack", "answer", {
                 "device_id": caller.device_id, "call_id": call_id,
                 "media_client_id": "caller-browser-owner",
-            }, blocking=True)
+            }, blocking=True, context=context)
+        assert refused.value.translation_key == "call_not_ringing"
+        assert (session.control, application.media, session.revision) == (control, media, revision)
         assert not application.answered and session.owner == "automation"
         if handled:
-            # The receiving application may answer its own real SIP leg.
+            # The receiving application may answer its admitted source.
             await application.answer()
             await asyncio.wait_for(connected.wait(), 2)
             state = _ha_softphone_state(lab.hass, caller.endpoint_id)
             assert state["state"] == "in_call" and state["direction"] == "outgoing"
             assert not state["can_answer"]
-            if handled == "video":
-                client = lab.calls.sip_client_for(call_id)
-                async with asyncio.timeout(2):
-                    while client.dialog is None:
-                        await asyncio.sleep(.01)
-                assert client.video_formats, "The real caller must offer video"
-                assert client.dialog is not None and client.dialog.video_format is None
-                assert "m=video 0 " in lab.calls.resource_for(call_id, "preanswered")["early_answer_sdp"]
-                assert application.media.invite.video_format is None, "Application media must reflect its actual audio-only answer"
+            assert application.media.invite.video_format is None
+            assert source.media.frame_audio.attachment.current
+        # Native account media retains its frame port, without a synthetic UAC.
+        assert sip_calls.sip_client_for(lab.calls, call_id) is None
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+        assert not any(phone.invites for phone in lab.phones)
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": caller.device_id, "call_id": call_id,
-        }, blocking=True)
+        }, blocking=True, context=context)
         await asyncio.wait_for(session.terminated.wait(), 2)
+        await drain_tasks(tasks)
         assert_call_resources_released(lab)
 
         # A subsequent independent caller still offers Answer to this account.
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": next_caller.device_id, "destination": caller.name,
-            "media_client_id": "next-browser-owner",
-        }, blocking=True)
+        remote, local = DocumentBoundary(), DocumentBoundary()
+        incoming_session, _source, command = await begin_call(lab, next_caller, caller.name,
+            "next-browser-owner", context, tasks, boundary=remote, receive_video=False)
+        await until(lambda: _ha_softphone_state(lab.hass, caller.endpoint_id).get("state") == "ringing",
+            command=command)
         incoming = _ha_softphone_state(lab.hass, caller.endpoint_id)
         assert incoming["call_id"] != call_id
         assert (incoming["state"], incoming["direction"], incoming["role"], incoming["can_answer"]) == (
             "ringing", "incoming", "callee", True)
-        await lab.hass.services.async_call("voip_stack", "answer", {
-            "device_id": caller.device_id, "call_id": incoming["call_id"],
-            "media_client_id": "caller-browser-owner",
-        }, blocking=True)
+        await answer_call(lab, incoming_session, caller, "caller-browser-owner", context, tasks,
+            boundary=local, accept_video=False)
+        await command
+        await exchange_pcm(remote, local, 3600)
+        await exchange_pcm(local, remote, -2800)
         assert _ha_softphone_state(lab.hass, caller.endpoint_id)["state"] == "in_call"
         incoming_session = lab.calls.get_session(incoming["call_id"])
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": caller.device_id, "call_id": incoming["call_id"],
-        }, blocking=True)
+        }, blocking=True, context=context)
         await asyncio.wait_for(incoming_session.terminated.wait(), 2)
+        await drain_tasks(tasks)
         assert_call_resources_released(lab)
         assert not any(phone.invites for phone in lab.phones)
     finally:
         for unsubscribe in unsubs:
             unsubscribe()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         await bindings.async_close()
-        await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
+        await drain_tasks(tasks)

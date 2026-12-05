@@ -1,5 +1,7 @@
 """Explicit local offer contracts survive planning, wire serialization and RTP."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 import math
 import re
@@ -11,12 +13,104 @@ import pytest
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.core.media.payload_map import PayloadMap
+from custom_components.voip_stack.core.rtp_payload_map import PayloadMap
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadDecoder, RtpPayloadEncoder
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
 pytestmark = pytest.mark.ha
+
+
+def test_complete_directional_peer_preserves_both_linear_mapping_choices(tmp_path):
+    from dataclasses import replace
+    from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
+    from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS
+    from custom_components.voip_stack.core.media import negotiator
+    from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
+
+    evidence = PeerEvidence.from_tokens(
+        ["L16/16000/1/20"], ["L16/48000/1/10"], complete=True)
+    assert evidence.complete
+    policy = CodecPolicy(audio=("L16",))
+    plan = negotiator.create_offer(HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        evidence, codec_policy=policy, capabilities=HA_AUDIO_CAPABILITIES)
+
+    assert {(fmt.encoding, fmt.sample_rate, fmt.channels, fmt.frame_ms)
+        for fmt in plan.send_formats} == {("L16", 48000, 1, 10)}
+    assert {(fmt.encoding, fmt.sample_rate, fmt.channels, fmt.frame_ms)
+        for fmt in plan.receive_formats} == {("L16", 16000, 1, 20)}
+    assert plan.send_formats[0].audio_format.nominal_frame_bytes == 960
+    assert plan.receive_formats[0].audio_format.nominal_frame_bytes == 640
+    body = negotiator.render_offer(plan, "192.0.2.1", "192.0.2.1", 40000,
+        audio_direction="sendrecv", audio_rtcp=False, video_port=0,
+        video_formats=(), video_direction="inactive", codec_policy=policy)
+    (tmp_path / "complete-directional-offer.sdp").write_text(body)
+    advertised = sdp.offered_pcm_formats(body)
+    assert {(fmt.encoding, fmt.sample_rate, fmt.channels)
+        for fmt in advertised} == {("L16", 48000, 1), ("L16", 16000, 1)}
+    assert sdp.parse_sdp(body)["ptime"] == plan.packet_ms == 20
+    assert plan.maximum_ms == 128
+    assert all(HA_AUDIO_CAPABILITIES.supports_rtp(fmt, receive=True) for fmt in advertised)
+    assert all(HA_AUDIO_CAPABILITIES.supports_rtp(replace(fmt, frame_ms=plan.maximum_ms),
+        receive=True) for fmt in advertised)
+
+
+@pytest.mark.parametrize("receive_budget", [640, 960])
+def test_complete_peer_directions_cannot_exceed_our_real_receiver(receive_budget):
+    from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities
+    from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS
+    from custom_components.voip_stack.core.media import negotiator
+    from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
+
+    evidence = PeerEvidence.from_tokens(
+        ["L16/16000/1/20"], ["L16/48000/1/10"], complete=True)
+    # 640B cannot receive the 48k mapping at its declared quantum. 960B can,
+    # but its 10ms global maxptime would reject the peer's fixed 16k/20ms TX.
+    with pytest.raises(ValueError):
+        negotiator.create_offer(HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+            evidence, codec_policy=CodecPolicy(audio=("L16",)),
+            capabilities=AudioCapabilities(receive_payload_bytes=receive_budget))
+
+
+def test_effective_profile_keeps_each_receivers_packet_time(tmp_path):
+    from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
+    from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS
+    from custom_components.voip_stack.core.media import negotiator
+    from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import SipAudioCapabilityProfile
+
+    # These are neutral directional inputs from an exhaustive Contact profile.
+    # The SDP ptime describes the receiver of that SDP, not its first TX codec.
+    evidence = PeerEvidence.from_tokens(
+        ["L16/16000/1/20", "L16/16000/1/10", "L16/48000/1/10"],
+        ["L16/48000/1/10", "L16/48000/1/20", "L16/16000/1/20", "L16/16000/1/10"],
+        complete=True)
+    policy = CodecPolicy(audio=("L16",))
+    plan = negotiator.create_offer(HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        evidence, codec_policy=policy, capabilities=HA_AUDIO_CAPABILITIES)
+    body = negotiator.render_offer(plan, "192.0.2.1", "192.0.2.1", 40000,
+        audio_direction="sendrecv", audio_rtcp=False, video_port=0,
+        video_formats=(), video_direction="inactive", codec_policy=policy)
+    (tmp_path / "local-offer.sdp").write_text(body)
+    mappings = sdp.offered_pcm_formats(body)
+    assert mappings[0].encoding == "L16" and mappings[0].sample_rate == 48000
+    assert sdp.parse_sdp(body)["ptime"] == plan.packet_ms == 20
+    numbers = {fmt.sample_rate: fmt.payload_type for fmt in mappings}
+    answer = ("v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=Directional receiver\r\n"
+        "c=IN IP4 192.0.2.2\r\nt=0 0\r\n"
+        f"m=audio 41000 RTP/AVP {numbers[48000]} {numbers[16000]}\r\n"
+        f"a=rtpmap:{numbers[48000]} L16/48000/1\r\n"
+        f"a=rtpmap:{numbers[16000]} L16/16000/1\r\n"
+        "a=ptime:10\r\na=maxptime:20\r\na=sendrecv\r\n")
+    (tmp_path / "peer-answer.sdp").write_text(answer)
+    profile = SipAudioCapabilityProfile.from_plan(plan, codec_policy=policy)
+    agreed = negotiator.apply_answer(body, answer, profile.send_formats, profile.recv_formats,
+        codec_policy=policy, capabilities=HA_AUDIO_CAPABILITIES)
+    assert agreed is not None
+    assert (agreed.send.encoding, agreed.send.sample_rate, agreed.send.frame_ms) == ("L16", 48000, 10)
+    assert (agreed.receive.encoding, agreed.receive.sample_rate, agreed.receive.frame_ms) == ("L16", 16000, 20)
+    assert agreed.send.audio_format.nominal_frame_bytes == 960
+    assert agreed.receive.audio_format.nominal_frame_bytes == 640
 
 
 
@@ -34,7 +128,7 @@ def test_explicit_payload_precedes_a_conventional_number_but_never_history_or_st
 
 def test_explicit_opus_fmtp_is_local_receiver_data_not_a_generated_default():
     fmt=sdp.RtpPcmFormat(110,"OPUS",48000,2,20,fmtp="stereo=0;maxaveragebitrate=24000;useinbandfec=1")
-    body=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,[fmt.audio_format],[fmt.audio_format],
+    body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,[fmt.audio_format],[fmt.audio_format],
         send_rtp_formats=(fmt,),recv_rtp_formats=(fmt,),include_common_codecs=True,
         codec_policy=CodecPolicy(audio=("OPUS",)))
     assert "m=audio 40000 RTP/AVP 110 " in body
@@ -45,7 +139,7 @@ def test_explicit_opus_fmtp_is_local_receiver_data_not_a_generated_default():
 def test_sendonly_offer_projects_its_real_sender_quantum_without_any_receiver():
     send=AudioFormat(48000,"s16le",1,10)
     receive=AudioFormat(16000,"s16le",1,20)
-    body=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,[send],[receive],audio_direction="sendonly")
+    body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,[send],[receive],audio_direction="sendonly")
     assert sdp.offered_pcm_formats(body)[0].audio_format==send
     assert "a=ptime:10\r\n" in body
 
@@ -154,12 +248,12 @@ def test_common_offer_uses_actual_directional_backend_probes(monkeypatch):
     monkeypatch.setattr(rtp_payload,"OpusEncoder",unavailable)
     codec_capabilities.codec_available.cache_clear()
     try:
-        body=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,
+        body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,
             list(HA_TRUNK_AUDIO_FORMATS),list(HA_TRUNK_AUDIO_FORMATS),include_common_codecs=True)
         assert " OPUS/" not in body and " G722/" not in body
         assert "a=rtpmap:0 PCMU/8000/1\r\n" in body
         assert "a=rtpmap:8 PCMA/8000/1\r\n" in body
-        receive=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,
+        receive=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,
             list(HA_TRUNK_AUDIO_FORMATS),list(HA_TRUNK_AUDIO_FORMATS),include_common_codecs=True,
             audio_direction="recvonly")
         assert " OPUS/" in receive and " G722/" in receive
@@ -177,7 +271,7 @@ def test_receive_only_offer_never_allocates_a_transmit_encoder(monkeypatch):
     monkeypatch.setattr(RtpPayloadEncoder,"__init__",forbidden)
     codec_capabilities.codec_available.cache_clear()
     try:
-        body=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,
+        body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,
             list(HA_TRUNK_AUDIO_FORMATS),list(HA_TRUNK_AUDIO_FORMATS),include_common_codecs=True,
             audio_direction="recvonly",codec_policy=CodecPolicy(audio=("OPUS","G722","PCMU")))
         assert allocated==[]
@@ -189,7 +283,7 @@ def test_receive_only_offer_never_allocates_a_transmit_encoder(monkeypatch):
 def test_standard_receiver_ptime_keeps_every_advertised_sender_bounded():
     from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_FORMATS, UDP_SAFE_PAYLOAD_BYTES
     formats=list(HA_SIP_PCM_FORMATS)
-    body=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,formats,formats,
+    body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,formats,formats,
         include_common_codecs=True,)
     assert "a=ptime:10\r\n" in body
     offered=sdp.offered_pcm_formats(body)
@@ -250,14 +344,14 @@ async def test_actual_standard_offer_has_10_ms_wideband_sip_and_rtp(hass,socket_
 def test_unconfigured_codec_policy_preserves_input_order_and_explicit_order_is_honored():
     local=[AudioFormat(rate,"s16le",1,10) for rate in [48000,16000,8000]]
     options=dict(include_common_codecs=True)
-    default=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,**options)
-    ordered=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,
+    default=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,**options)
+    ordered=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,
         codec_policy=CodecPolicy(audio=("OPUS","L16","PCMU")),**options)
     assert sdp.offered_pcm_formats(default)[0].encoding=="L16"
     assert sdp.offered_pcm_formats(ordered)[0].encoding=="OPUS"
     wide=sdp.RtpPcmFormat(96,"L16",48000,1,10)
     opus=sdp.RtpPcmFormat(110,"OPUS",48000,2,10,fmtp="stereo=0;maxaveragebitrate=24000")
-    explicit=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,
+    explicit=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,
         audio_rtp_formats=(wide,opus),codec_policy=CodecPolicy(audio=("OPUS","L16")))
     assert sdp.offered_pcm_formats(explicit)[0].payload_type==110
     assert "a=fmtp:110 stereo=0;maxaveragebitrate=24000\r\n" in explicit
@@ -286,10 +380,10 @@ def test_standard_alternatives_keep_actual_receiver_capacity_and_bounded_transmi
 @pytest.mark.parametrize("quantum",[10,16])
 def test_explicit_independent_receiver_maxptime_is_visible_and_enforced(quantum):
     from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
-    from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+    from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
     send=sdp.RtpPcmFormat(96,"L16",48000,1,10)
     receive=sdp.RtpPcmFormat(97,"L16",16000,1,quantum,max_frame_ms=quantum)
-    body=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,[send.audio_format],[receive.audio_format],
+    body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,[send.audio_format],[receive.audio_format],
         send_rtp_formats=(send,receive),recv_rtp_formats=(receive,send),local_capabilities=HA_AUDIO_CAPABILITIES)
     assert f"a=maxptime:{quantum}\r\n" in body
     rx=next(fmt for fmt in sdp.offered_pcm_formats(body) if fmt.payload_type==97)

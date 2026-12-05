@@ -8,9 +8,9 @@ pytestmark = pytest.mark.ha
 
 
 def test_image_preferences_survive_committed_ws_media_update():
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import sdp
-    from custom_components.voip_stack.media_session_updates import commit_video_session_update
+    from custom_components.voip_stack.drivers.ws.media_session_updates import commit_video_session_update
 
     def fmt(width, height):
         _, attributes = sdp.parse_imageattr(f"26 recv [x=[8:8:{width}],y=[8:8:{height}]]")
@@ -40,7 +40,7 @@ def test_image_preferences_survive_committed_ws_media_update():
 
 @pytest.mark.parametrize("encoding,payload", [("JPEG",26),("H264",103),("VP8",104)])
 def test_legacy_or_other_codec_payload_has_no_image_preferences(encoding,payload):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import sdp
     fmt=sdp.RtpVideoFormat(encoding=encoding,payload_type=payload)
     assert "image_attributes" not in view._video_format_payload(fmt)

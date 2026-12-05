@@ -13,18 +13,23 @@ from tools.qualify_dashboard_session import DASHBOARD_SAMPLE, DashboardSession, 
 
 
 def test_passive_snapshot_uses_actual_store_without_capability_or_render_side_effects(tmp_path):
-    model = Path(__file__).resolve().parents[1] / "custom_components/voip_stack/frontend/voip-stack-dashboard-model.js"
+    host = Path(__file__).resolve().parents[1] / "tests/frontend_monitor_host.mjs"
     program = tmp_path / "snapshot.mjs"
     program.write_text('''import assert from 'node:assert/strict';
-import {DashboardPhoneStore} from MODEL;
-const store=new DashboardPhoneStore();store.apply({kind:'snapshot',revision:4,phones:[{endpoint_id:'desk',device_id:'owner',state:'idle'}]});
-let effects=0;const card={_store:store,_config:{device_id:'owner'},_pending:'',shadowRoot:{querySelectorAll(){return[];}}};
+import {monitorHost} from HOST;
+const host=await monitorHost();
+host.emit({kind:'snapshot',revision:4,phones:[{endpoint_id:'desk',device_id:'owner',state:'idle'}]});
+const store=host.engine.phoneStateSnapshot();
+let effects=0;const card={get _store(){return host.engine.phoneStateSnapshot();},
+  _config:{device_id:'owner'},_pending:'',shadowRoot:{querySelectorAll(){return[];}}};
 Object.defineProperty(card,'capabilities',{get(){effects++;throw new Error('capability discovery side effect');}});
 card._render=()=>{effects++;throw new Error('render mutation');};card._owner=()=>{effects++;throw new Error('owner method');};
 const before=JSON.stringify([...store.phones]);const sample=(SAMPLE)(card);
 assert.equal(effects,0);assert.equal(sample.ready,true);assert.equal(sample.revision,4);assert.equal(sample.phones[0].endpoint_id,'desk');
 assert.equal(JSON.stringify([...store.phones]),before);
-'''.replace("MODEL", json.dumps(model.as_uri())).replace("SAMPLE", DASHBOARD_SAMPLE))
+assert.equal(host.engine.phoneStateSnapshot(),store,'Passive sampling cannot replace the accepted projection');
+host.close();
+'''.replace("HOST", json.dumps(host.as_uri())).replace("SAMPLE", DASHBOARD_SAMPLE))
     subprocess.run(["node", program], check=True, capture_output=True, text=True)
 
 

@@ -3,23 +3,10 @@
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-
-ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "runtime_diagnostics.py"
-
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("voip_stack_runtime_diagnostics", MODULE)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load runtime diagnostics")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from tests.support.module_loader import load_voip_stack_module
 
 
 class _Task:
@@ -30,23 +17,18 @@ class _Task:
         return self._done
 
 
-class _Registry:
-    def snapshot(self) -> dict:
-        return {
-            "resource_counts": {
-                "sessions": 1,
-                "legs": 2,
-                "pending_routes": 0,
-            },
-            "call_ids": ["call-1"],
-            "pending_call_ids": [],
-            "media_call_ids": ["call-1"],
-        }
-
-
 class RuntimeDiagnosticsTest(unittest.TestCase):
     def test_snapshot_combines_registry_media_ports_owners_and_tasks(self) -> None:
-        diagnostics = _load_module()
+        diagnostics = load_voip_stack_module("ha.diagnostics.runtime_diagnostics")
+        registry = load_voip_stack_module("pbx.runtime.registry").CallRegistry()
+        registry.activate()
+        registry.create_session("call-1")
+        self.assertFalse(diagnostics.runtime_resource_snapshot(registry)["call_scoped_quiescent"])
+        from custom_components.voip_stack.core.media.ports import RtpPortPool
+
+        pool = RtpPortPool()
+        reservation = pool.admit((40002, 40004))
+        self.addCleanup(reservation.release)
         sessions = {"audio": {"call-1": object()}, "video": {"call-1": object()}}
         owners = {"audio": {"phone|call-1": object()}, "video": {}}
         media = SimpleNamespace(
@@ -57,10 +39,10 @@ class RuntimeDiagnosticsTest(unittest.TestCase):
         )
 
         snapshot = diagnostics.runtime_resource_snapshot(
-            _Registry(),
+            registry,
             detailed=True,
             browser_media=media,
-            rtp_port_pool={"used": {40002, 40004}},
+            rtp_port_pool=pool,
             call_artifacts=SimpleNamespace(
                 named_task_count=lambda name: 1,
             ),
@@ -80,10 +62,11 @@ class RuntimeDiagnosticsTest(unittest.TestCase):
         self.assertEqual(counts["runtime_tasks"], 1)
         self.assertFalse(snapshot["call_scoped_quiescent"])
         self.assertEqual(snapshot["allocated_rtp_ports"], [40002, 40004])
+        self.assertEqual(snapshot["call_ids"]["registry"], ["call-1"])
         self.assertEqual(snapshot["call_ids"]["audio_sessions"], ["call-1"])
 
     def test_idle_snapshot_is_call_scoped_quiescent(self) -> None:
-        diagnostics = _load_module()
+        diagnostics = load_voip_stack_module("ha.diagnostics.runtime_diagnostics")
 
         snapshot = diagnostics.runtime_resource_snapshot(None)
 

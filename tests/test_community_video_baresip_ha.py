@@ -1,5 +1,8 @@
 """Independent registered H.264 peers exercise a receive-only video panel route."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -13,7 +16,7 @@ import subprocess
 
 import pytest
 
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
 from tests.test_community_independent_peer_ha import start_capture
 from tests.test_sip_phone_transfers_ha import (
     assert_h264_color_bars, assert_peer_audio_tones, registered_phones as registered_phones,
@@ -47,7 +50,7 @@ async def test_real_h264_peers_keep_audio_during_receive_only_panel_direction_ch
         "hardware_tested": False, "source": "https://github.com/n-IA-hane/esphome-intercom/issues/131",
         "capture_pid": capture.pid, "peer_pids": [peer.proc.pid for peer in registered_phones], "passed": False}
     forwarded = defaultdict(list)
-    start_video = SipVideoRtpRelay.start
+    activate_video = SipVideoRtpRelay.activate
 
     class ObservedTransport:
         def __init__(self, transport, side):
@@ -60,13 +63,13 @@ async def test_real_h264_peers_keep_audio_during_receive_only_panel_direction_ch
         def __getattr__(self, name):
             return getattr(self.transport, name)
 
-    async def observed_start(relay):
-        await start_video(relay)
+    def observed_activate(relay):
+        activate_video(relay)
         for (side, rtcp), transport in tuple(relay._transports.items()):
             if not rtcp:
                 relay._transports[(side, rtcp)] = ObservedTransport(transport, side)
 
-    monkeypatch.setattr(SipVideoRtpRelay, "start", observed_start)
+    monkeypatch.setattr(SipVideoRtpRelay, "activate", observed_activate)
     try:
         await asyncio.to_thread(caller.command, "/dial transfer_b")
         await asyncio.to_thread(panel.wait_for, "Incoming call", 3)
@@ -102,10 +105,10 @@ async def test_real_h264_peers_keep_audio_during_receive_only_panel_direction_ch
             await asyncio.to_thread(peer.close)
         assert_peer_audio_tones(tmp_path, (("transfer_a", 550), ("transfer_b", 450)))
         assert not lab.calls.endpoint_claims_snapshot()
-        assert not lab.calls.sip_clients_snapshot()
+        assert not sip_calls.sip_clients_snapshot(lab.calls)
         assert not lab.calls.client_watchers_snapshot()
         assert not lab.calls.relays_snapshot()
-        assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         result["independently_decoded_audio_tones_hz"] = [550, 450]
         result["forwarded_video_packets"] = {key: len(items) for key, items in forwarded.items()}
         result["resources_zero"] = result["passed"] = True

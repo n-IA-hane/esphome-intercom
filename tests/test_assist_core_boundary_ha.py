@@ -17,7 +17,7 @@ pytestmark = pytest.mark.ha
 async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause(hass, monkeypatch):
     import pymicro_vad
     from homeassistant.components import assist_pipeline
-    from custom_components.voip_stack.assist_runtime import AssistConversation, ASSIST_PCM_FORMAT
+    from custom_components.voip_stack.ha.assist.assist_pipeline import AssistConversation, ASSIST_PCM_FORMAT
 
     class ControlledSpeechProbability:
         def Process10ms(self, chunk):  # noqa: N802 - native API
@@ -26,11 +26,22 @@ async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause
     # Only probability classification and the Core entrypoint are controlled.
     # The R gate and HA VoiceCommandSegmenter are the actual implementations.
     monkeypatch.setattr(pymicro_vad, "MicroVad", ControlledSpeechProbability)
+    from custom_components.voip_stack.core.media.pcm_input import PcmInput
+
     media = SimpleNamespace(hass=hass, closed=asyncio.Event(), rx_queue=asyncio.Queue(),
-        counters=defaultdict(int), _tts_task=None, _accepting_input=False,
-        _completed=False, invite=SimpleNamespace(call_id="core-boundary-fixture"),
-        _drain_rx=lambda: None, _tts_audio_output=lambda: None, on_complete=AsyncMock())
-    conversation = AssistConversation(media, "preferred", "")
+        counters=defaultdict(int), accepting_input=False, invite=SimpleNamespace(call_id="core-boundary-fixture"))
+
+    def acquire_input():
+        media.accepting_input = True
+        return PcmInput(media.rx_queue, lambda: setattr(media, "accepting_input", False))
+
+    media.acquire_input = acquire_input
+    from custom_components.voip_stack.ha.assist.assist_pipeline import AssistServices
+    from custom_components.voip_stack.apps.assist import Assist
+    from tests.support.reference_applications import application_fixture
+    registry, _call, _driver, host = application_fixture(kind="assist")
+    conversation = AssistConversation(media, "preferred", "", call=host.call)
+    policy = host.policy = Assist(host.call, AssistServices(conversation, host.call))
     received = []
     entered = asyncio.Event()
     size = ASSIST_PCM_FORMAT.nominal_frame_bytes
@@ -45,12 +56,12 @@ async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause
                 break
         assert received[-1] == second_syllable
         kwargs["event_callback"](SimpleNamespace(type=SimpleNamespace(value="stt-vad-end"), data={}))
-        assert media._accepting_input is False
+        assert media.accepting_input is False
         media.closed.set()
 
     runner = AsyncMock(side_effect=observed_Core_entrypoint)
     monkeypatch.setattr(assist_pipeline, "async_pipeline_from_audio_stream", runner)
-    task = asyncio.create_task(conversation._pipeline_loop())
+    task = asyncio.create_task(policy.run())
     try:
         for _ in range(round(20_000 / ASSIST_PCM_FORMAT.frame_ms)):
             media.rx_queue.put_nowait(bytes(size))
@@ -76,3 +87,4 @@ async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await registry.shutdown()

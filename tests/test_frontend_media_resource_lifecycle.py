@@ -13,6 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "custom_components/voip_stack/frontend"
+AUDIO_PLATFORM = Path(__file__).parent / "support/audio_worker_platform.mjs"
 pytestmark = pytest.mark.js_runtime
 
 
@@ -23,6 +24,7 @@ def test_audio_meter_callbacks_retire_with_audio_graph(playback, tmp_path):
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 const frames=new Map();let serial=0, now=0, reads=0, closes=0, disconnects=0;
+const {installAudioWorkerPlatform,createAudioTransport}=await import(PLATFORM);
 globalThis.requestAnimationFrame=callback=>{const id=++serial;frames.set(id,callback);return id;};
 globalThis.cancelAnimationFrame=id=>frames.delete(id);
 const tick=()=>{now+=1000/60;const queued=[...frames];frames.clear();for(const [,fn] of queued)fn(now);};
@@ -38,14 +40,19 @@ class AudioContext {
 }
 globalThis.AudioWorkletNode=AudioNode;
 globalThis.window={AudioContext,setTimeout,clearTimeout};
+installAudioWorkerPlatform();
 const {BrowserAudioSession}=await import(pathToFileURL(FRONTEND+'/voip-stack-audio-session.js'));
 const levels=[];
 const audio=new BrowserAudioSession({getPreference:()=>'',captureEnabled:()=>false,
-  onCapture(){},onPlaybackStats(){},onLevel:level=>levels.push(level)});
-const format={encoding:'L16',sampleRate:16000,channels:1,frameMs:20};
+  getTransportPolicy:()=>({send:false,receive:PLAYBACK,muted:false}),
+  onPlaybackStats(){},onLevel:level=>levels.push(level)});
+const format={pcmFormat:'s16le',sampleRate:16000,channels:1,frameMs:20};
+const transport=await createAudioTransport({close(){}},
+  {tx_format:'16000:s16le:1:20',rx_format:'16000:s16le:1:20'});
 assert.equal(frames.size,0,'An idle audio owner schedules no frame loop');
 for(let call=0;call<30;call++){
-  await audio.setup({capture:false,playback:PLAYBACK,formats:{tx:format,rx:format},microphoneAntiAlias:false},
+  await audio.setup({capture:false,playback:PLAYBACK,formats:{tx:format,rx:format},microphoneAntiAlias:false,
+      transport,agreement:transport.agreement},
     {assertCurrent(){},activate(){}});
   assert.equal(frames.size,Number(PLAYBACK));
   const readStart=reads;
@@ -63,9 +70,10 @@ for(let call=0;call<30;call++){
 }
 assert.equal(closes,PLAYBACK?30:0,'Each real test graph is disposed once');
 assert.equal(disconnects,PLAYBACK?60:0,'Both playback and analyser disconnect');
+await transport.close();
 console.log(JSON.stringify({playback:PLAYBACK,calls:30,remainingFrameCallbacks:frames.size,
   analyserReads:reads,closedContexts:closes,disconnectedNodes:disconnects}));
-'''.replace("FRONTEND", json.dumps(str(FRONTEND))).replace("PLAYBACK", json.dumps(playback))
+'''.replace("FRONTEND", json.dumps(str(FRONTEND))).replace("PLAYBACK", json.dumps(playback)).replace("PLATFORM", json.dumps(AUDIO_PLATFORM.as_uri()))
     result = subprocess.run(
         ["node", "--input-type=module", "-e", script], cwd=ROOT,
         capture_output=True, text=True, timeout=15,
@@ -143,7 +151,7 @@ engine.prepareVideoCameraPermission=async()=>{cameraRequests++;throw Error('Pick
 // The SIP/media boundary is covered separately. This test observes the actual
 // public command payload, command ownership, and the resulting selected call.
 engine.resumeSession=async(_info,device,snapshot)=>{
-  assert.equal(device,owner.device_id);assert.equal(snapshot.call_id,'picked-dialog');return true;
+  assert.equal(device,owner.device_id);assert.equal(snapshot.call_id,candidate.id);return true;
 };
 engine._hass={callWS:async request=>{
   if(request.type==='call_service'){
@@ -152,7 +160,9 @@ engine._hass={callWS:async request=>{
     return {response:{success:true}};
   }
   snapshotReads++;
-  return {...owner,state:snapshotReads>1?'in_call':'idle',call_id:snapshotReads>1?'picked-dialog':''};
+  const committed=requests.length>0&&OUTCOME==='success';
+  return {...owner,state:committed?'in_call':'idle',call_id:committed?candidate.id:'',
+    generation:17,can_attach_media:committed,media_owner:committed?'self':'available'};
 }};
 const denied=OUTCOME==='stale_call'||(BROWSER&&OUTCOME==='microphone_denied');
 if(denied)await assert.rejects(engine.dashboardPickup(owner,target,candidate),
@@ -165,13 +175,14 @@ if(requests.length){
   assert.deepEqual(requests[0].service_data,{
     device_id:owner.device_id,target_device_id:target.device_id,
     call_id:candidate.id,expected_generation:17,leg_id:'ringing-leg',
-    ...(BROWSER?{media_client_id:engine.mediaClientId}:{}),
+    ...(BROWSER?{media_client_id:engine.mediaClientId,request_id:requests[0].service_data.request_id}:{}),
   });
+  if(BROWSER)assert.match(requests[0].service_data.request_id,/^1:[^:]+$/);
 }
 assert.equal(engine._mediaIntent,null,'Failure and success release the command media intent');
-assert.equal(engine._dashboardOperations.size,0);
-assert.equal(engine.softphoneCallIdFor(owner.endpoint_id),BROWSER&&!denied?'picked-dialog':'');
-engine.releaseSoftphoneSession('picked-dialog',owner.endpoint_id);
+assert.equal(engine._phoneCommands.pendingCount,0);
+assert.equal(engine.localMediaCallIdFor(owner.endpoint_id),BROWSER&&!denied?candidate.id:'');
+engine.releaseLocalMedia(candidate.id,owner.endpoint_id);
 '''.replace("FRONTEND", json.dumps(str(FRONTEND))).replace("BROWSER", json.dumps(browser)).replace("OUTCOME", json.dumps(outcome))
     result = subprocess.run(
         ["node", "--input-type=module", "-e", script], cwd=ROOT,

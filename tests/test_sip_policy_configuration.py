@@ -7,7 +7,7 @@ import pytest
 from .voip_phase1_support import _load_intercom_module, sip_registrar, sip_trunk
 
 
-policy_module = _load_intercom_module("sip_registration_policy")
+policy_module = _load_intercom_module("drivers.sip.sip_registration_policy")
 
 
 def test_registrar_policy_cannot_invent_unstored_values():
@@ -33,7 +33,7 @@ def test_trunk_cannot_invent_an_unstored_probe_interval():
 
 
 def test_absent_entry_has_no_runtime_registration_or_probe_policy():
-    config = _load_intercom_module("config")
+    config = _load_intercom_module("ha.configuration.config")
     transport = config.entry_transport_config(None)
     assert not set(policy_module.REGISTRAR_POLICY_FIELDS).intersection(transport)
     assert policy_module.AUDIO_RTCP_MIN_INTERVAL not in transport
@@ -44,7 +44,7 @@ def test_absent_entry_has_no_runtime_registration_or_probe_policy():
 
 
 def test_incomplete_saved_entry_is_not_treated_as_an_absent_entry():
-    config = _load_intercom_module("config")
+    config = _load_intercom_module("ha.configuration.config")
     with pytest.raises(KeyError):
         config.entry_transport_config(SimpleNamespace(data={}))
 

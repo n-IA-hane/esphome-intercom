@@ -10,9 +10,9 @@ pytestmark = pytest.mark.ha
 
 
 async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkeypatch, socket_enabled):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import rtp, sdp
-    from custom_components.voip_stack.media_leg import MediaStream
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
     from .sip_peer_sockets import bind_media_pair
 
     sessions = {}
@@ -21,8 +21,8 @@ async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkey
     monkeypatch.setattr(view, "require_runtime_data", lambda _: SimpleNamespace(
         media=SimpleNamespace(sessions_for=lambda _: sessions)))
     monkeypatch.setattr(view, "call_projection", lambda _: None)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
+    phone_views = SimpleNamespace(diagnostics=lambda _endpoint_id: store, publish=lambda *, endpoint_id: None)
+    monkeypatch.setattr(view, "phone_views", lambda _hass: phone_views)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
     monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_KEEPALIVE_ATTEMPTS", 2)
@@ -99,9 +99,9 @@ async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkey
 
 
 async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_frames(monkeypatch, socket_enabled):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import rtp, sdp, video_rtp
-    from custom_components.voip_stack.media_leg import MediaStream
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
     from .sip_peer_sockets import bind_media_pair
 
     sessions = {}
@@ -110,8 +110,8 @@ async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_f
     monkeypatch.setattr(view, "require_runtime_data", lambda _: SimpleNamespace(
         media=SimpleNamespace(sessions_for=lambda _: sessions)))
     monkeypatch.setattr(view, "call_projection", lambda _: None)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
+    phone_views = SimpleNamespace(diagnostics=lambda _endpoint_id: store, publish=lambda *, endpoint_id: None)
+    monkeypatch.setattr(view, "phone_views", lambda _hass: phone_views)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
     monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
 

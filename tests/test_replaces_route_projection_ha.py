@@ -1,6 +1,9 @@
 """Real Replaces handoff retains one route observer for its retained SIP leg."""
 
-from tests.terminal_test_inputs import legacy_intent_for
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
 
 
 import asyncio
@@ -19,7 +22,10 @@ pytestmark = pytest.mark.ha
 
 @pytest.fixture
 async def replacement_route(lab, monkeypatch):
-    from custom_components.voip_stack import call_projection, device_resolver, esphome_actions
+    from custom_components.voip_stack.ha.diagnostics import media_route
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
+    from custom_components.voip_stack.ha.directory import device_resolver
+    from custom_components.voip_stack.ha.device import esphome_actions
     from custom_components.voip_stack.core import sdp
 
     hass, calls = lab.hass, lab.calls
@@ -48,13 +54,13 @@ async def replacement_route(lab, monkeypatch):
         old = calls.get_session(source_peer.dialog_ids.call_id)
         assert old is not None and old.live and old.answer_committed
         replaces, previous = reference(lab, old)
-        from custom_components.voip_stack.sip_leg_control import inbound_server
+        from custom_components.voip_stack.ha.sip.signaling import inbound_server
         server, _uri = inbound_server(lab.runtime, old.call_id)
         assert server.invite_for_call(old.call_id) is previous
         inbound_key = server.dialog_key(old.call_id)
         assert inbound_key is not None
         destination_id = calls.bridge_link_for(old.call_id)
-        client = calls.sip_client_for(destination_id)
+        client = sip_calls.sip_client_for(calls, destination_id)
         relay = calls.resource_for(old.call_id, "relay")
         source_leg, destination_leg = old.legs[old.call_id], old.legs[destination_id]
         right_audio = relay.right_media
@@ -64,7 +70,8 @@ async def replacement_route(lab, monkeypatch):
             accepted.wire_token() for accepted in relay.left_media.contract.recv_formats}
         assert source_leg.media.audio is relay.left_media
         assert destination_leg.media.audio is right_audio
-        watcher = calls.task_for(old.call_id, f"client_watcher:{destination_id}")
+        watcher = destination_leg.driver.lifetime_task
+        assert calls.task_for(old.call_id, destination_leg.driver.lifetime_name) is watcher
         assert watcher is not None and not watcher.done()
         retained_identity = (destination_leg.media, right_audio, right_audio.receiver,
             right_audio.encoder, right_audio.sender, right_audio.stream.rtp_socket,
@@ -91,7 +98,7 @@ async def replacement_route(lab, monkeypatch):
             list_devices=AsyncMock(return_value=devices)))
         monkeypatch.setattr(esphome_actions, "async_call_action", sink)
         monkeypatch.setattr(esphome_actions, "has_action", lambda *_args: True)
-        call_projection.publish_media_route(hass, old.call_id, relay.media_route)
+        media_route.publish_media_route(hass, old.call_id, relay.media_route)
         await queued_route_callbacks(hass)
         old_callback = relay.on_media_route_changed
         assert callable(old_callback)
@@ -152,8 +159,8 @@ def retained_identity(lab, relay):
 
 
 async def test_replaces_rebinds_exact_successor_and_retained_wire_call_id(hass, replacement_route):
-    from custom_components.voip_stack.call_replaces import prepare_replacement
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
+    from custom_components.voip_stack.ha.sip.replaces import prepare_replacement
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 
     lab = replacement_route
     result = await prepare_replacement(hass, lab.invite, "127.0.0.1")
@@ -195,7 +202,7 @@ async def test_replaces_rebinds_exact_successor_and_retained_wire_call_id(hass, 
         assert relay.on_media_route_changed is callback
     lab.sink.assert_not_awaited()
     assert lab.client.dialog_ids.call_id == lab.retained_wire_id
-    await successor.terminate(TerminationIntent.from_external("test_done"))
+    await successor.terminate(legacy_intent_from(TerminationIntent, "test_done"))
     assert successor.terminated.is_set()
     assert relay.on_media_route_changed is None
     callback("ha_transcoding")
@@ -204,8 +211,8 @@ async def test_replaces_rebinds_exact_successor_and_retained_wire_call_id(hass, 
 
 
 async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_route, monkeypatch):
-    from custom_components.voip_stack import call_projection
-    from custom_components.voip_stack.call_replaces import prepare_replacement
+    from custom_components.voip_stack.pbx.call.activity import CallActivityKind
+    from custom_components.voip_stack.ha.sip.replaces import prepare_replacement
 
     lab = replacement_route
     legs = dict(lab.old.legs)
@@ -218,14 +225,18 @@ async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_
         left.stream.attachment, right.stream.attachment)
     sockets = tuple((stream.rtp_socket.fileno(), stream.rtcp_socket.fileno())
         for stream in (left.stream, right.stream))
-    publish = call_projection.publish_media_route
-    def fail_after_binding(hass, call_id, route):
-        assert call_id == lab.old.call_id
-        publish(hass, call_id, route)
-        candidate = lab.calls.resource_for(call_id, "relay")
-        assert candidate is not lab.relay and candidate.on_media_route_changed is not lab.old_callback
-        raise RuntimeError("injected projection handoff failure")
-    monkeypatch.setattr(call_projection, "publish_media_route", fail_after_binding)
+    record = lab.old.record_activity
+    candidates = []
+    def fail_after_install(kind, **facts):
+        record(kind, **facts)
+        if kind is CallActivityKind.TRANSFERRED:
+            candidate = lab.calls.resource_for(lab.old.call_id, "relay")
+            assert candidate is not lab.relay
+            candidates.append(candidate)
+            raise RuntimeError("injected projection handoff failure")
+    # The publisher reads committed state. Fail the transfer's final activity
+    # after installing the replacement but before its batch can notify observers.
+    monkeypatch.setattr(lab.old, "record_activity", fail_after_install)
     result = await prepare_replacement(hass, lab.invite, "127.0.0.1")
     assert result.status == 200
     with pytest.raises(RuntimeError, match="injected projection"):
@@ -240,7 +251,7 @@ async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_
     assert lab.old.metadata == metadata
     assert lab.old.retired_signaling_ids == retirements
     assert lab.calls.resource_for(lab.old.call_id, "relay") is lab.relay
-    assert lab.calls.sip_client_for(lab.client.dialog_ids.call_id) is lab.client
+    assert sip_calls.sip_client_for(lab.calls, lab.client.dialog_ids.call_id) is lab.client
     assert lab.relay.on_media_route_changed is lab.old_callback
     assert lab.calls.get_session(lab.invite.call_id) is None
     assert lab.calls.resolve_session_id(lab.invite.call_id) == lab.invite.call_id
@@ -251,7 +262,8 @@ async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_
         for stream in (left.stream, right.stream)) == sockets
     assert not left.closed and not right.closed and not lab.relay._stop_requested
     assert not right.stream.lease.released
-    monkeypatch.setattr(call_projection, "publish_media_route", publish)
+    assert len(candidates) == 1 and candidates[0].on_media_route_changed is None
+    monkeypatch.setattr(lab.old, "record_activity", record)
     before = lab.sink.await_count
     for fmt in (lab.fmt, lab.alternate, lab.fmt):
         await assert_route_from_rtp(lab, lab.relay, fmt)
@@ -262,9 +274,10 @@ async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_
 
 
 async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, replacement_route):
-    from custom_components.voip_stack import call_projection
-    from custom_components.voip_stack.call_replaces import prepare_replacement
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
+    from custom_components.voip_stack.ha.diagnostics import media_route
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
+    from custom_components.voip_stack.ha.sip.replaces import prepare_replacement
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
     from .permanent_media_support import make_memory_relay, close_relay
 
     lab = replacement_route
@@ -289,7 +302,7 @@ async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, r
         assert lab.client.dialog_ids.call_id == lab.retained_wire_id
         stale_callback = successor_relay.on_media_route_changed
         old_generation = successor.generation
-        await successor.terminate(TerminationIntent.from_external("test_done"))
+        await successor.terminate(legacy_intent_from(TerminationIntent, "test_done"))
         assert successor.terminated.is_set() and lab.calls.get_session(successor.call_id) is None
         reused = lab.calls.upsert(successor.call_id, state="in_call", owner="bridge",
             source_endpoint_id="local-origin", dest_endpoint_id="bedroom1")
@@ -297,7 +310,7 @@ async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, r
         lab.calls.attach_relay(reused.call_id, fresh)
         assert reused is not successor and reused.generation > old_generation
         assert not reused.owns(lab.source_token)
-        call_projection.publish_media_route(hass, reused.call_id, fresh.media_route)
+        media_route.publish_media_route(hass, reused.call_id, fresh.media_route)
         await queued_route_callbacks(hass)
         current_callback = fresh.on_media_route_changed
         before = lab.sink.await_count
@@ -307,7 +320,7 @@ async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, r
         assert fresh.on_media_route_changed is current_callback
         assert lab.sink.await_count == before
         assert reused.metadata["committed_media_route"] == fresh.media_route
-        await reused.terminate(TerminationIntent.from_external("test_done"))
+        await reused.terminate(legacy_intent_from(TerminationIntent, "test_done"))
         assert fresh.on_media_route_changed is None
         await close_relay(fresh)
         assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()

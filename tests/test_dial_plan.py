@@ -33,7 +33,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = PKG_DIR / ("core" if is_core else "") / Path(*name.split(".")).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
@@ -43,12 +43,13 @@ def _load_module(name: str):
     return module
 
 
-_load_module("session_cleanup")
-_load_module("endpoint_session")
-_load_module("dial_fork")
+_load_module("drivers.sip.session_cleanup")
+_load_module('pbx.call.session')
+_load_module("pbx.dial.dial_fork")
 _load_module("sip")
-roster = _load_module("roster")
-dial_plan = _load_module("dial_plan")
+roster = _load_module("pbx.plan.roster")
+dial_plan = _load_module("pbx.plan.dial_plan")
+contact_targets = _load_module("drivers.sip.contact_targets")
 
 
 class DialPlanTest(unittest.TestCase):
@@ -72,7 +73,7 @@ class DialPlanTest(unittest.TestCase):
             },
         )
 
-        targets = dial_plan.build_sip_contact_targets(
+        targets = contact_targets.build_sip_contact_targets(
             ["desk"], [entry], policy=dial_plan.RingPolicy()
         )
 
@@ -98,7 +99,7 @@ class DialPlanTest(unittest.TestCase):
             }
         )
 
-        targets = dial_plan.build_sip_contact_targets(
+        targets = contact_targets.build_sip_contact_targets(
             ["a", "b"],
             entries,
             policy=policy,
@@ -121,7 +122,7 @@ class DialPlanTest(unittest.TestCase):
         )
 
         with self.assertRaises((ValueError, Exception)):
-            dial_plan.build_sip_contact_targets(
+            contact_targets.build_sip_contact_targets(
                 ["desk"], [entry], policy=dial_plan.RingPolicy()
             )
 
@@ -136,11 +137,47 @@ class DialPlanTest(unittest.TestCase):
             },
         )
 
-        targets = dial_plan.build_sip_contact_targets(
+        targets = contact_targets.build_sip_contact_targets(
             ["desk"], [entry], policy=dial_plan.RingPolicy()
         )
 
         self.assertEqual(len(targets), 1)
+
+    def test_v2_single_contact_owns_directional_limits_and_keeps_its_declaration_shape(self):
+        raw = {
+            "id": "desk", "account_username": "desk-account", "sip_uri": "sip:old@192.0.2.1",
+            "metadata": {
+                "registered": True, "sip_audio_receiver_maxptime": 60,
+                "sip_contacts": [{
+                    "uri": "sip:desk@192.0.2.20;transport=tcp", "q": 0.6,
+                    "user_agent": "Desk", "sip_capabilities_known": True,
+                    "sip_audio_rx_formats": ["L16/16000/1"], "sip_audio_receiver_maxptime": 10,
+                    "extra": ["preserved"],
+                }],
+            },
+        }
+        entry, = roster.parse_roster_json({"version": 2, "entries": [raw]})
+        selected, = contact_targets.build_sip_contact_targets(["desk"], [entry], policy=dial_plan.RingPolicy())
+        self.assertEqual(selected.uri, "sip:desk@192.0.2.20;transport=tcp")
+        self.assertEqual((selected.q, selected.transport, selected.user_agent), (0.6, "tcp", "Desk"))
+        self.assertEqual(entry.sip_contacts.account_username, "desk-account")
+        self.assertEqual(entry.sip_contacts.media.audio.receives[0].times.maximum_ms, 10)
+        self.assertEqual(entry.sip_contacts.media.audio.sends, ())
+        saved, = roster.parse_roster_json(roster.dump_roster_json([entry]))
+        self.assertEqual(saved.metadata["sip_contacts"], raw["metadata"]["sip_contacts"])
+        selected.roster_entry.metadata["extra"].append("local change")
+        entry.metadata["sip_contacts"][0]["sip_audio_receiver_maxptime"] = 90
+        target, = contact_targets.build_sip_contact_targets(["desk"], [entry], policy=dial_plan.RingPolicy())
+        self.assertEqual(target.contact.media.audio.receives[0].times.maximum_ms, 10)
+        self.assertEqual(target.roster_entry.metadata["extra"], ["preserved"])
+
+    def test_absent_and_empty_v2_contact_catalogs_admit_different_routes(self):
+        for fields, expected in (({}, 1), ({"sip_contacts": []}, 0)):
+            entry = roster.RosterEntry("static", sip_uri="sip:static@192.0.2.20", metadata=fields)
+            parsed, = roster.parse_roster_json(roster.dump_roster_json([entry]))
+            targets = contact_targets.build_sip_contact_targets(["static"], [parsed], policy=dial_plan.RingPolicy())
+            self.assertEqual(len(targets), expected)
+            self.assertEqual("sip_contacts" in parsed.metadata, "sip_contacts" in fields)
 
     def test_invalid_timeout_and_strategy_are_rejected(self) -> None:
         with self.assertRaises(ValueError):

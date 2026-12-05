@@ -1,5 +1,8 @@
 """A reconnect cannot retire the video worker acknowledging a pending offer."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_video_port
+
+
 import asyncio
 from io import BytesIO
 from types import SimpleNamespace
@@ -8,16 +11,17 @@ from PIL import Image
 import pytest
 from aiohttp import web
 
-from custom_components import voip_stack
-from custom_components.voip_stack import authorization, video_ws_view
-from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+from custom_components.voip_stack.ha.web import video_ws_view
+from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_owner_key
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from homeassistant.config_entries import ConfigSubentry
 from custom_components.voip_stack.core import rtp, video_rtp
-from custom_components.voip_stack.media_ws_session import (
+from custom_components.voip_stack.ha.web.media_ws_session import (
     MediaWebSocketRequestContext, async_claimed_media_websocket,
 )
-from custom_components.voip_stack.video_receive_generation import VideoGenerationUpdates
+from custom_components.voip_stack.drivers.ws.video_receive_generation import VideoGenerationUpdates
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations,
     BrowserBoundary, wait_until,
@@ -29,7 +33,11 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("source_call", [True], indirect=True)
 @pytest.mark.parametrize("cancel_waiter", [False, True], ids=["ready-worker", "cancelled-reconnect"])
-async def test_http_video_reconnect_waits_for_pending_generation_ack(source_call, monkeypatch, cancel_waiter):
+async def test_http_video_reconnect_waits_for_pending_generation_ack(
+    source_call, monkeypatch, cancel_waiter, hass_admin_user,
+):
+    from .retained_video_peer import remote_video_offer
+
     state = source_call
     runtime, registry = state.lab.runtime, state.lab.calls
     call = registry.get_session(state.call_id)
@@ -41,21 +49,58 @@ async def test_http_video_reconnect_waits_for_pending_generation_ack(source_call
         subentry_type="phone", title=state.endpoint.name, unique_id="phone:" + endpoint_id,
         data={"kind": "browser", "name": state.endpoint.name, "username": endpoint_id,
               "video_enabled": True}))
+    from homeassistant.helpers import entity_registry as er
+    switch = er.async_get(state.lab.hass).async_get_or_create("switch", "voip_stack",
+        endpoint_id + "_camera", config_entry=entry,
+        suggested_object_id=endpoint_id + "_camera")
+    endpoint = runtime.endpoints.require(endpoint_id)
+    runtime.endpoints.update(endpoint_id, entity_ids=(*endpoint.entity_ids, switch.entity_id))
     state.lab.hass.services.async_register("voip_stack", "set_send_video",
         voip_stack._handle_set_send_video_service)
-    key = f"{endpoint_id}|{state.call_id}"
+    key = browser_media_owner_key(registry, state.call_id, endpoint_id, state.document_id)
     previous_owner = runtime.media.owners_for("video")[key]
-    previous_worker = runtime.media.sessions_for("video")[(state.call_id, endpoint_id)]
-    stream = previous_worker.media_stream
+    previous_worker = state.video
+    port = previous_worker.port
+    previous_lease = port.document
+    assert previous_lease.current and previous_lease.owner is previous_owner
+    assert previous_owner.client_id == state.document_id
+    assert previous_owner.user_id == state.context.user_id == hass_admin_user.id
+    component = previous_worker.relation.component
+    codec = component.codec
+    stream = state.source_leg.media.video
+    assert component.frames is port and component.stream is stream
+    assert port.attachment.owner is component and stream.attachment.owner is codec
     identities = (stream, stream.rtp_socket.fileno(), stream.rtcp_socket.fileno(), stream.lease,
         stream.rtp_transport, stream.rtcp_transport)
+    token, grant = call.token, call.controllers.document_grant_for(previous_worker.participant_id)
+    assert document_video_port(grant.leg) is port and grant.document_id == state.document_id
+    released = []
+    native_release = port.release_document
+
+    def observe_release(lease):
+        result = native_release(lease)
+        if result:
+            released.append(lease)
+        return result
+
+    monkeypatch.setattr(port, "release_document", observe_release)
+
+    # Native camera consent is local; it does not author another SIP offer.
+    # A real peer reoffer below supplies the pending accepted generation.
+    dialog = state.client.dialog
+    offers = tuple(state.peer.events)
+    await state.lab.hass.services.async_call("voip_stack", "set_send_video",
+        {"device_id": state.endpoint.device_id, "send_video": False}, blocking=True,
+        context=state.context)
+    assert not port.document_can_send and port.document_can_receive
+    assert state.client.dialog is dialog and tuple(state.peer.events) == offers
     staged, settle, attempted, claimed, hello_started, hello_finish = (asyncio.Event() for _ in range(6))
     native_prepare = VideoGenerationUpdates.prepare
     plans = []
 
     async def hold_prepared_worker(updates, *args, **kwargs):
         plan = await native_prepare(updates, *args, **kwargs)
-        if updates is previous_worker.generation_updates:
+        if updates is codec.generation_updates:
             plans.append(plan)
             staged.set()
             try:
@@ -78,27 +123,28 @@ async def test_http_video_reconnect_waits_for_pending_generation_ack(source_call
 
     browser = ReconnectedBrowser()
     monkeypatch.setattr(web, "WebSocketResponse", lambda **_kwargs: browser)
-    # Authentication is the already-authorized HTTP boundary. The owner,
-    # generation admission, SIP offer, UDP worker and decoder remain real.
-    monkeypatch.setattr(authorization, "require_http_control", lambda _request: "")
-    monkeypatch.setattr(authorization, "require_user_endpoint_permission", lambda *_args: None)
-    request = SimpleNamespace(transport=None, get=lambda _key: None)
-    context = MediaWebSocketRequestContext(state.lab.hass, "", "sequence-browser-owner",
-        endpoint_id, state.call_id, None)
+    # Only the WebSocket I/O is supplied by the test. Actual user/account
+    # authorization, document grant, SIP generation and frame leases remain real.
+    request = SimpleNamespace(transport=None, app={"hass": state.lab.hass},
+        get=lambda key: hass_admin_user if key == "hass_user" else None)
+    context = MediaWebSocketRequestContext(state.lab.hass, hass_admin_user.id, state.document_id,
+        endpoint_id, state.call_id)
     replacement = None
 
     async def reconnect():
         nonlocal replacement
         attempted.set()
         async with async_claimed_media_websocket(request, context, registry, channel="video",
-                max_msg_size=262144, timeout=2, local_call=None, publish_state=lambda: None) as owned:
+                max_msg_size=262144, timeout=2, publish_state=lambda: None) as owned:
             claimed.set()
             assert previous_owner.released.is_set()
             assert await owned.prepare(request)
-            replacement = video_ws_view._active_video_session(state.lab.hass, endpoint_id)
-            video_ws_view._bind_video_stream(state.lab.hass, replacement)
-            await video_ws_view._run_video_session(state.lab.hass, browser, replacement,
-                endpoint_id=endpoint_id, on_ready=owned.media_session.media_ready)
+            replacement = video_ws_view._active_video_session(state.lab.hass, endpoint_id,
+                document_id=state.document_id, call_id=state.call_id)
+            assert replacement.port is port and replacement.descriptor is previous_worker.descriptor
+            assert replacement.relation is previous_worker.relation
+            await video_ws_view._run_frame_video_session(state.lab.hass, browser, replacement,
+                document_owner=owned.owner, on_ready=owned.media_session.media_ready)
 
     async def picture(boundary, sequence):
         jpeg = await _jpeg_frame((160, 120))
@@ -109,8 +155,8 @@ async def test_http_video_reconnect_waits_for_pending_generation_ack(source_call
         frame = await asyncio.wait_for(boundary.audio.get(), 2)
         assert Image.open(BytesIO(frame[6:])).convert("RGB").tobytes() == Image.open(BytesIO(jpeg)).convert("RGB").tobytes()
 
-    intent = asyncio.create_task(state.lab.hass.services.async_call("voip_stack", "set_send_video",
-        {"device_id": state.endpoint.device_id, "send_video": False}, blocking=True))
+    intent = asyncio.create_task(remote_video_offer(state, monkeypatch,
+        enabled=True, sequence=771, direction="sendonly"))
     reconnecting = None
     try:
         await asyncio.wait_for(staged.wait(), 2)
@@ -120,18 +166,21 @@ async def test_http_video_reconnect_waits_for_pending_generation_ack(source_call
         await picture(state.video_boundary, 100)
         assert not claimed.is_set() and not previous_owner.handoff_requested.is_set()
         assert not previous_owner.released.is_set() and not state.video_boundary.closed
-        assert runtime.media.sessions_for("video")[(state.call_id, endpoint_id)] is previous_worker
+        assert port.document is previous_lease and previous_lease.current and not released
+        assert previous_worker.relation.component is component and component.connected
         if cancel_waiter:
             reconnecting.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await reconnecting
             assert not previous_owner.handoff_requested.is_set()
         settle.set()
-        await asyncio.wait_for(intent, 3)
-        assert not previous_worker.can_send and previous_worker.can_receive
+        reply = await asyncio.wait_for(intent, 3)
+        assert reply.status_code == 200 and reply.header("CSeq") == "771 INVITE"
+        assert not port.document_can_send and port.document_can_receive
         if cancel_waiter:
             assert not call.video_intent_lock.locked()
             assert runtime.media.owners_for("video")[key] is previous_owner
+            assert port.document is previous_lease and previous_lease.current and not released
             await picture(state.video_boundary, 300)
         else:
             await asyncio.wait_for(hello_started.wait(), 2)
@@ -141,12 +190,16 @@ async def test_http_video_reconnect_waits_for_pending_generation_ack(source_call
             hello_finish.set()
             await asyncio.wait_for(browser.ready.wait(), 2)
             await wait_until(lambda: not call.video_intent_lock.locked())
-            assert replacement is runtime.media.sessions_for("video")[(state.call_id, endpoint_id)]
-            assert not replacement.can_send and replacement.can_receive
+            assert replacement.port is port and port.document.owner is runtime.media.owners_for("video")[key]
+            assert port.document.current and port.document is not previous_lease
+            assert previous_lease.released.is_set() and released == [previous_lease]
+            assert not replacement.port.document_can_send and replacement.port.document_can_receive
             await picture(browser, 300)
         assert (stream, stream.rtp_socket.fileno(), stream.rtcp_socket.fileno(), stream.lease,
             stream.rtp_transport, stream.rtcp_transport) == identities
         assert not stream.lease.released
+        assert call.owns(token) and call.controllers.document_grant_for(previous_worker.participant_id) is grant
+        assert document_video_port(grant.leg) is port and state.source_leg.media.video is stream
     finally:
         settle.set()
         hello_finish.set()

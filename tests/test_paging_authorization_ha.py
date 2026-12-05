@@ -1,5 +1,8 @@
 """Paging authority comes from verified ingress, never a phonebook name."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -9,7 +12,7 @@ import asyncio
 import pytest
 from homeassistant.core import callback
 
-from custom_components.voip_stack.const import CALL_EVENT
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 from custom_components.voip_stack.core import sip
 
 from .test_queue_call_ha import lab as lab, trunks as trunks, queue_lab as queue_lab
@@ -19,9 +22,9 @@ pytestmark = pytest.mark.ha
 
 
 async def prepare_paging(lab):
-    from custom_components.voip_stack.paging import PagingRuntime
-    from custom_components.voip_stack.paging_config import paging_group_entries
-    from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
+    from custom_components.voip_stack.ha.composition.paging_runtime import PagingRuntime
+    from custom_components.voip_stack.ha.configuration.paging_config import paging_group_entries
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs.clear()
     lab.runtime.trunk_config = {}
@@ -31,8 +34,7 @@ async def prepare_paging(lab):
             "members": ["bedroom0", "bedroom1"], "answer_timeout": 1, "timeout": 10}
     entry = SimpleNamespace(subentries={identity: SimpleNamespace(subentry_type="paging", subentry_id=identity, data=data)})
     owner = PagingRuntime(lab.hass, entry)
-    lab.calls.adopt_component("paging", owner, closer=owner.close)
-    lab.runtime.paging = owner
+    _integration_services(lab.hass).adopt("paging", owner, closer=owner.close)
     lab.roster.extend(paging_group_entries(entry))
     for phone in lab.phones:
         phone.direction = "recvonly"
@@ -159,18 +161,26 @@ async def test_ordinary_unknown_call_does_not_claim_known_nominal_phone(queue_la
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("identified,trunk", [("", False), ("source", True)])
 async def test_paging_entry_defensively_rejects_nominal_endpoint_and_trunk(queue_lab, identified, trunk):
-    from custom_components.voip_stack.paging import route_paging_call
+    from custom_components.voip_stack.ha.composition.paging import enter_paging_application
+    from custom_components.voip_stack.pbx.plan.plan import ApplicationDisposition, ApplicationRequest
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
     lab = queue_lab
-    result = await route_paging_call(SimpleNamespace(hass=lab.hass),
+    request = ApplicationRequest(None,
         SimpleNamespace(identified_source_endpoint_id=identified, received_via_trunk=trunk),
-        None, lab.calls, lab.runtime.endpoints.get("source"))
-    assert result.status == 403
+        RouteDecision(RouteAction.PAGING, entry=RosterEntry("page", name="Paging")),
+        source_endpoint_id="source")
+    result = await enter_paging_application(lab.hass, request, "127.0.0.1")
+    assert result.disposition is ApplicationDisposition.REFUSED
+    assert result.cause is TerminalReason.FORBIDDEN and result.application is None
     assert not lab.calls.sessions and not lab.runtime.endpoints.get("source").active_call_id
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_forwarded_live_paging_cannot_promote_nominal_source(queue_lab):
-    from custom_components.voip_stack.paging import start_paging_application
+    from custom_components.voip_stack.ha.composition.paging import start_paging_application
     from homeassistant.exceptions import ServiceValidationError
     lab = queue_lab
     session = lab.calls.upsert("unverified-forward", owner="automation", state="in_call", source_endpoint_id="source")
@@ -184,7 +194,7 @@ async def test_forwarded_live_paging_cannot_promote_nominal_source(queue_lab):
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_empty_saved_paging_group_uses_unavailable_policy_without_invites(queue_lab):
-    from custom_components.voip_stack.paging_config import normalize_paging_group, paging_group_entries
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, paging_group_entries
 
     lab = queue_lab
     owner = await prepare_paging(lab)

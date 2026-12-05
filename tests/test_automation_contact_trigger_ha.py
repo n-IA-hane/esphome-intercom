@@ -1,5 +1,10 @@
 """Native contact selection keeps the real IVR Script bound to its CallToken."""
 
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import socket
@@ -14,18 +19,19 @@ from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack import automation_call, trigger
-from custom_components.voip_stack.automation_contact_device import (
+from custom_components.voip_stack.ha.automation import automation_call
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.ha.configuration.contact_devices import (
     async_sync_automation_contact_devices,
     automation_contact_device_identifier,
     automation_contact_event_unique_id,
 )
-from custom_components.voip_stack.const import CALL_EVENT, DOMAIN
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT, DOMAIN
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.sip_client import SipCallClient, SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDatagramQueueProtocol
 
 from .test_automation_contact_device_ha import contact_entry
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released, tts_fixture
@@ -48,20 +54,21 @@ def contact_selection(hass, entry, subentry, field):
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
 async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(hass, field):
-    from custom_components.voip_stack.automation_contact_device import automation_contact_records
-    from custom_components.voip_stack.automation_routing import matches_call
-    from custom_components.voip_stack.call_projection import publish_bridge_projection
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.configuration.contact_devices import automation_contact_records
+    from custom_components.voip_stack.ha.automation.automation_routing import matches_call
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     entry, subentry = contact_entry(hass)
     selected = contact_selection(hass, entry, subentry, field)
     endpoints = EndpointRegistry()
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     calls.activate()
     entry.runtime_data = VoipStackRuntime({}, {}, {}, endpoints, PhoneAdapterRegistry(hass, endpoints), sip=calls)
+    compose_call_runtime(hass, entry.runtime_data)
     contact = automation_contact_records(entry)["welcome-id"]
     session = calls.upsert("welcome-forward-reentry", state="ringing", owner="automation",
         caller="Caller", callee="Welcome", route_kind="automation")
@@ -70,7 +77,15 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
     options = {field: selected}
     assert not matches_call(payload, options, hass=hass)
     assert not matches_call(payload, {"destination": "Welcome"}, hass=hass)
-    application = automation_call.attach_automation_application(hass, session, None, contact, "127.0.0.1")
+    from custom_components.voip_stack.ha.composition.automation_application import attach_automation_application
+    # Conditions and the Event entity must follow the acquired service even
+    # when a consumer changes the version-2 presentation fields on its row.
+    contact.metadata.update(virtual_endpoint="paging", automation_timeout=400)
+    application = attach_automation_application(hass, session, None, contact, "127.0.0.1")
+    from custom_components.voip_stack.event import AutomationContactCallEvent
+    native_event = AutomationContactCallEvent(hass, entry, contact)
+    assert native_event._matches(payload)
+    assert application.policy.settings.idle_timeout == 30
     application_control = session.control
     runs = []
 
@@ -91,10 +106,10 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
         assert not matches_call({**payload, "generation": session.generation + 1}, options, hass=hass)
         assert not matches_call({**payload, "generation": session.generation + 1},
             {"destination": "Welcome"}, hass=hass)
+        forwarding = application_control.admit_route()
         calls.transition(session.call_id, owner="router", state="ringing", callee="Test", route_kind="transfer")
         forwarded = {**payload, "callee": "Test", "event_type": "ringing", "route_kind": "transfer"}
         assert not matches_call(forwarded, options, hass=hass)
-        publish_bridge_projection(hass, session, direction="incoming", event_type="ringing", route_kind="transfer")
         await hass.async_block_till_done()
         assert len(runs) == 1
         # Observation triggers retain their existing contract during handoff.
@@ -103,6 +118,7 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
             assert matches_call({**forwarded, "event_type": event_type}, options, hass=hass)
         # A failed forward may resume Welcome; another actual route may enter
         # it again without changing the call's generation.
+        forwarding.finish()
         calls.transition(session.call_id, control=application_control, state="ringing", callee="Welcome", route_kind="automation")
         application.require_current(session.generation)
         assert matches_call(payload, options, hass=hass)
@@ -120,8 +136,9 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
 async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypatch, field):
     """A retained Welcome application must not select the forwarded card's ringing."""
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.websocket_api import _ha_softphone_state
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.pbx.call.phases import LegPhase, SessionPhase
 
     entry = lab.hass.config_entries.async_entries(DOMAIN)[0]
     metadata = {"virtual_endpoint": "automation", "automation_timeout": 30}
@@ -132,6 +149,9 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
     endpoint = PhoneEndpoint(endpoint_id="test-card", name="Test", device_id="test-card-device",
         kind=EndpointKind.BROWSER, availability="available", capabilities=frozenset({"audio", "dtmf"}))
     lab.runtime.endpoints.register(endpoint)
+    from .browser_document_test_inputs import connect_browser
+
+    connect_browser(lab.runtime, endpoint.endpoint_id, document_id="automation-contact-card")
     lab.roster.extend([contact, RosterEntry("Test", metadata={"local_ha": True,
         "endpoint_id": endpoint.endpoint_id, "endpoint_kind": endpoint.kind.value})])
     lab.runtime.directory.replace(lab.roster)
@@ -175,6 +195,14 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
     client.local_sip_port = client.transport.get_extra_info("sockname")[1]
     client.audio_rtp_socket = audio
     call_id = client.dialog_ids.call_id
+
+    def observe_offer(record):
+        if (any(leg.leg_id == call_id for leg in record.snapshot.legs)
+                and any(leg.endpoint_id == endpoint.endpoint_id
+                        and leg.phase is LegPhase.RINGING for leg in record.snapshot.legs)):
+            ringing.set()
+
+    remove_commits = lab.calls.subscribe_committed(observe_offer)
     try:
         result = await client.invite(target="welcome-id", remote_host="127.0.0.1",
             remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
@@ -183,11 +211,18 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
         session = lab.calls.get_session(call_id)
         application = automation_call.automation_call(lab.hass, call_id)
         assert session is not None and application is not None
-        assert session.owner != application.owner and session.callee == "Test"
+        # TTS answered this Call before forwarding. Only the offered browser
+        # Leg rings; the retained application cannot reacquire routing rights.
+        assert session.answer_committed and session.phase is SessionPhase.ESTABLISHED
+        offered = find_document_participant(session, endpoint.endpoint_id)
+        assert offered is not None and offered.phase is LegPhase.RINGING
+        assert not application.commit_receipt.current
+        assert lab.calls.resolve_session_id(call_id) == session.call_id
         state = _ha_softphone_state(lab.hass, endpoint.endpoint_id)
-        assert state["state"] == "ringing" and state["call_id"] == call_id
+        assert state["state"] == "ringing" and state["call_id"] == session.call_id
         assert len(runs) == 1, events
     finally:
+        remove_commits()
         remove_trigger()
         remove_observer()
         await client.terminate()
@@ -199,7 +234,7 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         await client.close()
@@ -222,7 +257,7 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
     subentry = ConfigSubentry(subentry_type="contact", title="Welcome", unique_id="contact:welcome-id", data=raw)
     lab.hass.config_entries.async_add_subentry(entry, subentry)
     if forward_input in {"extension", "collected"}:
-        from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id, sync_registry_from_entry
+        from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id, sync_registry_from_entry
 
         bedroom = phone_subentry_by_endpoint_id(entry, "bedroom0")
         assert bedroom is not None
@@ -231,11 +266,11 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
         sync_registry_from_entry(lab.hass, entry)
         lab.roster[:] = [replace(row, extension=digits) if row.id == "bedroom0" else row
             for row in lab.roster]
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
 
     # The shared outgoing-call fixture has an unconfigured Wakeup-Caller row.
     # Compare the configured directory, not that temporary outgoing-only actor.
-    registrar = lab.runtime.sip.component("registrar")
+    registrar = lab.runtime.services.get("registrar")
     lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
     lab.runtime.directory.replace(lab.roster)
     await lab.hass.async_block_till_done()
@@ -273,7 +308,7 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
         dtmf_results.append((application.session.token, result))
         return result
     monkeypatch.setattr(automation_call.AutomationCall, "wait_for_dtmf", observe_wait)
-    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+    from custom_components.voip_stack.ha.configuration.const import SIP_DTMF_EVENT
     remove_digits = lab.hass.bus.async_listen(SIP_DTMF_EVENT, lambda event: dtmf_events.append(dict(event.data)))
     wait_action = {"action": "voip_stack.wait_for_dtmf", "data": {"timeout": 2, "max_digits": 32,
         "inter_digit_timeout": .1}}
@@ -379,7 +414,7 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
             if barrier is not None:
                 await barrier
         await client.close()
@@ -392,13 +427,14 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
 ])
 async def test_collected_forward_rejects_missing_or_foreign_execution_without_dispatch(lab, monkeypatch, case):
     """The native service must never borrow another execution's keypad result."""
-    from custom_components.voip_stack.automation_context import CallExecution, current_execution
-    from custom_components.voip_stack.endpoint_session import CallToken
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.pbx.call.session import CallToken
 
     session = lab.calls.upsert("collected-forward-current", state="ringing", owner="automation",
         caller="Caller", callee="Welcome", route_kind="automation")
     contact = RosterEntry("welcome-id", metadata={"virtual_endpoint": "automation", "automation_timeout": 30})
-    application = automation_call.attach_automation_application(lab.hass, session, None, contact, "127.0.0.1")
+    from custom_components.voip_stack.ha.composition.automation_application import attach_automation_application
+    application = attach_automation_application(lab.hass, session, None, contact, "127.0.0.1")
     execution = CallExecution(session.token, {}, dtmf_result={"status": "received", "digits": "111"})
     data = {"use_collected_digits": True, "on_failure": "terminate"}
     if case == "outside":
@@ -470,7 +506,7 @@ async def test_contact_trigger_rejects_conflicting_disabled_and_stale_selection(
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
 async def test_contact_trigger_resolves_current_identity_without_stale_name_fallback(hass, field):
-    from custom_components.voip_stack.automation_routing import matches_call
+    from custom_components.voip_stack.ha.automation.automation_routing import matches_call
 
     entry, subentry = contact_entry(hass)
     selected = contact_selection(hass, entry, subentry, field)

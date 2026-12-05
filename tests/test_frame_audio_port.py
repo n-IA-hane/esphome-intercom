@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from .voip_phase1_support import _load_intercom_module, audio_format
 
-frames = _load_intercom_module("frame_audio_port")
-media = _load_intercom_module("media_leg")
-owners = _load_intercom_module("websocket_owner")
+frames = _load_intercom_module("drivers.ws.frame_audio_port")
+media = _load_intercom_module("pbx.bridge.media_leg")
+owners = _load_intercom_module("ha.web.websocket_owner")
 PCM = audio_format.AudioFormat(16000, audio_format.PcmFormat.S16LE, 1, 20)
 
 
@@ -23,6 +23,38 @@ def document(port, *, current=lambda: True, owner=None):
 
 
 class FrameAudioPortTest(unittest.IsolatedAsyncioTestCase):
+    async def test_keypad_uses_exact_lease_and_committed_consumer_across_rollback(self):
+        # A keypad does not require the document to transmit microphone PCM.
+        port = frames.FrameAudioPort(input_format=PCM, output_format=PCM, direction="sendonly")
+        heard, rejected = [], []
+        previous = port.prepare_consumer("application", on_pcm=lambda *_args: None,
+            on_dtmf=heard.append).commit()
+        first = document(port)
+        self.assertTrue(first.send_dtmf("5", duration_ms=240))
+        self.assertFalse(first.send(pcm(99)))
+        report = heard[0]
+        self.assertEqual((report.digit, report.duration_ms, report.transport, report.first),
+            ("5", 240, "browser", True))
+        self.assertFalse(hasattr(report, "ssrc") or hasattr(report, "timestamp"))
+        connection = media.MediaConnection(port.prepare_consumer("rejected", on_pcm=lambda *_args: None,
+            on_dtmf=rejected.append))
+        with patch.object(port, "flush_pending", side_effect=ValueError("rejected publication")):
+            with self.assertRaisesRegex(ValueError, "rejected publication"):
+                connection.commit()
+        self.assertTrue(previous.current)
+        second = document(port)
+        self.assertFalse(first.send_dtmf("6", duration_ms=180))
+        self.assertTrue(second.send_dtmf("A", duration_ms=320))
+        self.assertEqual([(item.digit, item.duration_ms) for item in heard], [("5", 240), ("A", 320)])
+        self.assertEqual(rejected, [])
+        with self.assertRaises(ValueError):
+            second.send_dtmf("X")
+        with self.assertRaises(ValueError):
+            second.send_dtmf("1", duration_ms="bad")
+        await port.close()
+        self.assertFalse(second.send_dtmf("7"))
+        self.assertEqual(len(heard), 2)
+
     async def test_reconnect_keeps_transport_and_consumer_but_revokes_exact_document(self):
         port = frames.FrameAudioPort(input_format=PCM, output_format=PCM)
         received, discontinuities = [], []

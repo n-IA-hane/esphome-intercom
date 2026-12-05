@@ -17,7 +17,7 @@ pytestmark = pytest.mark.js_runtime
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
 @pytest.mark.parametrize("scenario", [
-    "ready", "ordinary_call", "duplicate", "queued_prepared", "late_query_reply", "success_during_resume",
+    "answer_ready", "answer_commit_progress", "pickup_ready", "ready", "ordinary_call", "duplicate", "queued_prepared", "late_query_reply", "success_during_resume",
     "stale_replay", "no_prepared", "query_call", "query_generation", "query_endpoint",
     "query_owner", "query_attach", "query_control", "query_sequence", "query_revision",
     "second_query_generation", "cancel_query", "cancel_setup", "cancel_after_success", "cancel_terminal_after_success",

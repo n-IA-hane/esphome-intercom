@@ -1,5 +1,6 @@
 """Directory references on physical keys retain identity across contact edits."""
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -7,10 +8,10 @@ import pytest
 
 from .test_groups import _load_module
 
-directory_module = _load_module("phone_directory")
-profile_module = _load_module("phone_profile")
-router = _load_module("router")
-RosterEntry = _load_module("roster").RosterEntry
+directory_module = _load_module("pbx.plan.phone_directory")
+profile_module = _load_module("ha.configuration.profile_keys")
+router = _load_module("pbx.plan.router")
+RosterEntry = _load_module("pbx.plan.roster").RosterEntry
 
 
 def contact(**values):
@@ -113,7 +114,7 @@ def test_directory_alias_uses_the_same_canonical_sip_route_as_its_contact():
 
 def test_unknown_directory_alias_never_falls_through_to_a_trunk():
     decision = router.resolve_ha_router("contact+" + "0" * 20, [], trunk_ready=True)
-    assert decision.action is router.RouteAction.REJECT and decision.status == 404
+    assert decision.action is router.RouteAction.REJECT and route_refusal_response(decision).status == 404
 
 
 @pytest.mark.parametrize("extension,username,name,expected", [

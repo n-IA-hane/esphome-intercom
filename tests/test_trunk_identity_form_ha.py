@@ -6,8 +6,8 @@ import pytest
 from homeassistant.config_entries import ConfigSubentry
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.config import normalized_trunk_config, trunk_enabled
-from custom_components.voip_stack.trunk_identity_form import validate_trunk_identity_form
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config, trunk_enabled
+from custom_components.voip_stack.ha.configuration.trunk_identity_form import validate_trunk_identity_form
 from .test_trunk_config_flow import TrunkForm
 
 pytestmark = pytest.mark.ha

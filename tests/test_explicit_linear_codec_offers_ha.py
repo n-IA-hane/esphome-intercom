@@ -1,5 +1,7 @@
 """Configured standard PCM widths use dynamic HA capabilities, not preset depth."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import hashlib
 
 import pytest
@@ -12,13 +14,13 @@ from custom_components.voip_stack.core.audio_format import (
 )
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media import negotiator, offers
-from custom_components.voip_stack.core.media.capability import PeerEvidence
+from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
 
 pytestmark = pytest.mark.ha
 
 
 def body(policy, *, common=True, **kwargs):
-    return sdp.build_offer_directional(
+    return media_inputs.build_offer_directional(
         "127.0.0.1",
         "127.0.0.1",
         40000,
@@ -274,11 +276,11 @@ def test_complete_peer_cannot_replace_explicit_local_payload_or_fmtp():
 
 def test_runtime_trunk_policy_keeps_absence_inheritance_and_unordered_constructor():
     from types import SimpleNamespace
-    from custom_components.voip_stack.config import normalized_trunk_config
-    from custom_components.voip_stack.sip_trunk import SipTrunkConfig
-    from custom_components.voip_stack.trunk_runtime import trunk_client_config
-    from custom_components.voip_stack.trunk_signaling import reuse_registered_trunk_flow
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkConfig
+    from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
+    from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from dataclasses import fields
 
     absent = trunk_client_config(normalized_trunk_config({"trunk_options_interval": 30, }))

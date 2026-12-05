@@ -21,8 +21,8 @@ def add_trunk(hass, entry, identity, **extra):
 @pytest.mark.parametrize("minor", [5, 6, 7])
 async def test_saved_unknown_reject_is_preserved_by_projection_and_migration(hass, minor):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.config import normalized_trunk_config
-    from custom_components.voip_stack.config_flow import _trunk_target_choices
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+    from custom_components.voip_stack.ha.configuration.trunk_form import _trunk_target_choices
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=minor,
         data={"default_trunk_id": "provider"})
@@ -122,7 +122,7 @@ async def test_interrupted_retirement_recreates_notice_from_saved_journal(hass, 
 
 @pytest.mark.parametrize("legacy", [None, "", " fallback "])
 def test_legacy_empty_unknown_policy_keeps_its_existing_fallback(legacy):
-    from custom_components.voip_stack.config import normalized_trunk_config
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 
     assert normalized_trunk_config({"trunk_inbound_unknown_target": legacy,
         "trunk_inbound_default_target": "Desk"})["trunk_inbound_default_target"] == "Desk"

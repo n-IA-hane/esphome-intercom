@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import ipaddress
 
-from .audio_format import AudioFormat
-from .media.capability import MediaCompatibility
-from .media.codecs import DEFAULT_OPUS_RECEIVE_FMTP
+from .rtp_codecs import DEFAULT_OPUS_RECEIVE_FMTP
 from .imageattr import serialize_imageattr
 from .sdp_audio_facts import (
     _format_dtmf_events,
+    answer_audio_projection,
     offered_pcm_formats,
     parse_rtp_audio_capability,
 )
@@ -104,78 +104,80 @@ def sdp_description_changed(previous: str | bytes, updated: str | bytes) -> bool
     return _description(previous) != _description(updated)
 
 
-def build_offer(
-    origin_ip: str, media_ip: str, media_port: int, formats: list[AudioFormat]
-) -> str:
-    return build_offer_directional(origin_ip, media_ip, media_port, formats, formats)
+def version_local_description(
+    previous: str | bytes, updated: str | bytes, session_id: int, session_version: int,
+) -> tuple[str, int]:
+    """Keep the dialog's origin and advance its version only for a changed description."""
+    description = rewrite_sdp_origin(updated, session_id, session_version)
+    if sdp_description_changed(previous, description):
+        session_version += 1
+        description = rewrite_sdp_origin(description, session_id, session_version)
+    return description, session_version
 
 
-def build_offer_directional(
+@dataclass(frozen=True, slots=True)
+class SdpOfferDescription:
+    """Fully selected wire facts; no negotiation policy or live media owner."""
+
+    audio_payloads: tuple[int, ...]
+    audio_formats: tuple[RtpPcmFormat, ...]
+    dtmf_formats: tuple[RtpDtmfFormat, ...]
+    packet_ms: float
+    maximum_ms: float
+    audio_direction: str
+    audio_rtcp: bool
+    video_formats: tuple[RtpVideoFormat, ...]
+    video_direction: str
+
+
+def serialize_offer(
+    description: SdpOfferDescription,
     origin_ip: str,
     media_ip: str,
     media_port: int,
-    send_formats: list[AudioFormat],
-    recv_formats: list[AudioFormat],
     *,
-    include_common_codecs: bool = False,
-    audio_rtcp: bool = False,
-    compatibility: MediaCompatibility = MediaCompatibility(),
     video_port: int = 0,
-    video_format: RtpH264Format | None = None,
-    video_formats: tuple[RtpVideoFormat, ...] | list[RtpVideoFormat] | None = None,
-    audio_direction: str = "sendrecv",
-    video_direction: str = "sendrecv",
-    audio_rtp_formats: tuple[RtpPcmFormat, ...] | None = None,
-    send_rtp_formats: tuple[RtpPcmFormat, ...] | None = None,
-    recv_rtp_formats: tuple[RtpPcmFormat, ...] | None = None,
-    codec_policy=None,
-    local_capabilities=None,
-    previous_payloads=None,
 ) -> str:
-    audio_direction = normalize_direction(audio_direction)
-    video_direction = normalize_direction(video_direction)
-    from .media import negotiator
-    try:
-        plan = negotiator.create_offer(send_formats, recv_formats, codec_policy=codec_policy,
-            capabilities=local_capabilities, audio_rtp_formats=audio_rtp_formats,
-            send_rtp_formats=send_rtp_formats, recv_rtp_formats=recv_rtp_formats,
-            common=include_common_codecs, compatibility=compatibility,
-            direction=audio_direction, previous=previous_payloads)
-    except ValueError as error:
-        raise SdpError(str(error)) from error
-    return _write_offer_plan(plan, origin_ip, media_ip, media_port, audio_direction=audio_direction,
-        audio_rtcp=audio_rtcp, video_port=video_port,
-        video_formats=video_formats or (() if video_format is None else (video_format,)),
-        video_direction=video_direction, codec_policy=codec_policy)
-
-
-def _write_offer_plan(plan, origin_ip, media_ip, media_port, *, audio_direction, audio_rtcp,
-                      video_port, video_formats, video_direction, codec_policy):
-    """Serialize decisions already owned by the negotiator, without choosing codecs."""
-    lines = ["v=0", _origin_line(origin_ip), "s=VoIP Stack", _connection_line(media_ip), "t=0 0",
-             f"m=audio {int(media_port)} RTP/AVP " + " ".join(str(number) for number, _mapping in plan.payloads)]
-    if not audio_rtcp:
+    """Write an admitted SDP description without selecting formats or policy."""
+    lines = [
+        "v=0",
+        _origin_line(origin_ip),
+        "s=VoIP Stack",
+        _connection_line(media_ip),
+        "t=0 0",
+        f"m=audio {int(media_port)} RTP/AVP "
+        + " ".join(str(number) for number in description.audio_payloads),
+    ]
+    if not description.audio_rtcp:
         lines.extend(("b=RS:0", "b=RR:0"))
-    for fmt in plan.formats:
-        lines.append(f"a=rtpmap:{fmt.payload_type} {fmt.encoding}/{fmt.sample_rate}/{fmt.channels}")
+    for fmt in description.audio_formats:
+        lines.append(
+            f"a=rtpmap:{fmt.payload_type} {fmt.encoding}/{fmt.sample_rate}/{fmt.channels}"
+        )
         parameters = str(fmt.fmtp or "").strip()
         if not parameters and fmt.encoding == "OPUS":
             parameters = DEFAULT_OPUS_RECEIVE_FMTP
         if parameters:
             lines.append(f"a=fmtp:{fmt.payload_type} {parameters}")
-    for event in plan.events:
-        lines.extend((f"a=rtpmap:{event.payload_type} telephone-event/{event.sample_rate}",
-                      f"a=fmtp:{event.payload_type} {_format_dtmf_events(event.events)}"))
-    if plan.packet_ms:
-        lines.append(f"a=ptime:{plan.packet_ms:g}")
-    if plan.maximum_ms:
-        lines.append(f"a=maxptime:{plan.maximum_ms:g}")
-    lines.append(f"a={audio_direction}")
-    video = _unique_video_payloads(video_formats)
-    if codec_policy is not None:
-        video = codec_policy.video_formats(video)
+    for event in description.dtmf_formats:
+        lines.extend(
+            (
+                f"a=rtpmap:{event.payload_type} telephone-event/{event.sample_rate}",
+                f"a=fmtp:{event.payload_type} {_format_dtmf_events(event.events)}",
+            )
+        )
+    if description.packet_ms:
+        lines.append(f"a=ptime:{description.packet_ms:g}")
+    if description.maximum_ms:
+        lines.append(f"a=maxptime:{description.maximum_ms:g}")
+    lines.append(f"a={description.audio_direction}")
+    video = description.video_formats
     if video:
-        lines.extend(_video_media_lines_many(int(video_port), video, direction=video_direction))
+        lines.extend(
+            _video_media_lines_many(
+                int(video_port), video, direction=description.video_direction
+            )
+        )
     return "\r\n".join(lines) + "\r\n"
 
 
@@ -399,7 +401,11 @@ def options_capabilities(body: str | bytes) -> dict:
     # transmitter's producible durations or a complete directional catalog.
     # Keep codec geometry evidence separate from packet-time preferences.
     receive_tokens = []
-    transmit_tokens = [f"{fmt.encoding}/{fmt.sample_rate}/{fmt.channels}" for fmt in formats] if sends else []
+    transmit_tokens = (
+        [f"{fmt.encoding}/{fmt.sample_rate}/{fmt.channels}" for fmt in formats]
+        if sends
+        else []
+    )
     if receives and parsed["ptime"]:
         for fmt in formats:
             token = f"{fmt.encoding}/{fmt.sample_rate}/{fmt.channels}/{parsed['ptime']}"
@@ -409,7 +415,9 @@ def options_capabilities(body: str | bytes) -> dict:
                 continue
             receive_tokens.append(token)
     elif receives:
-        receive_tokens = [f"{fmt.encoding}/{fmt.sample_rate}/{fmt.channels}" for fmt in formats]
+        receive_tokens = [
+            f"{fmt.encoding}/{fmt.sample_rate}/{fmt.channels}" for fmt in formats
+        ]
     result = {
         "sip_audio_tx_formats": transmit_tokens,
         "sip_audio_rx_formats": receive_tokens,
@@ -418,7 +426,12 @@ def options_capabilities(body: str | bytes) -> dict:
     }
     if sends or receives:
         result["audio_mode"] = (
-            "full_duplex" if sends and receives else "mic_only" if sends else "speaker_only")
+            "full_duplex"
+            if sends and receives
+            else "mic_only"
+            if sends
+            else "speaker_only"
+        )
     # OPTIONS uses port zero for capabilities. Ordinary offer/answer parsing
     # continues to reject zero-port video; discovery reuses its codec checks.
     try:
@@ -456,13 +469,13 @@ def build_answer_directional(
     audio_direction: str | None = None,
     video_direction: str | None = None,
 ) -> str:
-    from .media.negotiator import answer_audio_projection
-
     # Legacy callers may supply one already chosen mapping. Current owners
     # supply the complete direction; serialization never negotiates it again.
     event_formats = (dtmf,) if dtmf is not None and dtmf.events else ()
     if dtmf_direction is not None:
-        event_formats = dtmf_direction.recv_formats or ((dtmf_direction.recv,) if dtmf_direction.recv is not None else ())
+        event_formats = dtmf_direction.recv_formats or (
+            (dtmf_direction.recv,) if dtmf_direction.recv is not None else ()
+        )
     remote_audio = parse_sdp(remote_sdp) if remote_sdp else None
     audio_rtcp = bool(audio_rtcp and (not remote_sdp or audio_rtcp_allowed(remote_sdp)))
     if audio_direction is None:
@@ -480,8 +493,12 @@ def build_answer_directional(
         audio_direction = suppress_local_send(audio_direction)
     audio_direction = normalize_direction(audio_direction)
     selected, packet_ms, receive_maxptime = answer_audio_projection(
-        RtpPcmDirection(send, recv, recv_formats=recv_formats, send_formats=send_formats),
-        direction=audio_direction, remote_sdp=remote_sdp)
+        RtpPcmDirection(
+            send, recv, recv_formats=recv_formats, send_formats=send_formats
+        ),
+        direction=audio_direction,
+        remote_sdp=remote_sdp,
+    )
     payload_values = [str(fmt.payload_type) for fmt in selected]
     for event in event_formats:
         if str(event.payload_type) not in payload_values:
@@ -495,9 +512,7 @@ def build_answer_directional(
             f"a=rtpmap:{fmt.payload_type} {fmt.encoding}/{fmt.sample_rate}/{fmt.channels}"
         )
         if fmt.encoding == "OPUS":
-            opus_fmtp = str(fmt.fmtp or "").strip() or (
-                DEFAULT_OPUS_RECEIVE_FMTP
-            )
+            opus_fmtp = str(fmt.fmtp or "").strip() or (DEFAULT_OPUS_RECEIVE_FMTP)
             audio_lines.append(f"a=fmtp:{fmt.payload_type} {opus_fmtp}")
     for event in event_formats:
         audio_lines.append(

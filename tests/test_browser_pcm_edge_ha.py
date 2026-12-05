@@ -6,16 +6,16 @@ import socket
 import struct
 from types import SimpleNamespace
 
-from aiohttp import WSMsgType
+from aiohttp import WSMsgType, web
 import pytest
 
-from custom_components.voip_stack import audio_ws, audio_ws_view
+from custom_components.voip_stack.core.media import audio_ws
+from custom_components.voip_stack.ha.web import audio_ws_view
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.media.bridge import plan_browser_audio
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 from tests.test_automation_originate_ha import lab as lab
-from .permanent_media_support import make_audio_leg
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+from .native_pcm_peer_test_inputs import connected_pcm_peer
 
 pytestmark = pytest.mark.ha
 
@@ -91,120 +91,134 @@ class WebSocketBoundary:
         return message
 
 
-async def test_ten_ms_browser_capture_preserves_sixty_ms_wire_payload_and_tone(lab, monkeypatch):
-    peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    peer.bind(("127.0.0.1", 0))
-    peer.setblocking(False)
-    bound = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    bound.bind(("127.0.0.1", 0))
-    bound.setblocking(False)
+async def test_ten_ms_browser_capture_preserves_sixty_ms_wire_payload_and_tone(lab, hass_admin_user):
     wire = sdp.RtpPcmFormat(96, "L16", 8000, 1, 60, max_frame_ms=60)
-    session = audio_ws_view._SoftphoneMediaSession(call_id="capture10-wire60",
-        local_rtp_port=bound.getsockname()[1], rtp_socket=bound,
-        remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
-        send_format=wire, recv_format=wire, local_audio_direction="sendrecv")
-    session.audio_leg = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], wire.payload_type,
-        wire.audio_format, rtp_format=wire, send_rtp_format=wire), rtp_socket=bound)
-    session.call_token = lab.calls.upsert(session.call_id, owner="ha_softphone", state="in_call").token
-    ws, store = WebSocketBoundary(), {"call_id": session.call_id}
-    monkeypatch.setattr(audio_ws_view, "_ha_softphone_store", lambda *_args: store)
-    monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(audio_ws_view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(audio_ws_view, "_listen_for_call_end", lambda *_args, **_kwargs: (asyncio.Event(), lambda: None))
-    monkeypatch.setattr(audio_ws_view, "media_capture_enabled", lambda *_args: False)
-    monkeypatch.setattr(audio_ws_view, "debug_mode", lambda *_args: False)
-    task = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, ws, session,
-        endpoint_id="bedroom0"))
-    try:
-        await asyncio.wait_for(ws.ready.wait(), 1)
-        assert ws.json[0]["tx_format"] == "48000:s16le:1:10"
-        assert session.send_format.frame_ms == 60
-        assert audio_ws_view._browser_audio_message_limit(session) <= 4096
-        samples = tone(48000, 180, 650)
-        for offset in range(0, len(samples), 480):
-            capture = struct.pack("<480h", *samples[offset:offset + 480])
-            assert len(capture) + 1 <= audio_ws_view._browser_audio_message_limit(session)
-            ws.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
-                data=audio_ws.encode_audio_frame(capture)))
-        received = []
-        async with asyncio.timeout(2):
-            while len(received) < 2:
-                raw, _address = await lab.hass.loop.sock_recvfrom(peer, 8192)
-                packet = rtp.parse_packet(raw)
-                assert packet.payload_type == 96 and len(packet.payload) == 960
-                if any(packet.payload):
-                    received.append(packet)
-        assert (received[1].timestamp - received[0].timestamp) & 0xFFFFFFFF == 480
-        assert (received[1].sequence - received[0].sequence) & 65535 == 1
-        pcm = struct.unpack("!960h", b"".join(value.payload for value in received))
-        assert len(pcm) / 8000 == .12
-        stable = pcm[160:]
-        def power(frequency):
-            return abs(sum(value * complex(math.cos(2 * math.pi * frequency * index / 8000),
-                math.sin(2 * math.pi * frequency * index / 8000)) for index, value in enumerate(stable)))
-        assert power(650) > 10 * max(power(300), power(1000))
-        assert math.sqrt(sum(value * value for value in stable) / len(stable)) > 5000
-    finally:
-        ws.messages.put_nowait(None)
-        await asyncio.wait_for(task, 2)
-        await session.audio_leg.close()
-        peer.close()
-        bound.close()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.setblocking(False)
+        async with connected_pcm_peer(lab, hass_admin_user, peer, call_id="capture10-wire60",
+                send=wire, receive=wire) as graph:
+            ws = graph.document.socket
+            session = graph.document.media
+            assert ws.contracts[0]["tx_format"] == "48000:s16le:1:10"
+            assert graph.sip.audio.contract.send_format.frame_ms == 60
+            assert audio_ws_view._browser_audio_message_limit(session) <= 4096
+            samples = tone(48000, 180, 650)
+            for offset in range(0, len(samples), 480):
+                capture = struct.pack("<480h", *samples[offset:offset + 480])
+                assert len(capture) + 1 <= audio_ws_view._browser_audio_message_limit(session)
+                ws.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                    data=audio_ws.encode_audio_frame(capture)))
+            received = []
+            async with asyncio.timeout(2):
+                while len(received) < 2:
+                    raw, _address = await lab.hass.loop.sock_recvfrom(peer, 8192)
+                    packet = rtp.parse_packet(raw)
+                    assert packet.payload_type == 96 and len(packet.payload) == 960
+                    if any(packet.payload):
+                        received.append(packet)
+            assert (received[1].timestamp - received[0].timestamp) & 0xFFFFFFFF == 480
+            assert (received[1].sequence - received[0].sequence) & 65535 == 1
+            pcm = struct.unpack("!960h", b"".join(value.payload for value in received))
+            assert len(pcm) / 8000 == .12
+            stable = pcm[160:]
+            def power(frequency):
+                return abs(sum(value * complex(math.cos(2 * math.pi * frequency * index / 8000),
+                    math.sin(2 * math.pi * frequency * index / 8000)) for index, value in enumerate(stable)))
+            assert power(650) > 10 * max(power(300), power(1000))
+            assert math.sqrt(sum(value * value for value in stable) / len(stable)) > 5000
 
 
-async def test_actual_ws_microphone_and_speaker_keep_a_10khz_tone_with_selected_16k_rx(lab, monkeypatch):
-    peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    peer.bind(("127.0.0.1", 0))
-    peer.setblocking(False)
-    bound = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    bound.bind(("127.0.0.1", 0))
-    bound.setblocking(False)
-    local_port = bound.getsockname()[1]
+async def test_actual_ws_microphone_and_speaker_keep_a_10khz_tone_with_selected_16k_rx(lab, hass_admin_user):
     wide = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10, max_frame_ms=32)
     selected = sdp.RtpPcmFormat(97, "L16", 16000, 1, 20, max_frame_ms=32)
-    session = audio_ws_view._SoftphoneMediaSession(call_id="browser-48k-edge", local_rtp_port=local_port,
-        rtp_socket=bound, remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
-        send_format=wide, recv_format=selected, recv_formats=(selected, wide),
-        send_formats=(wide,), local_audio_direction="sendrecv")
-    session.audio_leg = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], selected.payload_type,
-        selected.audio_format, rtp_format=selected, send_rtp_format=wide,
-        inbound_rtp_formats=(selected, wide), outbound_rtp_formats=(wide,)), rtp_socket=bound)
-    session.call_token = lab.calls.upsert(session.call_id, owner="ha_softphone", state="in_call").token
-    ws = WebSocketBoundary()
-    store = {"call_id": session.call_id}
-    ended = asyncio.Event()
-    monkeypatch.setattr(audio_ws_view, "_ha_softphone_store", lambda *_args: store)
-    monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(audio_ws_view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(audio_ws_view, "_listen_for_call_end", lambda *_args, **_kwargs: (ended, lambda: None))
-    monkeypatch.setattr(audio_ws_view, "media_capture_enabled", lambda *_args: False)
-    monkeypatch.setattr(audio_ws_view, "debug_mode", lambda *_args: False)
-    task = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, ws, session,
-                                                               endpoint_id="bedroom0"))
-    samples = tone(48000, 10)
-    microphone = struct.pack(f"<{len(samples)}h", *samples)
-    wire = struct.pack(f"!{len(samples)}h", *samples)
-    try:
-        await asyncio.wait_for(ws.ready.wait(), 1)
-        assert ws.json[0]["tx_format"] == "48000:s16le:1:10"
-        assert ws.json[0]["rx_format"] == "48000:s16le:1:20"
-        for _ in range(8):
-            ws.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
-                                                   data=audio_ws.encode_audio_frame(microphone)))
-        async with asyncio.timeout(2):
-            while True:
-                raw, _address = await lab.hass.loop.sock_recvfrom(peer, 8192)
-                packet = rtp.parse_packet(raw)
-                if packet.payload == wire:
-                    assert packet.payload_type == 96
-                    break
-        incoming = struct.pack("!BBHII", 0x80, 96, 1, 0, 55) + wire
-        await lab.hass.loop.sock_sendto(peer, incoming, ("127.0.0.1", local_port))
-        received = audio_ws.decode_audio_frame(await asyncio.wait_for(ws.audio.get(), 1))
-        assert received == microphone
-    finally:
-        ws.messages.put_nowait(None)
-        await asyncio.wait_for(task, 2)
-        await session.audio_leg.close()
-        peer.close()
-        bound.close()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.setblocking(False)
+        async with connected_pcm_peer(lab, hass_admin_user, peer, call_id="browser-48k-edge",
+                send=wide, receive=selected, receive_formats=(selected, wide)) as graph:
+            ws = graph.document.socket
+            local_port = graph.sip.audio.local_port
+            samples = tone(48000, 10)
+            microphone = struct.pack(f"<{len(samples)}h", *samples)
+            wire = struct.pack(f"!{len(samples)}h", *samples)
+            assert ws.contracts[0]["tx_format"] == "48000:s16le:1:10"
+            assert ws.contracts[0]["rx_format"] == "48000:s16le:1:20"
+            for _ in range(8):
+                ws.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                                                       data=audio_ws.encode_audio_frame(microphone)))
+            async with asyncio.timeout(2):
+                while True:
+                    raw, _address = await lab.hass.loop.sock_recvfrom(peer, 8192)
+                    packet = rtp.parse_packet(raw)
+                    if packet.payload == wire:
+                        assert packet.payload_type == 96
+                        break
+            # The document's advertised speaker quantum is 20 ms. Feed it two
+            # consecutive native 10 ms packets; every original sample must survive.
+            for index in range(2):
+                incoming = rtp.build_packet(rtp.RtpPacket(96, 1 + index, 480 * index, 55, wire))
+                await lab.hass.loop.sock_sendto(peer, incoming, ("127.0.0.1", local_port))
+            async with asyncio.timeout(1):
+                while True:
+                    received = audio_ws.decode_audio_frame(await ws.frames.get())
+                    if any(received):  # The independent speaker clock also emits silence.
+                        assert received == microphone * 2
+                        break
+
+
+async def test_document_without_its_frame_descriptor_cannot_acquire_the_peer_rtp(
+    lab, hass_admin_user, aiohttp_client,
+):
+    @web.middleware
+    async def authenticate(request, handler):
+        request["hass_user"] = hass_admin_user
+        return await handler(request)
+
+    app = web.Application(middlewares=[authenticate])
+    app["hass"] = lab.hass
+    app.router.add_get("/audio", audio_ws_view.VoipAudioWebSocketView().get)
+    http = await aiohttp_client(app)
+    fmt = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.setblocking(False)
+        async with connected_pcm_peer(lab, hass_admin_user, peer,
+                call_id="frame-descriptor", send=fmt, receive=fmt) as graph:
+            frame, sip = graph.source.audio_leg, graph.sip.audio
+            grant = graph.session.controllers.document_grant_for(graph.source.leg.leg_id)
+            captured = sip.attachment, sip.transport, sip.stream.rtp_socket, sip.stream.rtcp_socket
+            lease = frame.document
+            graph.document.socket.force_close()
+            await asyncio.wait_for(graph.document.worker, 2)
+            assert not lease.current and graph.receipt.current
+            descriptor = graph.source.media
+            assert descriptor["frame_audio"] is frame and "audio_leg" not in descriptor
+            assert grant.document_id == lease.owner.client_id
+            params = {"call_id": graph.session.call_id, "endpoint_id": graph.source.endpoint_id,
+                "client_id": grant.document_id}
+            # A technical RTP descriptor can survive at a route boundary. It
+            # cannot replace the missing frame capability on this actual grant.
+            del descriptor["frame_audio"]
+            descriptor["audio_leg"] = sip
+            try:
+                response = await http.get("/audio", params=params)
+                assert (response.status, await response.text()) == (
+                    409, "HA softphone has no matching media participation")
+                assert frame.document is None and graph.receipt.current
+                assert graph.session.controllers.document_grant_for(graph.source.leg.leg_id) is grant
+                assert captured == (sip.attachment, sip.transport, sip.stream.rtp_socket, sip.stream.rtcp_socket)
+            finally:
+                del descriptor["audio_leg"]
+                descriptor["frame_audio"] = frame
+            # Restoring the original descriptor permits the legitimate READY
+            # without another Dial, grant, participation or SIP socket.
+            async with http.ws_connect("/audio", params=params) as socket_boundary:
+                negotiated = await asyncio.wait_for(socket_boundary.receive_json(), 1)
+                assert negotiated["call_id"] == graph.session.call_id
+                assert negotiated["tx_format"] == frame.input_format.wire_token()
+                await socket_boundary.send_json({"type": "audio_ready"})
+                await asyncio.wait_for(graph.source.playback.wait_ready(fail_on_detach=True), 1)
+                assert graph.session.controllers.document_grant_for(graph.source.leg.leg_id) is grant
+                assert frame.document.current
+                assert captured == (sip.attachment, sip.transport, sip.stream.rtp_socket, sip.stream.rtcp_socket)

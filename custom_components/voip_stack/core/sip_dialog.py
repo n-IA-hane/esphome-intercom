@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Protocol, TypeVar
 
 from . import sip
-from ..session_cleanup import async_wait_for_cleanup
+from .task_cleanup import run_cleanup
 
 
 _MediaContract = TypeVar("_MediaContract")
 _LOGGER = logging.getLogger(__name__)
+
+
+class AcceptedMediaSuperseded(RuntimeError):
+    """The accepted answer no longer owns the captured upper-layer operation."""
+
+
+class AcceptedMediaCommitResult(StrEnum):
+    """Outcome of required owner publication after wire contract acceptance."""
+
+    COMMITTED = "committed"
+    SUPERSEDED = "superseded"
 
 
 def prepared_media_is_current(validate: Callable[[], None] | None) -> bool:
@@ -42,6 +55,29 @@ def notify_media_commit(callback: Callable[[_MediaContract], None] | None, contr
             _LOGGER.exception("Committed SIP media observer failed")
 
 
+def commit_accepted_media(
+    callback: Callable[[_MediaContract], None] | None,
+    contract: _MediaContract,
+) -> AcceptedMediaCommitResult:
+    """Commit accepted owner facts before delivering optional notifications.
+
+    The signaling owner has already installed this complete accepted contract.
+    This required synchronous mutation propagates errors. Its caller must
+    resolve the exact accepted dialog on failure; an observer's best-effort
+    notification must never substitute for this commit.
+    """
+    if callback is not None:
+        try:
+            result = callback(contract)
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise TypeError("An accepted SIP media commit must be synchronous")
+        except AcceptedMediaSuperseded:
+            return AcceptedMediaCommitResult.SUPERSEDED
+    return AcceptedMediaCommitResult.COMMITTED
+
+
 async def apply_remote_offer_media(
     commit: Callable[[], Awaitable[None]] | None,
     rollback: Callable[[], Awaitable[None]] | None = None,
@@ -54,10 +90,10 @@ async def apply_remote_offer_media(
     try:
         await commit()
         if finalize is not None:
-            await async_wait_for_cleanup(asyncio.create_task(finalize(), name="voip-media-finalize"))
+            await run_cleanup(finalize, name="voip-media-finalize")
     except BaseException as error:
         if rollback is not None:
-            await async_wait_for_cleanup(asyncio.create_task(rollback(), name="voip-media-rollback"))
+            await run_cleanup(rollback, name="voip-media-rollback")
         if isinstance(error, asyncio.CancelledError):
             raise
         return False

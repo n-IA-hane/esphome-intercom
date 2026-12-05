@@ -83,7 +83,7 @@ def owner_choice(form):
      {"max_seconds": 174}, (None, ("sip_accounts", 0, "voicemail", "max_seconds"), 174)),
 ])
 async def test_repair_edits_invalid_duration_and_runs_real_migration(hass, monkeypatch, data, rows, correction, verify):
-    from custom_components.voip_stack.const import CONF_PHONEBOOK_CONTACTS
+    from custom_components.voip_stack.ha.configuration.const import CONF_PHONEBOOK_CONTACTS
 
     if "roster_contacts" in data:
         data = {**data, CONF_PHONEBOOK_CONTACTS: data["roster_contacts"]}
@@ -213,6 +213,6 @@ async def test_schema_76_trunk_repair_can_fix_remaining_invalid_duration(hass, m
     result = await edit_durations(manager, form["flow_id"], {"media_timeout": 91})
     assert result["type"] == "create_entry" and entry.minor_version == 7
     assert entry.data["service_timeouts"]["media_timeout"] == 91
-    from custom_components.voip_stack.duration_policy import SERVICE_TIMEOUT_LIMITS
+    from custom_components.voip_stack.pbx.plan.durations import SERVICE_TIMEOUT_LIMITS
     assert set(SERVICE_TIMEOUT_LIMITS) <= entry.data["service_timeouts"].keys()
     setup.assert_awaited_once()

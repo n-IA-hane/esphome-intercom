@@ -100,7 +100,7 @@ choose explicitly when several room phones exist.
 HA softphone service:
 
 ```yaml
-service: voip_stack.set_ha_softphone_settings
+service: voip_stack.set_account_settings
 data:
   conference_group: "CG Casa"
   conference_ring: true

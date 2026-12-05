@@ -2,7 +2,6 @@
 
 import asyncio
 from dataclasses import replace
-import json
 import struct
 from types import SimpleNamespace
 
@@ -10,19 +9,12 @@ from aiohttp import WSMsgType
 import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
-from .camera_intent_lab import camera_context
+from .camera_intent_lab import camera_context, local_description
 from .test_browser_video_lifecycle import encoded_picture, outgoing_center
 from .test_softphone_video_intent import assert_owner, owner_snapshot
 
 
 pytestmark = pytest.mark.ha
-
-
-def local_description(lab):
-    if lab.client is not None:
-        return lab.current.local_sdp_body
-    dialog = lab.server.active_dialogs[lab.call_id]
-    return dialog.local_sdp_body or dialog.answer_sdp
 
 
 def audio_section(body):
@@ -88,25 +80,19 @@ async def test_camera_off_on_keeps_h264_profile_payload_audio_and_received_pixel
         audio = audio_section(initial)
         await lab.duplex_audio()
         await verify_h264_picture(lab, frame, camera_enabled=True)
-        evidence = {"initial_sdp": initial, "updates": []}
-
+        initial_offers = len(lab.peer.invites)
         for enabled in (False, True):
             assert await lab.choose(enabled)
-            request = lab.peer.invites[-1]
-            wire = request.body.decode()
-            evidence["updates"].append({"camera_enabled": enabled, "sdp": wire})
-            (tmp_path / "camera-direction-wire.json").write_text(json.dumps(evidence, indent=2))
-            offered = sdp.offered_video_formats(wire)
-            assert len(offered) == 1, "A camera direction change must retain its accepted video format"
-            actual, = offered
-            assert replace(actual, direction="sendrecv") == replace(accepted, direction="sendrecv")
-            assert actual.direction == ("sendrecv" if enabled else "recvonly")
+            wire = local_description(lab)
+            assert len(lab.peer.invites) == initial_offers
+            assert wire == initial
+            actual, = sdp.offered_video_formats(wire)
+            assert actual == accepted and actual.direction == "sendrecv"
             assert audio_section(wire) == audio
-            assert request.header("Call-ID") == lab.call_id
             assert_owner(lab, owner)
             assert lab.video.camera_send_enabled is enabled
-            assert lab.video_ws.json[-1]["can_receive"] is True
-            assert lab.video_ws.json[-1]["can_send"] is enabled
+            assert lab.video_contracts[-1]["can_receive"] is True
+            assert lab.video_contracts[-1]["can_send"] is enabled
             assert lab.current.recv_video_format.profile_level_id == "42c01f"
             assert lab.current.recv_video_format.payload_type == 108
             await lab.duplex_audio()
@@ -161,7 +147,7 @@ async def test_enabling_camera_from_h264_mode_zero_negotiates_a_supported_sender
         owner = owner_snapshot(lab)
         assert lab.current.local_video_direction == "recvonly"
         assert lab.current.recv_video_format.packetization_mode == 0
-        assert lab.video_ws.json[-1]["can_send"] is False
+        assert lab.video_contracts[-1]["can_send"] is False
         await verify_h264_picture(lab, frame, camera_enabled=False)
         assert await lab.choose(True)
         wire = lab.peer.invites[-1].body.decode()
@@ -171,7 +157,7 @@ async def test_enabling_camera_from_h264_mode_zero_negotiates_a_supported_sender
         assert any(fmt.encoding == "H264" and fmt.packetization_mode == 1 for fmt in offered)
         assert lab.current.local_video_direction == "sendrecv"
         assert lab.current.send_video_format.packetization_mode == 1
-        assert lab.video_ws.json[-1]["can_send"] is True
+        assert lab.video_contracts[-1]["can_send"] is True
         assert_owner(lab, owner)
         await lab.duplex_audio()
         await verify_h264_picture(lab, frame, camera_enabled=True)

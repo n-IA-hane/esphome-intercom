@@ -123,9 +123,9 @@ async def test_number_sign_in_account_name_keeps_its_own_contacts(registrar_wire
 
 @pytest.mark.parametrize("function", ["blf", "speed_dial"])
 def test_handset_key_uses_escaped_sip_name_or_existing_extension(function):
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.phone_profile import resolve_phone_keys
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.configuration.profile_keys import resolve_phone_keys
 
     name = 'Caffè "Nord" #2'
     expected = "Caff%C3%A8%20%22Nord%22%20%232"

@@ -3,7 +3,12 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.participants import bind_document_controller, find_document_participant
+
+
 import asyncio
+import ast
 import importlib.util
 from pathlib import Path
 import sys
@@ -13,7 +18,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "authorization.py"
+COMPONENT = ROOT / "custom_components" / "voip_stack"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/web/authorization.py"
 
 
 class _Unauthorized(Exception):
@@ -38,12 +44,15 @@ def authorization(monkeypatch):
 
     package_name = "voip_stack_authorization_test"
     package = types.ModuleType(package_name)
-    package.__path__ = [str(MODULE.parent)]
+    package.__path__ = [str(COMPONENT)]
     monkeypatch.setitem(sys.modules, package_name, package)
-    identity = types.ModuleType(f"{package_name}.entity_identity")
+    identity = types.ModuleType(f"{package_name}.ha.runtime.entity_identity")
     identity.shared_entity_ids = lambda hass: {"call_event": "event.voip_stack_call"}
     monkeypatch.setitem(sys.modules, identity.__name__, identity)
-    spec = importlib.util.spec_from_file_location(f"{package_name}.authorization", MODULE)
+    from tests.support.module_loader import load_voip_stack_module
+    participants = load_voip_stack_module("drivers.ws.participants")
+    monkeypatch.setitem(sys.modules, f"{package_name}.drivers.ws.participants", participants)
+    spec = importlib.util.spec_from_file_location(f"{package_name}.ha.web.authorization", MODULE)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -80,14 +89,15 @@ class _Registry:
 
     def __init__(self, controller_user_id=""):
         from .voip_phase1_support import _load_intercom_module
-        self.owner = _load_intercom_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
-        self.endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
-        self.phone_type = _load_intercom_module("phone_endpoint").PhoneEndpoint
+        self.owner = _load_intercom_module('pbx.runtime.registry').CallRegistry(allow_dark_sessions=True)
+        self.endpoints = _load_intercom_module("pbx.account.endpoint_registry").EndpointRegistry()
+        self.phone_type = _load_intercom_module("pbx.account.phone_endpoint").PhoneEndpoint
         self.owner.bind_endpoint_registry(self.endpoints)
-        self.session = self.owner.upsert("call-1", state="in_call", owner="ha_softphone",
-            controller_user_id=controller_user_id)
+        self.session = self.owner.upsert("call-1", state="in_call", owner="ha_softphone")
         self.bound = []
         self.admit("kitchen")
+        if controller_user_id:
+            self.owner.bind_controller("call-1", user_id=controller_user_id)
 
     def __getattr__(self, name):
         return getattr(self.owner, name)
@@ -95,7 +105,7 @@ class _Registry:
     def admit(self, endpoint_id):
         self.endpoints.register(self.phone_type(endpoint_id=endpoint_id, name=endpoint_id, kind="browser"))
         self.owner.claim_endpoint("call-1", endpoint_id, role="source")
-        self.owner.observe_leg("call-1", f"browser:{endpoint_id}", role="ha_softphone",
+        self.owner.observe_leg("call-1", f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
             state="in_call", endpoint_id=endpoint_id)
 
     def bind_controller(self, call_id, *, user_id, endpoint_id=""):
@@ -107,7 +117,9 @@ class _ScopedRegistry(_Registry):
     def __init__(self, controllers):
         super().__init__()
         self.admit("office")
-        self.session.metadata.update(local_bridge=True, controller_user_ids=dict(controllers))
+        self.owner.scope_controllers_by_endpoint("call-1", "kitchen")
+        for endpoint_id, user_id in controllers.items():
+            self.owner.bind_controller("call-1", endpoint_id=endpoint_id, user_id=user_id)
 
 
 def _service_call(user_id: str | None):
@@ -323,7 +335,7 @@ def test_call_media_authorization_stays_scoped_to_each_phone_leg(
     authorization, local_bridge,
 ) -> None:
     registry = _ScopedRegistry({"kitchen": "user-a", "office": "user-b"})
-    registry.session.metadata["local_bridge"] = local_bridge
+    registry.session.describe_owner("local_bridge" if local_bridge else "retained")
     user_a = _User("user-a", allowed={"control"})
     user_b = _User("user-b", allowed={"control"})
     hass = types.SimpleNamespace(data={})
@@ -367,7 +379,7 @@ def test_call_media_authorization_stays_scoped_to_each_phone_leg(
 @pytest.mark.parametrize("local_bridge", [True, False])
 def test_admin_binds_only_the_unowned_phone_leg(authorization, local_bridge) -> None:
     registry = _ScopedRegistry({"kitchen": "user-a"})
-    registry.session.metadata["local_bridge"] = local_bridge
+    registry.session.describe_owner("local_bridge" if local_bridge else "retained")
     admin = _User("admin", allowed={"control"}, admin=True)
     hass = types.SimpleNamespace(data={})
 
@@ -383,7 +395,7 @@ def test_admin_binds_only_the_unowned_phone_leg(authorization, local_bridge) -> 
         )
         == "admin"
     )
-    assert registry.session.metadata["controller_user_ids"] == {
+    assert registry.session.controllers.endpoint_user_ids == {
         "kitchen": "user-a",
         "office": "admin",
     }
@@ -404,13 +416,75 @@ def test_media_controller_rejects_unknown_call(authorization) -> None:
         )
 
 
+def test_paging_document_controllers_are_independent_and_exact(authorization):
+    registry = _Registry("source-user")
+    registry.owner.remove_leg("call-1", "browser:kitchen")
+    users = (_User("first-user", allowed={"read", "control"}),
+             _User("second-user", allowed={"read", "control"}, admin=True))
+    for document, user in zip(("document-1", "document-2"), users):
+        leg_id = f"browser:kitchen:{document}"
+        registry.owner.observe_leg("call-1", leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="in_call", endpoint_id="kitchen")
+        registry.session.legs[leg_id].media_client_id = document
+        bind_document_controller(registry.owner, "call-1", leg_id=leg_id, document_id=document, user_id=user.id)
+    hass = types.SimpleNamespace(data={})
+    for document, user in zip(("document-1", "document-2"), users):
+        leg_id = f"browser:kitchen:{document}"
+        assert asyncio.run(authorization.async_require_media_controller(hass, registry, "call-1", user,
+            endpoint_id="kitchen", media_client_id=document, leg_id=leg_id, document_scoped=True)) == user.id
+        assert authorization.media_controller_status(registry, "call-1", "kitchen", user.id,
+            leg_id=leg_id) == "self"
+    for user, document, leg_id in (
+        (users[1], "document-1", "browser:kitchen:document-1"),
+        (users[0], "document-1", "browser:kitchen:document-2"),
+        (users[0], "document-1", ""),
+    ):
+        with pytest.raises(_Unauthorized):
+            asyncio.run(authorization.async_require_media_controller(hass, registry, "call-1", user,
+                endpoint_id="kitchen", media_client_id=document, leg_id=leg_id, document_scoped=True))
+    assert registry.session.controllers.user_id == "source-user"
+    with pytest.raises(ValueError, match="another HA user"):
+        bind_document_controller(registry.owner, "call-1", leg_id="browser:kitchen:document-1",
+            document_id="document-1", user_id=users[1].id)
+
+
+def test_document_permission_cannot_fall_back_to_an_admin_without_its_bound_principal(authorization):
+    registry = _Registry()
+    participant = find_document_participant(registry.session, "kitchen")
+    participant.media_client_id = "document"
+    admin = _User("admin", allowed={"read", "control"}, admin=True)
+    with pytest.raises(_Unauthorized):
+        asyncio.run(authorization.async_require_media_controller(types.SimpleNamespace(data={}),
+            registry, "call-1", admin, endpoint_id="kitchen", media_client_id="document",
+            leg_id=participant.leg_id, document_scoped=True))
+    assert registry.bound == [] and not registry.session.controllers.leg_user_ids
+
+
+def test_document_grant_rollback_preserves_successor_and_other_participations(authorization):
+    registry = _ScopedRegistry({"office": "office-owner"})
+    leg = find_document_participant(registry.session, "kitchen")
+    leg.media_client_id = "document"
+    first = bind_document_controller(registry.owner, "call-1", leg_id=leg.leg_id,
+        document_id="document", user_id="document-owner")
+    second = bind_document_controller(registry.owner, "call-1", leg_id=leg.leg_id,
+        document_id="document", user_id="document-owner")
+    assert first.grant is not second.grant
+    assert not registry.owner.restore_document_controller(first)
+    assert registry.session.controllers.document_grant_for(leg.leg_id) is second.grant
+    registry.owner.bind_controller("call-1", endpoint_id="kitchen", user_id="account-owner")
+    assert registry.owner.restore_document_controller(second)
+    assert registry.session.controllers.document_grant_for(leg.leg_id) is first.grant
+    assert registry.session.controllers.endpoint_user_ids == {
+        "office": "office-owner", "kitchen": "account-owner",
+    }
+
+
 def test_all_external_surfaces_apply_authorization_and_ws_context() -> None:
-    websocket = (ROOT / "custom_components" / "voip_stack" / "websocket_api.py").read_text()
-    services = (ROOT / "custom_components" / "voip_stack" / "services.py").read_text()
-    audio = (ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py").read_text()
-    video = (ROOT / "custom_components" / "voip_stack" / "video_ws_view.py").read_text()
+    websocket = (ROOT / "custom_components" / "voip_stack" / "ha/web/websocket_api.py").read_text()
+    services = (ROOT / "custom_components" / "voip_stack" / "ha/services/service_dispatch.py").read_text()
+    audio = (ROOT / "custom_components" / "voip_stack" / "ha/web/audio_ws_view.py").read_text()
+    video = (ROOT / "custom_components" / "voip_stack" / "ha/web/video_ws_view.py").read_text()
     media_session = (
-        ROOT / "custom_components" / "voip_stack" / "media_ws_session.py"
+        ROOT / "custom_components" / "voip_stack" / "ha/web/media_ws_session.py"
     ).read_text()
 
     assert 'require_websocket_read(hass, connection)' in websocket
@@ -430,12 +504,9 @@ def test_all_external_surfaces_apply_authorization_and_ws_context() -> None:
     assert "user_id=context.user_id" in media_session
     assert "client_id=context.client_id" in media_session
 
-    for service in ("route", "set_deadline", "cancel_deadline"):
-        assert f'"{service}",' in services[
-            services.index("admin_services = {") : services.index(
-                "def handler_for(name: str):"
-            )
-        ]
+    declaration = next(node for node in ast.parse(services).body if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name) and target.id == "ADMIN_SERVICES" for target in node.targets))
+    assert {"route", "set_deadline", "cancel_deadline"} <= ast.literal_eval(declaration.value.args[0])
 
 
 class _Request(dict):

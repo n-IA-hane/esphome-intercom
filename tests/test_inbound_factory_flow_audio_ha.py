@@ -1,5 +1,7 @@
 """Real inbound factories preserve outbound flows and advisory codec offers."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -9,24 +11,20 @@ import time
 
 import pytest
 
-from custom_components.voip_stack import sip_runtime
+from custom_components.voip_stack.ha.sip import signaling as sip_runtime
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.sdp import RtpPcmFormat
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.inbound_routing import bridge
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.router import RouteAction, RouteDecision
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_listener import SipInvite, SipUdpEndpoint
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar, SipRegistration
+from custom_components.voip_stack.ha.composition.routing import endpoint_dialing
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite, SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar, SipRegistration
 
 
 pytestmark = pytest.mark.ha
-
-
-class _FactoryCompleted(BaseException):
-    """Stop before unrelated bridge-media commit, after genuine SIP delivery."""
 
 
 class _WirePeer(asyncio.DatagramProtocol):
@@ -70,9 +68,12 @@ class _WirePeer(asyncio.DatagramProtocol):
         self.transport.sendto(response, address)
 
 
-async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=None, encoding="L16", codec_policy=None):
+async def _exercise_factory(hass, monkeypatch, *, factory, outbound=False, advisory=None, encoding="L16", codec_policy=None):
     loop = asyncio.get_running_loop()
-    transports, clients = [], []
+    transports, clients, reservations = [], [], []
+    from .plan_test_inputs import plan_runtime, close_plan
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    lab = plan_runtime(hass)
     peers = []
     owner = None
     observed = {}
@@ -110,7 +111,7 @@ async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=No
         entry = RosterEntry("phone", sip_uri=contact, metadata=metadata)
         decision = RouteDecision(RouteAction.BRIDGE, target="phone", entry=entry)
         media = RtpPcmFormat(96, "L16", 16000, 1, 20)
-        source_offer = sdp.build_offer_directional("127.0.0.9", "127.0.0.9", 34000,
+        source_offer = media_inputs.build_offer_directional("127.0.0.9", "127.0.0.9", 34000,
             [media.audio_format], [media.audio_format], send_rtp_formats=(media,), recv_rtp_formats=(media,))
         invite = SipInvite(call_id="inbound-factory", caller="Caller", target="phone", cseq="1 INVITE",
             request_uri=sip.parse_sip_uri("sip:phone@127.0.0.1"),
@@ -118,27 +119,22 @@ async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=No
             source_host="127.0.0.9", source_port=5090, remote_sdp=source_offer.encode(),
             remote_rtp_host="127.0.0.9", remote_rtp_port=34000,
             send_format=media, recv_format=media, recv_formats=(media,), send_formats=(media,))
-        registry = Mock()
-        registry.resource_for.return_value = None
-        registry.current_generation.return_value = 1
-        ports = SimpleNamespace(ports=(44000, 44002), bind_audio_sockets=Mock(), release=Mock())
-        hass = SimpleNamespace()
-        monkeypatch.setattr(bridge, "take_delayed_offer_ports", lambda *_: ports)
+        config = {**lab.runtime.transport_config, "sip_port": listener_port,
+            "audio_rtcp_min_interval": 0}
+        ports = reserve_rtp_ports(hass)
+        reservations.append(ports)
         route_resolver = SimpleNamespace(route=lambda *_: decision, is_ha_target=lambda _: False,
-            is_local_listener_uri=lambda _: False)
-        runtime = SimpleNamespace(hass=hass, config={"sip_port": listener_port}, local_ip="127.0.0.1",
-            ha_peer_name=lambda _: "HA", route_resolver=route_resolver,
-            sip_uri_transport=sip_runtime.uri_transport,
-            enable_reused_sip_tcp_connection=sip_runtime.enable_reused_signaling_flow)
-        module = bridge
-        real_profile = bridge.bridge_audio_profile
+            is_local_listener_uri=lambda _: False, logical_endpoint=lambda *_: None)
+        dialer = endpoint_dialing.EndpointDialer(hass, "127.0.0.1", config, route_resolver,
+            sip_runtime.uri_transport, sip_runtime.enable_reused_signaling_flow)
+        real_profile = endpoint_dialing.bridge_audio_profile
 
         def profile(*args, **kwargs):
             result = real_profile(*args, **kwargs)
             observed["profile_rtp_formats"] = result.send_rtp_formats
             return result
 
-        monkeypatch.setattr(bridge, "bridge_audio_profile", profile)
+        monkeypatch.setattr(endpoint_dialing, "bridge_audio_profile", profile)
 
         def client_factory(**kwargs):
             observed["client_rtp_formats"] = kwargs["supported_send_rtp_formats"]
@@ -146,21 +142,14 @@ async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=No
                 kwargs["codec_policy"] = codec_policy
             client = SipCallClient(**kwargs)
             clients.append(client)
-            real_invite = client.invite
-
-            async def invite_peer(**kwargs):
-                observed["result"] = await real_invite(**kwargs, **({"timeout": 2} if "timeout" not in kwargs else {}))
-                await asyncio.sleep(0)
-                raise _FactoryCompleted
-
-            client.invite = invite_peer
             return client
 
-        monkeypatch.setattr(module, "SipCallClient", client_factory)
-        with pytest.raises(_FactoryCompleted):
-            await module.route_sip_bridge(runtime=runtime, invite=invite, decision=decision, peers=[], roster_entries=[],
-                trunk_config={}, bridge_to_trunk=False, source_endpoint=None, target_endpoint=None,
-                resolved_callee="phone", trunk_invite=False, registry=registry)
+        monkeypatch.setattr(endpoint_dialing, "SipCallClient", client_factory)
+        offer = dialer.prepare_outbound_leg(member="phone", peers=[], roster_entries=[entry],
+            local_name="Caller", invite=invite, port_reservation=ports)
+        assert offer is not None
+        observed["result"] = await offer.client.invite(target=offer.uri.user,
+            remote_host=offer.uri.host, remote_sip_port=offer.uri.port, timeout=2)
         await asyncio.sleep(0)
         observed.update(peers=peers, contact=contact, clients=clients)
         if outbound:
@@ -181,7 +170,12 @@ async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=No
         if observed["result"] == "in_call":
             await asyncio.wait_for(delivered.acked.wait(), .5)
             ack = next(m for m, _ in delivered.messages if m.method == "ACK")
-            assert invite_wire.uri == contact and ack.uri == contact
+            assert sip.parse_sip_uri(invite_wire.uri).user == offer.uri.user
+            assert sip.parse_sip_uri(invite_wire.uri).host == offer.uri.host
+            assert dict(sip.parse_sip_uri(invite_wire.uri).params).get("transport") == "udp"
+            assert sip.parse_sip_uri(invite_wire.uri).user == "phone"
+            assert sip.parse_sip_uri(invite_wire.uri).port == contact_port
+            assert ack.uri == contact
             assert ack.header("Route") == f"<{contact};lr>"
         assert not any(m.method == "OPTIONS" for peer in peers for m, _ in peer.messages)
         if encoding == "PCMU" and codec_policy is None:
@@ -193,6 +187,9 @@ async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=No
     finally:
         for client in clients:
             await client.close()
+        for reservation in reservations:
+            reservation.release()
+        await close_plan(lab)
         if owner is not None:
             assert not owner._dialog_queues
         for transport in reversed(transports):
@@ -204,12 +201,12 @@ async def _exercise_factory(monkeypatch, *, factory, outbound=False, advisory=No
 
 @pytest.mark.parametrize("factory", ["bridge"])
 @pytest.mark.parametrize("advisory", [False, True, None], ids=["configured-capabilities", "cached-options", "no-cache"])
-async def test_inbound_factories_keep_common_audio_with_advisory_metadata(monkeypatch, socket_enabled, factory, advisory):
-    await _exercise_factory(monkeypatch, factory=factory, advisory=advisory, encoding="PCMU")
+async def test_inbound_factories_keep_common_audio_with_advisory_metadata(hass, monkeypatch, socket_enabled, factory, advisory):
+    await _exercise_factory(hass, monkeypatch, factory=factory, advisory=advisory, encoding="PCMU")
 
 
 @pytest.mark.parametrize("factory", ["bridge"])
 @pytest.mark.parametrize("allowed", [True, False], ids=["policy-permits-pcmu", "policy-l16-only"])
-async def test_inbound_factories_preserve_explicit_codec_policy(monkeypatch, socket_enabled, factory, allowed):
+async def test_inbound_factories_preserve_explicit_codec_policy(hass, monkeypatch, socket_enabled, factory, allowed):
     policy = CodecPolicy(audio=("PCMU",) if allowed else ("L16",))
-    await _exercise_factory(monkeypatch, factory=factory, advisory=True, encoding="PCMU", codec_policy=policy)
+    await _exercise_factory(hass, monkeypatch, factory=factory, advisory=True, encoding="PCMU", codec_policy=policy)

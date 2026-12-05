@@ -1,4 +1,4 @@
-"""Public SDP contracts, parsers, negotiation and offer/answer composition."""
+"""SDP wire contracts, parsers and serialization of admitted media facts."""
 
 from .audio_format import (
     UDP_SAFE_PAYLOAD_BYTES as UDP_SAFE_PAYLOAD_BYTES,
@@ -23,15 +23,9 @@ from .imageattr import (
     resolve_image_attributes as resolve_image_attributes,
     serialize_imageattr as serialize_imageattr,
 )
-from .sdp_audio import (
+from .sdp_audio_facts import (
     audio_format_to_rtp as audio_format_to_rtp,
-    first_offered_dtmf_format as first_offered_dtmf_format,
-    dtmf_format_for_clock as dtmf_format_for_clock,
     is_rtp_pcm_mappable as is_rtp_pcm_mappable,
-    negotiate_answer_directional as negotiate_answer_directional,
-    negotiate_directional as negotiate_directional,
-    negotiate_dtmf_answer as negotiate_dtmf_answer,
-    negotiate_dtmf_answer_directional as negotiate_dtmf_answer_directional,
     offered_dtmf_formats as offered_dtmf_formats,
     offered_media_descriptions as offered_media_descriptions,
     offered_pcm_formats as offered_pcm_formats,
@@ -39,12 +33,11 @@ from .sdp_audio import (
 )
 from .sdp_composer import (
     build_answer_directional as build_answer_directional,
-    build_offer as build_offer,
-    build_offer_directional as build_offer_directional,
     build_video_reoffer as build_video_reoffer,
     options_capabilities as options_capabilities,
     rewrite_sdp_origin as rewrite_sdp_origin,
     sdp_description_changed as sdp_description_changed,
+    version_local_description as version_local_description,
 )
 from .sdp_document import (
     SdpDocument as SdpDocument,

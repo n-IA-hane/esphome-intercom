@@ -1,5 +1,7 @@
 """Video updates retain the established audio and telephone-event contract."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import re
 import pytest
 from .voip_phase1_support import sdp
@@ -15,7 +17,7 @@ def audio_section(body):
 @pytest.mark.parametrize('initial_video', [False, True])
 @pytest.mark.parametrize('direction,port', [('sendrecv', 41002), ('recvonly', 41002), ('inactive', 0)])
 def test_video_update_preserves_audio_payloads_dtmf_and_attributes(initial_video, direction, port):
-    initial = sdp.build_offer_directional(
+    initial = media_inputs.build_offer_directional(
         '192.0.2.10', '192.0.2.10', 41000,
         list(HA_TRUNK_AUDIO_FORMATS), list(HA_TRUNK_AUDIO_FORMATS),
         include_common_codecs=True,

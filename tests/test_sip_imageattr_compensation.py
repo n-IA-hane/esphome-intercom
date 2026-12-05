@@ -1,5 +1,7 @@
 """Independent lifecycle witnesses for an accepted optional image-size update."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import replace
 import unittest
 
@@ -20,7 +22,7 @@ class ImageAttributeCompensationTest(unittest.IsolatedAsyncioTestCase):
         self.client.video_format = jpeg
         self.client.local_video_rtp_port = 43000
         self.client.video_direction = "sendrecv"
-        self.previous.local_sdp_body = sdp.build_offer_directional(
+        self.previous.local_sdp_body = media_inputs.build_offer_directional(
             "127.0.0.1", "127.0.0.1", 41000,
             [self.audio.audio_format], [self.audio.audio_format],
             video_port=43000, video_formats=(jpeg,),

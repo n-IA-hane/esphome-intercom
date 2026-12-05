@@ -1,0 +1,117 @@
+"""Assist tools bound to an existing call generation and trusted HA context."""
+from ...pbx.call.causes import TerminalReason
+
+
+import asyncio
+
+import probatio
+from homeassistant.helpers.llm import Tool
+
+
+def call_for_context(hass, context):
+    from .assist_application import AssistCall
+    from ..runtime.entry import runtime_data
+
+    runtime = runtime_data(hass)
+    if runtime is None or runtime.sip is None or context is None:
+        return None
+    for session in runtime.sip.sessions.values():
+        application = session.control.application
+        if session.live and isinstance(application, AssistCall):
+            conversation = application.conversation
+            if conversation is not None and not conversation.detached and conversation.context.id == context.id:
+                return session, application
+    return None
+
+
+class CurrentCallTool(Tool):
+    """Never accept a model-provided Call-ID, user or privilege selection."""
+
+    def __init__(self, session, application, action):
+        self.call_id, self.generation = session.call_id, session.generation
+        self.application, self.action = application, action
+        self.name = {"status": "VoipCurrentCallStatus", "transfer": "VoipTransferCurrentCall",
+                     "hangup": "VoipHangupCurrentCall", "resume": "VoipResumeCurrentCall"}[action]
+        self.description = {
+            "status": "Read the state and latest transfer result of this telephone conversation.",
+            "transfer": "Connect this caller to a configured internal phone, ring group or queue. If unanswered, keep the caller with Assist.",
+            "hangup": "End this telephone conversation when the caller asks to finish.",
+            "resume": "Cancel this call's pending transfer and resume its Assist conversation.",
+        }[action]
+        self.parameters = probatio.Schema({probatio.Required("destination"): str}) if action == "transfer" else probatio.Schema({})
+
+    def _current(self, hass, context):
+        current = call_for_context(hass, context)
+        if current is None:
+            return None
+        session, application = current
+        return session if session.call_id == self.call_id and session.generation == self.generation and application is self.application else None
+
+    async def async_call(self, hass, tool_input, llm_context):
+        from ..runtime.entry import call_runtime_artifacts as call_registry
+        from ..runtime.entry import call_runtime_artifacts, require_runtime_data
+        session = self._current(hass, llm_context.context)
+        if session is None:
+            return {"error": "call_context_expired"}
+        registry = call_registry(hass)
+        application = self.application
+        if self.action == "status":
+            return {"state": session.state, "transfer_result": session.metadata.get("assist_transfer_result", ""),
+                    "destination": session.metadata.get("assist_transfer_destination", "")}
+        if self.action == "hangup":
+            from ...pbx.call.termination import TerminationIntent
+            registry.request_termination(self.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP, detail='assist_hangup'), generation=self.generation)
+            return {"status": "ending"}
+        task = call_runtime_artifacts(hass).task_for(self.call_id, "forward")
+        if self.action == "resume":
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            return {"status": "resumed" if session.live and application is not None
+                    and session.control.application is application else "unavailable"}
+        if task is not None and not task.done():
+            return {"error": "transfer_in_progress"}
+        destination = str(tool_input.tool_args.get("destination") or "").strip()
+        if not destination or len(destination) > 128:
+            return {"error": "invalid_destination"}
+        runtime = require_runtime_data(hass)
+        from ...pbx.plan.routing import RouteAction
+        from ...pbx.plan.router import resolve_ha_router
+        entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
+        route = resolve_ha_router(destination, entries, trunk_ready=False)
+        target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))
+        allowed = target is not None or route.action is RouteAction.QUEUE
+        if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
+            allowed = all(runtime.endpoints.resolve(member) is not None for member in route.entry.group.members)
+        if not allowed or route.action in {RouteAction.REJECT, RouteAction.BUSY, RouteAction.TRUNK, RouteAction.DIRECT}:
+            return {"error": "destination_not_allowed"}
+        route = runtime.forwarding
+        if route is None:
+            return {"error": "routing_unavailable"}
+        session.update_metadata(assist_transfer_destination=destination, assist_transfer_result="pending")
+        task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume")
+        try:
+            result = await asyncio.shield(task)
+            status = result.status
+        except asyncio.CancelledError:
+            if not (task.cancelled() and session.live and application is not None
+                    and session.control.application is application
+                    and not asyncio.current_task().cancelling()):
+                raise
+            status = "failed_resumed"
+        # A late route result belongs only to the generation that invoked it.
+        if (not session.live
+                or registry.get_session(self.call_id, generation=self.generation) is not session):
+            return {"status": "ended"}
+        if status == "failed_resumed":
+            session.update_metadata(assist_transfer_result="not_answered")
+            return {"status": "not_answered", "resumed": True}
+        session.update_metadata(assist_transfer_result=status)
+        return {"status": status}
+
+
+def current_call_tools(hass, context):
+    current = call_for_context(hass, context)
+    if current is None:
+        return []
+    return [CurrentCallTool(*current, action) for action in ("status", "transfer", "hangup", "resume")]

@@ -2,9 +2,10 @@
 
 import pytest
 
-from custom_components.voip_stack import endpoint_routing, pbx_routing
-from custom_components.voip_stack.peer import Peer
-from custom_components.voip_stack.roster import RosterEntry, RosterError
+from custom_components.voip_stack.ha.composition.routing import endpoint_routing
+from custom_components.voip_stack.pbx.plan import pbx_routing
+from custom_components.voip_stack.pbx.plan.peer import Peer
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, RosterError
 
 pytestmark = pytest.mark.ha
 
@@ -26,8 +27,8 @@ def test_route_name_uses_the_shared_compatibility_normalization():
 
 
 def test_logical_dial_target_never_uses_an_internal_endpoint_reference(monkeypatch):
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 
     registry = EndpointRegistry()
     endpoint = registry.register(PhoneEndpoint("a52832282eca4f82a000cfacaca56d0c", "Desk", "browser"))

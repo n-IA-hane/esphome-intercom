@@ -8,12 +8,12 @@ import pytest
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadDecoder
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.local_call_media import LocalAudioContract
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
 from .test_automation_originate_ha import assert_call_resources_released
 from .test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
@@ -82,7 +82,7 @@ async def test_authenticated_invite_cn_sid_speech_cleanup_and_second_call(trunks
                 assert len(answers) == 1
                 assert (13 in sdp.parse_sdp(answers[0])["payload_order"]) is cn_enabled
                 assert any(fmt.encoding == "CN" for fmt in dialog.recv_formats) is cn_enabled
-                contract = LocalAudioContract.from_dialog(dialog)
+                contract = audio_contract_from_negotiated(dialog)
                 assert contract.recv_formats == dialog.recv_formats
                 local_receiver = RtpAudioReceiver(contract.recv_format, contract.recv_formats)
                 if cn_enabled:
@@ -122,7 +122,7 @@ async def test_authenticated_invite_cn_sid_speech_cleanup_and_second_call(trunks
                     await barrier
                 assert not relay._cn_timers
                 assert_call_resources_released(lab)
-                assert not lab.runtime.rtp_port_pool["used"]
+                assert not lab.runtime.rtp_port_pool.snapshot().used_ports
             finally:
                 await client.close()
     finally:

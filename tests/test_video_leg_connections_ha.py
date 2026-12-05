@@ -5,18 +5,20 @@ from types import SimpleNamespace
 
 import pytest
 
+from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
 from custom_components.voip_stack.core import rtp, sdp, video_rtcp
-from custom_components.voip_stack.media_leg import MediaConnection, StaleMediaConnection
-from custom_components.voip_stack import media_ports
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
-from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
+from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection, StaleMediaConnection
+from custom_components.voip_stack.ha.media import media_ports
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection, video_leg
 from .sip_peer_sockets import bind_media_pair
 
 pytestmark = pytest.mark.ha
 
 
 async def test_real_udp_hold_restore_and_replacement_keep_leg_socket_and_lease(monkeypatch, socket_enabled):
-    runtime = SimpleNamespace(rtp_port_pool={})
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     hass = object()
     local_pairs = [bind_media_pair() for _ in range(3)]
@@ -86,7 +88,7 @@ async def test_real_udp_hold_restore_and_replacement_keep_leg_socket_and_lease(m
         assert (streams[0].rtp_transport, streams[0].rtcp_transport) == original_transports
         assert streams[0].lease is lease_identity and not lease_identity.released
         assert video_leg(streams[0]).peer.receive_state.ssrc == 0x11223344
-        assert len(runtime.rtp_port_pool["used"]) == 3
+        assert len(runtime.rtp_port_pool.snapshot().used_ports) == 3
     finally:
         for hold in holds:
             await hold.stop()
@@ -95,13 +97,14 @@ async def test_real_udp_hold_restore_and_replacement_keep_leg_socket_and_lease(m
         for pair in (*local_pairs, *remote_pairs):
             for sock in pair:
                 sock.close()
-    assert not runtime.rtp_port_pool["used"]
-    assert not runtime.rtp_port_pool["leases"]
-    assert not runtime.rtp_port_pool["streams"]
+    assert not runtime.rtp_port_pool.snapshot().used_ports
+    assert not runtime.rtp_port_pool.snapshot().lease_counts
+    assert not runtime.media_streams.snapshot()
 
 
 async def test_failed_composite_prepare_leaves_previous_video_consumer(monkeypatch, socket_enabled):
-    runtime = SimpleNamespace(rtp_port_pool={})
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     pairs = [bind_media_pair() for _ in range(2)]
     streams = [media_ports.acquire_media_stream(object(), pair[0].getsockname()[1],
@@ -126,7 +129,8 @@ async def test_accepted_video_reoffer_invalidates_prepared_connection_on_same_fd
     """An accepted revision invalidates both halves of an older connection."""
     from dataclasses import replace
 
-    runtime = SimpleNamespace(rtp_port_pool={})
+    stream_owners = PermanentMediaStreams()
+    runtime = SimpleNamespace(rtp_port_pool=stream_owners.pool, media_streams=stream_owners)
     monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
     pairs = [bind_media_pair() for _ in range(2)]
     streams = [media_ports.acquire_media_stream(object(), pair[0].getsockname()[1],

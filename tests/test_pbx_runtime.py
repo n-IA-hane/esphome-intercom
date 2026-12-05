@@ -1,6 +1,17 @@
 from __future__ import annotations
 
-from tests.terminal_test_inputs import legacy_intent_for
+from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.support.module_loader import load_voip_stack_module as _load_occurrence_view
+call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
+
+
+from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
+sip_calls = _load_sip_adapter("drivers.sip.calls")
+
+
+from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
 
 
 import asyncio
@@ -28,7 +39,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
@@ -37,32 +48,77 @@ def _load_module(name: str):
     return module
 
 
-_load_module("session_cleanup")
-endpoint_session = _load_module("endpoint_session")
-pbx_runtime = _load_module("pbx_runtime")
+_load_module("drivers.sip.session_cleanup")
+endpoint_session = _load_module('pbx.call.session')
+pbx_runtime = _load_module('pbx.runtime.registry')
 SessionPhase = endpoint_session.SessionPhase
 RuntimePhase = pbx_runtime.RuntimePhase
-SipEndpointRuntime = pbx_runtime.SipEndpointRuntime
+CallRegistry = pbx_runtime.CallRegistry
+services_module = _load_module("ha.runtime.services")
+RuntimeServices = services_module.RuntimeServices
 
 
 def _registry_runtime():
-    runtime = SipEndpointRuntime()
+    runtime = CallRegistry()
     return runtime, runtime
 
 
 class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_retired_sip_lookup_revokes_authority_but_retains_exact_cleanup_owner(self):
+        for session_id, leg_id in (("call", "wire"), ("wire", "alias"), ("call", "uac:wire")):
+            with self.subTest(session_id=session_id, leg_id=leg_id):
+                closed = []
+
+                class Client:
+                    dialog_ids = types.SimpleNamespace(call_id="wire")
+
+                    async def terminate(self):
+                        closed.append("terminate")
+
+                    async def close(self):
+                        closed.append("close")
+
+                registry = CallRegistry()
+                registry.activate()
+                session = registry.upsert(session_id, state="ringing", owner="router")
+                client = Client()
+                sip_calls.attach_sip_client(registry, session_id, leg_id, client, state="ringing")
+                leg = session.legs[leg_id]
+                try:
+                    self.assertIs(sip_calls.sip_client_for(registry, "wire"), client)
+                    with self.assertRaisesRegex(RuntimeError, "publication failed"):
+                        with endpoint_session.SessionHandoff(registry, session):
+                            registry.retire_leg(session_id, leg, endpoint_id=leg.endpoint_id,
+                                generation=session.generation)
+                            self.assertIsNone(sip_calls.sip_client_for(registry, "wire"))
+                            self.assertIs(sip_calls.client_leg_for(registry, client,
+                                call_id=session_id), leg)
+                            self.assertEqual(closed, [])
+                            raise RuntimeError("publication failed")
+                    self.assertIs(sip_calls.sip_client_for(registry, "wire"), client)
+                    registry.retire_leg(session_id, leg, endpoint_id=leg.endpoint_id,
+                        generation=session.generation)
+                    self.assertIsNone(sip_calls.sip_client_for(registry, "wire"))
+                    self.assertIs(sip_calls.client_leg_for(registry, client,
+                        call_id=session_id), leg)
+                    self.assertEqual(closed, [])
+                finally:
+                    await registry.shutdown()
+                self.assertEqual(closed, ["terminate", "close"])
+
     async def test_observed_participant_has_complete_authority_at_its_first_notification(self):
-        routing = _load_module("routing_selection")
-        terminal = _load_module("fsm").TerminalReason
+        routing = _load_module("pbx.plan.routing")
+        route_selection = _load_module("pbx.call.route_selection")
+        terminal = _load_module("pbx.call.causes").TerminalReason
         for state, phase, cause in (
             ("ringing", endpoint_session.LegPhase.RINGING, None),
             ("declined", endpoint_session.LegPhase.CLOSED, terminal.DECLINED),
         ):
             with self.subTest(state=state):
-                registry = SipEndpointRuntime()
+                registry = CallRegistry()
                 registry.activate()
                 session = registry.upsert("observed", state="ringing", owner="router")
-                selection = routing.DestinationSelection.collected("221")
+                selection = route_selection.DestinationSelection.collected("221")
                 observed = []
 
                 def changed(snapshot):
@@ -73,7 +129,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
                 unsubscribe = registry.subscribe_state(changed)
                 try:
-                    registry.observe_leg(session.call_id, "browser:desk", role="ha_softphone",
+                    registry.observe_leg(session.call_id, "browser:desk", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
                         endpoint_id="desk", state=state, selection=selection, cause=cause)
                     self.assertEqual(observed, [(state, phase, selection,
                         () if cause is None else (cause,))])
@@ -82,11 +138,11 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     await registry.shutdown()
 
     async def test_claim_is_owned_before_notification_and_busy_refusal_rolls_back(self):
-        endpoints_module = _load_module("endpoint_registry")
-        phones_module = _load_module("phone_endpoint")
+        endpoints_module = _load_module("pbx.account.endpoint_registry")
+        phones_module = _load_module("pbx.account.phone_endpoint")
         endpoints = endpoints_module.EndpointRegistry()
         endpoints.register(phones_module.PhoneEndpoint(endpoint_id="desk", name="Desk", kind="sip_account"))
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         runtime.bind_endpoint_registry(endpoints)
         first = runtime.upsert("first", state="ringing", owner="router")
@@ -105,11 +161,11 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await runtime.shutdown()
 
     async def test_transferred_claim_is_never_published_idle_or_owned_twice(self):
-        endpoints_module = _load_module("endpoint_registry")
-        phones_module = _load_module("phone_endpoint")
+        endpoints_module = _load_module("pbx.account.endpoint_registry")
+        phones_module = _load_module("pbx.account.phone_endpoint")
         endpoints = endpoints_module.EndpointRegistry()
         endpoints.register(phones_module.PhoneEndpoint(endpoint_id="desk", name="Desk", kind="sip_account"))
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         runtime.bind_endpoint_registry(endpoints)
         old = runtime.upsert("old", state="in_call", owner="bridge")
@@ -131,8 +187,8 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await runtime.shutdown()
 
     async def test_sip_consultation_retains_each_claim_until_its_own_cleanup(self):
-        endpoints_module = _load_module("endpoint_registry")
-        phones_module = _load_module("phone_endpoint")
+        endpoints_module = _load_module("pbx.account.endpoint_registry")
+        phones_module = _load_module("pbx.account.phone_endpoint")
         for kind, first_closed in ((kind, first_closed) for kind in ("sip_account", "esphome")
                                   for first_closed in ("original", "consultation")):
             with self.subTest(kind=kind, first_closed=first_closed):
@@ -140,7 +196,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 endpoints.register(phones_module.PhoneEndpoint(
                     endpoint_id="desk", name="Desk", kind=kind,
                 ))
-                runtime = SipEndpointRuntime()
+                runtime = CallRegistry()
                 runtime.activate()
                 runtime.bind_endpoint_registry(endpoints)
                 runtime.upsert("original", state="in_call", owner="router")
@@ -163,13 +219,13 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(runtime.endpoint_claims_snapshot())
 
     async def test_consultation_does_not_allow_busy_browser_or_unanswered_native_phone(self):
-        endpoints_module = _load_module("endpoint_registry")
-        phones_module = _load_module("phone_endpoint")
+        endpoints_module = _load_module("pbx.account.endpoint_registry")
+        phones_module = _load_module("pbx.account.phone_endpoint")
         for kind, state in (("browser", "in_call"), ("esphome", "ringing"), ("sip_account", "ringing")):
             with self.subTest(kind=kind, state=state):
                 endpoints = endpoints_module.EndpointRegistry()
                 endpoints.register(phones_module.PhoneEndpoint(endpoint_id="phone", name="Phone", kind=kind))
-                runtime = SipEndpointRuntime()
+                runtime = CallRegistry()
                 runtime.activate()
                 runtime.bind_endpoint_registry(endpoints)
                 runtime.upsert("original", state=state, owner="router")
@@ -181,23 +237,33 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 await runtime.shutdown()
 
     async def test_answered_sip_leg_can_consult_before_parent_bridge_commits(self):
-        endpoints_module = _load_module("endpoint_registry")
-        phones_module = _load_module("phone_endpoint")
-        for leg_state, confirmed in (("ringing", False), ("in_call", True), ("ringing", True)):
-            with self.subTest(leg_state=leg_state, confirmed=confirmed):
+        from tests.permanent_media_support import sip_leg_ports
+        from custom_components.voip_stack.drivers.sip.sip_participation_driver import SipLegDriver
+        endpoints_module = _load_module("pbx.account.endpoint_registry")
+        phones_module = _load_module("pbx.account.phone_endpoint")
+        cases = ((state, confirmed, linked, endpoint_id)
+                 for state, confirmed in (("ringing", False), ("in_call", True), ("ringing", True))
+                 for linked in (False, True) for endpoint_id in ("desk", "other"))
+        for leg_state, confirmed, linked, endpoint_id in cases:
+            with self.subTest(leg_state=leg_state, confirmed=confirmed,
+                              linked=linked, endpoint_id=endpoint_id):
                 endpoints = endpoints_module.EndpointRegistry()
                 endpoints.register(phones_module.PhoneEndpoint(endpoint_id="desk", name="Desk", kind="sip_account"))
-                runtime = SipEndpointRuntime()
+                runtime = CallRegistry()
                 runtime.activate()
                 runtime.bind_endpoint_registry(endpoints)
                 original = runtime.upsert("original", state="remote_ringing", owner="bridge", target_endpoint_id="desk")
                 runtime.claim_endpoint("original", "desk", role="destination")
-                leg = runtime.add_leg("original", "desk-dialog", role="callee", state=leg_state)
+                leg = runtime.add_leg("original", "desk-dialog", kind=LegKind.SIP, role="callee",
+                                      endpoint_id=endpoint_id, state=leg_state)
                 leg.dialog = types.SimpleNamespace(dialog=object() if confirmed else None)
-                runtime.set_bridge_link("original", "desk-dialog")
+                leg.bind_driver(SipLegDriver(sip_leg_ports(runtime), runtime, original, leg,
+                    local_ip=lambda: "127.0.0.1", incoming_invite=lambda _identity: None))
+                if linked:
+                    runtime.set_bridge_link("original", "desk-dialog")
                 runtime.upsert("consultation", state="connecting", owner="router")
                 try:
-                    if not confirmed:
+                    if not confirmed or endpoint_id != "desk":
                         with self.assertRaises(endpoints_module.EndpointBusyError):
                             runtime.claim_endpoint("consultation", "desk", role="source", adopt_transport=True)
                     else:
@@ -209,47 +275,59 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     await runtime.shutdown()
 
     async def test_dark_runtime_has_no_io_and_rejects_calls(self) -> None:
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
 
         self.assertIs(runtime.phase, RuntimePhase.DARK)
-        self.assertIsNone(runtime.component("udp_listener"))
+        self.assertFalse(hasattr(runtime, "component"))
         with self.assertRaisesRegex(RuntimeError, "not active"):
             runtime.create_session("call-1")
 
-    async def test_live_bridge_requires_lifecycle_owner_before_registration(
+    async def test_live_conversation_requires_permanent_drivers_before_publication(
         self,
     ) -> None:
+        from custom_components.voip_stack.pbx.bridge.participation import ParticipantDriver
+        from custom_components.voip_stack.pbx.bridge.connection import (
+            prepare_participant_connection, publish_conversation)
+
         registry, runtime = _registry_runtime()
         runtime.activate()
-        registry.upsert("source", state="ringing", owner="router")
+        session = registry.upsert("source", state="ringing", owner="router")
+        registry.observe_leg(session.call_id, "source", kind=LegKind.SIP, role="caller", state="ringing")
+        registry.observe_leg(session.call_id, "destination", kind=LegKind.SIP, role="callee", state="ringing")
+        source = session.legs["source"]
+        driver = source.bind_driver(ParticipantDriver(registry, session, source))
+        unbound = ParticipantDriver(registry, session, session.legs["destination"])
 
-        with self.assertRaisesRegex(ValueError, "requires a lifecycle task"):
-            registry.register_bridge(
-                source_call_id="source",
-                dest_call_id="destination",
-                client=object(),
-                state="connecting",
-            )
+        for absent in (None, unbound):
+            with self.subTest(driver=absent):
+                with self.assertRaisesRegex(RuntimeError, "requires permanent participant drivers"):
+                    await prepare_participant_connection(session, driver, absent)
+                with self.assertRaisesRegex(RuntimeError, "requires permanent participant drivers"):
+                    publish_conversation(session, driver, absent, object())
 
         self.assertEqual(registry.bridge_links_snapshot(), {})
-        self.assertEqual(registry.sip_clients_snapshot(), {})
-        self.assertNotIn("destination", registry.leg_index)
+        self.assertEqual(sip_calls.sip_clients_snapshot(registry), {})
+        self.assertIsNone(registry.resource_for(session.call_id, "relay"))
+        self.assertIsNone(session.legs["destination"].driver)
+        self.assertEqual(session.state, "ringing")
         await registry.terminate_call_wait("source", intent=legacy_intent_for(registry.terminate_call_wait, "cancelled"))
         await runtime.shutdown()
 
     async def test_runtime_owns_generations_and_retires_derived_indexes(self) -> None:
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
 
-        first = runtime.create_session("call-1", origin="trunk")
+        from custom_components.voip_stack.pbx.call.origin import CallOrigin
+        first = runtime.create_session("call-1")
+        first.set_routing(origin=CallOrigin(origin="trunk"))
         runtime.transition("call-1", state="route_requested")
         self.assertIs(first.phase, SessionPhase.ROUTING)
         first.update_metadata(destination="100")
-        runtime.observe_leg("call-1", "leg-1", role="sip")
+        runtime.observe_leg("call-1", "leg-1", kind=LegKind.SIP, role="sip")
         token = first.token
 
         self.assertIs(runtime.get_session("call-1", generation=token.generation), first)
-        await first.terminate(endpoint_session.TerminationIntent.from_external("cancelled"))
+        await first.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "cancelled"))
         self.assertIsNone(runtime.get_session("call-1"))
         self.assertNotIn("leg-1", runtime.leg_index)
         self.assertIsNone(runtime.event_context("leg-1"))
@@ -262,14 +340,14 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.event_context.sequence, 0)
 
     async def test_cleanup_retains_only_the_bounded_terminal_event_summary(self) -> None:
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         session = runtime.create_session("call-1")
         runtime.transition("call-1", state="in_call")
-        runtime.event_fields("call-1", "in_call")
+        call_occurrence.event_fields(runtime, "call-1", "in_call")
         runtime.record_route("call-1", action="forward", destination="Casa")
 
-        await session.terminate(endpoint_session.TerminationIntent.from_external("remote_hangup"))
+        await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "remote_hangup"))
 
         context = runtime.event_context("call-1")
         assert context is not None
@@ -280,7 +358,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(runtime.claim_terminal_summary("call-1"))
 
     async def test_duplicate_live_call_id_is_rejected(self) -> None:
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         runtime.create_session("same")
 
@@ -288,7 +366,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             runtime.create_session("same")
 
     async def test_completed_named_task_can_be_reused_before_its_forget_callback(self):
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         runtime.create_session("call-1")
         result = asyncio.get_running_loop().create_future()
@@ -318,7 +396,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_named_call_task_replacement_has_one_authoritative_owner(
         self,
     ) -> None:
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         runtime.create_session("call-1")
         first = asyncio.create_task(asyncio.sleep(10))
@@ -337,33 +415,34 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(second.cancelled())
 
     async def test_stale_termination_cannot_remove_new_generation(self) -> None:
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
         runtime.activate()
         first = runtime.create_session("same")
-        await first.terminate(endpoint_session.TerminationIntent.from_external("done"))
+        await first.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "done"))
         second = runtime.create_session("same")
 
         runtime._on_terminated(
-            first, await first.terminate(endpoint_session.TerminationIntent.from_external("late"))
+            first, await first.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "late"))
         )
 
         self.assertIs(runtime.get_session("same"), second)
 
     async def test_shutdown_stops_calls_before_endpoint_components(self) -> None:
         events: list[str] = []
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
+        services = RuntimeServices()
 
         async def close(name: str) -> None:
             events.append(name)
 
-        runtime.attach_component("udp_listener", object(), closer=lambda: close("udp"))
-        runtime.attach_component("trunk", object(), closer=lambda: close("trunk"))
-        runtime.attach_component("extra", object(), closer=lambda: close("extra"))
+        services.attach("udp_listener", object(), closer=lambda: close("udp"))
+        services.attach("trunk", object(), closer=lambda: close("trunk"))
+        services.attach("extra", object(), closer=lambda: close("extra"))
         runtime.activate()
         session = runtime.create_session("call-1")
         session.add_resource("relay", object(), lambda _reason: close("call"))
 
-        await runtime.shutdown()
+        await services.shutdown(runtime)
 
         self.assertEqual(events, ["call", "trunk", "udp", "extra"])
         self.assertIs(runtime.phase, RuntimePhase.STOPPED)
@@ -371,7 +450,8 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_shutdown_continues_after_component_close_failure(self) -> None:
         events: list[str] = []
-        runtime = SipEndpointRuntime()
+        runtime = CallRegistry()
+        services = RuntimeServices()
 
         async def broken() -> None:
             events.append("trunk")
@@ -380,34 +460,41 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         async def close_udp() -> None:
             events.append("udp")
 
-        runtime.attach_component("trunk", object(), closer=broken)
-        runtime.attach_component("udp_listener", object(), closer=close_udp)
+        services.attach("trunk", object(), closer=broken)
+        services.attach("udp_listener", object(), closer=close_udp)
         runtime.activate()
 
-        await runtime.shutdown()
+        await services.shutdown(runtime)
 
         self.assertEqual(events, ["trunk", "udp"])
         self.assertIs(runtime.phase, RuntimePhase.STOPPED)
 
     async def test_shutdown_survives_repeated_waiter_cancellation(self) -> None:
         release = asyncio.Event()
-        runtime = SipEndpointRuntime()
-        runtime.attach_component("udp_listener", object(), closer=release.wait)
+        entered = asyncio.Event()
+        runtime = CallRegistry()
+        services = RuntimeServices()
+        async def close_service():
+            entered.set()
+            await release.wait()
+        services.attach("udp_listener", object(), closer=close_service)
         runtime.activate()
 
-        first = asyncio.create_task(runtime.shutdown())
-        second = asyncio.create_task(runtime.shutdown())
-        await asyncio.sleep(0)
+        first = asyncio.create_task(services.shutdown(runtime))
+        second = asyncio.create_task(services.shutdown(runtime))
+        await entered.wait()
         first.cancel()
         await asyncio.sleep(0)
         self.assertFalse(first.done())
-        self.assertIs(runtime.phase, RuntimePhase.STOPPING)
+        self.assertIs(runtime.phase, RuntimePhase.STOPPED)
+        self.assertIs(services.phase, services_module.ServicePhase.CLOSING)
 
         release.set()
         await second
         with self.assertRaises(asyncio.CancelledError):
             await first
         self.assertIs(runtime.phase, RuntimePhase.STOPPED)
+        self.assertIs(services.phase, services_module.ServicePhase.CLOSED)
 
     async def test_registry_is_projection_of_runtime_owned_generation(self) -> None:
         registry, runtime = _registry_runtime()
@@ -423,7 +510,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         registry.add_leg(
             "call-1",
             "door-leg",
-            role="esp",
+            kind=LegKind.ESPHOME, role="esp",
             state="ringing",
             endpoint_id="door-endpoint",
         )
@@ -462,13 +549,13 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             registry.begin_termination(
                 "call-1",
-                pbx_runtime.TerminationIntent.from_external("remote_hangup"),
+                legacy_intent_from(pbx_runtime.TerminationIntent, "remote_hangup"),
             )
         )
         self.assertFalse(
             registry.begin_termination(
                 "call-1",
-                pbx_runtime.TerminationIntent.from_external("duplicate"),
+                legacy_intent_from(pbx_runtime.TerminationIntent, "duplicate"),
             )
         )
         self.assertIs(authoritative.phase, SessionPhase.TERMINATING)
@@ -489,7 +576,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         session = runtime.get_session("call-1")
         self.assertIsNotNone(session)
         result = await session.terminate(
-            endpoint_session.TerminationIntent.from_external("remote_hangup")
+            legacy_intent_from(endpoint_session.TerminationIntent, "remote_hangup")
         )
 
         self.assertIsNotNone(result)
@@ -552,16 +639,16 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(session.phase, SessionPhase.RINGING)
 
     async def test_runtime_component_can_be_adopted_after_activation(self) -> None:
-        runtime = SipEndpointRuntime()
-        runtime.activate()
+        services = RuntimeServices()
+        services.activate()
         trunk = object()
 
-        runtime.adopt_component("trunk", trunk)
-        runtime.adopt_component("trunk", trunk)
+        services.adopt("trunk", trunk)
+        services.adopt("trunk", trunk)
 
-        self.assertIs(runtime.component("trunk"), trunk)
-        self.assertTrue(runtime.release_component("trunk", trunk))
-        self.assertIsNone(runtime.component("trunk"))
+        self.assertIs(services.get("trunk"), trunk)
+        self.assertTrue(services.release("trunk", trunk))
+        self.assertIsNone(services.get("trunk"))
 
     async def test_registry_indexes_are_cleaned_by_session_owned_resources(
         self,
@@ -587,24 +674,26 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         invite = object()
         registry.set_pending_invite("source", invite)
         route_future = asyncio.get_running_loop().create_future()
-        route = {"future": route_future, "destination": "100"}
-        registry.set_pending_route("source", route)
+        route = PendingRoute(future=route_future)
+        route.publish(registry, "source")
         parameter_sets = (b"sps", b"pps")
         registry.cache_video_parameter_sets("source", parameter_sets)
         watcher = asyncio.create_task(asyncio.Event().wait())
-        registry.register_bridge(
-            source_call_id="source",
-            dest_call_id="destination",
-            client=client,
-            lifecycle_task=watcher,
-            state="connecting",
-        )
+        from tests.support.participant_lifetime import LifetimeDriver
+        registry.leg_driver_factory = lambda session, leg: LifetimeDriver(
+            registry, session, leg, watcher if leg.leg_id == "destination" else None)
+        with registry.state_operation():
+            registry.transition("source", state="connecting", owner="bridge")
+            registry.observe_leg("source", "source", kind=LegKind.SIP, role="caller", state="connecting")
+            sip_calls.attach_sip_client(registry, "source", "destination", client, state="connecting")
+            registry.set_bridge_link("source", "destination")
+            registry.sessions["source"].legs["destination"].driver.ensure_watcher()
         registry.attach_relay("source", relay)
         media = {"call_id": "source"}
         registry.attach_media("source", media)
         authoritative = runtime.get_session("source")
 
-        self.assertIs(registry.sip_client_for("destination"), client)
+        self.assertIs(sip_calls.sip_client_for(registry, "destination"), client)
         self.assertEqual(registry.bridge_links_snapshot(), {"source": "destination"})
         self.assertIs(registry.artifact_for("source", "pending_invite"), invite)
         self.assertIs(authoritative.artifacts.pending_invite, invite)
@@ -620,7 +709,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIs(registry.client_watchers_snapshot()["destination"], watcher)
         self.assertIs(
-            authoritative.named_tasks["client_watcher:destination"],
+            authoritative.named_tasks["leg_lifetime:destination"],
             watcher,
         )
         self.assertIs(registry.resource_for("source", "relay"), relay)
@@ -638,48 +727,32 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, ["relay-stop", "client-terminate", "client-close"])
         self.assertEqual(registry.relays_snapshot(), {})
         self.assertEqual(registry.resources_snapshot("softphone_media"), {})
-        self.assertEqual(registry.sip_clients_snapshot(), {})
+        self.assertEqual(sip_calls.sip_clients_snapshot(registry), {})
         self.assertEqual(registry.client_watchers_snapshot(), {})
         self.assertEqual(registry.bridge_links_snapshot(), {})
         self.assertIsNone(registry.artifact_for("source", "pending_invite"))
         self.assertIsNone(registry.artifact_for("source", "pending_route"))
-        self.assertEqual(
-            route_future.result(),
-            {
-                "action": "cancel",
-                "reason": "Request Terminated",
-                "decline_reason": "cancelled",
-            },
-        )
+        choice = route_future.result()
+        self.assertEqual(choice.action, "cancel")
+        self.assertEqual(choice.reason, "Request Terminated")
+        self.assertEqual(choice.decline_reason, "cancelled")
         self.assertIsNone(registry.artifact_for("source", "video_parameter_sets"))
 
     async def test_authoritative_session_owns_endpoint_claims_and_cleanup(self) -> None:
-        class Endpoints:
-            def __init__(self) -> None:
-                self.active: dict[str, str] = {}
+        from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+        from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
-            def get(self, endpoint_id: str):
-                return endpoint_id if endpoint_id in {"caller", "callee"} else None
-
-            def claim_call(self, endpoint_id: str, call_id: str) -> None:
-                if endpoint_id in self.active:
-                    raise ValueError("busy")
-                self.active[endpoint_id] = call_id
-
-            def release_call(self, endpoint_id: str, call_id: str) -> bool:
-                if self.active.get(endpoint_id) != call_id:
-                    return False
-                self.active.pop(endpoint_id)
-                return True
-
-        endpoints = Endpoints()
+        endpoints = EndpointRegistry()
+        for endpoint_id in ("caller", "callee"):
+            endpoints.register(PhoneEndpoint(endpoint_id, endpoint_id,
+                kind=EndpointKind.SIP_ACCOUNT))
         registry, runtime = _registry_runtime()
         runtime.activate()
         registry.bind_endpoint_registry(endpoints)
         registry.upsert("call-1", state="connecting", owner="router")
 
-        registry.claim_endpoint("call-1", "caller", role="source")
-        registry.claim_endpoint("call-1", "callee", role="destination")
+        self.assertTrue(registry.claim_endpoint("call-1", "caller", role="source"))
+        self.assertTrue(registry.claim_endpoint("call-1", "callee", role="destination"))
 
         authoritative = runtime.get_session("call-1")
         self.assertEqual(
@@ -694,7 +767,12 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"))
         await authoritative.terminated.wait()
 
-        self.assertEqual(endpoints.active, {})
+        self.assertEqual(
+            {endpoint.endpoint_id: endpoint.active_call_id for endpoint in endpoints
+             if endpoint.active_call_id},
+            {},
+        )
+        self.assertEqual(len(endpoints), 2)
         self.assertEqual(registry.endpoint_claims_snapshot(), {})
 
     async def test_watcher_that_ends_call_is_not_cancelled_by_own_cleanup(self) -> None:
@@ -709,7 +787,12 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             completed.set()
 
         watcher = asyncio.create_task(watcher_body())
-        registry.attach_client_watcher("call-1", watcher)
+        from tests.support.participant_lifetime import LifetimeDriver
+        session = registry.get_session("call-1")
+        registry.observe_leg(session.call_id, session.call_id, kind=LegKind.SIP, role="caller", state="ringing")
+        leg = session.legs[session.call_id]
+        driver = leg.bind_driver(LifetimeDriver(registry, session, leg, watcher))
+        self.assertIs(driver.ensure_watcher(), watcher)
         await watcher
 
         self.assertTrue(completed.is_set())

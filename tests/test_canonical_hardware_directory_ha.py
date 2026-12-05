@@ -1,5 +1,7 @@
 """Hardware descriptors cannot override canonical SIP account and Contact data."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -16,7 +18,7 @@ from .test_managed_phones_ha import (
     bind_account,
     phone_record,
 )
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 pytestmark = pytest.mark.ha
 
@@ -30,7 +32,7 @@ OPTIONS = (
 
 
 async def registered_account(lab):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from custom_components.voip_stack.core import sdp
 
     await lab.controller.async_sync()
@@ -45,10 +47,10 @@ async def registered_account(lab):
 def wire_offer(row):
     from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
-    from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 
     profile = sip_target_rtp_audio_profile(row)
-    return sdp.build_offer_directional("127.0.0.1", "127.0.0.1", 40000,
+    return media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", 40000,
         list(profile.send_formats), list(profile.recv_formats),
         send_rtp_formats=profile.send_rtp_formats, recv_rtp_formats=profile.recv_rtp_formats,
         local_capabilities=HA_AUDIO_CAPABILITIES)
@@ -56,10 +58,10 @@ def wire_offer(row):
 
 @pytest.mark.parametrize("descriptor", DESCRIPTORS, ids=lambda value: "descriptor-" + str(DESCRIPTORS.index(value)))
 async def test_private_sensor_changes_neither_route_offer_directory_nor_account(managed, descriptor):
-    from custom_components.voip_stack.device_resolver import entity_role
-    from custom_components.voip_stack.directory_runtime import routing_snapshot
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
-    from custom_components.voip_stack.router import resolve_ha_router
+    from custom_components.voip_stack.ha.runtime.esphome_inventory import entity_role
+    from custom_components.voip_stack.ha.directory.directory_runtime import routing_snapshot
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
 
     lab = managed
     phone, contact = await registered_account(lab)
@@ -94,10 +96,10 @@ async def test_private_sensor_changes_neither_route_offer_directory_nor_account(
 
 
 async def test_account_hardware_getter_is_read_only_and_preserves_native_camera_control_and_ids(managed, monkeypatch):
-    from custom_components.voip_stack.esphome_phone_inventory import _get_voip_devices
-    from custom_components.voip_stack.phone_control import PhoneOperation
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.runtime.phone_commands import PhoneOperation
     from homeassistant.components.esphome.manager import _async_register_service
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
 
     lab = managed
     phone, contact = await registered_account(lab)
@@ -132,9 +134,9 @@ async def test_account_hardware_getter_is_read_only_and_preserves_native_camera_
 
 
 async def test_native_api_online_without_contact_keeps_account_offline_and_sends_no_route(managed):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.esphome_phone_inventory import _get_voip_devices
-    from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
 
     lab = managed
     phone, _contact = await registered_account(lab)
@@ -152,7 +154,7 @@ async def test_native_api_online_without_contact_keeps_account_offline_and_sends
 
 
 async def test_phonebook_sensor_keeps_its_native_identity_with_six_field_account_projection(managed):
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     from custom_components.voip_stack.sensor import VoipPhonebookSensor
 
     lab = managed
@@ -176,16 +178,17 @@ async def test_phonebook_sensor_keeps_its_native_identity_with_six_field_account
 
 async def test_registered_opaque_contact_is_preserved_on_wire_without_becoming_the_account_identity(managed, socket_enabled):
     import asyncio
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.dial_plan import RingPolicy, build_sip_contact_targets
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.peer import sip_uri_for_peer
-    from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.pbx.plan.dial_plan import RingPolicy
+    from custom_components.voip_stack.drivers.sip.contact_targets import build_sip_contact_targets
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.pbx.plan.peer import sip_uri_for_peer
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
 
     lab = managed
     _add_phone_subentry(lab.hass, lab.entry, title="Reception", data={"kind": "sip_account",
@@ -271,9 +274,9 @@ async def test_registered_opaque_contact_is_preserved_on_wire_without_becoming_t
 async def test_upgrade_records_cannot_authenticate_until_native_account_migration_and_keep_memberships(managed):
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.group_config import group_records, reconcile_group_records
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
 
     lab = managed
     old = "esphome:" + lab.device.id
@@ -315,13 +318,14 @@ async def test_common_endpoint_dialer_keeps_registered_contact_profile_and_real_
     from urllib.parse import quote
     from custom_components.voip_stack.core import sip, sdp
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.endpoint_dialing import EndpointDialer
-    from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver, peer_video_codec
-    from custom_components.voip_stack.peer_snapshot import async_build_peer_snapshot
-    from custom_components.voip_stack.sip_runtime import uri_transport, enable_reused_signaling_flow
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.sip_endpoint import SipEndpointManager
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+    from custom_components.voip_stack.pbx.plan.peer_media_profile import peer_video_codec
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+    from custom_components.voip_stack.ha.sip.signaling import uri_transport, enable_reused_signaling_flow
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
     from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_FORMATS
 
     lab = managed
@@ -342,7 +346,7 @@ async def test_common_endpoint_dialer_keeps_registered_contact_profile_and_real_
     manager = SipEndpointManager(host="127.0.0.1", port=sip_port, local_ip="127.0.0.1",
         local_rtp_port=40000, supported_formats=list(HA_SIP_PCM_FORMATS), on_invite=None,
         on_register=lab.registrar.handle_register, udp_enabled=True, tcp_enabled=False)
-    lab.runtime.sip.adopt_component("udp_listener", manager, closer=manager.stop)
+    lab.runtime.services.adopt("udp_listener", manager, closer=manager.stop)
     assert await manager.start()
     # Register over the same real listener that the selected outbound-flow
     # adapter will borrow. No signaling-flow or admission guard is replaced.
@@ -378,7 +382,7 @@ async def test_common_endpoint_dialer_keeps_registered_contact_profile_and_real_
     assert selected.metadata["user_agent"] == "Dahua UAC/V4.511.0.0"
     assert selected.metadata["sip_audio_rx_formats"] == contact.capabilities["sip_audio_rx_formats"]
     assert peer_video_codec(peer, selected) == "jpeg"
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     leg = None
     try:
         # This is the exact shared builder called by conference ringing, pickup
@@ -398,7 +402,7 @@ async def test_common_endpoint_dialer_keeps_registered_contact_profile_and_real_
 
 async def test_canonical_hardware_entity_index_rename_and_late_idle_keep_new_claim(managed, monkeypatch):
     import asyncio
-    from custom_components.voip_stack import esphome_state_bridge
+    from custom_components.voip_stack.ha.presentation import esphome_state_bridge
 
     lab = managed
     await lab.controller.async_sync()
@@ -447,7 +451,7 @@ async def test_canonical_hardware_entity_index_rename_and_late_idle_keep_new_cla
 async def test_missing_native_actions_repair_is_owned_by_provisioning_and_checks_schema(managed):
     from dataclasses import replace
     from homeassistant.helpers import issue_registry as ir
-    from custom_components.voip_stack.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
 
     lab = managed
     await lab.controller.async_sync()
@@ -474,8 +478,8 @@ async def test_account_enabled_is_independent_of_native_auto_provisioning_and_ap
     from urllib.parse import quote
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-    from custom_components.voip_stack.phone_config import update_phone_subentry
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     from .test_sip_account_username_identity_ha import register_client
 
     lab = managed

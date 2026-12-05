@@ -82,14 +82,33 @@ class VoipPlaybackProcessor extends AudioWorkletProcessor {
     this._nextScaleTime = 0;
     this._insertedFrames = 0;
     this._removedFrames = 0;
+    this._transport = null;
+    this._transportClosed = true;
 
     this.port.onmessage = (event) => {
       const data = event.data;
-      if (data?.type === "remote_silence_resume") {
-        this._remoteSilenceResume = true;
-        return;
-      }
-      if (data?.type === "audio" && data.buffer) this._push(data.buffer, data.byteOffset || 0);
+      if (data?.type !== "attach_transport") return;
+      const port = this._transport = data.port;
+      this._transportClosed = false;
+      port.onmessage = ({ data: message }) => {
+        if (this._transport !== port) return;
+        if (message.type === "audio" && message.buffer) {
+          this._push(message.buffer, message.byteOffset || 0);
+        } else if (message.type === "remote_silence_resume") {
+          this._remoteSilenceResume = true;
+        } else if (message.type === "closed") {
+          this._transport = null;
+          this._transportClosed = true;
+          this._available = 0;
+          this._started = this._starvationPending = false;
+          this._lastOutput.fill(0);
+          this._concealmentGain = 0;
+          port.postMessage({ type: "closed" });
+          port.close();
+        }
+      };
+      port.start();
+      port.postMessage({ type: "ready" });
     };
   }
 
@@ -249,6 +268,10 @@ class VoipPlaybackProcessor extends AudioWorkletProcessor {
   process(_inputs, outputs) {
     const channels = outputs?.[0] || [];
     if (!channels.length) return true;
+    if (this._transportClosed) {
+      for (const output of channels) output.fill(0);
+      return true;
+    }
     if (this._started) this._trackPlayoutDelay(channels[0].length);
 
     let underrunThisQuantum = false;

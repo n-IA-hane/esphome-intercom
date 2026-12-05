@@ -16,8 +16,8 @@ import wave
 from aiohttp import web, WSMsgType
 from aiohttp.test_utils import TestServer
 
-from custom_components.voip_stack.audio_ws_view import VoipAudioWebSocketView
-from custom_components.voip_stack.video_ws_view import VoipVideoWebSocketView
+from custom_components.voip_stack.ha.web.audio_ws_view import VoipAudioWebSocketView
+from custom_components.voip_stack.ha.web.video_ws_view import VoipVideoWebSocketView
 from tests.test_browser_logical_availability_ha import open_browser_ws
 from .shared_codec_peer import tone_pcm
 

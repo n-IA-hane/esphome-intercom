@@ -8,13 +8,13 @@ from homeassistant.components import tts
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import callback
 
-from custom_components.voip_stack.call_queues import QueuePolicy
-from custom_components.voip_stack.queue_config import initial_queue_policy
-from custom_components.voip_stack.group_config import normalize_group_data
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.websocket_api import CALL_EVENT
+from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
+from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones, assert_peer_audio_tones
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 from .test_queue_call_ha import queue_lab as queue_lab

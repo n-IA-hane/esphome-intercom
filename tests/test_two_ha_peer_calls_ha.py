@@ -1,5 +1,10 @@
 """Two independent HA PBXs exchange calls through their production SIP owners."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from contextlib import AsyncExitStack
 import hashlib
@@ -16,8 +21,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_test_home_assista
 
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
 from .test_automation_originate_ha import Phone
 
@@ -83,22 +88,22 @@ async def register_phone(pbx):
                      f'nonce="{challenge["nonce"]}", uri="{uri}", response="{digest}", '
                      'algorithm=MD5, qop=auth, nc=00000001, cnonce="phone"')
     assert (await exchange(2, authorization)).status_code == 200
-    assert pbx.calls.component("registrar").registered_contacts(pbx.username)
+    assert _integration_services(pbx.hass).get("registrar").registered_contacts(pbx.username)
 
 
 async def make_pbx(hass, *, username, inbound_account, port, remote_port, transport, register=False):
-    from custom_components.voip_stack import endpoint_runtime
-    from custom_components.voip_stack.config import normalized_trunk_config
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.phone_directory import PhoneDirectory
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.trunk_config import entry_trunk_configs
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.configuration.trunk_config import entry_trunk_configs
 
-    from custom_components.voip_stack.duration_config import initialize_duration_config
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
     entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({
         "initial_phone_created": True, "sip_registrar_enabled": True, "default_trunk_id": "remote",
     }))
@@ -124,7 +129,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
         data={**trunk, "trunk_id": "remote"},
     ))
     endpoints = EndpointRegistry()
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     runtime = VoipStackRuntime(
         transport_config={**entry_transport_config(entry), "sip_port": port, "rtp_port": free_port(), "advertise_host": "127.0.0.1",
                           "sip_registrar_enabled": True},
@@ -139,9 +144,9 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
     resources, phones = [], []
 
     async def close():
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         for session in list(calls.sessions.values()):
-            await calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(hass)
         for audio, phone_transport, collector, phone in resources:
             phone_transport.close()
@@ -184,8 +189,8 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
 async def attach_range_route(pbx, first, last):
     """The existing native trigger chooses a named trunk without a default line."""
     from homeassistant.helpers.trigger import TriggerConfig
-    from custom_components import voip_stack
-    from custom_components.voip_stack import services
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+    from custom_components.voip_stack.ha.services import services
     from custom_components.voip_stack.trigger import VoipCallTrigger
 
     pbx.runtime.default_trunk_id = ""
@@ -213,11 +218,11 @@ async def attach_range_route(pbx, first, last):
 
 @pytest.fixture
 async def two_pbx(hass, tmp_path, monkeypatch, socket_enabled, request):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.sip_ingress import SipIngressPolicy
-    from custom_components.voip_stack.trunk_runtime import async_start_sip_trunk
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
+    from custom_components.voip_stack.ha.sip.trunk_runtime import async_start_sip_trunk
 
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
     received = []
     original = SipIngressPolicy.authorize_initial_invite
@@ -252,10 +257,10 @@ async def two_pbx(hass, tmp_path, monkeypatch, socket_enabled, request):
         cleanup.push_async_callback(second_pbx.close)
         for pbx in (first_pbx, second_pbx):
             assert await async_start_sip_trunk(pbx.hass, local_ip="127.0.0.1")
-            assert await pbx.calls.component("trunk:remote").wait_for_registration(timeout=5)
+            assert await _integration_services(pbx.hass).get("trunk:remote").wait_for_registration(timeout=5)
         if settings.get("register"):
             for pbx in (first_pbx, second_pbx):
-                assert pbx.calls.component("registrar").registered_contacts(pbx.inbound_account)
+                assert _integration_services(pbx.hass).get("registrar").registered_contacts(pbx.inbound_account)
         cleanup.callback(await attach_range_route(first_pbx, "200", "299"))
         cleanup.callback(await attach_range_route(second_pbx, "100", "199"))
         yield SimpleNamespace(a=first_pbx, b=second_pbx, received=received, transport=transport,
@@ -327,9 +332,9 @@ async def call_between(pair, source, destination, *, connected=None):
             while source.calls.sessions or destination.calls.sessions:
                 await asyncio.sleep(.01)
         for pbx in (source, destination):
-            assert not pbx.runtime.rtp_port_pool.get("used")
-            assert pbx.calls.component("trunk:remote").ready
-            assert not pbx.calls.component("trunk:remote")._outbound_dialogs
+            assert not pbx.runtime.rtp_port_pool.snapshot().used_ports
+            assert _integration_services(pbx.hass).get("trunk:remote").ready
+            assert not _integration_services(pbx.hass).get("trunk:remote")._outbound_dialogs
     finally:
         await caller.close()
         audio.close()

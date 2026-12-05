@@ -59,8 +59,8 @@ def _changed_paths(before, after, path=()):
 
 def preflight_store(payload):
     """Run the same detached plan used by migration and Repairs."""
-    from custom_components.voip_stack.duration_config import duration_migration_plan
-    from custom_components.voip_stack.duration_repair import duration_repair_owners
+    from custom_components.voip_stack.ha.configuration.duration_config import duration_migration_plan
+    from custom_components.voip_stack.ha.configuration.duration_repair import duration_repair_owners
     if not isinstance(payload, Mapping):
         raise ValueError("Expected copied config-entry storage")
     if payload.get("domain") == "voip_stack":

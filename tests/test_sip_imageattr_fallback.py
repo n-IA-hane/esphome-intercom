@@ -1,5 +1,7 @@
 """RFC 6236 retry uses the existing SIP offer owner and preserves legacy media."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from dataclasses import replace
 import unittest
 
@@ -115,7 +117,7 @@ class ImageAttributeFallbackTest(unittest.IsolatedAsyncioTestCase):
         await self.exercise_incompatible_answer(decline=True)
 
     async def test_established_fallback_uses_the_same_staged_offer_owner(self):
-        from custom_components.voip_stack.sip_client import PreparedDialogMediaUpdate
+        from custom_components.voip_stack.drivers.sip.sip_client import PreparedDialogMediaUpdate
 
         applied = []
 
@@ -135,7 +137,7 @@ class ImageAttributeFallbackTest(unittest.IsolatedAsyncioTestCase):
         self.client.video_format = jpeg
         self.client.local_video_rtp_port = 43000
         self.client.video_direction = "sendrecv"
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "127.0.0.1", "127.0.0.1", 41000,
             [self.audio.audio_format], [self.audio.audio_format],
             video_port=43000, video_formats=(jpeg,),

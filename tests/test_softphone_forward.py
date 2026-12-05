@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
+
 import asyncio
 import importlib.util
 from pathlib import Path
@@ -14,11 +16,12 @@ import pytest
 
 from .support.module_loader import load_voip_stack_module
 
-DestinationSelection = load_voip_stack_module("routing_selection").DestinationSelection
+DestinationSelection = load_voip_stack_module("pbx.plan.routing").DestinationSelection
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "softphone_forward.py"
+COMPONENT = ROOT / "custom_components" / "voip_stack"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/services/softphone_forward.py"
 
 
 class _ServiceValidationError(Exception):
@@ -29,7 +32,7 @@ class _ServiceValidationError(Exception):
 def forwarding(monkeypatch):
     package_name = "voip_stack_softphone_forward_test"
     package = types.ModuleType(package_name)
-    package.__path__ = [str(MODULE.parent)]
+    package.__path__ = [str(COMPONENT)]
     monkeypatch.setitem(sys.modules, package_name, package)
 
     homeassistant = types.ModuleType("homeassistant")
@@ -51,18 +54,18 @@ def forwarding(monkeypatch):
         return candidates[0]
 
     dependencies = {
-        "automation_routing": {"resolve_forward_call_id": resolve_forward_call_id},
-        "call_scope": {
+        "ha.automation.automation_routing": {"resolve_forward_call_id": resolve_forward_call_id},
+        "pbx.call.call_scope": {
             "call_belongs_to_endpoint": Mock(return_value=True),
             "pending_routes": Mock(),
         },
-        "const": {"DOMAIN": "voip_stack"},
-        "endpoint_lifecycle": {"call_registry": Mock()},
-        "runtime_data": {
+        "ha.configuration.const": {"DOMAIN": "voip_stack"},
+        "ha.runtime.entry": {
             "call_runtime_artifacts": lambda hass: hass.artifacts,
+            "require_runtime_data": lambda hass: hass.entry_runtime,
         },
-        "route_decisions": {"set_pending_route_decision": Mock()},
-        "service_endpoints": {
+        "ha.automation.route_decisions": {"set_pending_route_decision": Mock()},
+        "ha.services.service_endpoints": {
             "async_require_phone_service_control": AsyncMock(),
             "service_browser_endpoint": Mock(),
         },
@@ -73,7 +76,7 @@ def forwarding(monkeypatch):
             setattr(dependency, key, value)
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
 
-    module_name = f"{package_name}.softphone_forward"
+    module_name = f"{package_name}.ha.services.softphone_forward"
     spec = importlib.util.spec_from_file_location(module_name, MODULE)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -83,14 +86,14 @@ def forwarding(monkeypatch):
 
 
 def _runtime(*, ring_group: bool = False):
-    route = {
-        "future": object(),
-        "ring_group_endpoint_ids": ("casa", "test") if ring_group else (),
-    }
+    route = PendingRoute(ring_group_endpoint_ids=("casa", "test") if ring_group else ())
     registry = SimpleNamespace(
         pending_routes={"call-1": route},
         pending_invites={},
         event_context=Mock(return_value=SimpleNamespace(state="ringing", sequence=4)),
+        get_session=lambda call_id: SimpleNamespace(artifacts=SimpleNamespace(
+            dial_attempt=SimpleNamespace(accepting=True) if ring_group else None))
+            if call_id == "call-1" else None,
     )
     registry.artifact_items = lambda name: iter(
         (
@@ -102,9 +105,9 @@ def _runtime(*, ring_group: bool = False):
     callback = AsyncMock()
     hass = SimpleNamespace(
         data={"voip_stack": {"async_forward_call": callback}},
+        entry_runtime=SimpleNamespace(forwarding=SimpleNamespace(forward=callback)),
         artifacts=SimpleNamespace(
             task_for=lambda call_id, name: None,
-            forward_call=callback,
         ),
     )
     return hass, registry, route, callback
@@ -134,7 +137,7 @@ def test_pending_route_is_decided_without_starting_second_forward(
     assert decision["expected_state"] == "ringing"
     assert decision["expected_sequence"] == 4
     callback.assert_not_awaited()
-    assert "forward_handoff" not in route
+    assert route.forward_handoff is None
 
 
 @pytest.mark.parametrize("selection", [None, DestinationSelection.collected("WS3")])
@@ -161,7 +164,7 @@ def test_ring_group_handoff_is_delegated_to_canonical_forward(
         selection=selection,
     )
     forwarding.set_pending_route_decision.assert_not_called()
-    assert "forward_handoff" not in route
+    assert route.forward_handoff is None
 
 
 def test_foreign_call_is_rejected_before_route_mutation(forwarding) -> None:

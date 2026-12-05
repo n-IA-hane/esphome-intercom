@@ -1,5 +1,8 @@
 """Blind REFER adopts a mailbox or phone and retains the opposite wire leg."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import math
 import re
@@ -14,11 +17,12 @@ from homeassistant.core import callback
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_transfer import SipReferTarget
-from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_RECEIVED, get_archive
-from custom_components.voip_stack.sip_client import SipCallClient, SipDatagramQueueProtocol
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.websocket_api import CALL_EVENT
+from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_RECEIVED
+from custom_components.voip_stack.ha.media.mailbox import get_archive
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDatagramQueueProtocol
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 
 from .test_browser_logical_availability_ha import resources
 from .test_native_blind_transfer_handoff_ha import until
@@ -39,11 +43,11 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
     trunks, monkeypatch, tmp_path, transferor, destination, control,
 ):
     lab, registry = trunks, trunks.calls
-    registrar = registry.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     account = SipAccount("transfer-source", "Transfer source", PASSWORD)
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.store import sip_accounts
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.store import sip_accounts
     entry = config_entry(lab.hass)
     _add_phone_subentry(lab.hass, entry, data={
         "kind": "sip_account", "name": account.display_name,
@@ -57,7 +61,7 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
     lab.hass.config.media_dirs = {"local": str(tmp_path / "media")}
     mailbox_id = "bedroom1"
     if destination == "voicemail":
-        from custom_components.voip_stack.phone_config import update_phone_subentry
+        from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
         update_phone_subentry(lab.hass, entry, mailbox_id, {
             'voicemail': {'enabled': True, 'max_seconds': 5},
             'call_policy': {'always': {'kind': 'voicemail', 'target': mailbox_id}}})
@@ -125,7 +129,7 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
         registering = SimpleNamespace(address=("127.0.0.2", caller.local_sip_port),
             transport=caller.transport, receive=registration_response)
         listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
-        from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated
+        from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
         await async_config_entry_updated(lab.hass, entry)
         await lab.hass.async_block_till_done(wait_background_tasks=True)
         assert registrar.accounts[account.username.casefold()].password == account.password
@@ -188,8 +192,8 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
                 ("Refer-To", f"<{refer_to}>"), ("Contact", f"<sip:bedroom0@127.0.0.1:{port}>")]), phone.remote)
             await asyncio.wait_for(accepted.wait(), 3)
         if destination == "parking":
-            from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
-            from custom_components.voip_stack.parking import get_parking_lot
+            from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
+            from custom_components.voip_stack.ha.composition.parking import get_parking_lot
 
             lot = get_parking_lot(lab.hass)
             await until(lambda: "701" in lot.calls)
@@ -267,7 +271,7 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
                 assert local_pcm * 8 in audio.readframes(audio.getnframes())
         await until(lambda: not registry.sessions)
         assert resources(lab)["call_scoped_quiescent"]
-        assert not registry.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool.get("used")
+        assert not registry.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         remove_state()
         remove_received()

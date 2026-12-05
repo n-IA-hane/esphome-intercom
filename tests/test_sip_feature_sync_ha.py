@@ -37,9 +37,9 @@ def request(*, target="alice", device="alice", device_ref=None, nested=False, en
 
 @pytest.fixture
 async def features(phone_lab):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
-    from custom_components.voip_stack.sip_application import SipApplicationMethods
-    from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistration
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistration
 
     lab = phone_lab
     data = sip_account_phone_data({"username": "alice", "password": "fixture-password", "display_name": "Alice", "extension": "301"}, endpoint_id="alice")
@@ -48,7 +48,7 @@ async def features(phone_lab):
     lab.registrar.update_accounts([SipAccount("alice", "Alice", "fixture-password"), SipAccount("bob", "Bob", "fixture-bob")])
     lab.registrar.registrations["alice"] = SipRegistration(username="alice", contact_uri="sip:alice@127.0.0.2:5060",
         source_host="127.0.0.2", source_port=5060, transport="UDP", expires_at=time.time() + 300)
-    app = SipApplicationMethods(lab.hass, lab.registrar)
+    app = compose_sip_application(lab.hass, lab.registrar)
     sent = []
     async def sender(_request, _addr, result):
         from custom_components.voip_stack.core import sip
@@ -60,8 +60,8 @@ async def features(phone_lab):
 
 @pytest.mark.parametrize("target", ["alice", "301"])
 async def test_phone_and_ha_dnd_share_one_state_and_subscription(features, target):
-    from custom_components.voip_stack.switch import async_set_endpoint_dnd
-    from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.services.account_policy import async_set_endpoint_dnd
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
 
     lab, app, sender, sent = features
     result = await app.handle(request(target=target), ("127.0.0.2", 5060), "UDP", sender)
@@ -98,8 +98,8 @@ async def test_foreign_line_device_or_source_cannot_set_dnd(features, target, de
 
 @pytest.mark.parametrize("device_ref,nested", [("0c383e68475c", False), ("Desk phone 1", True)])
 async def test_opaque_device_hint_uses_authenticated_account_without_inventory(features, device_ref, nested):
-    from custom_components.voip_stack.switch import async_set_endpoint_dnd
-    from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.services.account_policy import async_set_endpoint_dnd
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
 
     lab, app, sender, sent = features
     assert not any(row.subentry_type == "physical_phone" for row in lab.entry.subentries.values())
@@ -139,7 +139,7 @@ async def test_explicit_foreign_SIP_device_reference_stays_forbidden(features, d
 
 
 async def test_stale_cseq_cannot_change_dnd_and_credential_revoke_retires_owner(features):
-    from custom_components.voip_stack.sip_registrar import SipAccount
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     lab, app, sender, sent = features
     result = await app.handle(request(enabled=True), ("127.0.0.2", 5060), "UDP", sender)
@@ -187,9 +187,9 @@ async def test_unsubscribe_releases_feature_observer_and_owned_timer(features):
 @pytest.mark.parametrize("device_reference", ["sip:outbound-phone@127.0.0.1", "0c383e68475c", "Desk phone 1"])
 async def test_digest_registered_udp_phone_syncs_dnd_in_both_directions_on_real_listener(wire_lab, target_user, device_reference):
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
-    from custom_components.voip_stack.store import config_entry
-    from custom_components.voip_stack.switch import async_set_endpoint_dnd
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.services.account_policy import async_set_endpoint_dnd
 
     wire = wire_lab
     entry = config_entry(wire.lab.hass)

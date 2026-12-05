@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
 import numpy as np
 
 from .voip_phase1_support import (
@@ -17,7 +19,7 @@ from .voip_phase1_support import (
     sip_listener,
     unittest,
 )
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
 class SdpPcmProfileTest(unittest.TestCase):
@@ -48,7 +50,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         wide = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10)
         narrow = sdp.RtpPcmFormat(97, "L16", 16000, 1, 10)
         local = [wide.audio_format, narrow.audio_format]
-        offer = sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 40000,
+        offer = media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 40000,
             local, local, audio_rtp_formats=(narrow, wide))
         self.assertIn("m=audio 40000 RTP/AVP 97 96", offer)
         self.assertNotIn("a=x-", offer)
@@ -59,7 +61,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         opus_10 = sdp.RtpPcmFormat(96, "OPUS", 48000, 2, 10)
         pcm_10 = sdp.RtpPcmFormat(97, "L16", 16000, 1, 10)
 
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.1",
             "192.0.2.1",
             40000,
@@ -78,7 +80,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_video_offer_has_one_mapping_per_payload_type(self) -> None:
         local = [audio_format.AudioFormat(16000, "s16le", 1, 20)]
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.20",
             "192.0.2.20",
             40000,
@@ -105,14 +107,14 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_ipv6_offer_and_answer_preserve_address_family(self) -> None:
         local = [audio_format.AudioFormat(16000, "s16le", 1, 20)]
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "2001:db8::10",
             "2001:db8::10",
             40000,
             local,
             local,
         )
-        selected = sdp.negotiate_directional(offer, local, local)
+        selected = media_inputs.negotiate_directional(offer, local, local)
 
         self.assertIn("o=- 0 0 IN IP6 2001:db8::10", offer)
         self.assertIn("c=IN IP6 2001:db8::10", offer)
@@ -147,8 +149,8 @@ class SdpPcmProfileTest(unittest.TestCase):
         )
         local = [audio_format.AudioFormat(16000, "s16le", 1, 20)]
 
-        self.assertIsNone(sdp.negotiate_directional(offer, local, local))
-        selected = sdp.negotiate_directional(
+        self.assertIsNone(media_inputs.negotiate_directional(offer, local, local))
+        selected = media_inputs.negotiate_directional(
             offer,
             local,
             local,
@@ -168,14 +170,14 @@ class SdpPcmProfileTest(unittest.TestCase):
     ) -> None:
         local = [audio_format.AudioFormat(16000, "s16le", 1, 20)]
 
-        standard = sdp.build_offer_directional(
+        standard = media_inputs.build_offer_directional(
             "192.0.2.20",
             "192.0.2.20",
             40000,
             local,
             local,
         )
-        dahua = sdp.build_offer_directional(
+        dahua = media_inputs.build_offer_directional(
             "192.0.2.20",
             "192.0.2.20",
             40000,
@@ -202,7 +204,7 @@ class SdpPcmProfileTest(unittest.TestCase):
     def test_reoffer_preserves_negotiated_wire_codec_and_payload(self) -> None:
         pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
 
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.20",
             "192.0.2.20",
             40000,
@@ -333,7 +335,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_answer_may_use_a_different_payload_for_the_same_audio_codec(self) -> None:
         audio = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -351,7 +353,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         )
 
         sdp.validate_sdp_answer(offer, answer)
-        selected = sdp.negotiate_answer_directional(
+        selected = media_inputs.negotiate_answer_directional(
             answer,
             [audio],
             [audio],
@@ -363,7 +365,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         self.assertEqual(selected.send.payload_type, 120)
         self.assertEqual(selected.recv.payload_type, offered.payload_type)
         offered_dtmf = sdp.offered_dtmf_formats(offer)[0]
-        selected_dtmf = sdp.negotiate_dtmf_answer(answer, offer)
+        selected_dtmf = media_inputs.negotiate_dtmf_answer(answer, offer)
         self.assertIsNotNone(selected_dtmf)
         assert selected_dtmf is not None
         self.assertEqual(selected_dtmf.payload_type, offered_dtmf.payload_type)
@@ -398,7 +400,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         )
 
         sdp.validate_sdp_answer(offer, answer)
-        dtmf = sdp.negotiate_dtmf_answer_directional(answer, offer)
+        dtmf = media_inputs.negotiate_dtmf_answer_directional(answer, offer)
 
         self.assertIsNotNone(dtmf)
         assert dtmf is not None
@@ -409,7 +411,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_dtmf_negotiation_restricts_events_to_remote_fmtp(self) -> None:
         audio = audio_format.AudioFormat(8000, "s16le", 1, 20)
-        offer = sdp.build_offer("192.0.2.10", "192.0.2.10", 40000, [audio])
+        offer = media_inputs.build_offer("192.0.2.10", "192.0.2.10", 40000, [audio])
         answer = (
             "v=0\r\no=- 2 1 IN IP4 192.0.2.20\r\n"
             "s=answer\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n"
@@ -418,7 +420,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=rtpmap:97 telephone-event/8000\r\n"
             "a=fmtp:97 1,3-4\r\na=sendrecv\r\n"
         )
-        negotiated = sdp.negotiate_dtmf_answer(answer, offer)
+        negotiated = media_inputs.negotiate_dtmf_answer(answer, offer)
         self.assertIsNotNone(negotiated)
         assert negotiated is not None
         self.assertEqual(negotiated.events, frozenset({1, 3, 4}))
@@ -433,7 +435,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=rtpmap:101 telephone-event/8000\r\n"
         )
 
-        selected = sdp.first_offered_dtmf_format(offer)
+        selected = media_inputs.first_offered_dtmf_format(offer)
 
         self.assertIsNotNone(selected)
         assert selected is not None
@@ -445,7 +447,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "m=audio 40000 RTP/AVP 96\r\n"
             "a=rtpmap:96 L16/8000/1\r\n"
         )
-        self.assertIsNone(sdp.first_offered_dtmf_format(audio_only))
+        self.assertIsNone(media_inputs.first_offered_dtmf_format(audio_only))
 
     def test_answer_tolerates_rtcp_mux_but_rejects_unoffered_feedback(self) -> None:
         offer = (
@@ -518,7 +520,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_answer_must_preserve_media_count_order_transport_and_formats(self) -> None:
         audio = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -558,7 +560,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_uac_interop_may_treat_omitted_trailing_video_as_rejected(self) -> None:
         audio = audio_format.AudioFormat(8000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -574,7 +576,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             41000,
             payload,
             payload,
-            remote_sdp=sdp.build_offer_directional(
+            remote_sdp=media_inputs.build_offer_directional(
                 "192.0.2.10",
                 "192.0.2.10",
                 40000,
@@ -593,7 +595,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_uac_interop_may_keep_inactive_port_for_removed_video(self) -> None:
         audio = audio_format.AudioFormat(8000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -631,7 +633,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "inactive": {"inactive"},
         }
         for offer_direction, allowed in inverse.items():
-            offer = sdp.build_offer_directional(
+            offer = media_inputs.build_offer_directional(
                 "192.0.2.10",
                 "192.0.2.10",
                 40000,
@@ -663,7 +665,7 @@ class SdpPcmProfileTest(unittest.TestCase):
     def test_video_direction_capability_intersection_keeps_strict_default(self) -> None:
         audio = audio_format.AudioFormat(16000, "s16le", 1, 20)
         for direction in ("sendonly", "recvonly"):
-            offer = sdp.build_offer_directional(
+            offer = media_inputs.build_offer_directional(
                 "192.0.2.10", "192.0.2.10", 40000, [audio], [audio],
                 video_port=40002, video_formats=sdp.DEFAULT_VIDEO_FORMATS,
                 video_direction=direction,
@@ -690,7 +692,7 @@ class SdpPcmProfileTest(unittest.TestCase):
     def test_sdp_origin_rewrite_preserves_identity_and_detects_real_changes(self) -> None:
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
         initial = sdp.rewrite_sdp_origin(
-            sdp.build_offer("192.0.2.10", "192.0.2.10", 40000, [fmt]),
+            media_inputs.build_offer("192.0.2.10", "192.0.2.10", 40000, [fmt]),
             123456,
             0,
         )
@@ -728,7 +730,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             ("inactive", "inactive"),
         ):
             with self.subTest(remote_direction=remote_direction):
-                offer = sdp.build_offer_directional(
+                offer = media_inputs.build_offer_directional(
                     "192.0.2.10",
                     "192.0.2.10",
                     40000,
@@ -750,10 +752,10 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_audio_direction_defaults_to_sendrecv_and_rejects_bad_values(self) -> None:
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        offer = sdp.build_offer("192.0.2.10", "192.0.2.10", 40000, [fmt])
+        offer = media_inputs.build_offer("192.0.2.10", "192.0.2.10", 40000, [fmt])
         self.assertEqual(sdp.parse_sdp(offer)["direction"], "sendrecv")
         with self.assertRaises(sdp.SdpError):
-            sdp.build_offer_directional(
+            media_inputs.build_offer_directional(
                 "192.0.2.10",
                 "192.0.2.10",
                 40000,
@@ -773,7 +775,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             ("inactive", "inactive"),
         ):
             with self.subTest(remote_direction=remote_direction):
-                offer = sdp.build_offer_directional(
+                offer = media_inputs.build_offer_directional(
                     "192.0.2.10",
                     "192.0.2.10",
                     40000,
@@ -801,7 +803,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_media_connection_override_can_resume_one_held_stream(self) -> None:
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -823,7 +825,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         self.assertEqual(video["connection_ip"], "192.0.2.30")
 
     def test_negotiate_l16_48k(self) -> None:
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.20",
             "192.168.1.20",
             40000,
@@ -845,7 +847,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         self.assertEqual([(event.sample_rate,event.payload_type) for event in sdp.offered_dtmf_formats(offer)],
                          [(8000,101),(48000,98),(16000,99)])
         self.assertIn("a=maxptime:10", offer)
-        selected_direction = sdp.negotiate_directional(
+        selected_direction = media_inputs.negotiate_directional(
             offer,
             [
                 audio_format.AudioFormat(16000, "s16le", 1, 20),
@@ -876,7 +878,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=rtpmap:98 opus/48000/2\r\n"
             "a=sendrecv\r\n"
         )
-        selected_direction = sdp.negotiate_directional(
+        selected_direction = media_inputs.negotiate_directional(
             offer,
             [
                 audio_format.AudioFormat(48000, "s16le", 1, 10),
@@ -890,18 +892,19 @@ class SdpPcmProfileTest(unittest.TestCase):
         self.assertIsNotNone(selected_direction)
         assert selected_direction is not None
         selected = selected_direction.send
-        self.assertEqual(selected.payload_type, 97)
-        self.assertEqual(selected.audio_format, audio_format.AudioFormat(48000, "s16le", 1, 10))
+        # Without ptime, the first feasible peer codec keeps its local quantum.
+        self.assertEqual(selected.payload_type, 96)
+        self.assertEqual(selected.audio_format, audio_format.AudioFormat(16000, "s16le", 1, 20))
 
         answer = sdp.build_answer_directional(
             "192.168.1.10", "192.168.1.10", 40000, selected, selected
         )
-        self.assertIn("m=audio 40000 RTP/AVP 97", answer)
-        self.assertIn("a=rtpmap:97 L16/48000/1", answer)
-        self.assertIn("a=ptime:10", answer)
+        self.assertIn("m=audio 40000 RTP/AVP 96", answer)
+        self.assertIn("a=rtpmap:96 L16/16000/1", answer)
+        self.assertIn("a=ptime:20", answer)
 
     def test_negotiate_l24_from_s24(self) -> None:
-        offer = sdp.build_offer(
+        offer = media_inputs.build_offer(
             "192.168.1.20",
             "192.168.1.20",
             40000,
@@ -915,7 +918,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         tx_preferred = audio_format.AudioFormat(48000, "s16le", 1, 10)
         rx_preferred = audio_format.AudioFormat(32000, "s16le", 1, 10)
         common = audio_format.AudioFormat(16000, "s16le", 1, 10)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.10",
             "192.168.1.10",
             40020,
@@ -925,7 +928,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         offered = sdp.offered_pcm_formats(offer)
         self.assertEqual([fmt.audio_format for fmt in offered], [common])
 
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             offer,
             [common],
             [common],
@@ -953,7 +956,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_directional_offer_requires_common_ptime(self) -> None:
         with self.assertRaises(sdp.SdpError):
-            sdp.build_offer_directional(
+            media_inputs.build_offer_directional(
                 "192.168.1.10",
                 "192.168.1.10",
                 40020,
@@ -977,7 +980,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=maxptime:10\r\n"
             "a=sendrecv\r\n"
         )
-        selected = sdp.negotiate_answer_directional(
+        selected = media_inputs.negotiate_answer_directional(
             answer,
             [ha_to_esp],
             [esp_to_ha],
@@ -988,7 +991,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         local_send = audio_format.AudioFormat(48000, "s16le", 1, 10)
         local_recv = audio_format.AudioFormat(16000, "s16le", 1, 20)
 
-        send_offer = sdp.build_offer_directional(
+        send_offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -996,7 +999,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             [local_recv],
             audio_direction="sendonly",
         )
-        recv_offer = sdp.build_offer_directional(
+        recv_offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             40000,
@@ -1013,12 +1016,12 @@ class SdpPcmProfileTest(unittest.TestCase):
             local_recv,
         )
 
-        recv_selected = sdp.negotiate_directional(
+        recv_selected = media_inputs.negotiate_directional(
             send_offer,
             [local_recv],
             [local_send],
         )
-        send_selected = sdp.negotiate_directional(
+        send_selected = media_inputs.negotiate_directional(
             recv_offer,
             [local_recv],
             [local_send],
@@ -1109,19 +1112,19 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=ptime:10\r\n"
             "a=inactive\r\n"
         )
-        sendonly = sdp.negotiate_answer_directional(
+        sendonly = media_inputs.negotiate_answer_directional(
             inactive_answer,
             [local_send],
             [local_recv],
             local_offer_direction="sendonly",
         )
-        recvonly = sdp.negotiate_answer_directional(
+        recvonly = media_inputs.negotiate_answer_directional(
             inactive_answer,
             [local_send],
             [local_recv],
             local_offer_direction="recvonly",
         )
-        sendrecv = sdp.negotiate_answer_directional(
+        sendrecv = media_inputs.negotiate_answer_directional(
             inactive_answer,
             [local_send],
             [local_recv],
@@ -1147,7 +1150,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=ptime:10\r\n"
             "a=sendrecv\r\n"
         )
-        selected = sdp.negotiate_answer_directional(
+        selected = media_inputs.negotiate_answer_directional(
             answer,
             list(audio_format.HA_SIP_PCM_FORMATS),
             list(audio_format.HA_SIP_PCM_FORMATS),
@@ -1161,7 +1164,7 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_rejects_oversized_pcm_rtp_frame(self) -> None:
         with self.assertRaises(sdp.SdpError):
-            sdp.build_offer(
+            media_inputs.build_offer(
                 "192.168.1.20",
                 "192.168.1.20",
                 40000,
@@ -1182,7 +1185,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=ptime:20\r\n"
         )
         preferred = [audio_format.AudioFormat(8000, "s16le", 1, 20)]
-        selected_direction = sdp.negotiate_directional(offer, preferred, preferred)
+        selected_direction = media_inputs.negotiate_directional(offer, preferred, preferred)
         self.assertIsNotNone(selected_direction)
         assert selected_direction is not None
         selected = selected_direction.send
@@ -1205,7 +1208,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             audio_format.AudioFormat(48000, "s16le", 1, 10),
             audio_format.AudioFormat(8000, "s16le", 1, 20),
         ]
-        selected_direction = sdp.negotiate_directional(
+        selected_direction = media_inputs.negotiate_directional(
             offer,
             preferred,
             preferred,
@@ -1213,8 +1216,11 @@ class SdpPcmProfileTest(unittest.TestCase):
         self.assertIsNotNone(selected_direction)
         assert selected_direction is not None
         selected = selected_direction.send
-        self.assertEqual(selected.encoding, "L16")
-        self.assertEqual(selected.sample_rate, 48000)
+        # The receiver lists PCMU first. Its fixed local source produces20ms.
+        self.assertEqual(selected.encoding, "PCMU")
+        self.assertEqual(selected.payload_type, 0)
+        self.assertEqual(selected.sample_rate, 8000)
+        self.assertEqual(selected.frame_ms, 20)
 
     def test_negotiate_48k_tx10_rx20_when_softphone_offers_20ms_with_minptime_10(self) -> None:
         offer = (
@@ -1234,7 +1240,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=minptime:10\r\n"
             "a=ptime:20\r\n"
         )
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             offer,
             list(audio_format.HA_SIP_PCM_FORMATS),
             list(audio_format.HA_SIP_PCM_FORMATS),
@@ -1331,7 +1337,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             sdp.audio_format_to_rtp(audio_format.AudioFormat(48000, "s32le", 1, 20), 96)
 
     def test_offer_filters_non_rtp_mappable_pcm_formats(self) -> None:
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.10",
             "192.168.1.10",
             40020,
@@ -1353,7 +1359,7 @@ class SdpPcmProfileTest(unittest.TestCase):
         )
 
     def test_offer_caps_payloads_to_compact_udp_safe_profile_without_losing_esp_baseline(self) -> None:
-        from custom_components.voip_stack.sip_invite_exchange import InviteExchange
+        from custom_components.voip_stack.drivers.sip.sip_invite_exchange import InviteExchange
         from custom_components.voip_stack.core.sip_transport import (
             SIP_UDP_MAX_REQUEST_BYTES, SIP_UDP_SAFE_REQUEST_BYTES,
         )
@@ -1373,7 +1379,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             for channels in (1, 2)
         ]
         browser_rx_formats.sort(key=lambda fmt: fmt.frame_ms != 20)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.10",
             "192.168.1.10",
             40020,
@@ -1422,24 +1428,24 @@ class SdpPcmProfileTest(unittest.TestCase):
               "c=IN IP4 192.0.2.2\r\nt=0 0\r\n"
               f"m=audio 41000 RTP/AVP {baseline.payload_type}\r\n"
               f"a=rtpmap:{baseline.payload_type} L16/16000/1\r\na=ptime:10\r\na=sendrecv\r\n")
-        selected=sdp.negotiate_answer_directional(peer,browser_tx_formats,browser_rx_formats,local_offer_sdp=offer)
+        selected=media_inputs.negotiate_answer_directional(peer,browser_tx_formats,browser_rx_formats,local_offer_sdp=offer)
         self.assertIsNotNone(selected)
         self.assertEqual((selected.send.frame_ms,selected.recv.frame_ms),(10,20))
-        receiver=_load_intercom_module("rtp_audio_receiver").RtpAudioReceiver(selected.recv,selected.recv_formats)
+        receiver=_load_intercom_module("core.media.rtp_audio_receiver").RtpAudioReceiver(selected.recv,selected.recv_formats)
         try:
             self.assertEqual(receiver.decode(baseline.payload_type,bytes(320)),[bytes(320)])
         finally:
             receiver.close()
 
     def test_ha_sip_profile_rejects_browser_only_sample_rates(self) -> None:
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.48",
             "192.168.1.48",
             40020,
             [audio_format.AudioFormat(44100, "s16le", 1, 10)],
             [audio_format.AudioFormat(44100, "s16le", 1, 10)],
         )
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             offer,
             list(audio_format.HA_SIP_PCM_TX_FORMATS),
             list(audio_format.HA_SIP_PCM_RX_FORMATS),
@@ -1448,14 +1454,14 @@ class SdpPcmProfileTest(unittest.TestCase):
 
     def test_ha_sip_profile_keeps_esp_baseline_16k_16ms(self) -> None:
         baseline = audio_format.AudioFormat(16000, "s16le", 1, 16)
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "192.168.1.48",
             "192.168.1.48",
             40020,
             [baseline],
             [baseline],
         )
-        selected = sdp.negotiate_directional(
+        selected = media_inputs.negotiate_directional(
             offer,
             list(audio_format.HA_SIP_PCM_TX_FORMATS),
             list(audio_format.HA_SIP_PCM_RX_FORMATS),
@@ -1468,16 +1474,17 @@ class SdpPcmProfileTest(unittest.TestCase):
 
         wide = audio_format.AudioFormat(48000, "s16le", 1, 10)
         narrow = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional("192.0.2.10", "192.0.2.10", 40000,
+        offer = media_inputs.build_offer_directional("192.0.2.10", "192.0.2.10", 40000,
             [wide, narrow], [narrow, wide], local_capabilities=HA_AUDIO_CAPABILITIES)
-        selected = sdp.negotiate_directional(offer,
+        selected = media_inputs.negotiate_directional(offer,
             [narrow, wide], [wide, narrow], local_capabilities=HA_AUDIO_CAPABILITIES)
         self.assertIsNotNone(selected)
-        self.assertEqual((selected.send.sample_rate, selected.recv.sample_rate), (16000, 48000))
+        # TX follows the peer first48k mapping; local RX remains independently48k.
+        self.assertEqual((selected.send.sample_rate, selected.recv.sample_rate), (48000, 48000))
         answer = sdp.build_answer_directional("192.0.2.20", "192.0.2.20", 40002,
             selected.send, selected.recv, recv_formats=selected.recv_formats, remote_sdp=offer)
         self.assertNotIn("a=x-", answer)
-        selected_by_ha = sdp.negotiate_answer_directional(answer, [wide, narrow], [narrow, wide],
+        selected_by_ha = media_inputs.negotiate_answer_directional(answer, [wide, narrow], [narrow, wide],
             local_offer_sdp=offer, local_capabilities=HA_AUDIO_CAPABILITIES)
         self.assertIsNotNone(selected_by_ha)
         self.assertEqual((selected_by_ha.send.sample_rate, selected_by_ha.recv.sample_rate), (48000, 16000))
@@ -1486,7 +1493,7 @@ class SdpPcmProfileTest(unittest.TestCase):
     def test_sendrecv_offer_omits_a_mapping_missing_from_one_local_direction(self) -> None:
         wide = audio_format.AudioFormat(48000, "s16le", 1, 10)
         narrow = audio_format.AudioFormat(16000, "s16le", 1, 10)
-        offer = sdp.build_offer_directional("192.0.2.10", "192.0.2.10", 40000,
+        offer = media_inputs.build_offer_directional("192.0.2.10", "192.0.2.10", 40000,
             [wide, narrow], [narrow])
         self.assertEqual([fmt.sample_rate for fmt in sdp.offered_pcm_formats(offer)], [16000])
         self.assertNotIn("a=x-", offer)
@@ -1495,4 +1502,4 @@ class SdpPcmProfileTest(unittest.TestCase):
         wide = audio_format.AudioFormat(48000, "s16le", 1, 10)
         narrow = audio_format.AudioFormat(16000, "s16le", 1, 10)
         with self.assertRaises(sdp.SdpError):
-            sdp.build_offer_directional("192.0.2.10", "192.0.2.10", 40000, [wide], [narrow])
+            media_inputs.build_offer_directional("192.0.2.10", "192.0.2.10", 40000, [wide], [narrow])

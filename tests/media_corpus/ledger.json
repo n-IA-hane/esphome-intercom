@@ -477,60 +477,66 @@
   "entry_point": "answer to a local offer",
   "field": "send.codec",
   "prior": "L16/16000/1",
-  "intended": "L16/48000/1",
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "Use the offered 48 kHz mono mapping with the supplied transmit preference. Its 10 ms packet is 960 bytes; 20 ms would exceed the 1200 byte transmit budget."
+  "intended": "L16/16000/1",
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": "L16/48000/1"
  },
  {
   "step": "softphone-baresip-answers-call-from-esp-p4#0",
   "entry_point": "answer to a local offer",
   "field": "send.ptime",
   "prior": 20,
-  "intended": 10,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "Use the offered 48 kHz mono mapping with the supplied transmit preference. Its 10 ms packet is 960 bytes; 20 ms would exceed the 1200 byte transmit budget."
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 10
  },
  {
   "step": "softphone-baresip-answers-call-from-esp-p4#0",
   "entry_point": "answer to a local offer",
   "field": "send.payload",
   "prior": 103,
-  "intended": 101,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "Use the offered 48 kHz mono mapping with the supplied transmit preference. Its 10 ms packet is 960 bytes; 20 ms would exceed the 1200 byte transmit budget."
+  "intended": 103,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 101
  },
  {
   "step": "softphone-baresip-answers-video-call-from-esp-p4#0",
   "entry_point": "answer to a local offer",
   "field": "send.codec",
   "prior": "L16/16000/1",
-  "intended": "L16/48000/1",
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "Use the offered 48 kHz mono mapping at 10 ms within the 1200 byte transmit budget; the rejected video section does not change audio preferences."
+  "intended": "L16/16000/1",
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": "L16/48000/1"
  },
  {
   "step": "softphone-baresip-answers-video-call-from-esp-p4#0",
   "entry_point": "answer to a local offer",
   "field": "send.ptime",
   "prior": 20,
-  "intended": 10,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "Use the offered 48 kHz mono mapping at 10 ms within the 1200 byte transmit budget; the rejected video section does not change audio preferences."
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 10
  },
  {
   "step": "softphone-baresip-answers-video-call-from-esp-p4#0",
   "entry_point": "answer to a local offer",
   "field": "send.payload",
   "prior": 103,
-  "intended": 101,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "Use the offered 48 kHz mono mapping at 10 ms within the 1200 byte transmit budget; the rejected video section does not change audio preferences."
+  "intended": 103,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 101
  },
  {
   "step": "softphone-baresip-offers-all-20-101#0",
@@ -602,5 +608,65 @@
    101
   ],
   "cc": "RFC3264_ACCEPTED_G711_ALIASES"
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "L16/48000/1",
+  "intended": "PCMU/8000/1",
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.payload",
+  "prior": 100,
+  "intended": 0,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "L16/48000/1",
+  "intended": "PCMU/8000/1",
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.payload",
+  "prior": 100,
+  "intended": 0,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
  }
 ]

@@ -30,7 +30,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
@@ -39,7 +39,8 @@ def _load_module(name: str):
     return module
 
 
-session_cleanup = _load_module("session_cleanup")
+session_cleanup = _load_module("drivers.sip.session_cleanup")
+task_cleanup = _load_module("core.task_cleanup")
 
 
 class FakeClient:
@@ -117,7 +118,7 @@ class SipRuntimeCleanupTest(unittest.IsolatedAsyncioTestCase):
             return "closed"
 
         child = asyncio.create_task(owned_cleanup())
-        waiter = asyncio.create_task(session_cleanup.async_wait_for_cleanup(child))
+        waiter = asyncio.create_task(task_cleanup.async_wait_for_cleanup(child))
         await asyncio.wait_for(entered.wait(), timeout=1)
         waiter.cancel()
         await asyncio.sleep(0)

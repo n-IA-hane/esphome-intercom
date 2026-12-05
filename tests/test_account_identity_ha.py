@@ -17,7 +17,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("unique_id", ["phone:sip:stable", "sip:stable", None])
 async def test_native_unique_identity_or_legacy_fallback_owns_the_runtime_id(phone_lab, unique_id):
-    from custom_components.voip_stack.phone_config import (
+    from custom_components.voip_stack.ha.configuration.phone_config import (
         endpoint_from_subentry, phone_subentry_by_endpoint_id, update_phone_subentry,
     )
 
@@ -40,7 +40,7 @@ async def test_native_unique_identity_or_legacy_fallback_owns_the_runtime_id(pho
         assert sub.data["endpoint_id"] == identity
     assert sub.data["password"] == "fixture-kept-password"
     assert lab.runtime.endpoints.by_username("desk").endpoint_id == identity
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
     native_id = sub.subentry_id
     await async_migrate_account_identities(lab.hass, lab.entry,
         account_updates={native_id: {**sub.data, "username": "renamed", "username_source": "user"}})
@@ -50,7 +50,7 @@ async def test_native_unique_identity_or_legacy_fallback_owns_the_runtime_id(pho
 
 
 async def test_account_draft_binding_reference_is_the_committed_native_identity(phone_lab):
-    from custom_components.voip_stack.phone_config import (
+    from custom_components.voip_stack.ha.configuration.phone_config import (
         _add_phone_subentry, draft_phone_subentry, phone_endpoint_id,
     )
 
@@ -68,7 +68,7 @@ async def test_account_draft_binding_reference_is_the_committed_native_identity(
 
 
 async def test_legacy_data_allocator_materialises_the_same_native_subentry_id(phone_lab):
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, phone_endpoint_id, sip_account_phone_data
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, phone_endpoint_id, sip_account_phone_data
 
     lab = phone_lab
     data = sip_account_phone_data({"username": "desk", "password": "fixture-data-password"})
@@ -80,13 +80,17 @@ async def test_legacy_data_allocator_materialises_the_same_native_subentry_id(ph
 
 async def test_v7_1_identity_migration_keeps_legacy_identity_credentials_and_native_records(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import phone_endpoint_id
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
 
-    entry = MockConfigEntry(domain="voip_stack", data={"initial_phone_created": True}, version=7, minor_version=0)
+    opaque = {"label": "sip:first", "history": [{"destination": "sip:second"}]}
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=0,
+        data={"initial_phone_created": True, "opaque_input": deepcopy(opaque),
+              "external_call_blocked_endpoints": ["sip:first"]},
+        options={"opaque_input": deepcopy(opaque), "inbound_default_target": "sip:second"})
     entry.add_to_hass(hass)
     first = ConfigSubentry(subentry_type="phone", title="First", unique_id="phone:sip:first",
         data={"endpoint_id": "sip:first", "kind": "sip_account", "name": "First",
-              "username": "first", "password": "fixture-first-password", "extension": "301"})
+              "username": "first", "password": "fixture-first-password", "extension": "301", "opaque_input": deepcopy(opaque)})
     second = ConfigSubentry(subentry_type="phone", title="Second", unique_id=None,
         data={"endpoint_id": "sip:second", "kind": "sip_account", "name": "Second",
               "username": "second", "password": "fixture-second-password", "extension": "302"})
@@ -100,11 +104,15 @@ async def test_v7_1_identity_migration_keeps_legacy_identity_credentials_and_nat
     assert second.unique_id == "phone:second"
     assert all("endpoint_id" not in sub.data for sub in (first, second))
     assert first.unique_id == "phone:first" and first.data["password"] == "fixture-first-password"
+    assert first.data["opaque_input"] == entry.data["opaque_input"] == entry.options["opaque_input"] == opaque
+    assert entry.data["external_call_blocked_endpoints"] == ["first"]
+    assert entry.options["inbound_default_target"] == "second"
     saved = [deepcopy(dict(sub.data)) for sub in (first, second)]
     assert await async_migrate_entry(hass, entry)
     assert [dict(sub.data) for sub in (first, second)] == saved
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships, iter_phone_memberships
-    await async_set_phone_memberships(hass, entry, "second", "queues", ["Support"])
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_memberships import iter_phone_memberships
+    set_phone_memberships(hass, entry, "second", "queues", ["Support"])
     assert dict(iter_phone_memberships(hass, entry, "queue"))["second"] == ("Support",)
     assert "endpoint_id" not in second.data
 
@@ -136,7 +144,7 @@ async def test_mismatched_identity_reports_repair_before_any_migration_write(has
 
 async def test_physical_identity_conflict_blocks_account_backfill_while_provisioning_is_off(hass, monkeypatch):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_profile_catalog import PhoneProfileCatalog
+    from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog
     from homeassistant.helpers import issue_registry as ir
     from unittest.mock import AsyncMock
 

@@ -1,5 +1,7 @@
 """Independent SDP and UDP oracles for the declared CC-2 and CC-4 contracts."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 import re
 import socket
@@ -10,7 +12,7 @@ import pytest
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadDecoder, RtpPayloadEncoder
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay
 from .permanent_media_support import make_relay, close_relay
 
 pytestmark = pytest.mark.ha
@@ -36,7 +38,7 @@ async def test_cc2_own_receiver_policy_and_g722_wire_clocks_are_independent(sock
             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             f"m=audio {phone_socket.getsockname()[1]} RTP/AVP 9\r\na=rtpmap:9 G722/8000/1\r\n"
             f"a=ptime:{remote_ptime}\r\na=sendrecv\r\n")
-    selected=sdp.negotiate_directional(remote,[AudioFormat(16000,frame_ms=t) for t in [20,10]],
+    selected=media_inputs.negotiate_directional(remote,[AudioFormat(16000,frame_ms=t) for t in [20,10]],
         [AudioFormat(16000,frame_ms=t) for t in [10,20]])
     assert selected is not None
     answer=sdp.build_answer_directional("127.0.0.1","127.0.0.1",40000,
@@ -90,7 +92,7 @@ async def test_cc4_negotiated_event_mapping_clock_and_identity_reach_real_udp(so
     source,destination=udp_pair()
     wide=sdp.RtpPcmFormat(96,"L16",48000,1,10)
     narrow=sdp.RtpPcmFormat(97,"L16",16000,1,10)
-    offer=sdp.build_offer_directional("127.0.0.1","127.0.0.1",40000,[wide.audio_format,narrow.audio_format],[narrow.audio_format,wide.audio_format],
+    offer=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,[wide.audio_format,narrow.audio_format],[narrow.audio_format,wide.audio_format],
         send_rtp_formats=(wide,narrow),recv_rtp_formats=(narrow,wide))
     # Independently parse the standard alternatives and all event clock aliases.
     maps={int(pt):token for pt,token in re.findall(r"^a=rtpmap:(\d+) ([^\r\n]+)",offer,re.MULTILINE)}
@@ -104,10 +106,10 @@ async def test_cc4_negotiated_event_mapping_clock_and_identity_reach_real_udp(so
             "a=rtpmap:115 telephone-event/16000\r\na=fmtp:115 0-15\r\n"
             "a=rtpmap:116 telephone-event/8000\r\na=fmtp:116 0-15\r\n"
             "a=ptime:10\r\na=maxptime:20\r\na=sendrecv\r\n")
-    selected=sdp.negotiate_answer_directional(answer,[wide.audio_format,narrow.audio_format],
+    selected=media_inputs.negotiate_answer_directional(answer,[wide.audio_format,narrow.audio_format],
         [narrow.audio_format,wide.audio_format],local_offer_sdp=offer)
     assert selected is not None
-    events=sdp.negotiate_dtmf_answer_directional(answer,offer,audio=selected)
+    events=media_inputs.negotiate_dtmf_answer_directional(answer,offer,audio=selected)
     assert (events.send.payload_type,events.send.sample_rate)==(114,48000)
     assert (events.recv.payload_type,events.recv.sample_rate)==(99,16000)
     left=RtpPeer("127.0.0.1",source.getsockname()[1],97,narrow.audio_format,

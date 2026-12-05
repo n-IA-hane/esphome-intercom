@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+
 import importlib
 import importlib.util
+from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -12,7 +14,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "media_call_lifetime.py"
+COMPONENT = ROOT / "custom_components" / "voip_stack"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/web/media_call_lifetime.py"
 
 
 class _Bus:
@@ -32,7 +35,7 @@ class _Bus:
 def media_call_lifetime(monkeypatch):
     package_name = "voip_stack_media_call_lifetime_test"
     package = ModuleType(package_name)
-    package.__path__ = [str(MODULE.parent)]
+    package.__path__ = [str(COMPONENT)]
     monkeypatch.setitem(sys.modules, package_name, package)
     homeassistant = ModuleType("homeassistant")
     homeassistant.__path__ = []
@@ -42,23 +45,23 @@ def media_call_lifetime(monkeypatch):
     monkeypatch.setitem(sys.modules, "homeassistant", homeassistant)
     monkeypatch.setitem(sys.modules, "homeassistant.core", core)
     dependencies = {
-        "runtime_data": {"call_projection": lambda hass: hass.registry},
-        "endpoint_lifecycle": {"call_registry": lambda hass: hass.registry},
-        "browser_phone_data": {"_ha_softphone_store": lambda hass, endpoint_id: hass.stores[endpoint_id]},
+        "ha.runtime.entry": {"call_projection": lambda hass: hass.registry,
+            "call_runtime_artifacts": lambda hass: hass.registry},
+        "ha.presentation.browser_phone_data": {"_ha_softphone_store": lambda hass, endpoint_id: hass.stores[endpoint_id]},
     }
     for name, values in dependencies.items():
         dependency = ModuleType(f"{package_name}.{name}")
         dependency.__dict__.update(values)
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
-    spec = importlib.util.spec_from_file_location(f"{package_name}.media_call_lifetime", MODULE)
+    spec = importlib.util.spec_from_file_location(f"{package_name}.ha.web.media_call_lifetime", MODULE)
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
-    module.registry_type = importlib.import_module(f"{package_name}.pbx_runtime").SipEndpointRuntime
-    module.endpoints_type = importlib.import_module(f"{package_name}.endpoint_registry").EndpointRegistry
-    module.phone_type = importlib.import_module(f"{package_name}.phone_endpoint").PhoneEndpoint
-    module.session_module = importlib.import_module(f"{package_name}.endpoint_session")
-    module.reason_type = importlib.import_module(f"{package_name}.fsm").TerminalReason
+    module.registry_type = importlib.import_module(f"{package_name}.pbx.runtime.registry").CallRegistry
+    module.endpoints_type = importlib.import_module(f"{package_name}.pbx.account.endpoint_registry").EndpointRegistry
+    module.phone_type = importlib.import_module(f"{package_name}.pbx.account.phone_endpoint").PhoneEndpoint
+    module.session_module = importlib.import_module(f"{package_name}.pbx.call.session")
+    module.reason_type = importlib.import_module(f"{package_name}.pbx.call.causes").TerminalReason
     return module
 
 
@@ -70,7 +73,7 @@ def _hass(module, *, state="in_call", call_id="call-1"):
     session = registry.upsert(call_id, state=state, owner="ha_softphone", endpoint_id="default",
         source_endpoint_id="default", direction="outgoing")
     registry.claim_endpoint(call_id, "default", role="source")
-    registry.observe_leg(call_id, "browser:default", role="ha_softphone", state=state, endpoint_id="default")
+    registry.observe_leg(call_id, "browser:default", kind=module.session_module.LegKind.BROWSER, role="ha_softphone", projects_account=True, state=state, endpoint_id="default")
     hass = SimpleNamespace(registry=registry, bus=_Bus(), stores={"default": {"call_id": call_id, "state": state}})
     return hass, registry, session
 
@@ -108,10 +111,10 @@ def test_sibling_leg_does_not_end_captured_participant(media_call_lifetime):
     hass, registry, session = _hass(media_call_lifetime)
     ended, remove = media_call_lifetime.listen_for_media_call_end(hass, session.call_id, "default")
     try:
-        registry.observe_leg(session.call_id, "sibling", role="callee", endpoint_id="sibling", state="ringing")
-        registry.observe_leg(session.call_id, "sibling", role="callee", state="cancelled")
+        registry.observe_leg(session.call_id, "sibling", kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", endpoint_id="sibling", state="ringing")
+        registry.observe_leg(session.call_id, "sibling", kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", state="cancelled")
         assert not ended.is_set()
-        registry.observe_leg(session.call_id, "browser:default", role="ha_softphone", state="cancelled")
+        registry.observe_leg(session.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role="ha_softphone", state="cancelled")
         assert ended.is_set()
     finally:
         remove()
@@ -127,7 +130,7 @@ def test_listener_and_reconnect_are_bound_to_exact_generation(media_call_lifetim
                 media_call_lifetime.session_module.TerminationIntent(media_call_lifetime.reason_type.LOCAL_HANGUP))
             replacement = registry.upsert(session.call_id, state="in_call", owner="ha_softphone", endpoint_id="default")
             registry.claim_endpoint(replacement.call_id, "default", role="source")
-            registry.observe_leg(replacement.call_id, "browser:default", role="ha_softphone", endpoint_id="default", state="in_call")
+            registry.observe_leg(replacement.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id="default", state="in_call")
             assert replacement.token != token and ended.is_set()
             stale, unsubscribe = media_call_lifetime.listen_for_media_call_end(
                 hass, replacement.call_id, "default", token=token)
@@ -148,9 +151,9 @@ def test_only_selected_real_183_dialog_opens_provisional_media(media_call_lifeti
     hass, registry, session = _hass(media_call_lifetime, state="remote_ringing")
     dialog = SimpleNamespace(remote_rtp_port=9000, local_audio_direction="recvonly")
     client = SimpleNamespace(dialog=None, early_dialogs={"selected": dialog})
-    registry.observe_leg(session.call_id, session.call_id, role="callee", state="remote_ringing", dialog=client)
+    registry.observe_leg(session.call_id, session.call_id, kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", state="remote_ringing", bind_signaling=SipClientBinding(client))
     if selected:
-        session.update_metadata(browser_early_media_tag="selected")
+        session.legs[session.call_id].observe_early_media("selected")
     # Deliberately contradict the committed branch in the renderer cache.
     hass.stores["default"].update(early_media=not selected, direction="outgoing")
     active = media_call_lifetime.active_media_call(hass, "default")

@@ -9,9 +9,13 @@ ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack"
 # These are transport/serialization boundaries, not feature exceptions. ESP
 # input is external telemetry: the adapter normalizes it and cannot overwrite
 # a managed session. browser_phone_runtime is the projector's HA view writer.
-LIFECYCLE_ADAPTERS = {"browser_phone_runtime.py", "esphome_state_bridge.py"}
-VIEW_WRITERS = {"browser_phone_runtime.py", "browser_phone_data.py"}
-VIEW_READERS = {"browser_phone_projection.py", "browser_phone_runtime.py", "websocket_api.py", "sensor.py"}
+CALL_EVENT_PUBLISHERS = {
+    "ha/presentation/call_events.py",       # Committed session and participant state.
+    "ha/presentation/occurrence_events.py", # Committed application occurrences.
+}
+LIFECYCLE_ADAPTERS = {"ha/presentation/browser_phone_runtime.py", "ha/presentation/esphome_state_bridge.py"}
+VIEW_WRITERS = {"ha/presentation/browser_phone_runtime.py", "ha/presentation/browser_phone_data.py"}
+VIEW_READERS = {"ha/presentation/browser_phone_projection.py", "ha/presentation/browser_phone_runtime.py", "ha/web/websocket_api.py", "sensor.py"}
 VIEW_FIELDS = {
     "call_id", "state", "sip_state", "caller", "callee", "peer_name", "direction",
     "selected_tx_format", "selected_rx_format", "selected_tx_rtp_format", "selected_rx_rtp_format",
@@ -43,7 +47,7 @@ def _event_and_view_violations(source, path):
             violations.append(f"{node.lineno}: operational dependency on a rendered phone view")
         if function in {"fire_call_event", "_fire_call_event"} and path not in LIFECYCLE_ADAPTERS:
             violations.append(f"{node.lineno}: lifecycle publication")
-        if (function in {"async_fire", "fire_with_call_context"} and path != "call_events.py"
+        if (function in {"async_fire", "fire_with_call_context"} and path not in CALL_EVENT_PUBLISHERS
                 and any(is_bus(arg) for arg in node.args)):
             violations.append(f"{node.lineno}: direct call event bus publication")
 
@@ -132,7 +136,7 @@ def future_operation(hass):
 def test_phone_view_adapters_do_not_own_participation_or_termination():
     forbidden = {"claim_endpoint", "release_endpoint_claim", "observe_leg", "request_termination",
                  "begin_termination", "terminate_call_wait", "transition"}
-    for name in ("browser_phone_data.py", "browser_phone_runtime.py", "browser_phone_projection.py"):
+    for name in ("ha/presentation/browser_phone_data.py", "ha/presentation/browser_phone_runtime.py", "ha/presentation/browser_phone_projection.py"):
         tree = ast.parse((ROOT / name).read_text())
         assert not [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Attribute) and node.func.attr in forbidden]
@@ -148,7 +152,7 @@ def test_only_projector_dispatches_call_projections():
     }
     violations = []
     for path in ROOT.rglob("*.py"):
-        if path.name in {"call_projection.py", "browser_phone_runtime.py"}:
+        if path.relative_to(ROOT).as_posix() in {"ha/presentation/call_projection.py", "ha/presentation/browser_phone_runtime.py"}:
             continue
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call):
@@ -160,7 +164,7 @@ def test_only_projector_dispatches_call_projections():
 
 
 def test_operation_facts_cannot_select_a_view_or_override_call_state():
-    tree = ast.parse((ROOT / "call_activity.py").read_text())
+    tree = ast.parse((ROOT / 'pbx/call/activity.py').read_text())
     activity = next(node for node in tree.body
                     if isinstance(node, ast.ClassDef) and node.name == "CallActivity")
     fields = {node.target.id for node in activity.body
@@ -170,8 +174,11 @@ def test_operation_facts_cannot_select_a_view_or_override_call_state():
 
 
 def test_media_commits_cannot_write_phone_views_or_build_parallel_projection_payloads():
-    for name in ("browser_dialog_updates.py", "media_renegotiation.py",
-                 "browser_answer_media.py", "outbound_bridge_commit.py"):
+    for name in ("ha/media/media_renegotiation.py",
+                 "ha/media/preanswered_offer.py", "ha/media/bridge_offer.py", "ha/media/bridge_video_offer.py",
+                 "ha/media/document_offer.py", "ha/media/application_offer.py",
+                 "pbx/bridge/connection.py",
+                 "drivers/ws/document_connections.py", "ha/composition/connection_composition.py"):
         tree = ast.parse((ROOT / name).read_text())
         violations = []
         for node in ast.walk(tree):
@@ -183,7 +190,35 @@ def test_media_commits_cannot_write_phone_views_or_build_parallel_projection_pay
         assert not violations, "\n".join(violations)
 
 
+def test_retired_media_recipes_cannot_return_as_parallel_owners():
+    for name in ("browser_answer_media.py", "local_video_source.py", "bridge_manager.py",
+                 "video_browser_connection.py", "pending_sip_destination.py"):
+        assert not (ROOT / name).exists(), name
+    retired = {
+        "drivers/ws/document_connections.py": {"PreparedDocumentPair", "prepare_document_pair",
+            "PreparedSipDocumentOffer", "prepare_browser_offer"},
+        "ha/media/media_connections.py": {"publish_browser_participant", "CallMediaSource", "DirectBrowserConnection"},
+        "drivers/ws/browser_application_source.py": {"prepare_browser_connection", "connect_browser",
+            "prepare_optional_sip_video", "video_offer_peer"},
+        "ha/media/bridge_media_updates.py": {"prepare_retained_video_handoff"},
+        "drivers/ws/document_video.py": {"capture", "schedule_document_video"},
+        "ha/media/document_sip_video.py": {"capture"},
+        "ha/directory/account_dialing.py": {"account_redirect_entry"},
+        "core/sdp_audio_facts.py": {"_rtp_contract_key", "_rtp_encoding_key",
+            "_dedupe_rtp_offer_encodings", "_same_rtp_audio_codec"},
+        "drivers/sip/sip_client_types.py": {"_explicit_uri_transport"},
+        "drivers/sip/sip_video_relay.py": {"update_staged_peer"},
+        "pbx/call/registry.py": {"take_media", "_discard_dark_session"},
+        "pbx/call/session.py": {"remove_metadata"},
+    }
+    for name, forbidden in retired.items():
+        tree = ast.parse((ROOT / name).read_text())
+        assert not [node.name for node in ast.walk(tree)
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in forbidden], name
+
+
 def test_outbound_lifecycle_cannot_authorize_from_a_phone_view():
-    tree = ast.parse((ROOT / "outbound_lifecycle.py").read_text())
+    tree = ast.parse((ROOT / "ha/sip/outbound_lifecycle.py").read_text())
     assert not [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                 and node.module in {"browser_phone_data", "browser_phone_projection"}]

@@ -5,7 +5,7 @@ import pytest
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
 from custom_components.voip_stack.core.codec_policy import CodecPolicy, DEFAULT_AUDIO_CODECS
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 pytestmark = pytest.mark.ha
 

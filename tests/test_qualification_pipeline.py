@@ -114,7 +114,7 @@ def test_ha_service_surface_requires_real_ha_without_hardware() -> None:
 
 def test_lifecycle_change_requires_real_qualification() -> None:
     plan = build_plan(
-        ["custom_components/voip_stack/endpoint_termination.py"],
+        ["custom_components/voip_stack/ha/sip/endpoint_termination.py"],
         base="base",
         head="head",
         full=False,
@@ -155,7 +155,7 @@ def test_software_evidence_claims_only_mapped_replay_contracts(
     tmp_path: Path,
 ) -> None:
     plan = build_plan(
-        ["custom_components/voip_stack/sip_listener.py"],
+        ["custom_components/voip_stack/drivers/sip/sip_listener.py"],
         base="base",
         head="head",
         full=False,
@@ -189,7 +189,7 @@ def test_software_evidence_claims_only_mapped_replay_contracts(
 
 def test_nonempty_log_is_not_structured_software_evidence(tmp_path: Path) -> None:
     plan = build_plan(
-        ["custom_components/voip_stack/sip_listener.py"],
+        ["custom_components/voip_stack/drivers/sip/sip_listener.py"],
         base="base",
         head="head",
         full=False,
@@ -533,7 +533,7 @@ def test_hil_evidence_requires_exact_passed_scenario_and_quiescence(
     tmp_path: Path,
 ) -> None:
     plan = build_plan(
-        ["custom_components/voip_stack/endpoint_termination.py"],
+        ["custom_components/voip_stack/ha/sip/endpoint_termination.py"],
         base="base",
         head="head",
         full=False,
@@ -589,7 +589,7 @@ def test_hil_evidence_requires_exact_passed_scenario_and_quiescence(
 
 def test_browser_evidence_rejects_a_failed_real_matrix(tmp_path: Path) -> None:
     plan = build_plan(
-        ["custom_components/voip_stack/sip_listener.py"],
+        ["custom_components/voip_stack/drivers/sip/sip_listener.py"],
         base="base",
         head="head",
         full=False,
@@ -613,7 +613,7 @@ def test_peer_evidence_requires_exact_live_matrix_scenario_ids(
     tmp_path: Path,
 ) -> None:
     plan = build_plan(
-        ["custom_components/voip_stack/endpoint_termination.py"],
+        ["custom_components/voip_stack/ha/sip/endpoint_termination.py"],
         base="base",
         head="head",
         full=False,

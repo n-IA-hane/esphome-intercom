@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from .support.ha_frontend import prepare_frontend_dependency
-from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
 pytestmark = pytest.mark.ha
@@ -26,12 +26,12 @@ def custom_integrations(enable_custom_integrations):
 
 @pytest.fixture
 def entry(hass, monkeypatch):
-    from custom_components.voip_stack import phonebook_services
+    from custom_components.voip_stack.ha.services import phonebook_services
 
     monkeypatch.setattr(phonebook_services, "_runtime_route_mappings", lambda _: [])
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
     prepare_frontend_dependency(hass)
-    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     config = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}), version=7, minor_version=7)
     config.add_to_hass(hass)
     return config
@@ -83,8 +83,8 @@ async def test_gui_rejects_inconsistent_profile_with_actionable_error(hass, entr
 async def test_add_contact_service_supports_two_profiles_for_same_uri(hass, entry):
     import voluptuous as vol
 
-    from custom_components.voip_stack import phonebook_services, services
-    from custom_components.voip_stack.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.services import phonebook_services, services
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
 
     refresh = AsyncMock()
     await services.async_register_services(hass, phonebook_services.build_phonebook_service_handlers(refresh))
@@ -116,14 +116,14 @@ async def test_add_contact_service_supports_two_profiles_for_same_uri(hass, entr
     {"dahua_audio": "pcm"}, {"type": "automation", "sip_profile": "dahua"},
 ])
 def test_invalid_profile_data_is_rejected(fields):
-    from custom_components.voip_stack.phonebook_services import ContactProfileError, contact_from_data
+    from custom_components.voip_stack.ha.configuration.contact_rules import ContactProfileError, contact_from_data
 
     with pytest.raises(ContactProfileError):
         contact_from_data({"name": "Test", **fields})
 
 
 def test_legacy_dahua_contact_keeps_metadata_without_manufactured_audio_override():
-    from custom_components.voip_stack.phonebook_services import contact_from_data
+    from custom_components.voip_stack.ha.configuration.contact_rules import contact_from_data
 
     metadata = {"sip_profile": "dahua", "sip_video_codec": "h264", "registered": True}
     contact = contact_from_data({"name": "Door", "metadata": metadata})
@@ -139,16 +139,17 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
     from unittest.mock import Mock
 
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack import phonebook_services, services
-    from custom_components.voip_stack.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.services import phonebook_services, services
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
     from custom_components.voip_stack.core import sdp, sip
-    from custom_components.voip_stack.endpoint_dialing import EndpointDialer, OutboundLegPolicy
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
-    from custom_components.voip_stack.roster import parse_roster_json
-    from custom_components.voip_stack.router import RouteAction, resolve_ha_router
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer, OutboundLegPolicy
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+    from custom_components.voip_stack.pbx.plan.roster import parse_roster_json
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     captured = []
     class Peer(asyncio.DatagramProtocol):
@@ -166,7 +167,7 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
     transport, _ = await hass.loop.create_datagram_endpoint(Peer, local_addr=("127.0.0.1", 0))
     port = transport.get_extra_info("sockname")[1]
     uri = f"sip:8001@127.0.0.1:{port}"
-    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
     hass.config_entries.async_update_entry(entry, data={**entry.data, "sip_port": 5099, "rtp_port": 40000})
     entry.runtime_data = VoipStackRuntime(
         transport_config=entry_transport_config(entry),
@@ -209,7 +210,7 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
                 member=target, peers=[], roster_entries=contacts, local_name="Browser",
                 local_rtp_port_index=0, uri_override=route.sip_uri or uri,
                 roster_entry_override=route.entry,
-                port_reservation=RtpPortReservation.allocate(hass),
+                port_reservation=reserve_rtp_ports(hass),
                 policy=OutboundLegPolicy(reuse_registered_flow=False),
             )
             assert attempt is not None
@@ -225,6 +226,27 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
                 await attempt.client.close()
                 attempt.ports.release()
         assert len(captured) == 4
-        assert not entry.runtime_data.rtp_port_pool.get("used")
+        assert not entry.runtime_data.rtp_port_pool.snapshot().used_ports
     finally:
         transport.close()
+
+
+async def test_contact_flow_reserves_offline_account_extension_before_runtime_setup(hass):
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+
+    config = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}), version=7, minor_version=7)
+    config.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(config, ConfigSubentry(
+        subentry_type="phone", unique_id="phone:operator", title="Operator",
+        data={"kind": "sip_account", "username": "operator", "extension": "305"},
+    ))
+    hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
+
+    result = await create_contact(hass, config, name="Door", extension="305")
+    assert result["type"] == "form" and result["errors"] == {"base": "invalid_contact"}
+    saved = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "name": "Door", "extension": "306", "sip_uri": "sip:8001@192.0.2.20",
+    })
+    assert saved["type"] == "create_entry"

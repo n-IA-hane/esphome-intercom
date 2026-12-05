@@ -1,5 +1,6 @@
 """Configured HA clients remain declared without cards or media connections."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -17,8 +18,8 @@ pytestmark = pytest.mark.ha
 
 
 def runtime_for_bindings():
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
 
     endpoints = EndpointRegistry()
     for identity in ("reception", "closed"):
@@ -35,7 +36,7 @@ def dashboard(hass, config):
 
 
 async def owner(hass, runtime, entry=None):
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
     changed = []
     entry = entry or SimpleNamespace(entry_id="binding-test", subentries={})
     tracker = HaCardBindings(hass, entry, runtime, changed.append)
@@ -195,9 +196,10 @@ async def test_call_claims_and_binding_queries_do_not_rescan_saved_configuration
 
 async def test_account_subscription_sends_snapshot_after_ack_without_media(hass, phones):
     from copy import deepcopy
-    from custom_components.voip_stack import websocket_api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.web import websocket_api
+    from custom_components.voip_stack.ha.presentation import browser_phone_data
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen",
         entity_ids={"sensor.account_kitchen"})
     from homeassistant.helpers import entity_registry as er
@@ -214,9 +216,9 @@ async def test_account_subscription_sends_snapshot_after_ack_without_media(hass,
         session = phones.calls.upsert("physical-account-call", state="in_call", owner="bridge", caller="Office", callee="Kitchen",
             source_endpoint_id="office", dest_endpoint_id="kitchen")
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
-        phones.calls.add_leg(session.call_id, "physical-leg", role="callee", state="in_call", endpoint_id="kitchen")
+        phones.calls.add_leg(session.call_id, "physical-leg", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id="kitchen")
     connection, second = Connection(), Connection()
-    websocket_api._ha_softphone_store(hass, "kitchen")["dnd"] = True
+    browser_phone_data._ha_softphone_store(hass, "kitchen")["dnd"] = True
     websocket_api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 17, "endpoint_id": "kitchen"})
     websocket_api.websocket_subscribe_ha_softphone_state(hass, second, {"id": 18, "endpoint_id": "kitchen"})
     try:
@@ -226,7 +228,7 @@ async def test_account_subscription_sends_snapshot_after_ack_without_media(hass,
         assert value["call_id"] == session.call_id and value["state"] == "in_call"
         assert value["generation"] == session.generation
         assert value["can_attach_media"] is False and value["media_owner"] == "other"
-        assert not phones.runtime.softphone_presence and not phones.runtime.media.owners_for("audio")
+        assert not phones.runtime.browser_documents.counts and not phones.runtime.media.owners_for("audio")
         assert phones.calls.resource_for(session.call_id, "softphone_media") is None
         assert value["dnd"] is False and second.messages[1][1]["dnd"] is False
         phones.endpoints.update("kitchen", dnd=True)
@@ -240,10 +242,10 @@ async def test_account_subscription_sends_snapshot_after_ack_without_media(hass,
 
 async def test_popup_ws_uses_authenticated_user_and_rejects_read_only_control(hass, phones):
     from homeassistant.exceptions import Unauthorized
-    from custom_components.voip_stack import websocket_api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.web import websocket_api
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen", entity_ids={"sensor.account_kitchen"})
     tracker, _ = await owner(hass, phones.runtime, config_entry(hass))
     from homeassistant.helpers import entity_registry as er
@@ -305,23 +307,24 @@ async def test_actual_lovelace_autogenerated_overview_is_not_an_export_failure(h
 
 
 async def test_closed_browser_branch_cannot_authorize_media_after_native_winner(hass, phones):
-    from custom_components.voip_stack import websocket_api
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
-    from custom_components.voip_stack.phone_state import phone_state_observer
+    from custom_components.voip_stack.ha.presentation import browser_phone_data
+    from custom_components.voip_stack.ha.presentation import browser_phone_projection
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen")
     with phones.calls.state_operation():
         session = phones.calls.upsert("shared-fork", state="ringing", owner="router", caller="Office", callee="Kitchen",
             source_endpoint_id="office", dest_endpoint_id="kitchen")
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
-        phones.calls.add_leg(session.call_id, "browser:kitchen", role="ha_softphone", state="ringing", endpoint_id="kitchen")
+        phones.calls.add_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone", state="ringing", endpoint_id="kitchen")
     unsubscribe = phone_state_observer(hass).subscribe(lambda *_args: None)
     try:
-        phones.calls.observe_leg(session.call_id, "browser:kitchen", role="ha_softphone", state="cancelled", endpoint_id="kitchen")
-        phones.calls.observe_leg(session.call_id, "sip-winner", role="callee", state="in_call", endpoint_id="kitchen")
+        phones.calls.observe_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, state="cancelled", endpoint_id="kitchen")
+        phones.calls.observe_leg(session.call_id, "sip-winner", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id="kitchen")
         phones.calls.upsert(session.call_id, state="in_call", owner="bridge")
         # A queued browser projection still describes the retired early branch.
-        websocket_api._ha_softphone_store(hass, "kitchen").update(call_id=session.call_id, state="ringing", sip_state="ringing")
-        snapshot = websocket_api._ha_softphone_state(hass, "kitchen")
+        browser_phone_data._ha_softphone_store(hass, "kitchen").update(call_id=session.call_id, state="ringing", sip_state="ringing")
+        snapshot = browser_phone_projection._ha_softphone_state(hass, "kitchen")
         assert snapshot["state"] == "in_call" and snapshot["call_id"] == session.call_id
         assert snapshot["can_attach_media"] is False and snapshot["media_owner"] == "other"
         assert session.legs["browser:kitchen"].phase.value == "closed"
@@ -331,15 +334,16 @@ async def test_closed_browser_branch_cannot_authorize_media_after_native_winner(
 
 
 async def test_ended_native_call_cannot_survive_as_active_public_account_cache(hass, phones):
-    from custom_components.voip_stack import websocket_api
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.presentation import browser_phone_data
+    from custom_components.voip_stack.ha.presentation import browser_phone_projection
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen")
     session = phones.calls.upsert("ended-native", state="in_call", owner="bridge", caller="Office", callee="Kitchen")
     phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
     await phones.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(phones.calls.terminate_call_wait, "remote_hangup"))
-    cache = websocket_api._ha_softphone_store(hass, "kitchen")
+    cache = browser_phone_data._ha_softphone_store(hass, "kitchen")
     cache.update(call_id=session.call_id, state="in_call", sip_state="in_call")
-    snapshot = websocket_api._ha_softphone_state(hass, "kitchen")
+    snapshot = browser_phone_projection._ha_softphone_state(hass, "kitchen")
     assert snapshot["state"] == "idle" and snapshot["sip_state"] == "idle"
     assert snapshot["call_id"] == session.call_id and snapshot["can_attach_media"] is False
     assert cache["state"] == "in_call", "Reading the public projection must not create a second state owner"
@@ -349,9 +353,9 @@ async def test_ended_native_call_cannot_survive_as_active_public_account_cache(h
 async def test_native_caller_idle_stream_carries_ended_generation_without_cache_owner(hass, phones):
     from copy import deepcopy
     from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack import websocket_api
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.web import websocket_api
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
     er.async_get(hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event")
     shared = shared_entity_ids(hass)["call_event"]
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen", entity_ids={"sensor.account_kitchen"})
@@ -369,7 +373,7 @@ async def test_native_caller_idle_stream_carries_ended_generation_without_cache_
             session = phones.calls.upsert("sip-caller-no-cache", state="in_call", owner="bridge", caller="Kitchen", callee="Office",
                 source_endpoint_id="kitchen", dest_endpoint_id="office")
             phones.calls.claim_endpoint(session.call_id, "kitchen", role="source")
-            phones.calls.observe_leg(session.call_id,"caller",role="caller",state="in_call",endpoint_id="kitchen")
+            phones.calls.observe_leg(session.call_id,"caller",kind=LegKind.SIP, role="caller",state="in_call",endpoint_id="kitchen")
         await hass.async_block_till_done()
         assert connection.events[-1]["state"] == "in_call"
         assert connection.events[-1]["call_id"] == session.call_id
@@ -384,10 +388,10 @@ async def test_native_caller_idle_stream_carries_ended_generation_without_cache_
             successor = phones.calls.upsert("new-call-B", state="in_call", owner="bridge", caller="Kitchen", callee="Office",
                 source_endpoint_id="kitchen", dest_endpoint_id="office")
             phones.calls.claim_endpoint(successor.call_id, "kitchen", role="source")
-            phones.calls.observe_leg(successor.call_id,"new-caller",role="caller",state="in_call",endpoint_id="kitchen")
+            phones.calls.observe_leg(successor.call_id,"new-caller",kind=LegKind.SIP, role="caller",state="in_call",endpoint_id="kitchen")
         # A delayed occurrence for A must read the current B snapshot, never
         # decorate that snapshot with A's terminal identity.
-        from custom_components.voip_stack.phone_state import phone_state_observer
+        from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer
         listener = next(fn for fn in phone_state_observer(hass).listeners if fn.__name__ == "forward_projection")
         listener({"endpoint_id":"kitchen", "previous":{"calls":[{"call_id":session.call_id,"generation":session.generation}]},
             "phone":{"calls":[]}, "call":{"call_id":session.call_id,"generation":session.generation,"sequence":22,"revision":22}})
@@ -395,3 +399,194 @@ async def test_native_caller_idle_stream_carries_ended_generation_without_cache_
         assert connection.events[-1]["call_id"] == successor.call_id
     finally:
         connection.subscriptions.pop(31)()
+
+
+@pytest.mark.parametrize("reuse_call_id", [False, True])
+async def test_terminal_account_query_and_push_keep_the_current_occurrence(
+    hass, phones, hass_admin_user, reuse_call_id,
+):
+    """A late terminal observation cannot replace a later committed occurrence."""
+    from copy import deepcopy
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.web import websocket_api
+    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.call.termination import (
+        TerminationInitiator, TerminationIntent,
+    )
+
+    er.async_get(hass).async_get_or_create(
+        "event", "voip_stack", "voip_stack_call_event")
+    entity = er.async_get(hass).async_get_or_create(
+        "event", "voip_stack", "terminal_account_kitchen")
+    phones.endpoints.update("kitchen", entity_ids={entity.entity_id})
+
+    class Connection:
+        def __init__(self):
+            self.user = hass_admin_user
+            self.subscriptions = {}
+            self.events = []
+            self.results = {}
+
+        def send_result(self, identity, value=None):
+            self.results[identity] = deepcopy(value)
+
+        def send_event(self, identity, value):
+            self.events.append(deepcopy(value))
+
+        def send_error(self, *args):
+            pytest.fail(str(args))
+
+    connection = Connection()
+    websocket_api.websocket_subscribe_ha_softphone_state(
+        hass, connection, {"id": 41, "endpoint_id": "kitchen"})
+
+    def admit(call_id, leg_id):
+        with phones.calls.state_operation():
+            session = phones.calls.upsert(call_id, state="in_call", owner="bridge",
+                caller="Kitchen", callee="Office",
+                source_endpoint_id="kitchen", dest_endpoint_id="office")
+            phones.calls.claim_endpoint(call_id, "kitchen", role="source")
+            phones.calls.observe_leg(call_id, leg_id, kind=LegKind.SIP, role="caller", state="in_call",
+                endpoint_id="kitchen", generation=session.generation)
+        return session
+
+    async def query():
+        await websocket_api.websocket_ha_softphone_state.__wrapped__(hass, connection,
+            {"id": 42, "endpoint_id": "kitchen"})
+        return connection.results[42]
+
+    async def terminate(session):
+        await phones.calls.terminate_call_wait(session.call_id,
+            intent=TerminationIntent(TerminalReason.REMOTE_HANGUP,
+                initiator=TerminationInitiator.REMOTE_PEER))
+        await hass.async_block_till_done()
+
+    def occurrence(payload):
+        return payload["state"], payload["call_id"], payload["generation"]
+
+    try:
+        first = admit("terminal-account-A", "first-caller")
+        await hass.async_block_till_done()
+        assert occurrence(connection.events[-1]) == ("in_call", first.call_id, first.generation)
+        await terminate(first)
+        first_terminal = deepcopy(connection.events[-1])
+        expected = ("idle", first.call_id, first.generation)
+        assert occurrence(first_terminal) == expected
+        assert occurrence(await query()) == expected
+        assert first_terminal["can_attach_media"] is False
+
+        successor = admit(first.call_id if reuse_call_id else "terminal-account-B",
+            "successor-caller")
+        assert successor is not first and successor.generation > first.generation
+        await hass.async_block_till_done()
+        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, first_terminal)
+        await hass.async_block_till_done()
+        expected = ("in_call", successor.call_id, successor.generation)
+        assert occurrence(connection.events[-1]) == expected
+        assert occurrence(await query()) == expected
+        assert phones.calls.get_session(successor.call_id) is successor
+
+        await terminate(successor)
+        expected = ("idle", successor.call_id, successor.generation)
+        assert occurrence(connection.events[-1]) == expected
+        assert occurrence(await query()) == expected
+        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, first_terminal)
+        await hass.async_block_till_done()
+        assert occurrence(connection.events[-1]) == expected
+        assert occurrence(await query()) == expected
+        assert connection.events[-1]["can_attach_media"] is False
+        assert not phones.runtime.browser_documents.counts
+        assert not phones.calls.sessions and not phones.calls.endpoint_claims_snapshot()
+    finally:
+        connection.subscriptions.pop(41)()
+
+
+@pytest.mark.parametrize("stale_ordering", ["sequence", "revision"])
+async def test_terminal_account_ordering_is_the_committed_record(
+    hass, phones, hass_admin_user, stale_ordering,
+):
+    """Queries and reentrant observers retain the same committed terminal order."""
+    from copy import deepcopy
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.web import websocket_api
+    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.presentation import call_occurrence
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.call.phases import SessionPhase
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+
+    er.async_get(hass).async_get_or_create(
+        "event", "voip_stack", "voip_stack_call_event")
+    entity = er.async_get(hass).async_get_or_create(
+        "event", "voip_stack", "terminal_ordering_kitchen")
+    phones.endpoints.update("kitchen", entity_ids={entity.entity_id})
+
+    class Connection:
+        def __init__(self):
+            self.user = hass_admin_user
+            self.subscriptions = {}
+            self.events = []
+            self.results = {}
+
+        def send_result(self, identity, value=None):
+            self.results[identity] = deepcopy(value)
+
+        def send_event(self, identity, value):
+            self.events.append(deepcopy(value))
+
+        def send_error(self, *args):
+            pytest.fail(str(args))
+
+    connection = Connection()
+    websocket_api.websocket_subscribe_ha_softphone_state(
+        hass, connection, {"id": 51, "endpoint_id": "kitchen"})
+    observed = []
+
+    def on_committed(record):
+        if record.snapshot.phase is SessionPhase.TERMINATED:
+            observed.append((record, call_occurrence.event_fields(
+                phones.calls, record.call_id, record.snapshot.state)))
+
+    unsubscribe = phones.calls.subscribe_committed(on_committed)
+
+    async def query():
+        await websocket_api.websocket_ha_softphone_state.__wrapped__(hass, connection,
+            {"id": 52, "endpoint_id": "kitchen"})
+        return connection.results[52]
+
+    def ordering(payload):
+        return tuple(payload[key] for key in ("generation", "sequence", "revision"))
+
+    try:
+        with phones.calls.state_operation():
+            session = phones.calls.upsert("terminal-ordering", state="in_call",
+                owner="bridge", caller="Kitchen", callee="Office",
+                source_endpoint_id="kitchen", dest_endpoint_id="office")
+            phones.calls.claim_endpoint(session.call_id, "kitchen", role="source")
+            phones.calls.observe_leg(session.call_id, "ordering-caller", kind=LegKind.SIP, role="caller",
+                state="in_call", endpoint_id="kitchen", generation=session.generation)
+        await hass.async_block_till_done()
+        await phones.calls.terminate_call_wait(session.call_id,
+            intent=TerminationIntent(TerminalReason.REMOTE_HANGUP))
+        await hass.async_block_till_done()
+        assert len(observed) == 1
+        record, reentrant = observed[0]
+        snapshot = record.snapshot
+        expected = (snapshot.generation, snapshot.sequence, snapshot.revision)
+        assert all(value > 0 for value in expected)
+        assert ordering(reentrant) == expected
+        assert ordering(connection.events[-1]) == expected
+        assert ordering(await query()) == expected
+        stale = deepcopy(connection.events[-1])
+        stale[stale_ordering] -= 1
+        events_before = len(connection.events)
+        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, stale)
+        await hass.async_block_till_done()
+        assert len(connection.events) == events_before
+        assert ordering(connection.events[-1]) == expected
+        assert ordering(await query()) == expected
+        assert not phones.calls.sessions and not phones.calls.endpoint_claims_snapshot()
+    finally:
+        unsubscribe()
+        connection.subscriptions.pop(51)()

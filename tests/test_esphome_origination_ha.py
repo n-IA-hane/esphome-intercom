@@ -1,5 +1,8 @@
 """Native dial commands originate ordinary registered SIP without HA prestate."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import re
 import socket
@@ -14,15 +17,16 @@ from custom_components.voip_stack.core import sip, rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
-from custom_components.voip_stack.contact_config import contact_dicts, replace_contacts
-from custom_components.voip_stack.directory_runtime import compose_directory_entries
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.runtime_data import sip_trunks
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.trunk_config import trunk_subentries
+from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.ha.runtime.entry import sip_trunks
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.configuration.trunk_config import trunk_subentries
 from .test_trunk_calls_ha import sip_test_account, trunks as trunks, lab as lab
 
 pytestmark = pytest.mark.ha
@@ -32,7 +36,7 @@ async def idle(runtime):
     async with asyncio.timeout(3):
         while runtime.calls.sessions:
             await asyncio.sleep(.01)
-    assert not runtime.runtime.rtp_port_pool.get('used', set())
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
 
 
 async def connected(phone):
@@ -45,7 +49,7 @@ async def connected(phone):
 
 @pytest.fixture
 async def esp_phones(trunks, monkeypatch):
-    from custom_components.voip_stack import phone_control
+    from custom_components.voip_stack.ha.services import phone_control
     runtime = trunks
     entry = config_entry(runtime.hass)
     existing = {str(item.data.get('trunk_id') or item.subentry_id) for item in trunk_subentries(entry)}
@@ -62,7 +66,7 @@ async def esp_phones(trunks, monkeypatch):
 
     def publish_directory():
         automation = [row for row in runtime.roster if row.metadata.get('virtual_endpoint') == 'automation']
-        rows = compose_directory_entries(runtime.hass, [], runtime.calls.component('registrar').roster_entries())
+        rows = compose_directory_entries(runtime.hass, [], _integration_services(runtime.hass).get('registrar').roster_entries())
         runtime.roster[:] = [*rows, *automation]
         runtime.runtime.directory.replace(runtime.roster)
 
@@ -127,7 +131,7 @@ async def esp_phones(trunks, monkeypatch):
                 username=phone.account.username, password=phone.account.password, method='REGISTER', uri=uri)
             registration(2, authorization)
             await response(200)
-            registrar = runtime.calls.component('registrar')
+            registrar = _integration_services(runtime.hass).get('registrar')
             assert any(binding.source_host == phone.host and binding.source_port == client.local_sip_port
                        for binding in registrar.registered_contacts(phone.identity))
             publish_directory()

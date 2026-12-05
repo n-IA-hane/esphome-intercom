@@ -1,5 +1,11 @@
 """Conversation capture taps real SIP audio without owning or ending the call."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
 import asyncio
 import math
 from pathlib import Path
@@ -12,7 +18,6 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
-from .test_browser_phone_policy_ha import browser_lab as browser_lab
 
 pytestmark = pytest.mark.ha
 
@@ -22,7 +27,7 @@ pytestmark = pytest.mark.ha
 async def test_sip_conversation_recording_keeps_audio_and_owns_one_file(
     registered_phones, trunks, tmp_path, monkeypatch, ending,
 ):
-    from custom_components.voip_stack.mailbox import get_archive
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
     runtime = trunks
     media = tmp_path / 'media'
     media.mkdir()
@@ -108,7 +113,7 @@ async def test_sip_conversation_recording_keeps_audio_and_owns_one_file(
         await wait_for(lambda: relay.right_tx_packets > before + 20)
         await asyncio.to_thread(registered_phones[0].hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool.get('used', set()) and not archive._active and archive._reserved == 0
+    assert not runtime.runtime.rtp_port_pool.snapshot().used_ports and not archive._active and archive._reserved == 0
     remove()
     deleted = await runtime.hass.services.async_call('voip_stack', 'delete_recording',
         {'device_id': 'caller-phone', 'recording_id': response['recording_id']}, blocking=True, return_response=True)
@@ -120,162 +125,294 @@ async def test_sip_conversation_recording_keeps_audio_and_owns_one_file(
 
 @pytest.mark.parametrize('ending', ['stop', 'remote', 'capture_error'])
 @pytest.mark.parametrize('maximum', ['default', 'configured_zero', 0])
-async def test_local_browser_recording_reuses_frames_and_preserves_call(browser_lab, tmp_path, monkeypatch, ending, maximum):
+async def test_local_browser_recording_reuses_frames_and_preserves_call(
+    lab, tmp_path, monkeypatch, hass_admin_user, ending, maximum,
+):
     import struct
-    from custom_components.voip_stack.local_softphone_runtime import start_local_softphone_call
-    runtime = browser_lab
-    runtime.runtime.endpoints.update("browser", name="Reception", extension="204")
+    from types import SimpleNamespace
+    from aiohttp import WSMsgType
+    from custom_components.voip_stack.core.media import audio_ws
+    from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from .native_document_test_inputs import connect_pair, drain_tasks, register_documents
+
+    runtime = lab
+    phones = tuple(PhoneEndpoint(endpoint_id=name, name="Reception" if name == "browser" else name,
+        extension="204" if name == "browser" else "", device_id="device-" + name,
+        kind=EndpointKind.BROWSER, availability="available", capabilities=frozenset({"audio", "dtmf"}))
+        for name in ("browser", "kitchen"))
+    documents = ("browser-recording", "kitchen-recording")
+    context = await register_documents(runtime, phones, hass_admin_user, documents)
     directory = tmp_path / 'media'
     directory.mkdir()
     runtime.hass.config.media_dirs = {'local': str(directory)}
-    call = start_local_softphone_call(runtime.hass, 'browser', 'kitchen', caller_owner_id='first')
-    runtime.bridge.answer(call.call_id, 'kitchen', 'second')
-    first = runtime.bridge.acquire_media(call.call_id, 'browser', 'first')
-    second = runtime.bridge.acquire_media(call.call_id, 'kitchen', 'second')
-    if maximum == 'configured_zero':
-        from custom_components.voip_stack.store import config_entry
-        entry = config_entry(runtime.hass)
-        runtime.hass.config_entries.async_update_entry(entry, data={**entry.data,
-            'service_timeouts': {**entry.data['service_timeouts'], 'recording_timeout': 0}})
-    response = await runtime.hass.services.async_call('voip_stack', 'start_recording',
-        {'device_id': 'Reception', **({'max_seconds': maximum} if maximum == 0 else {})},
-        blocking=True, return_response=True)
-    recording = runtime.calls.resource_for(call.call_id, 'recording')
-    assert recording.max_seconds == (3600 if maximum == 'default' else None)
-    if ending == 'capture_error':
-        def fail_capture(*_args, **_kwargs):
-            raise ValueError('injected capture failure')
-        monkeypatch.setattr(recording.writer, 'offer', fail_capture)
-    left = struct.pack('<1920h', *([1000] * 1920))
-    right = struct.pack('<1920h', *([2000] * 1920))
-    for _ in range(12):
-        runtime.bridge.send_audio(call.call_id, 'browser', first.token, left)
-        runtime.bridge.send_audio(call.call_id, 'kitchen', second.token, right)
-        assert runtime.bridge.receive_audio_nowait(call.call_id, 'kitchen', second.token) == left
-        assert runtime.bridge.receive_audio_nowait(call.call_id, 'browser', first.token) == right
-        await asyncio.sleep(.02)
-    if ending == 'capture_error':
-        await asyncio.wait_for(recording.task, 2)
-        assert recording.error == 'capture_error'
-        assert runtime.bridge.get_call(call.call_id) is not None
-    else:
-        if ending == 'remote':
-            runtime.bridge.hangup(call.call_id, 'kitchen')
+    tasks = []
+    session = None
+    try:
+        session, connected = await connect_pair(runtime, phones, documents, context, tasks)
+        token = session.token
+        first, second = connected['browser'].socket, connected['kitchen'].socket
+        legs = tuple(find_document_participant(session, phone.endpoint_id) for phone in phones)
+        media_identity = tuple((leg, leg.driver, document_audio_port(leg), document_audio_port(leg).attachment)
+            for leg in legs)
+        capture = parse_audio_format_token(first.contracts[-1]['tx_format'])
+        playback = parse_audio_format_token(second.contracts[-1]['rx_format'])
+        assert capture == parse_audio_format_token(second.contracts[-1]['tx_format'])
+        assert playback == parse_audio_format_token(first.contracts[-1]['rx_format'])
+        assert (capture.sample_rate, capture.channels, capture.frame_ms) == (48000, 1, 10)
+        assert (playback.sample_rate, playback.channels, playback.frame_ms) == (48000, 1, 20)
+        if maximum == 'configured_zero':
+            from custom_components.voip_stack.ha.configuration.store import config_entry
+            entry = config_entry(runtime.hass)
+            runtime.hass.config_entries.async_update_entry(entry, data={**entry.data,
+                'service_timeouts': {**entry.data['service_timeouts'], 'recording_timeout': 0}})
+        response = await runtime.hass.services.async_call('voip_stack', 'start_recording',
+            {'device_id': 'Reception', **({'max_seconds': maximum} if maximum == 0 else {})},
+            blocking=True, return_response=True, context=context)
+        recording = runtime.calls.resource_for(session.call_id, 'recording')
+        assert recording.max_seconds == (3600 if maximum == 'default' else None)
+        if ending == 'capture_error':
+            def fail_capture(*_args, **_kwargs):
+                raise ValueError('injected capture failure')
+            monkeypatch.setattr(recording.writer, 'offer', fail_capture)
+        left = struct.pack('<h', 1000) * (capture.nominal_frame_bytes // 2)
+        right = struct.pack('<h', 2000) * (capture.nominal_frame_bytes // 2)
+
+        async def receive_signal(document, *, first_complete=None):
+            async with asyncio.timeout(2):
+                while True:
+                    pcm = audio_ws.decode_audio_frame(await document.frames.get())
+                    if first_complete is not None:
+                        if pcm == first_complete:
+                            return pcm
+                    elif any(pcm):
+                        return pcm
+
+        async def capture_documents():
+            while True:
+                first.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                    data=audio_ws.encode_audio_frame(left)))
+                second.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                    data=audio_ws.encode_audio_frame(right)))
+                await asyncio.sleep(capture.frame_ms / 1000)
+        microphone = asyncio.create_task(capture_documents())
+        tasks.append(microphone)
+        # Capture and playback have independent clocks. Startup may straddle
+        # one playback quantum; the following twelve complete frames stay exact.
+        await receive_signal(second, first_complete=left * 2)
+        await receive_signal(first, first_complete=right * 2)
+        for _ in range(12):
+            assert await receive_signal(second) == left * 2
+            assert await receive_signal(first) == right * 2
+        microphone.cancel()
+        await asyncio.gather(microphone, return_exceptions=True)
+        assert tuple((leg, leg.driver, document_audio_port(leg), document_audio_port(leg).attachment)
+            for leg in legs) == media_identity
+        if ending == 'capture_error':
             await asyncio.wait_for(recording.task, 2)
+            assert recording.error == 'capture_error'
+            assert runtime.calls.get_session(token.call_id, generation=token.generation) is session
+            assert session.live and session.state == 'in_call'
         else:
-            stopped = await runtime.hass.services.async_call('voip_stack', 'stop_recording',
-                {'device_id': '204'}, blocking=True, return_response=True)
-            assert stopped['recording_id'] == response['recording_id']
-            assert runtime.bridge.get_call(call.call_id) is not None
-        result = await runtime.hass.services.async_call('voip_stack', 'get_recording',
-            {'device_id': 'device-browser', 'recording_id': response['recording_id']}, blocking=True, return_response=True)
-        with wave.open(result['file_path'], 'rb') as wav:
-            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
-            pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
-        assert np.count_nonzero(pcm == 3000) > 1000
-        from custom_components.voip_stack.mailbox import get_archive
-        from custom_components.voip_stack.core.media_archive import MediaArchive
-        archive = await get_archive(runtime.hass)
-        restored = MediaArchive(archive.root, archive.run_io)
-        await restored.load()
-        assert restored.message(response['recording_id'], 'browser')['status'] == 'complete'
-        assert not archive._active and archive._reserved == 0
-    if runtime.bridge.get_call(call.call_id) is not None:
-        runtime.bridge.hangup(call.call_id, 'browser')
+            if ending == 'remote':
+                await runtime.hass.services.async_call('voip_stack', 'hangup',
+                    {'device_id': 'device-kitchen', 'call_id': token.call_id},
+                    blocking=True, context=context)
+                await asyncio.wait_for(recording.task, 2)
+            else:
+                stopped = await runtime.hass.services.async_call('voip_stack', 'stop_recording',
+                    {'device_id': '204'}, blocking=True, return_response=True, context=context)
+                assert stopped['recording_id'] == response['recording_id']
+                assert runtime.calls.get_session(token.call_id, generation=token.generation) is session
+                assert session.live and session.state == 'in_call'
+            result = await runtime.hass.services.async_call('voip_stack', 'get_recording',
+                {'device_id': 'device-browser', 'recording_id': response['recording_id']},
+                blocking=True, return_response=True, context=context)
+            with wave.open(result['file_path'], 'rb') as wav:
+                # The document contract is native mono; generic stereo quality
+                # is also witnessed by the real MediaArchive mixing test.
+                assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (
+                    capture.sample_rate, capture.channels, 2)
+                pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
+            assert np.count_nonzero(pcm == 3000) > 1000
+            from custom_components.voip_stack.ha.media.mailbox import get_archive
+            from custom_components.voip_stack.core.media_archive import MediaArchive
+            archive = await get_archive(runtime.hass)
+            restored = MediaArchive(archive.root, archive.run_io)
+            await restored.load()
+            assert restored.message(response['recording_id'], 'browser')['status'] == 'complete'
+            assert not archive._active and archive._reserved == 0
+    finally:
+        if session is not None and session.live:
+            await runtime.calls.request_termination(session.call_id,
+                TerminationIntent(TerminalReason.CANCELLED), generation=session.generation)
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
 @pytest.mark.parametrize('binding_failure', [False, True])
-async def test_browser_to_sip_recording_captures_both_existing_media_paths(registered_phones, trunks, tmp_path, monkeypatch, binding_failure):
+async def test_browser_to_sip_recording_captures_both_existing_media_paths(
+    registered_phones, trunks, tmp_path, monkeypatch, hass_admin_user, binding_failure,
+):
     import struct
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
     from aiohttp import WSMsgType
-    from custom_components.voip_stack import audio_ws_view, audio_ws, softphone_originate
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.core.media import audio_ws
+    from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_owner_key
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.web.websocket_owner import async_release_media_owner
+    from .native_document_test_inputs import (
+        begin_call, drain_tasks, ready_audio, register_documents,
+    )
+
     runtime = trunks
-    directory = tmp_path / 'media'
+    directory = tmp_path / "media"
     directory.mkdir()
-    runtime.hass.config.media_dirs = {'local': str(directory)}
-    endpoint = PhoneEndpoint(endpoint_id='recording-browser', name='Recording Browser', device_id='recording-device',
-        kind=EndpointKind.BROWSER, availability='available', capabilities=frozenset({'audio', 'dtmf'}))
-    runtime.runtime.endpoints.register(endpoint)
-    runtime.hass.states.async_set('sensor.voip_phonebook', 'ready', {'roster_json': dump_roster_json(runtime.roster)})
-    monkeypatch.setattr(softphone_originate, '_ha_advertise_host', AsyncMock(return_value='127.0.0.1'))
-    monkeypatch.setattr(softphone_originate, '_resolve_target_device', AsyncMock(return_value=None))
-    await runtime.hass.services.async_call('voip_stack', 'call',
-        {'device_id': endpoint.device_id, 'destination': 'transfer_b', 'media_client_id': 'recording-owner'}, blocking=True)
+    runtime.hass.config.media_dirs = {"local": str(directory)}
+    endpoint = PhoneEndpoint(
+        endpoint_id="recording-browser", name="Recording Browser", device_id="recording-device",
+        kind=EndpointKind.BROWSER, availability="available", capabilities=frozenset({"audio", "dtmf"}),
+    )
+    document_id = "recording-owner"
+    context = await register_documents(runtime, (endpoint,), hass_admin_user, (document_id,))
+    tasks = []
+    call_id = ""
+
     async def wait_for(predicate):
         async with asyncio.timeout(5):
             while not predicate():
                 await asyncio.sleep(.01)
-    await wait_for(lambda: runtime.runtime.endpoints.get(endpoint.endpoint_id).active_call_id and
-        runtime.calls.get_session(runtime.runtime.endpoints.get(endpoint.endpoint_id).active_call_id).state == 'in_call')
-    media = audio_ws_view._active_softphone_media_session(runtime.hass, endpoint.endpoint_id)
-    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
-    state = SimpleNamespace(lab=runtime, call_id=media.call_id, tasks=[])
-    audio_leg = media.audio_leg
-    identity = (audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
-        audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender)
-    # The call-connected automation can run before the card opens its media socket.
-    await runtime.hass.services.async_call('voip_stack', 'start_recording',
-        {'device_id': endpoint.device_id}, blocking=True)
-    if binding_failure:
-        from custom_components.voip_stack.call_recording import CallRecording
-        original_bind = CallRecording.bind_media
-        def fail_bind(_recording, _observe):
-            raise ValueError('injected observer binding failure')
-        monkeypatch.setattr(CallRecording, 'bind_media', fail_bind)
-    failed_recording = runtime.calls.resource_for(media.call_id, "recording")
-    media, browser = await attach_recipient_audio(state, endpoint, client_id="recording-owner")
-    worker = state.tasks[-1]
+
     try:
-        await asyncio.wait_for(browser.ready.wait(), 2)
-        await wait_for(lambda: media.observe_audio is not None)
+        session, first_document, command = await begin_call(
+            runtime, endpoint, "transfer_b", document_id, context, tasks
+        )
+        call_id = session.call_id
+        await command
+        await wait_for(lambda: session.answer_committed)
+        assert session.state == "in_call" and session.answer_committed
+        source_leg = find_document_participant(session, endpoint.endpoint_id, media_client_id=document_id)
+        sip_leg, = [leg for leg in session.legs.values() if leg.dialog is not None]
+        audio_leg = sip_leg.media.audio
+        assert audio_leg is sip_leg.dialog.audio_media
+        identity = (audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+            audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender)
+        frame_audio = document_audio_port(source_leg)
+        frame_identity = (source_leg, source_leg.driver, source_leg.media, frame_audio,
+            frame_audio.attachment, session.controllers.document_grant_for(source_leg.leg_id))
+        previous_lease = frame_audio.document
+        assert previous_lease.current and previous_lease.owner is first_document.owner
+        relay = runtime.calls.resource_for(call_id, "relay")
+
+        # Acceptance already required actual READY. A later document detach
+        # leaves the established Call and its recording-capable media intact.
+        first_document.socket.force_close()
+        await asyncio.wait_for(first_document.worker, 2)
+        await asyncio.wait_for(first_document.owner.released.wait(), 2)
+        assert frame_audio.document is None and not frame_audio.closed
+        assert session.state == "in_call" and relay.connected
+        archive = await get_archive(runtime.hass)
         if binding_failure:
-            await wait_for(lambda: runtime.calls.resource_for(media.call_id, 'recording') is None)
-            assert not worker.done() and failed_recording.error == "capture_error"
-            assert (media.audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+            original_observe = relay.observe_audio
+
+            def fail_bind(_capture, _on_error=None):
+                raise ValueError("injected observer binding failure")
+
+            monkeypatch.setattr(relay, "observe_audio", fail_bind)
+            with pytest.raises(ValueError, match="injected observer binding failure"):
+                await runtime.hass.services.async_call("voip_stack", "start_recording", {
+                    "device_id": endpoint.device_id, "call_id": call_id,
+                }, blocking=True, context=context)
+            assert runtime.calls.resource_for(call_id, "recording") is None
+            assert not archive._active and archive._reserved == 0
+            assert archive.counts(endpoint.endpoint_id) == (0, 0)
+            assert session.live and session.state == "in_call"
+            assert (sip_leg.media.audio, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
                 audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender) == identity
             assert not audio_leg.closed and not audio_leg.stream.lease.released
-            assert media.prepared_attachment.attachment.current
-            monkeypatch.setattr(CallRecording, 'bind_media', original_bind)
-            await runtime.hass.services.async_call('voip_stack', 'start_recording',
-                {'device_id': endpoint.device_id}, blocking=True)
+            assert frame_audio.attachment.current
+            assert frame_audio.document is None
+            monkeypatch.setattr(relay, "observe_audio", original_observe)
+
+        # A connected-call automation can start its non-owning tap while the
+        # exact admitted document has no socket; recovery does not replace it.
+        await runtime.hass.services.async_call("voip_stack", "start_recording", {
+            "device_id": endpoint.device_id, "call_id": call_id,
+        }, blocking=True, context=context)
+        recording = runtime.calls.resource_for(call_id, "recording")
+        assert recording is not None and recording.detach is not None
+        assert frame_audio.document is None
+        document = await asyncio.wait_for(ready_audio(
+            runtime, endpoint.endpoint_id, document_id, tasks, call_id=call_id
+        ), 2)
+        browser, worker = document.socket, document.worker
+        current_lease = frame_audio.document
+        assert current_lease is not previous_lease and current_lease.current
+        assert current_lease.owner is document.owner
+        assert (source_leg, source_leg.driver, source_leg.media, document_audio_port(source_leg),
+            frame_audio.attachment, session.controllers.document_grant_for(source_leg.leg_id)) == frame_identity
+        assert runtime.calls.resource_for(call_id, "recording") is recording
+        assert not worker.done() and recording.error == ""
+
+        # Repeat the exact predecessor release after recovery. Neither its
+        # port lease nor its delayed socket finalizer may detach the successor.
+        assert previous_lease.release() is False
+        first_document.owner.revoke()
+        owner_key = browser_media_owner_key(runtime.calls, call_id, endpoint.endpoint_id, document_id)
+        await async_release_media_owner(
+            runtime.runtime.media.owners_for("audio"), runtime.runtime.media.owner_lock_for("audio"),
+            owner_key, first_document.owner,
+        )
+        assert frame_audio.document is current_lease and current_lease.current
+        assert runtime.runtime.media.owners_for("audio")[owner_key] is document.owner
+        assert not browser.closed and not worker.done()
+
         from custom_components.voip_stack.core.audio_format import parse_audio_format_token
-        fmt = parse_audio_format_token(browser.json[0]['tx_format'])
+        fmt = parse_audio_format_token(browser.contracts[0]["tx_format"])
         for index in range(round(800 / fmt.frame_ms)):
-            frame = struct.pack(f'<{fmt.nominal_frame_samples}h',
+            frame = struct.pack(f"<{fmt.nominal_frame_samples}h",
                 *(int(5000 * math.sin(2 * math.pi * 650 * (i + index * fmt.nominal_frame_samples) / fmt.sample_rate))
                   for i in range(fmt.nominal_frame_samples)))
             await browser.messages.put(SimpleNamespace(type=WSMsgType.BINARY, data=audio_ws.encode_audio_frame(frame)))
             await asyncio.sleep(fmt.frame_ms / 1000)
-        result = await runtime.hass.services.async_call('voip_stack', 'stop_recording',
-            {'device_id': endpoint.device_id}, blocking=True, return_response=True)
-        with wave.open(result['file_path'], 'rb') as wav:
+        result = await runtime.hass.services.async_call("voip_stack", "stop_recording", {
+            "device_id": endpoint.device_id, "call_id": call_id,
+        }, blocking=True, return_response=True, context=context)
+        with wave.open(result["file_path"], "rb") as wav:
             rate = wav.getframerate()
-            pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2').astype(float)
+            pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(float)
         spectrum = np.abs(np.fft.rfft(pcm * np.hanning(len(pcm))))
         frequencies = np.fft.rfftfreq(len(pcm), 1 / rate)
         for tone in (550, 650):
             assert spectrum[np.abs(frequencies - tone) < 5].max() > 100_000
-        assert runtime.calls.get_session(media.call_id).state == 'in_call'
-        assert (media.audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+        assert runtime.calls.get_session(call_id).state == "in_call"
+        assert (sip_leg.media.audio, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
             audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender) == identity
-        await runtime.hass.services.async_call('voip_stack', 'hangup', {'device_id': endpoint.device_id}, blocking=True)
+        assert (source_leg, source_leg.driver, source_leg.media, document_audio_port(source_leg),
+            frame_audio.attachment, session.controllers.document_grant_for(source_leg.leg_id)) == frame_identity
+        assert frame_audio.document is current_lease and current_lease.current
+        await runtime.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": endpoint.device_id, "call_id": call_id,
+        }, blocking=True, context=context)
         await asyncio.wait_for(worker, 2)
         await wait_for(lambda: not runtime.calls.sessions)
-        assert not runtime.calls.sessions and not runtime.runtime.rtp_port_pool.get('used', set())
+        assert not runtime.calls.sessions and not runtime.runtime.rtp_port_pool.snapshot().used_ports
+        assert frame_audio.closed and current_lease.released.is_set()
+        assert not archive._active and archive._reserved == 0
     finally:
-        if not worker.done():
-            worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        if call_id and runtime.calls.get_session(call_id) is not None:
+            await runtime.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": endpoint.device_id, "call_id": call_id,
+            }, blocking=True, context=context)
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
 async def test_hangup_while_recording_storage_opens_leaves_no_capture(registered_phones, trunks, tmp_path, monkeypatch):
-    from custom_components.voip_stack.mailbox import get_archive
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
     runtime = trunks
     directory = tmp_path / 'media'
     directory.mkdir()
@@ -307,7 +444,7 @@ async def test_hangup_while_recording_storage_opens_leaves_no_capture(registered
             await starting
         assert not archive._active and archive._reserved == 0
         assert not list(archive.root.iterdir())
-        assert not runtime.runtime.rtp_port_pool.get('used', set())
+        assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()
         await asyncio.gather(starting, return_exceptions=True)

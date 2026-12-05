@@ -1,6 +1,13 @@
 """Retained UAC/UAS video updates use the current dialog and relay owners."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 import asyncio
 from dataclasses import replace
@@ -26,8 +33,8 @@ def _video_stream():
 @pytest.mark.parametrize("phase", ["prepare", "rollback"])
 @pytest.mark.parametrize("ownership", ["current", "replaced", "stale_generation"])
 async def test_unrecoverable_converter_restore_terminates_only_current_owner(phase, ownership):
-    from custom_components.voip_stack.bridge_media_updates import prepare_owned_video_generation
-    from custom_components.voip_stack.sip_video_relay import VideoTranscodeRestoreError
+    from custom_components.voip_stack.drivers.sip.video_generation import prepare_owned_video_generation
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import VideoTranscodeRestoreError
     session = SimpleNamespace(call_id="logical-video", generation=7)
     video = SimpleNamespace(left=object(), right=object(), left_stream=MediaStream(44000),
         right_stream=MediaStream(44002), _staged_peers={}, _stop_requested=False)
@@ -101,7 +108,7 @@ class _AnswerPeer(asyncio.DatagramProtocol):
 
 @pytest.fixture
 async def source_uac(socket_enabled, request):
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core.sdp import RtpVideoFormat
     transport, peer = await asyncio.get_running_loop().create_datagram_endpoint(
@@ -135,7 +142,7 @@ async def source_uac(socket_enabled, request):
 
 @pytest.mark.parametrize("source_uac", ["sendrecv", "sendonly", "recvonly"], indirect=True)
 async def test_uac_source_update_and_compensation_keep_one_dialog_on_real_udp(source_uac):
-    from custom_components.voip_stack.bridge_media_updates import prepare_source_video_update
+    from custom_components.voip_stack.ha.media.source_offer import prepare_source_video_update
     from custom_components.voip_stack.core import sdp
     client, peer = source_uac
     previous = client.dialog
@@ -162,7 +169,7 @@ async def test_uac_source_update_and_compensation_keep_one_dialog_on_real_udp(so
 
 
 async def test_uac_compensation_does_not_touch_a_newer_dialog(source_uac):
-    from custom_components.voip_stack.bridge_media_updates import prepare_source_video_update
+    from custom_components.voip_stack.ha.media.source_offer import prepare_source_video_update
     client, peer = source_uac
     previous = client.dialog
     prepared = await prepare_source_video_update(
@@ -181,11 +188,11 @@ async def test_uac_compensation_does_not_touch_a_newer_dialog(source_uac):
 
 def _dialog(direction="sendrecv", *, call_id="wire-source"):
     from custom_components.voip_stack.core import sdp
-    from custom_components.voip_stack.sip_client import SipDialog
+    from custom_components.voip_stack.drivers.sip.sip_client import SipDialog
     audio = sdp.RtpPcmFormat(payload_type=0, encoding="PCMU", sample_rate=8000, channels=1)
     video = sdp.RtpVideoFormat(payload_type=103, encoding="H264", direction=direction)
     local_direction = sdp.local_direction_for_remote(direction)
-    local_sdp = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", 42000,
+    local_sdp = media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", 42000,
         [audio.audio_format], [audio.audio_format], video_port=44000,
         video_formats=(video,), video_direction=local_direction)
     return SipDialog(
@@ -204,7 +211,7 @@ def _dialog(direction="sendrecv", *, call_id="wire-source"):
 def _uas_compensation_endpoint(previous, candidate, restored, *, local_sdp=None):
     """Use the production UAS compensation policy with an observed offer boundary."""
     from custom_components.voip_stack.core.media.local_offer import LocalOfferOutcome, LocalOfferStatus
-    from custom_components.voip_stack.sip_server_offers import SipServerOffers
+    from custom_components.voip_stack.drivers.sip.sip_server_offers import SipServerOffers
     from types import MethodType
 
     active = SimpleNamespace(invite=previous, local_sdp_body=local_sdp or previous.local_sdp_body,
@@ -224,7 +231,7 @@ def _uas_compensation_endpoint(previous, candidate, restored, *, local_sdp=None)
 
 @pytest.mark.parametrize("remote,expected", [("sendonly", "recvonly"), ("recvonly", "sendonly")])
 async def test_uas_compensation_restores_local_one_way_direction(remote, expected):
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
     previous, candidate, restored = _dialog(remote), _dialog("inactive"), _dialog(remote)
     endpoint, active = _uas_compensation_endpoint(previous, candidate, restored)
     prepared = PreparedEndpointVideoReinvite(endpoint, "wire-source", previous, candidate,
@@ -237,7 +244,7 @@ async def test_uas_compensation_restores_local_one_way_direction(remote, expecte
 
 
 async def test_uas_compensation_never_overwrites_a_newer_dialog():
-    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
     previous, candidate, newer = _dialog(), _dialog("inactive"), _dialog("recvonly")
     active = SimpleNamespace(invite=candidate)
     endpoint = SimpleNamespace(
@@ -251,7 +258,7 @@ async def test_uas_compensation_never_overwrites_a_newer_dialog():
 
 
 async def test_uas_compensation_keeps_local_policy_when_remote_offer_was_sendrecv():
-    from custom_components.voip_stack.sip_endpoint import SipEndpointManager
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
     previous, candidate, restored = _dialog(), _dialog("inactive"), _dialog()
     local_sdp = (
         "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
@@ -270,7 +277,7 @@ async def test_uas_compensation_keeps_local_policy_when_remote_offer_was_sendrec
 
 
 async def test_explicit_uac_accepts_logical_alias_but_rejects_wrong_dialog_identity():
-    from custom_components.voip_stack.bridge_media_updates import prepare_source_video_update
+    from custom_components.voip_stack.ha.media.source_offer import prepare_source_video_update
     previous, candidate = _dialog(), _dialog("inactive")
     client = SimpleNamespace(
         dialog=previous, dialog_ids=SimpleNamespace(call_id="wire-source"),
@@ -287,11 +294,12 @@ async def test_explicit_uac_accepts_logical_alias_but_rejects_wrong_dialog_ident
 
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("direction", ["inactive", "sendonly", "recvonly", "sendrecv"])
-@pytest.mark.parametrize("outcome", ["commit", "rollback", "stale_generation", "stale_dialog", "stale_callback"])
+@pytest.mark.parametrize("outcome", ["commit", "rollback", "stale_control", "stale_dialog", "stale_callback"])
 async def test_caller_uac_retained_video_uses_staged_generation(monkeypatch, socket_enabled, side, direction, outcome):
-    from custom_components.voip_stack import bridge_media_updates as module, call_projection
-    from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.ha.media import bridge_media_updates as module
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer, dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
     previous, other = _dialog(), _dialog(call_id="wire-destination")
     updated = replace(previous, video_format=replace(previous.video_format, direction=direction))
     left, right = (previous, other) if side == "left" else (other, previous)
@@ -302,69 +310,94 @@ async def test_caller_uac_retained_video_uses_staged_generation(monkeypatch, soc
         left_stream=streams[0], right_stream=streams[1])
     await video.start()
     relay.attach_video_relay(video)
-    context = registered_relay(relay, (left, right))
+    context = registered_relay(relay, (left, right), compose_drivers=True)
     hass, _registry, session = context.hass, context.registry, context.session
     client = context.clients[0 if side == "left" else 1]
-    changed = Mock()
-    monkeypatch.setattr(type(session), "state_changed", lambda _session: changed())
+    records = []
+    unsubscribe = _registry.subscribe_committed(records.append)
     monkeypatch.setattr(call_projection, "publish_bridge_projection", Mock())
-    from custom_components.voip_stack.media_signaling import MediaStrategy
-    strategy = module.BridgeMediaUpdateBinder(hass).prepare_side(client, relay,
+    from custom_components.voip_stack.drivers.sip.dialog_signaling import MediaStrategy
+    strategy = module.bridge_media_binder(hass).prepare_side(client, relay,
         source_call_id=session.call_id, side=side)
     strategies = {name: (other_client, strategy if name == side else MediaStrategy(kind="bridge"))
         for name, other_client in zip(("left", "right"), context.clients, strict=True)}
     await publish_relay_strategies(hass, relay, strategies)
-    changed.reset_mock()
+    records.clear()
     old_peer = getattr(video, side)
     old_audio = getattr(relay, side)
+    previous_control = session.control
+    generation = session.generation
     try:
         prepared = await client.on_media_update(previous, updated, "INVITE")
         assert prepared is not None
         assert getattr(video, side) is old_peer
         if outcome != "commit":
-            if outcome == "stale_generation":
-                session.generation += 1
+            if outcome == "stale_control":
+                session.install_conversation_control("successor")
+                assert session.control is not previous_control
+                assert session.generation == generation
             elif outcome == "stale_dialog":
                 client.dialog = replace(previous, remote_rtp_port=41002)
             elif outcome == "stale_callback":
                 successor = dict(strategies)
-                from custom_components.voip_stack.media_signaling import MediaStrategy
+                from custom_components.voip_stack.drivers.sip.dialog_signaling import MediaStrategy
                 successor[side] = (client, MediaStrategy(kind="successor"))
                 await publish_relay_strategies(hass, relay, successor)
+            previous_records = tuple(records)
             if outcome != "rollback":
-                with pytest.raises(RuntimeError, match="(ownership changed|strategy changed|generation changed)"):
+                expected_error = (
+                    "media owner changed"
+                    if outcome == "stale_control"
+                    else "(ownership changed|strategy changed|generation changed)"
+                )
+                with pytest.raises(RuntimeError, match=expected_error):
                     await prepared.commit()
             await prepared.rollback()
             assert getattr(video, side) is old_peer
             assert getattr(relay, side) is old_audio
             assert not video._staged_peers
-            changed.assert_not_called()
+            assert tuple(records) == previous_records
             return
         await prepared.commit()
         assert getattr(video, side).video_format.direction == direction
         assert not video._staged_peers
         assert video._transcode.transcoders == {}
+        before_acknowledgement = len(records)
         client.dialog = updated
-        prepared.on_committed(updated)
-        changed.assert_called_once()
+        from custom_components.voip_stack.core.sip_dialog import (
+            AcceptedMediaCommitResult, commit_accepted_media, notify_media_commit,
+        )
+        assert commit_accepted_media(prepared.commit_accepted, updated) is AcceptedMediaCommitResult.COMMITTED
+        notify_media_commit(prepared.on_committed, updated)
+        acknowledged = records[before_acknowledgement:]
+        # Reapplying an identical accepted description keeps its existing receipt.
+        assert len(acknowledged) == int(updated != previous)
+        current = session.legs[updated.call_id].accepted_media_receipt
+        assert current.current
+        if acknowledged:
+            assert next(leg for leg in acknowledged[0].snapshot.legs if leg.leg_id == updated.call_id).accepted_media == current.accepted
+        assert current.accepted is not None
     finally:
+        unsubscribe()
         await close_relay(relay)
         await asyncio.gather(*(stream.close() for stream in streams))
 
 
 @pytest.mark.parametrize("rollback", [False, True])
 async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeypatch, socket_enabled, rollback):
-    from custom_components.voip_stack import bridge_media_updates as module, call_projection
-    from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.local_call_media import LocalAudioContract
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.ha.media import bridge_media_updates as module
+    from custom_components.voip_stack.ha.diagnostics import media_route
+    from custom_components.voip_stack.ha.presentation import call_projection as call_projection
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer, dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
     from .permanent_media_support import attach_runtime
 
     previous, updated = _dialog("inactive", call_id="destination"), _dialog(call_id="destination")
-    client = SimpleNamespace(dialog=previous, dialog_ids=SimpleNamespace(call_id="destination"),
-                             on_connected_identity=None)
+    from .accepted_sip_test_inputs import accepted_sip_client
+    client = accepted_sip_client(previous.call_id, dialog=previous)
     relay = make_relay(dialog_rtp_peer(_dialog()), dialog_rtp_peer(previous))
     streams = (_video_stream(), _video_stream())
     transport, peer = await asyncio.get_running_loop().create_datagram_endpoint(
@@ -373,12 +406,12 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
         local_rtp_port=relay.left_media.local_port, local_video_rtp_port=streams[0].local_port,
         video_formats=(previous.video_format,), supported_formats=(previous.send_format.audio_format,))
     hass = SimpleNamespace(data={}, async_create_task=lambda coro, *_, **__: asyncio.create_task(coro))
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    attach_runtime(hass, registry)
+    registry = CallRegistry(allow_dark_sessions=True)
+    attach_runtime(hass, registry, compose_drivers=True)
     session = registry.upsert("logical-source", owner="sip_bridge", state="in_call")
     monkeypatch.setattr(module, "call_registry", lambda _: registry)
     monkeypatch.setattr(module, "sip_endpoint_manager", lambda _: pytest.fail("UAC source has no UAS endpoint"))
-    monkeypatch.setattr(call_projection, "publish_media_route", Mock())
+    monkeypatch.setattr(media_route, "publish_media_route", Mock())
     monkeypatch.setattr(call_projection, "publish_bridge_projection", Mock())
     watcher = None
     try:
@@ -386,13 +419,14 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
             remote_sip_port=transport.get_extra_info("sockname")[1], timeout=1) == "in_call"
         watcher = asyncio.create_task(source.wait_for_dialog_termination())
         active = source.dialog
-        hold = await module.prepare_source_video_update(hass, session.call_id, source_client=source,
+        from custom_components.voip_stack.ha.media.source_offer import prepare_source_video_update
+        hold = await prepare_source_video_update(hass, session.call_id, source_client=source,
             local_video_rtp_port=streams[0].local_port, video_formats=(active.video_format,),
             video_direction="inactive", timeout=1)
         assert hold is not None and hold.commit()
         held_dialog = source.dialog
-        relay.left_media.prepare_media_update(LocalAudioContract.from_dialog(held_dialog)).commit()
-        relay.right_media.prepare_media_update(LocalAudioContract.from_dialog(previous)).commit()
+        relay.left_media.prepare_media_update(held_dialog).commit()
+        relay.right_media.prepare_media_update(previous).commit()
         for wire_id, audio_leg, stream in zip((source.dialog_ids.call_id, previous.call_id),
                 (relay.left_media, relay.right_media), streams, strict=True):
             registry.attach_leg_media(session.call_id, wire_id, "audio", audio_leg)
@@ -405,10 +439,10 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
         relay.attach_video_relay(video)
         for endpoint in (source, client):
             registry.add_leg(session.call_id, endpoint.dialog_ids.call_id,
-                role="caller" if endpoint is source else "callee", state="in_call")
+                kind=LegKind.SIP, role="caller" if endpoint is source else "callee", state="in_call")
             registry.observe_leg(session.call_id, endpoint.dialog_ids.call_id,
-                role="caller" if endpoint is source else "callee", state="in_call", dialog=endpoint)
-        builder = module.BridgeMediaUpdateBinder(hass)
+                kind=LegKind.SIP, role="caller" if endpoint is source else "callee", state="in_call", bind_signaling=SipClientBinding(endpoint))
+        builder = module.bridge_media_binder(hass)
         await publish_relay_strategies(hass, relay, {
             "left": (source, builder.prepare_side(source, relay, source_call_id=session.call_id, side="left")),
             "right": (client, builder.prepare_pair(client, relay, source_call_id=session.call_id, source_client=source)),
@@ -446,26 +480,26 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
 
 
 async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_lookup(owned_bridge, monkeypatch):
-    from custom_components.voip_stack import runtime_data
-    from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.media.local_offer import LocalOfferOutcome, LocalOfferStatus
     from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity
-    from custom_components.voip_stack.media_leg import MediaConnection
+    from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
     from tests.test_outbound_bridge_commit import (
         SignalingBoundary, _dialog as bridge_dialog, _wire_exchange, _video_exchange,
     )
 
     h = owned_bridge
-    source = SignalingBoundary(bridge_dialog("retained-wire-call", h.peers[0],
-        h.ports.ports[0], h.invite.send_format), h.ports)
-    h.registry.add_leg(h.invite.call_id, source.dialog_ids.call_id, role="caller", state="in_call")
-    h.registry.attach_sip_client(h.invite.call_id, source.dialog_ids.call_id,
+    source = SignalingBoundary(bridge_dialog(
+        "retained-wire-call", h.peers[0], h.ports.ports[0], h.invite.send_format), h.ports)
+    # This signaling boundary advertises its bound loopback ports directly;
+    # there is no discovered or translated media endpoint to substitute.
+    source.media_endpoints = {}
+    h.registry.add_leg(h.invite.call_id, source.dialog_ids.call_id, kind=LegKind.SIP, role="caller", state="in_call")
+    sip_calls.attach_sip_client(h.registry, h.invite.call_id, source.dialog_ids.call_id,
         source, role="caller", state="in_call")
     h.source_client = source
     video = h.enable_video()
-    source._closing = False
     previous = source.dialog = replace(source.dialog, local_video_direction="inactive",
-        local_sdp_body=sdp.build_offer_directional("127.0.0.1", "127.0.0.1",
+        local_sdp_body=media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1",
             source.dialog.local_rtp_port, [source.dialog.send_format.audio_format],
             [source.dialog.recv_format.audio_format], video_port=video.left_port,
             video_format=source.dialog.video_format, video_direction="inactive"))
@@ -477,6 +511,10 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
         assert expected_dialog is previous and source.dialog is previous
         assert options["local_video_rtp_port"] == video.left_port
         assert options["video_direction"] == "sendrecv"
+        assert options["media_sockets"] == {
+            "video": video.left_stream.rtp_socket,
+            "video_rtcp": video.left_stream.rtcp_socket,
+        }
         relay = h.registry.resource_for(h.invite.call_id, "relay")
         assert relay.connected and relay.left_media is source.audio_media
         # The optional video offer starts after the common audio connection.
@@ -498,8 +536,13 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
         return True
 
     source.commit_prepared_reinvite = commit_offer
-    monkeypatch.setattr(runtime_data, "sip_endpoint_manager",
-        lambda _: pytest.fail("A retained UAC source must use its explicit SIP owner"))
+    class UnavailableUasDialog:
+        def __getattr__(self, operation):
+            pytest.fail(f"A retained UAC source must not call the UAS operation {operation}")
+
+    # The projector can read the installed endpoint. Neither media nor
+    # diagnostics can borrow its dialogs or signal on behalf of this UAC.
+    h.runtime.services.adopt("udp_listener", UnavailableUasDialog())
     commits = []
     native_commit = MediaConnection.commit
 
@@ -510,6 +553,7 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
 
     monkeypatch.setattr(MediaConnection, "commit", commit_connection)
     result = await h.commit(response_already_sent=True)
+    await result.relay.video_upgrade.wait()
     assert result is not None and result.relay.connected
     source.async_prepare_local_offer.assert_awaited_once()
     assert source.dialog is candidate and not pending
@@ -522,7 +566,7 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
     assert audio_tokens and any(all(token in connection.attachments for token in audio_tokens)
         for connection in commits)
     assert h.registry.get_leg_media(h.invite.call_id, source.dialog_ids.call_id).audio is audio
-    assert result.video_state.projection["video_active"]
+    assert result.relay.video_relay is not None and result.relay.video_relay.started
     assert result.relay.video_relay.left_stream is video.left_stream
     await _video_exchange(h, result.relay.video_relay)
     await h.terminate()
@@ -536,14 +580,18 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
 async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atomically(
     monkeypatch, socket_enabled, protocol, preanswered, outcome,
 ):
-    from custom_components.voip_stack import local_application as local_application, media_renegotiation as uas
-    from custom_components.voip_stack.local_call_media import ApplicationCallSource, LocalCallMedia, LocalAudioContract
-    from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
-    from custom_components.voip_stack.sip_listener import SipInvite
+    from custom_components.voip_stack.ha.composition import local_application as local_application
+    from custom_components.voip_stack.ha.media import media_renegotiation as uas
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    from custom_components.voip_stack.drivers.sip.application_source import application_source_from_dialog
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer, dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
     from custom_components.voip_stack.core import sip, sdp
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection, video_leg
     from .permanent_media_support import attach_runtime, make_audio_leg
+    from .accepted_sip_test_inputs import accepted_sip_client
 
     remote_pairs = [bind_media_pair() for _ in range(3)]
     previous = replace(_dialog("inactive"), remote_rtp_port=remote_pairs[0][0].getsockname()[1],
@@ -557,7 +605,7 @@ async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atom
     canonical = "logical-park" if protocol == "uac" else previous.call_id
 
     def invite(dialog):
-        body = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", dialog.remote_rtp_port,
+        body = media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", dialog.remote_rtp_port,
             [dialog.send_format.audio_format], [dialog.recv_format.audio_format],
             video_port=dialog.remote_video_rtp_port, video_formats=(dialog.video_format,),
             audio_direction=dialog.remote_audio_direction, video_direction=dialog.video_format.direction)
@@ -572,26 +620,29 @@ async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atom
             remote_video_rtp_port=dialog.remote_video_rtp_port, remote_video_rtcp_host="127.0.0.1",
             remote_video_rtcp_port=dialog.remote_video_rtcp_port)
 
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     hass = SimpleNamespace(data={}, async_create_task=lambda coro, *_, **__: asyncio.create_task(coro))
-    attach_runtime(hass, registry)
+    attach_runtime(hass, registry, compose_drivers=True)
     session = registry.upsert(canonical, owner="parking", state="in_call", caller="retained", callee="Parking701")
-    source = (ApplicationCallSource.from_peer_dialog(previous, call_id=canonical, caller="retained", allow_video=True)
+    source = (application_source_from_dialog(previous, call_id=canonical, caller="retained", allow_video=True)
               if protocol == "uac" else invite(previous))
     audio = make_audio_leg(dialog_rtp_peer(previous))
-    audio.prepare_media_update(LocalAudioContract.from_dialog(previous)).commit()
+    audio.prepare_media_update(audio_contract_from_negotiated(previous if protocol == "uac" else source)).commit()
     stream = _video_stream()
     registry.attach_leg_media(canonical, previous.call_id, "audio", audio)
     owner = registry.attach_leg_media(canonical, previous.call_id, "video", stream)
-    client = SimpleNamespace(dialog=previous, dialog_ids=SimpleNamespace(call_id=previous.call_id))
-    registry.add_leg(canonical, previous.call_id, role="caller", state="in_call")
+    client = accepted_sip_client(previous.call_id, dialog=previous) if protocol == "uac" else None
+    leg = registry.add_leg(canonical, previous.call_id, kind=LegKind.SIP, role="caller", state="in_call")
     if protocol == "uac":
-        registry.observe_leg(canonical, previous.call_id, role="caller", state="in_call", dialog=client)
-        from custom_components.voip_stack.media_signaling import ensure_leg_signaling
-        ensure_leg_signaling(hass, client)
-    media = LocalCallMedia(hass, invite=source, local_rtp_port=audio.local_port,
-        audio_leg=audio, owner_leg_id=previous.call_id, session_call_id=canonical,
-        reservation=None, on_complete=AsyncMock())
+        registry.observe_leg(canonical, previous.call_id, kind=LegKind.SIP, role="caller", state="in_call", bind_signaling=SipClientBinding(client))
+        from custom_components.voip_stack.drivers.sip.dialog_signaling import ensure_leg_signaling
+        ensure_leg_signaling(registry, client)
+    else:
+        leg.driver.bind_incoming_contract(source)
+    media = bind_local_call_media(
+        hass, invite=source, port=audio, reservation=None,
+        session_id=canonical, leg_id=previous.call_id, on_complete=AsyncMock(),
+    )
     video = VideoHoldConnection(stream, dialog_video_rtp_peer(previous))
     await video.start()
     media.video_hold = video
@@ -604,12 +655,13 @@ async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atom
     if preanswered:
         registry.own_resource(canonical, "preanswered:" + canonical,
             {"audio_leg": audio, "local_rtp_port": audio.local_port, "video_stream": stream}, None)
-    from custom_components.voip_stack import media_ports
+    from custom_components.voip_stack.ha.media import media_ports
     monkeypatch.setattr(media_ports, "acquire_media_stream",
         lambda *_args, **_kwargs: pytest.fail("parked leg must not acquire another media stream"))
     if outcome == "prepare_failure":
         if protocol == "uas":
-            monkeypatch.setattr(uas, "build_answer_directional", Mock(side_effect=ValueError("injected SDP failure")))
+            from custom_components.voip_stack.ha.media import application_offer
+            monkeypatch.setattr(application_offer, "build_answer_directional", Mock(side_effect=ValueError("injected SDP failure")))
         else:
             monkeypatch.setattr(video, "prepare_media_update", Mock(side_effect=RuntimeError("injected stage failure")))
     old_peer, old_audio, old_owner = video.peer, audio.contract, owner
@@ -626,7 +678,7 @@ async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atom
                 prepared = await client.on_media_update(previous, updated, "INVITE")
                 assert prepared is not None and prepared.answer_video_rtp_port == stream.local_port
         else:
-            prepared = await uas.async_prepare_media_update(hass, "127.0.0.1", invite(previous), invite(updated), "INVITE")
+            prepared = await uas.async_prepare_media_update(hass, "127.0.0.1", source, invite(updated), "INVITE")
             if outcome != "prepare_failure":
                 assert prepared.status == 200
                 section = sdp.parse_video_sdp(prepared.answer_sdp)
@@ -667,9 +719,11 @@ async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atom
                 assert registry.get_session(canonical) is successor and successor.owner == "successor"
         else:
             await prepared.commit()
+            if protocol == "uac":
+                client.dialog = prepared.media_contract
+            if prepared.commit_accepted is not None:
+                prepared.commit_accepted(prepared.media_contract)
             if prepared.on_committed is not None:
-                if protocol == "uac":
-                    client.dialog = prepared.media_contract
                 prepared.on_committed(prepared.media_contract)
             assert not media.can_send and media.can_receive
             assert video.peer.port == updated.remote_video_rtp_port
@@ -692,27 +746,32 @@ async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atom
 
 
 async def test_parked_source_accepts_negotiated_codec_change_on_its_existing_hold(socket_enabled):
-    from custom_components.voip_stack.local_call_media import LocalCallMedia, ApplicationCallSource
-    from custom_components.voip_stack.media_leg_updates import prepare_application_leg_update
-    from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
-    from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    from custom_components.voip_stack.drivers.sip.application_source import application_source_from_dialog
+    from custom_components.voip_stack.drivers.sip.media_leg_updates import prepare_application_leg_update
+    from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer, dialog_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.video_media_leg import VideoHoldConnection, video_leg
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
     from custom_components.voip_stack.core.sdp import RtpVideoFormat
     from .permanent_media_support import attach_runtime, make_audio_leg
+    from .accepted_sip_test_inputs import accepted_sip_client
     previous = _dialog("inactive")
     audio = make_audio_leg(dialog_rtp_peer(previous))
     stream = _video_stream()
     hass = SimpleNamespace(data={}, async_create_task=lambda coro, *a, **k: asyncio.create_task(coro))
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    attach_runtime(hass, registry)
+    registry = CallRegistry(allow_dark_sessions=True)
+    attach_runtime(hass, registry, compose_drivers=True)
     session = registry.upsert(previous.call_id, owner="parking", state="in_call")
-    registry.add_leg(session.call_id, previous.call_id, role="caller", state="in_call")
+    client = accepted_sip_client(previous.call_id, dialog=previous)
+    audio.prepare_media_update(previous).commit()
+    registry.observe_leg(session.call_id, previous.call_id, kind=LegKind.SIP, role="caller", state="in_call", bind_signaling=SipClientBinding(client))
     registry.attach_leg_media(session.call_id, previous.call_id, "audio", audio)
     owner = registry.attach_leg_media(session.call_id, previous.call_id, "video", stream)
-    media = LocalCallMedia(hass, invite=ApplicationCallSource.from_peer_dialog(previous,
-        call_id=session.call_id, caller="retained", allow_video=True), local_rtp_port=audio.local_port,
-        audio_leg=audio, owner_leg_id=previous.call_id, session_call_id=session.call_id,
-        reservation=None, on_complete=AsyncMock())
+    source = application_source_from_dialog(previous, call_id=session.call_id, caller="retained", allow_video=True)
+    media = bind_local_call_media(
+        hass, invite=source, port=audio, reservation=None,
+        session_id=session.call_id, leg_id=previous.call_id, on_complete=AsyncMock(),
+    )
     held = dialog_video_rtp_peer(previous)
     video = VideoHoldConnection(stream, held)
     await video.start()
@@ -722,11 +781,11 @@ async def test_parked_source_accepts_negotiated_codec_change_on_its_existing_hol
     accepted_format = RtpVideoFormat(payload_type=105, encoding="VP8")
     identity = stream.rtp_socket.fileno(), stream.rtcp_socket.fileno()
     try:
-        result = await prepare_application_leg_update(hass, session.call_id, previous,
+        result = await prepare_application_leg_update(registry, session.call_id, previous,
             replace(previous, video_format=accepted_format, local_video_format=accepted_format))
-        assert result.media_contract.video_format.encoding == "VP8"
-        assert result.media_contract.local_video_direction == "inactive"
-        assert result.answer_video_rtp_port == stream.local_port
+        assert result.contract.video_format.encoding == "VP8"
+        assert result.contract.local_video_direction == "inactive"
+        assert result.video_port == stream.local_port
         assert video.current and video.peer is held and video_leg(stream).peer is held
         await result.commit()
         assert video.current and video_leg(stream).peer is video.peer

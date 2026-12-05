@@ -79,7 +79,9 @@ def _record_suite_call(tmp_path: Path, mode: str, *options: str) -> dict:
     recorder.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
-        "if sys.argv[1:3] == ['-m', 'pytest']:\n"
+        "if sys.argv[1:] == ['scripts/pbx_test_scope.py']:\n"
+        "    print('tests/test_ha_softphone_backend_contract.py')\n"
+        "elif sys.argv[1:3] == ['-m', 'pytest']:\n"
         "    call = dict(arguments=sys.argv[3:], python=sys.argv[0], "
         "browser_python=os.environ.get('VOIP_BROWSER_PYTHON'))\n"
         "    open(os.environ['RECORDED_ARGS'], 'w').write(json.dumps(call))\n"
@@ -131,6 +133,7 @@ def test_browser_suite_selects_all_real_browser_regressions(tmp_path: Path) -> N
     assert "tests/test_frontend_media_devices_runtime.py" in arguments
     assert "tests/test_frontend_card_browser_layout.py" in arguments
     assert "tests/test_frontend_video_browser.py" in arguments
+    assert "tests/test_frontend_document_presence_browser.py" in arguments
     # New Playwright tests must be assigned to this same executable CI suite.
     playwright_files = set()
     for path in (ROOT / "tests").glob("test_*.py"):
@@ -150,6 +153,10 @@ def test_logical_browser_regression_uses_the_ha_interpreter(tmp_path: Path) -> N
     assert target in _record_suite_arguments(tmp_path, "ha")
     for mode in ("fast", "software-full"):
         assert f"--ignore={target}" in _record_suite_arguments(tmp_path, mode)
+
+
+def test_complete_ha_audit_collects_every_failure(tmp_path: Path) -> None:
+    assert _record_suite_arguments(tmp_path, "ha").count("--maxfail=0") == 1
 
 
 def test_coupled_browser_suite_keeps_native_ha_and_external_driver_separate(tmp_path: Path) -> None:

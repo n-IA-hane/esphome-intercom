@@ -11,7 +11,7 @@ import pytest
 from .permanent_media_support import make_relay, close_relay, make_audio_leg
 
 from .voip_phase1_support import sip_rtp_bridge, audio_format, sdp
-from custom_components.voip_stack.audio_rtcp import AudioRtcpSession, ReceptionReport, report_interval, audio_rtcp_target
+from custom_components.voip_stack.drivers.sip.audio_rtcp import AudioRtcpSession, ReceptionReport, report_interval, audio_rtcp_target
 
 
 def packets(raw):

@@ -1,13 +1,14 @@
 """OPTIONS ranks formats; explicit account policy bounds a real SIP offer."""
 
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
 from types import SimpleNamespace
 
 import pytest
 
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 pytestmark = pytest.mark.ha
 
@@ -23,7 +24,7 @@ CAPABILITIES = {
 
 
 def actual_offer(metadata, codec_policy=None):
-    row = SimpleNamespace(metadata=metadata)
+    row = ContactEntry("contact", metadata=metadata)
     profile = sip_target_rtp_audio_profile(row, codec_policy=codec_policy)
     client = SipCallClient(local_ip="192.0.2.1", local_name="Casa", local_sip_port=5060, local_rtp_port=4000,
         supported_send_formats=list(profile.send_formats), supported_recv_formats=list(profile.recv_formats),

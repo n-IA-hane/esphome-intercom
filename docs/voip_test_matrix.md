@@ -158,7 +158,7 @@ state.
   rejects missing/stale requests deterministically.
 - `voip_stack.export_phonebook`: returns the current canonical roster only in
   the administrator's service response, without mutating or broadcasting it.
-- `voip_stack.set_ha_softphone_settings`: updates extension and group settings,
+- `voip_stack.set_account_settings`: updates extension and group settings,
   refreshes the roster and leaves unrelated settings intact.
 - The retired `voip_stack.purge_devices` action is absent; VoIP Stack never
   removes a Device Registry entry owned by ESPHome.

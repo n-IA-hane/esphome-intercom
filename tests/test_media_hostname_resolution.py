@@ -7,8 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.voip_phase1_support import audio_format, rtp, sdp, sip, sip_bridge, sip_client, sip_listener, sip_rtp_bridge
-from custom_components.voip_stack.media_address import (
+from tests.voip_phase1_support import audio_format, rtp, sdp, sip, sip_client, sip_listener, sip_rtp_bridge
+from custom_components.voip_stack.drivers.sip import bridge_contract
+from custom_components.voip_stack.drivers.sip.media_address import (
     MediaAddressError, async_normalize_media_contract,
 )
 from .permanent_media_support import close_relay, make_audio_leg
@@ -343,7 +344,7 @@ async def test_hostname_uac_accepts_symmetric_rtp_from_selected_signaling_peer_o
             await trunk._connect_udp()
             trunk._ensure_receive_task()
             assert await trunk.register(timeout=1) == "registered"
-            assert _load_intercom_module("trunk_signaling").reuse_registered_trunk_flow(trunk, client)
+            assert _load_intercom_module("drivers.sip.trunk_signaling").reuse_registered_trunk_flow(trunk, client)
         assert await client.invite(target="peer", remote_host=nominal_host, remote_sip_port=signal_port,
             request_uri=f"sip:peer@{nominal_host}:{signal_port}", timeout=1) == "in_call"
         # Registered flow borrowing already pins its network target; the
@@ -352,11 +353,11 @@ async def test_hostname_uac_accepts_symmetric_rtp_from_selected_signaling_peer_o
         assert sip.parse_sip_uri(client.dialog.remote_uri).host == nominal_host
         assert client.dialog.remote_rtp_host == "127.0.0.2"
         assert client._resolved_signaling_target == ("127.0.0.1", signal_port)
-        peer = sip_bridge.dialog_rtp_peer(client.dialog)
+        peer = bridge_contract.dialog_rtp_peer(client.dialog)
         assert not peer.accepts_source_host("192.0.2.71")
         video_contract = replace(client.dialog, video_format=sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", clock_rate=90000),
             remote_video_rtp_host="127.0.0.2", remote_video_rtp_port=40002)
-        video_peer = sip_bridge.dialog_video_rtp_peer(video_contract)
+        video_peer = bridge_contract.dialog_video_rtp_peer(video_contract)
         assert video_peer.accepts_rtp_source_host("127.0.0.1")
         assert video_peer.accepts_rtcp_source_host("127.0.0.1")
         assert not video_peer.accepts_rtp_source_host("192.0.2.71")
@@ -411,7 +412,7 @@ async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_sour
         assert invite.remote_sdp == body
         fmt = invite.recv_format
         relay = sip_rtp_bridge.SipRtpRelay(
-            left_media=make_audio_leg(sip_bridge.invite_rtp_peer(invite), rtp_socket=bound_left),
+            left_media=make_audio_leg(bridge_contract.invite_rtp_peer(invite), rtp_socket=bound_left),
             right_media=make_audio_leg(sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1],
                 fmt.payload_type, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt), rtp_socket=bound_right),
         )

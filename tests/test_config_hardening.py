@@ -15,13 +15,16 @@ from tests.support.service_schemas import load_service_schemas
 
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = ROOT / "custom_components" / "voip_stack"
 CONFIG_FLOW = ROOT / "custom_components" / "voip_stack" / "config_flow.py"
-CONST = ROOT / "custom_components" / "voip_stack" / "const.py"
-SERVICES = ROOT / "custom_components" / "voip_stack" / "services.py"
+TRUNK_FORM = CONFIG_FLOW.parent / "ha/configuration/trunk_form.py"
+PHONE_FORM = CONFIG_FLOW.parent / "ha/configuration/phone_flow.py"
+CONST = ROOT / "custom_components" / "voip_stack" / "ha/configuration/const.py"
+SERVICES = ROOT / "custom_components" / "voip_stack" / "ha/services/services.py"
 SERVICES_YAML = ROOT / "custom_components" / "voip_stack" / "services.yaml"
 STRINGS = ROOT / "custom_components" / "voip_stack" / "strings.json"
 TRANSLATIONS = ROOT / "custom_components" / "voip_stack" / "translations"
-CONFIG = ROOT / "custom_components" / "voip_stack" / "config.py"
+CONFIG = ROOT / "custom_components" / "voip_stack" / "ha/configuration/config.py"
 INIT = ROOT / "custom_components" / "voip_stack" / "__init__.py"
 
 
@@ -124,16 +127,15 @@ def _load_disabled_trunk_data():
     selectors = ModuleType("homeassistant.helpers.selector")
     selectors.BooleanSelector = selectors.ObjectSelector = selectors.SelectSelector = object
     with patch.dict(sys.modules, {flow.__name__: flow, selectors.__name__: selectors}):
-        normalize_codec_form = _load_intercom_module("codec_policy_form").normalize_codec_form
+        normalize_codec_form = _load_intercom_module("ha.configuration.codec_policy_form").normalize_codec_form
 
-    config_tree = ast.parse(CONFIG_FLOW.read_text())
+    config_tree = ast.parse(TRUNK_FORM.read_text())
     helper = next(
         node
         for node in config_tree.body
         if isinstance(node, ast.FunctionDef) and node.name == "_disabled_trunk_data"
     )
-    const_namespace: dict[str, object] = {"__file__": str(CONST)}
-    exec(compile(CONST.read_text(), str(CONST), "exec"), const_namespace)
+    const_namespace = vars(_load_intercom_module("ha.configuration.const"))
     namespace = {
         "__name__": f"{PKG_NAME}.config_flow",
         "__package__": PKG_NAME,
@@ -145,7 +147,7 @@ def _load_disabled_trunk_data():
     exec(
         compile(
             ast.fix_missing_locations(ast.Module(body=[helper], type_ignores=[])),
-            str(CONFIG_FLOW),
+            str(TRUNK_FORM),
             "exec",
         ),
         namespace,
@@ -179,7 +181,7 @@ def test_disabled_trunk_uses_safe_defaults_for_empty_legacy_values(
 
 
 def test_trunk_password_config_field_is_masked() -> None:
-    source = CONFIG_FLOW.read_text()
+    source = TRUNK_FORM.read_text()
     trunk_step = source[source.index("async def async_step_trunk") :]
 
     assert "TextSelectorConfig" in source
@@ -220,7 +222,7 @@ def _service_description_field(document: dict, service: str, field: str) -> dict
         ("hangup", {"voip_stack"}),
         ("forward", {"voip_stack"}),
         ("set_dnd", {"voip_stack"}),
-        ("set_ha_softphone_settings", {"voip_stack"}),
+        ("set_account_settings", {"voip_stack"}),
     ],
 )
 def test_phone_service_pickers_expose_only_compatible_integrations(
@@ -298,7 +300,7 @@ def test_phone_actions_have_one_device_selector() -> None:
         "hangup",
         "forward",
         "set_dnd",
-        "set_ha_softphone_settings",
+        "set_account_settings",
     ):
         required = (
             {"destination": "Kitchen"}
@@ -431,15 +433,16 @@ def test_advanced_assist_context_is_opt_in_and_persisted_by_config_flow() -> Non
 
 def test_phone_and_assist_flows_share_one_complete_route_namespace() -> None:
     flow_source = CONFIG_FLOW.read_text()
-    shared_source = CONFIG_FLOW.with_name("config_validation.py").read_text()
+    shared_source = (COMPONENT / "ha/configuration/config_validation.py").read_text()
     mappings = shared_source[shared_source.index("def entry_route_mappings(") :]
     assert "entry_route_mappings as _entry_route_mappings" in flow_source
     assist_node = next(node for node in ast.walk(ast.parse(flow_source))
                        if isinstance(node, ast.AsyncFunctionDef) and node.name == "async_step_assist")
     assist = ast.get_source_segment(flow_source, assist_node)
-    phone_aliases = flow_source[
-        flow_source.index("    def _validate_aliases(") :
-        flow_source.index("    def _normalized_common(")
+    phone_source = PHONE_FORM.read_text()
+    phone_aliases = phone_source[
+        phone_source.index("    def _validate_aliases(") :
+        phone_source.index("    def _normalized_common(")
     ]
 
     assert "include_assist: bool = True" in mappings

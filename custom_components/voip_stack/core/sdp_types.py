@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from .audio_format import AudioFormat, PcmFormat
 from .imageattr import ImageAttributes
-from .media.codecs import CODECS
-from .media.payload_map import PayloadMap
+from .rtp_codecs import CODECS
+from .rtp_payload_map import PayloadMap
 
 
 class SdpError(ValueError):
@@ -198,21 +199,29 @@ class RemoteMediaTarget:
     @classmethod
     def from_section(
         cls,
-        section: dict | None,
+        section: Mapping[str, object] | None,
         *,
         rtcp_mux: bool | None = None,
     ) -> "RemoteMediaTarget":
         if section is None:
             return cls()
+        def number(value: object) -> int:
+            if not isinstance(value, (int, float, str, bytes, bytearray)):
+                raise TypeError("An SDP port or payload number must be numeric")
+            return int(value)
+
         rtp_host = str(section.get("connection_ip") or "")
-        rtp_port = int(section.get("media_port") or 0)
+        rtp_port = number(section.get("media_port") or 0)
         if not rtp_host or not 0 <= rtp_port <= 65535:
             raise SdpError("remote media section has an invalid RTP target")
         rtcp_host = str(section.get("rtcp_address") or rtp_host)
         raw_rtcp_port = section.get("rtcp_port")
-        rtcp_port = int(raw_rtcp_port or (rtp_port + 1 if rtp_port else 0))
+        rtcp_port = number(raw_rtcp_port or (rtp_port + 1 if rtp_port else 0))
         if not 0 <= rtcp_port <= 65535:
             raise SdpError("remote media section has an invalid RTCP target")
+        payload_order = section.get("payload_order") or ()
+        if not isinstance(payload_order, Iterable):
+            raise TypeError("SDP payload order must be iterable")
         return cls(
             rtp_host=rtp_host,
             rtp_port=rtp_port,
@@ -221,9 +230,7 @@ class RemoteMediaTarget:
             rtcp_mux=(
                 bool(section.get("rtcp_mux")) if rtcp_mux is None else bool(rtcp_mux)
             ),
-            payload_types=tuple(
-                int(item) for item in section.get("payload_order") or ()
-            ),
+            payload_types=tuple(number(item) for item in payload_order),
             connection_held=bool(section.get("connection_held")),
         )
 

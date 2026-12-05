@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from custom_components.voip_stack.browser_paging import BrowserPagingMedia, BROWSER_PAGING_PCM
+from custom_components.voip_stack.drivers.ws.paging import BROWSER_PAGING_PCM, BrowserPagingMedia
 
 pytestmark = pytest.mark.ha
 

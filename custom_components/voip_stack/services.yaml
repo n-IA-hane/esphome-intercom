@@ -411,6 +411,24 @@ answer:
       description: Select a specific concurrent call.
       collapsed: true
       fields:
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
           description: Select a specific call when more than one call is ringing.
@@ -449,8 +467,32 @@ decline:
           description: Optional configured line slot when selecting a managed physical SIP phone.
           selector:
             text: null
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
+          required: false
+          selector:
+            text: null
+        media_client_id:
+          name: Browser document
+          description: Internal browser document identity. When supplied, decline only this document's pending offer.
           required: false
           selector:
             text: null
@@ -670,6 +712,24 @@ transfer:
               filter:
               - integration: voip_stack
                 model: SIP account
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
           description: Only needed without a native VoIP call trigger.
@@ -709,6 +769,24 @@ set_deadline:
       description: Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection.
       collapsed: true
       fields:
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
           selector:
@@ -736,6 +814,24 @@ cancel_deadline:
       description: Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection.
       collapsed: true
       fields:
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
           selector:
@@ -813,6 +909,24 @@ route:
       description: Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection.
       collapsed: true
       fields:
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
           description: Pending SIP Call-ID from the route_requested Event Entity occurrence.
@@ -854,6 +968,24 @@ select_inbound_destination:
               filter:
               - integration: voip_stack
                 model: SIP trunk
+        expected_generation:
+          name: Call generation
+          description: Internal call generation captured when the command began.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        dial_id:
+          name: Dial attempt
+          description: Internal offer occurrence. A late result cannot affect a replacement attempt.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
         call_id:
           name: Call ID
           required: false
@@ -1277,8 +1409,8 @@ set_phone_settings:
           options: []
           custom_value: true
           mode: dropdown
-set_ha_softphone_settings:
-  name: Configure Home Assistant phone
+set_account_settings:
+  name: Configure account settings
   description: Set persistent account preferences. Ring membership updates the same native group records used by
     the group editor.
   fields:

@@ -102,7 +102,10 @@ def write_archive(members: list[tuple[str, bytes]], output: Path) -> None:
                 info.create_system = 3
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = (stat.S_IFREG | 0o644) << 16
-                archive.writestr(info, data)
+                # A supplied ZipInfo does not inherit ZipFile's compression
+                # level. Keep the promised level for these deterministic
+                # entries as well as their explicit timestamp and mode.
+                archive.writestr(info, data, compresslevel=9)
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)

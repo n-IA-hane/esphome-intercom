@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import importlib.util
 import sys
@@ -28,7 +31,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
@@ -37,15 +40,16 @@ def _load_module(name: str):
     return module
 
 
-_load_module("session_cleanup")
-endpoint_session = _load_module("endpoint_session")
-inbound_answer = _load_module("inbound_answer")
+_load_module("drivers.sip.session_cleanup")
+endpoint_session = _load_module('pbx.call.session')
+inbound_answer = _load_module("drivers.sip.inbound_answer")
+common_answer = _load_module("pbx.call.answer")
 
 
 class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
     async def test_success_claims_before_response_and_transfers_resources(self) -> None:
         events: list[str] = []
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         transaction = inbound_answer.AnswerTransaction(
             session,
             lambda status, reason, sdp: (
@@ -66,12 +70,12 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.committed)
         self.assertEqual(events, ["claim", "response:200:OK:answer"])
         self.assertEqual([resource.name for resource in session.resources], ["ports"])
-        await session.terminate(endpoint_session.TerminationIntent.from_external("remote_hangup"))
+        await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "remote_hangup"))
         self.assertEqual(events[-1], "ports:remote_hangup")
 
     async def test_stale_session_rolls_back_without_sending_response(self) -> None:
         events: list[str] = []
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         transaction = inbound_answer.AnswerTransaction(
             session,
             lambda *_args: not events.append("response"),
@@ -81,7 +85,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
             object(),
             lambda reason: events.append(f"ports:{reason}"),
         )
-        await session.terminate(endpoint_session.TerminationIntent.from_external("cancelled"))
+        await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "cancelled"))
 
         result = await transaction.commit("answer", claim=lambda: True)
 
@@ -91,7 +95,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_state_claim_rolls_back_prepared_resources(self) -> None:
         events: list[str] = []
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         transaction = inbound_answer.AnswerTransaction(
             session,
             lambda *_args: not events.append("response"),
@@ -109,7 +113,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_one_answer_can_commit_for_a_generation(self) -> None:
         events: list[str] = []
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
 
         first = inbound_answer.AnswerTransaction(
             session,
@@ -129,7 +133,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_resource_conflict_rolls_back_without_claim_or_response(self) -> None:
         events: list[str] = []
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         session.add_resource("socket", object(), lambda _reason: None)
         transaction = inbound_answer.AnswerTransaction(
             session,
@@ -152,7 +156,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_final_response_terminates_transferred_resources(self) -> None:
         events: list[str] = []
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         transaction = inbound_answer.AnswerTransaction(
             session,
             lambda *_args: False,
@@ -175,7 +179,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.phase, endpoint_session.SessionPhase.TERMINATED)
 
     async def test_confirmed_call_transfers_new_media_without_second_sip_answer(self):
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         self.assertTrue(session.claim_answer(session.token, lambda: True))
         sent = []
         transaction = inbound_answer.AnswerTransaction(session, lambda *args: sent.append(args))
@@ -185,7 +189,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.response_sent)
         self.assertEqual(sent, [])
         self.assertEqual([r.name for r in session.resources], ["new-media"])
-        await session.terminate(endpoint_session.TerminationIntent.from_external("test_done"))
+        await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, "test_done"))
 
     async def test_rollback_survives_repeated_waiter_cancellation(self) -> None:
         entered = asyncio.Event()
@@ -197,7 +201,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             finished.set()
 
-        session = endpoint_session.EndpointCallSession("call-1", 1)
+        session = endpoint_session.CallSession("call-1", 1)
         transaction = inbound_answer.AnswerTransaction(session, lambda *_args: True)
         transaction.add_resource("socket", object(), close)
         waiter = asyncio.create_task(transaction.rollback("cancelled"))
@@ -219,13 +223,32 @@ if __name__ == "__main__":
 
 
 class AnswerStateRollbackTest(unittest.IsolatedAsyncioTestCase):
+    async def test_common_answer_claim_cannot_confirm_a_sip_sibling_by_public_alias(self):
+        runtime = _load_module('pbx.runtime.registry').CallRegistry(allow_dark_sessions=True)
+        session = runtime.upsert('shared-public-id', state='ringing', owner='router',
+            source_endpoint_id='desk', dest_endpoint_id='published-winner')
+        runtime.observe_leg(session.call_id, session.call_id, kind=LegKind.SIP, role='caller',
+            state='connecting', sip_call_id=session.call_id, endpoint_id='desk')
+        sibling = session.legs[session.call_id]
+        try:
+            self.assertTrue(common_answer.claim_runtime_answer(runtime, session,
+                owner='bridge', source_endpoint_id='desk'))
+            self.assertIs(session.legs[session.call_id], sibling)
+            self.assertEqual(sibling.phase, endpoint_session.LegPhase.INVITING)
+            self.assertEqual(session.participants.dest_endpoint_id, 'published-winner')
+            # The existing SIP adapter may explicitly confirm its exact source.
+            inbound_answer.confirm_existing_caller_leg(runtime, session, session.call_id)
+            self.assertEqual(sibling.phase, endpoint_session.LegPhase.ANSWERED)
+        finally:
+            await runtime.shutdown()
+
     async def test_failed_claim_preserves_original_state_and_publishes_no_answer(self):
-        runtime_type = _load_module('pbx_runtime').SipEndpointRuntime
+        runtime_type = _load_module('pbx.runtime.registry').CallRegistry
         for raises in (False, True):
             with self.subTest(raises=raises):
                 runtime = runtime_type(allow_dark_sessions=True)
                 session = runtime.upsert('claim-failure', state='ringing', owner='router', callee='Original', source_endpoint_id='source')
-                runtime.observe_leg(session.call_id, session.call_id, role='caller', state='connecting',
+                runtime.observe_leg(session.call_id, session.call_id, kind=LegKind.SIP, role='caller', state='connecting',
                     sip_call_id=session.call_id, endpoint_id='source', generation=session.generation)
                 source_leg = session.legs[session.call_id]
                 invite = object()
@@ -252,45 +275,78 @@ class AnswerStateRollbackTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(seen, [])
                 self.assertIs(runtime.artifact_for(session.call_id, 'pending_invite'), invite)
                 self.assertEqual(len(closed), 1)
-                await session.terminate(endpoint_session.TerminationIntent.from_external('test_done'))
+                await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, 'test_done'))
 
 
     async def test_failed_final_response_publishes_no_confirmed_caller(self):
-        runtime = _load_module('pbx_runtime').SipEndpointRuntime(allow_dark_sessions=True)
+        runtime = _load_module('pbx.runtime.registry').CallRegistry(allow_dark_sessions=True)
         session = runtime.upsert('failed-source-answer', state='ringing', owner='router', source_endpoint_id='source')
-        runtime.observe_leg(session.call_id, session.call_id, role='caller', state='connecting',
+        runtime.observe_leg(session.call_id, session.call_id, kind=LegKind.SIP, role='caller', state='connecting',
             sip_call_id=session.call_id, endpoint_id='source', generation=session.generation)
         seen = []
         runtime.subscribe_state(seen.append)
         result = await inbound_answer.async_commit_runtime_answer(runtime, session.call_id, 'answer',
-            send_final_response=lambda *_args: False, response_context=object(), owner='bridge')
+            send_final_response=lambda *_args: False, owner='bridge')
         self.assertFalse(result.committed)
         self.assertEqual(result.reason, 'final_response_failed')
         self.assertFalse(session.live)
         self.assertTrue(all(item.state != 'in_call' for item in seen))
         self.assertEqual(session.legs[session.call_id].phase, endpoint_session.LegPhase.CLOSED)
 
+    async def test_source_answer_preserves_the_published_destination(self):
+        runtime = _load_module('pbx.runtime.registry').CallRegistry(allow_dark_sessions=True)
+        session = runtime.upsert('retained-pickup-source', state='connecting',
+            owner='bridge', endpoint_id='retained', source_endpoint_id='retained',
+            dest_endpoint_id='picker', target_endpoint_id='picker')
+        runtime.observe_leg(session.call_id, session.call_id, kind=LegKind.SIP, role='caller',
+            state='connecting', sip_call_id=session.call_id, endpoint_id='retained',
+            generation=session.generation)
+        runtime.observe_leg(session.call_id, 'browser:picker', kind=LegKind.SIP, role='callee',
+            state='in_call', endpoint_id='picker', generation=session.generation)
+        published = session.participants
+        legs = dict(session.legs)
+        result = await inbound_answer.async_commit_runtime_answer(runtime, session.call_id, '',
+            send_final_response=lambda *_args: self.fail('The retained source is already answered'),
+            owner='bridge', endpoint_id='retained',
+            source_endpoint_id='retained', response_already_sent=True)
+        self.assertTrue(result.committed)
+        self.assertEqual(session.participants, published)
+        self.assertEqual(session.legs, legs)
+        self.assertEqual(session.legs[session.call_id].phase, endpoint_session.LegPhase.ANSWERED)
+        self.assertTrue(common_answer.claim_runtime_answer(runtime, session,
+            owner='parking', endpoint_id='retained', source_endpoint_id='retained',
+            dest_endpoint_id=''))
+        self.assertEqual(session.participants.dest_endpoint_id, '')
+        self.assertEqual(session.participants.source_endpoint_id, 'retained')
+        self.assertEqual(session.legs, legs)
+        await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, 'test_done'))
+
     async def test_existing_caller_confirmation_preserves_held_closed_and_other_legs(self):
-        runtime = _load_module('pbx_runtime').SipEndpointRuntime(allow_dark_sessions=True)
+        runtime = _load_module('pbx.runtime.registry').CallRegistry(allow_dark_sessions=True)
         session = runtime.upsert('source-guard', state='ringing', owner='router', source_endpoint_id='source')
-        runtime.observe_leg(session.call_id, 'sibling', role='callee', state='ringing',
+        runtime.observe_leg(session.call_id, 'sibling', kind=LegKind.SIP, role='callee', state='ringing',
             sip_call_id='sibling', endpoint_id='destination', generation=session.generation)
         before = dict(session.legs)
         inbound_answer.confirm_existing_caller_leg(runtime, session, session.call_id)
         self.assertEqual(session.legs, before)
-        runtime.observe_leg(session.call_id, session.call_id, role='caller', state='connecting',
+        runtime.observe_leg(session.call_id, session.call_id, kind=LegKind.SIP, role='caller', state='connecting',
             sip_call_id=session.call_id, endpoint_id='source', generation=session.generation)
         source = session.legs[session.call_id]
-        for phase in (endpoint_session.LegPhase.HELD, endpoint_session.LegPhase.CLOSING, endpoint_session.LegPhase.CLOSED):
+        for phase, observation in (
+            (endpoint_session.LegPhase.HELD, endpoint_session.CallState.HELD),
+            (endpoint_session.LegPhase.CLOSING, endpoint_session.CallState.TERMINATING),
+            (endpoint_session.LegPhase.CLOSED, endpoint_session.CallState.TERMINATED),
+        ):
             with self.subTest(phase=phase):
-                source.phase, source.state = phase, phase.value
+                source.observe(observation, phase)
                 inbound_answer.confirm_existing_caller_leg(runtime, session, session.call_id)
-                self.assertEqual((source.phase, source.state), (phase, phase.value))
+                self.assertEqual((source.phase, source.state), (phase, observation))
                 self.assertEqual(session.legs['sibling'].state, 'ringing')
-        source.phase, source.state, source.sip_call_id = endpoint_session.LegPhase.INVITING, 'connecting', 'another-wire'
+        source.observe(endpoint_session.CallState.CONNECTING, endpoint_session.LegPhase.INVITING)
+        source.sip_call_id = 'another-wire'
         inbound_answer.confirm_existing_caller_leg(runtime, session, session.call_id)
         self.assertEqual(source.state, 'connecting')
         source.sip_call_id, source.endpoint_id = session.call_id, 'another-endpoint'
         inbound_answer.confirm_existing_caller_leg(runtime, session, session.call_id)
         self.assertEqual(source.state, 'connecting')
-        await session.terminate(endpoint_session.TerminationIntent.from_external('test_done'))
+        await session.terminate(legacy_intent_from(endpoint_session.TerminationIntent, 'test_done'))

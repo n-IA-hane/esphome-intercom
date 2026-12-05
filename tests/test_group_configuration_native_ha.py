@@ -1,6 +1,6 @@
 """Native group flows preserve ordered canonical membership and HA ownership."""
 
-from custom_components.voip_stack.fsm import TerminalReason
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
 
 
 import pytest
@@ -15,8 +15,8 @@ pytestmark = pytest.mark.ha
 
 
 def add_account(lab, username, **fields):
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
 
     row = ConfigSubentry(subentry_type="phone", title=username, unique_id="phone:" + username,
         data={"kind": "sip_account", "name": username, "username": username,
@@ -33,9 +33,35 @@ def prepare_flows(lab):
     prepare_frontend_dependency(lab.hass)
 
 
+async def test_group_refresh_reads_native_groups_once_for_all_accounts(phone_lab, monkeypatch):
+    from custom_components.voip_stack.ha.configuration import group_records
+    from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.group_memberships import sync_group_membership_projection
+
+    lab = phone_lab
+    add_account(lab, "desk", queues=["Support"], ring_group="Reception")
+    add_account(lab, "office", queues=["Support", "Escalation"])
+    reconcile_group_records(lab.hass, lab.entry)
+    reads = []
+    original = group_records.group_subentries
+
+    def counted(entry):
+        rows = original(entry)
+        reads.extend(row.subentry_id for row in rows)
+        return rows
+
+    monkeypatch.setattr(group_records, "group_subentries", counted)
+    sync_group_membership_projection(lab.hass, lab.entry)
+    assert len(reads) == len(set(reads)) == 3
+    assert lab.runtime.endpoints.require("desk").queues == ("Support",)
+    assert lab.runtime.endpoints.require("desk").ring_group == "Reception"
+    assert lab.runtime.endpoints.require("office").queues == ("Support", "Escalation")
+
+
 async def test_one_time_phone_declarations_become_the_single_group_owner(phone_lab):
-    from custom_components.voip_stack.group_config import group_records, reconcile_group_records
-    from custom_components.voip_stack.phone_queue_membership import iter_phone_memberships, project_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.group_memberships import iter_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_records import project_phone_memberships
 
     lab = phone_lab
     first, _ = add_account(lab, "First @ 100%", queues=["Support"], ring_group="Reception")
@@ -57,8 +83,8 @@ async def test_one_time_phone_declarations_become_the_single_group_owner(phone_l
 
 
 async def test_native_ring_editor_projects_policy_and_public_destinations(phone_lab):
-    from custom_components.voip_stack.dial_plan import RingPolicy
-    from custom_components.voip_stack.group_config import group_roster_entries
+    from custom_components.voip_stack.pbx.plan.dial_plan import RingPolicy
+    from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries
 
     lab = phone_lab
     prepare_flows(lab)
@@ -85,7 +111,7 @@ async def test_native_ring_editor_projects_policy_and_public_destinations(phone_
 
 
 async def test_queue_missing_device_remains_editable_and_uses_one_ordered_list(phone_lab):
-    from custom_components.voip_stack.group_config import group_records, normalize_group_data
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, normalize_group_data
 
     lab = phone_lab
     prepare_flows(lab)
@@ -115,7 +141,7 @@ async def test_queue_missing_device_remains_editable_and_uses_one_ordered_list(p
 
 
 async def test_paging_flow_owns_one_service_device_and_keeps_receiver_order(phone_lab):
-    from custom_components.voip_stack.paging_config import sync_paging_devices
+    from custom_components.voip_stack.ha.configuration.paging_config import sync_paging_devices
 
     lab = phone_lab
     prepare_flows(lab)
@@ -152,7 +178,7 @@ async def test_paging_flow_owns_one_service_device_and_keeps_receiver_order(phon
 async def test_paging_form_preserves_explicit_answer_window_and_can_restore_inheritance(phone_lab, saved):
     lab = phone_lab
     prepare_flows(lab)
-    from custom_components.voip_stack.paging_config import normalize_paging_group
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group
     add_account(lab, "Receiver")
     data = normalize_paging_group({"timeout": 120, "name": "Announcement", "members": ["Receiver"], "answer_timeout": saved})
     row = ConfigSubentry(subentry_type="paging", title="Announcement", unique_id="paging:" + data["paging_group_id"], data=data)
@@ -181,14 +207,14 @@ async def test_native_application_entities_follow_existing_owners_without_pollin
     from homeassistant.components.sensor import SensorEntity
     from homeassistant.helpers import entity_registry as er
     from custom_components.voip_stack import sensor, switch
-    from custom_components.voip_stack.call_queues import async_setup_queues
-    from custom_components.voip_stack.group_config import normalize_group_data, sync_group_devices
-    from custom_components.voip_stack.paging_config import normalize_paging_group, sync_paging_devices
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
-    from custom_components.voip_stack.service_entity import NativeServiceEntity
-    from custom_components.voip_stack.sip_registrar import SipAccount
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import async_setup_queues
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, sync_group_devices
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, sync_paging_devices
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
+    from custom_components.voip_stack.ha.entities.service_entity import NativeServiceEntity
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from .test_sip_account_username_identity_ha import register_client
 
     lab = phone_lab
@@ -238,7 +264,7 @@ async def test_native_application_entities_follow_existing_owners_without_pollin
         session = lab.runtime.sip.upsert("native-active-counter", state="ringing", owner="router")
         await lab.hass.async_block_till_done()
         assert pbx_counts["active_calls"].native_value == 1
-        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP))
+        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP))
         await lab.hass.async_block_till_done()
         assert pbx_counts["active_calls"].native_value == 0
         lab.registrar.enabled = True
@@ -276,7 +302,7 @@ async def test_native_application_entities_follow_existing_owners_without_pollin
 
 
 async def test_contact_ring_declarations_convert_once_to_public_group_members(phone_lab):
-    from custom_components.voip_stack.group_config import group_records, reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, reconcile_group_records
 
     lab = phone_lab
     add_account(lab, 'Operator', ring_group='Reception')
@@ -298,9 +324,9 @@ async def test_administrator_contact_import_consumes_group_commands_without_shad
     import json
     from unittest.mock import AsyncMock
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack.contact_config import contact_dicts
-    from custom_components.voip_stack.group_config import group_records, reconcile_group_records
-    from custom_components.voip_stack.phonebook_services import build_phonebook_service_handlers
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.group_config import group_records, reconcile_group_records
+    from custom_components.voip_stack.ha.services.phonebook_services import build_phonebook_service_handlers
 
     lab = phone_lab
     add_account(lab, 'Operator', ring_group='Reception')
@@ -323,7 +349,7 @@ async def test_administrator_contact_import_consumes_group_commands_without_shad
 
 
 async def test_group_namespace_rejects_exact_account_username_without_alphanumeric_alias_guess(phone_lab):
-    from custom_components.voip_stack.group_config import normalize_group_data, validate_group_namespace
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, validate_group_namespace
     lab = phone_lab
     add_account(lab, 'A-B')
     validate_group_namespace(lab.hass, lab.entry, normalize_group_data({'kind': 'ring', 'name': 'AB'}))
@@ -334,9 +360,9 @@ async def test_group_namespace_rejects_exact_account_username_without_alphanumer
 async def test_membership_actions_adapt_native_group_devices_and_reject_wrong_group_type(phone_lab):
     from homeassistant.core import ServiceCall
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack.group_config import normalize_group_data, sync_group_devices
-    from custom_components.voip_stack.paging_config import normalize_paging_group, sync_paging_devices
-    from custom_components.voip_stack.phone_queue_membership import async_set_phone_memberships_service
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, sync_group_devices
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, sync_paging_devices
+    from custom_components.voip_stack.ha.services.group_membership_commands import async_set_phone_memberships_service
 
     lab = phone_lab
     _phone, phone_device = add_account(lab, 'Operator')
@@ -366,8 +392,10 @@ async def test_membership_actions_adapt_native_group_devices_and_reject_wrong_gr
 
 async def test_registrar_activation_is_immediate_and_later_global_off_uses_same_live_owner(phone_lab, monkeypatch):
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import config_entry_runtime, phone_services, trunk_runtime
-    from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data
+    from custom_components.voip_stack.ha.composition import config_entry_runtime
+    from custom_components.voip_stack.ha.sip import trunk_runtime
+    from custom_components.voip_stack.ha.device import phone_services
+    from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sip_account_phone_data
 
     lab = phone_lab
     key = 'sip_registrar_enabled'

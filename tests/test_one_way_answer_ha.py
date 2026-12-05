@@ -1,5 +1,7 @@
 """One-way answers require only the local direction that will carry RTP."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 import json
 import struct
@@ -12,8 +14,8 @@ from custom_components.voip_stack.core.audio_format import (
 )
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 pytestmark = pytest.mark.ha
 
@@ -43,7 +45,7 @@ def test_public_answer_api_and_rtp_use_only_the_negotiated_direction(
         allocated.append(args[0])
         original(self, *args, **kwargs)
     monkeypatch.setattr(RtpPayloadEncoder, "__init__", record_encoder)
-    selected = sdp.negotiate_answer_directional(remote_answer, send, receive,
+    selected = media_inputs.negotiate_answer_directional(remote_answer, send, receive,
         local_offer_sdp=local_offer, codec_policy=CodecPolicy(audio=("L16",)))
     assert selected is not None
     assert bool(selected.send_formats) is (local_direction == "sendonly")

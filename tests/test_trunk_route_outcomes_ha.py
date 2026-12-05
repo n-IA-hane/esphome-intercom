@@ -1,19 +1,22 @@
 """Real trunk ingress preserves the selected route and its final SIP outcome."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 
 import pytest
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
 
@@ -21,14 +24,18 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.fixture(autouse=True)
-async def route_outcome_runtime(lab, monkeypatch):
-    from custom_components.voip_stack.ha_bindings import HaCardBindings
-    from custom_components.voip_stack.store import config_entry
+async def route_outcome_runtime(lab, hass_admin_user):
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     bindings = HaCardBindings(lab.hass, config_entry(lab.hass), lab.runtime, lambda _ids: None)
     lab.runtime.ha_bindings = bindings
+    lab.route_user = hass_admin_user
+    lab.route_documents = {}
     try:
-        yield bindings
+        async with AsyncExitStack() as stack:
+            lab.route_document_media = stack
+            yield bindings
     finally:
         await bindings.async_close()
 
@@ -36,9 +43,9 @@ async def route_outcome_runtime(lab, monkeypatch):
 async def initial_ha_account(lab, endpoint_id="default", *, bound=True):
     """Represent the canonical initial SIP account's configured HA adapter."""
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     name = lab.hass.config.location_name if endpoint_id == "default" else "Other HA"
     entry = config_entry(lab.hass)
@@ -50,13 +57,42 @@ async def initial_ha_account(lab, endpoint_id="default", *, bound=True):
         EndpointKind.SIP_ACCOUNT, username=endpoint_id, device_id="ha-" + endpoint_id)
     lab.runtime.endpoints.register(endpoint)
     if bound:
-        await lab.runtime.ha_bindings.async_set_popup_binding("fixture-user", "ha-account-" + endpoint_id, endpoint_id, True)
+        await lab.runtime.ha_bindings.async_set_popup_binding(lab.route_user.id, "ha-account-" + endpoint_id, endpoint_id, True)
+        await connect_route_document(lab, endpoint)
     recompute_account_availability(lab.hass)
     automation = [row for row in lab.roster if row.metadata.get("virtual_endpoint") == "automation"]
     lab.roster[:] = [*compose_directory_entries(lab.hass, [],
-        lab.calls.component("registrar").registered_roster_entries()), *automation]
+        _integration_services(lab.hass).get("registrar").registered_roster_entries()), *automation]
     lab.runtime.directory.replace(lab.roster)
     return endpoint
+
+
+async def connect_route_document(lab, endpoint):
+    from .native_document_test_inputs import register_documents
+
+    document_id = "route-card-" + endpoint.endpoint_id
+    await register_documents(lab, [endpoint], lab.route_user, [document_id])
+    lab.route_documents[endpoint.endpoint_id] = next(document
+        for document in lab.runtime.browser_documents.documents_for(endpoint.endpoint_id)
+        if document.document_id == document_id)
+
+
+async def answer_route_document(lab, endpoint, call_id):
+    from .document_media_test_inputs import connected_document, document_context
+
+    document = lab.route_documents[endpoint.endpoint_id]
+    command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
+        "device_id": endpoint.device_id, "call_id": call_id, "media_client_id": document.document_id,
+    }, context=document_context(lab.runtime, endpoint.endpoint_id, document.document_id), blocking=True))
+    try:
+        await lab.route_document_media.enter_async_context(connected_document(
+            lab, endpoint.endpoint_id, document.document_id, command=command, call_id=call_id))
+        await command
+    finally:
+        if not command.done():
+            command.cancel()
+        await asyncio.gather(command, return_exceptions=True)
+
 
 
 @asynccontextmanager
@@ -79,7 +115,7 @@ async def incoming(lab, transport, *, destination=None, dtmf=False, outbound_por
     lab.runtime.trunk_configs["outcomes"] = config
     lab.runtime.trunk_config = config
     lab.runtime.default_trunk_id = "outcomes"
-    lab.calls.adopt_component("trunk:outcomes", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:outcomes", provider, closer=provider.stop)
     caller = SipCallClient(local_ip="127.0.0.1", local_name="Provider caller", local_uri_user="101",
         local_sip_port=0, local_rtp_port=36540,
         supported_formats=[AudioFormat(16000, frame_ms=20)], signaling_transport=transport)
@@ -140,9 +176,9 @@ async def test_configured_missing_target_ends_404_without_ringing_initial_ha(lab
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])
 @pytest.mark.parametrize("dtmf", [False, True], ids=["direct", "dtmf"])
 async def test_disabled_selected_account_preserves_unavailable_instead_of_404(lab, transport, dtmf):
-    from custom_components.voip_stack.account_runtime import recompute_account_availability
-    from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     await initial_ha_account(lab)
     entry = config_entry(lab.hass)
@@ -177,7 +213,7 @@ async def test_deleted_initial_account_does_not_select_another_ha_phone(lab, tra
 
 @asynccontextmanager
 async def outgoing_provider_wire(lab, monkeypatch, transport):
-    from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+    from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
 
     provider_phone = lab.phones[1]
     def reject():
@@ -232,8 +268,8 @@ async def test_unknown_inbound_public_number_does_not_use_default_outgoing_provi
 @pytest.mark.parametrize("dtmf", [False, True], ids=["direct", "dtmf"])
 @pytest.mark.parametrize("selection", ["configured", "automation"])
 async def test_explicit_public_number_destination_can_use_outgoing_provider(lab, monkeypatch, transport, dtmf, selection):
-    from custom_components import voip_stack
-    from custom_components.voip_stack import services
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+    from custom_components.voip_stack.ha.services import services
     from custom_components.voip_stack.trigger import VoipCallTrigger
 
     await initial_ha_account(lab)
@@ -269,8 +305,8 @@ async def test_explicit_public_number_destination_can_use_outgoing_provider(lab,
 
 @pytest.mark.parametrize("existing", [{"trunk_inbound_default_target": "HA"}, {"trunk_inbound_default_target": ""}])
 async def test_trunk_form_preserves_default_when_initial_account_is_deleted(lab, existing):
-    from custom_components.voip_stack.config_flow import _trunk_target_choices
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.configuration.trunk_form import _trunk_target_choices
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     await initial_ha_account(lab, "other")
     assert lab.runtime.ha_bindings.has_binding("other")
@@ -287,8 +323,8 @@ async def test_trunk_form_preserves_default_when_initial_account_is_deleted(lab,
 async def test_selected_destination_preserves_peer_failure(
     lab, monkeypatch, transport, dtmf, selection, provisional, status, reason,
 ):
-    from custom_components import voip_stack
-    from custom_components.voip_stack import services
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
+    from custom_components.voip_stack.ha.services import services
     from custom_components.voip_stack.trigger import VoipCallTrigger
 
     await initial_ha_account(lab)

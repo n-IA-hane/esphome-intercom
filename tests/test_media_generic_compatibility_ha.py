@@ -7,7 +7,7 @@ from custom_components.voip_stack.core.audio_format import AudioFormat, HA_TRUNK
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media import negotiator
 from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
-from custom_components.voip_stack.peer_media_profile import resolve_peer_media_profile
+from custom_components.voip_stack.pbx.plan.peer_media_profile import resolve_peer_media_profile
 
 pytestmark = pytest.mark.ha
 

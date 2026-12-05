@@ -1,18 +1,20 @@
 """Configured SIP addresses retain phonebook policy and normal controller access."""
 
+from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import Unauthorized
 
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.router import resolve_ha_router, RouteAction, RouteReason
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteReason
 from .test_managed_phones_ha import (
     custom_integration_path as custom_integration_path,
-    phone_lab as phone_lab,
 )
 
 pytestmark = pytest.mark.ha
@@ -53,13 +55,13 @@ def test_unconfigured_or_modified_uri_remains_an_ad_hoc_destination(target):
 def test_saved_uri_enforces_disabled_and_ambiguous_contact_policy():
     contact = saved_contact()
     disabled = resolve_ha_router(contact.sip_uri, [replace(contact, enabled=False)])
-    assert disabled.status == 403
+    assert route_refusal_response(disabled).status == 403
     assert disabled.reason is RouteReason.TARGET_DISABLED
     other = replace(contact, id='another-door', name='Another door', enabled=False,
                     metadata={'sip_profile': 'different-policy'})
     for rows in ([contact, other], [other, contact]):
         ambiguous = resolve_ha_router(contact.sip_uri, rows)
-        assert ambiguous.status == 485
+        assert route_refusal_response(ambiguous).status == 485
         assert ambiguous.reason is RouteReason.AMBIGUOUS_DESTINATION
 
 
@@ -69,33 +71,88 @@ def test_saved_uri_enforces_disabled_and_ambiguous_contact_policy():
 ])
 @pytest.mark.parametrize('admin', [False, True])
 async def test_real_browser_dispatch_keeps_known_contact_access_and_ad_hoc_admin_gate(
-    phone_lab, monkeypatch, target, known, admin,
+    hass, hass_admin_user, target, known, admin,
 ):
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.trunk_selection import TrunkSelection
+    from homeassistant.auth.const import GROUP_ID_USER
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.composition.application_composition import compose_plan
+    from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
+    from custom_components.voip_stack.drivers.ws.frame_audio_port import FrameAudioPort
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.plan import RouteLaunch, StepKind
+    from .browser_document_test_inputs import connect_browser
+    from .plan_test_inputs import plan_runtime, close_plan
 
-    lab = phone_lab
     contact = saved_contact()
-    route = resolve_ha_router(target, [contact])
-    monkeypatch.setattr(lab.hass.auth, 'async_get_user', AsyncMock(return_value=SimpleNamespace(
-        id='controller', is_admin=admin)))
-    monkeypatch.setattr(softphone_originate, '_ha_advertise_host', AsyncMock(return_value='127.0.0.1'))
-    call = ServiceCall(lab.hass, 'voip_stack', 'call', {'destination': target},
-                       context=Context(user_id='controller'))
-    resolved = softphone_originate._BrowserCallResolution(
-        target=target, dialed_target=target, local_name='Browser', source_device_id='source',
-        config={'sip_port': 5060}, contacts=[contact], destination_device=None,
-        trunk_selection=TrunkSelection('', {}, None), trunk_ready=False, route=route,
-        browser_destination=None, routing_call_id=None, policy_endpoint_ids=(),
+    lab = plan_runtime(hass, (contact,))
+    user = (hass_admin_user if admin else
+        await hass.auth.async_create_user("Phone controller", group_ids=[GROUP_ID_USER]))
+    assert bool(user.is_admin) is admin
+    entity = er.async_get(hass).async_get_or_create(
+        "event", "voip_stack", "known-uri-caller", config_entry=lab.entry
     )
-    dispatch = softphone_originate._async_dispatch_browser_call_route(
-        call, resolved, endpoint_id='caller', browser_endpoint=None, force_ha_bridge=False)
-    if not known and not admin:
-        with pytest.raises(Unauthorized):
-            await dispatch
-    else:
-        destination = await dispatch
-        assert destination.route_uri == (contact.sip_uri if known else target)
-        assert destination.route.entry is (contact if known else None)
-    assert not lab.runtime.sip.sessions
+    endpoint = PhoneEndpoint(
+        endpoint_id="caller", name="Browser", username="caller", device_id="source",
+        kind="browser", availability="offline", entity_ids=frozenset({entity.entity_id}),
+    )
+    lab.runtime.endpoints.register(endpoint)
+    document_id = "known-uri-document"
+    bind_entry_documents(hass, lab.runtime)
+    connect_browser(lab.runtime, endpoint.endpoint_id, document_id=document_id, user_id=user.id)
+    captured = []
 
+    async def inspect_admitted_dial(execution, request):
+        # This is the composed Plan's Dial entry boundary. It observes the
+        # actual admitted source; it performs no SIP/media work or PBX policy.
+        assert execution.step.kind is StepKind.DIAL
+        decision = execution.step.decision
+        assert decision.sip_uri == (contact.sip_uri if known else target)
+        # PhoneDirectory owns/copies both stored rows and returned snapshots.
+        # Routing must preserve the configured value and policy, not the
+        # caller's pre-directory Python object.
+        assert decision.entry == (contact if known else None)
+        if known:
+            assert decision.entry is not contact
+            assert decision.entry.metadata is not contact.metadata
+            assert decision.entry.metadata["sip_profile"] == "dahua"
+            assert decision.reason is not RouteReason.DIRECT_URI
+        else:
+            assert decision.reason is RouteReason.DIRECT_URI
+        leg = request.source_driver.leg
+        assert request.session.legs[leg.leg_id] is leg
+        assert isinstance(document_audio_port(leg), FrameAudioPort)
+        assert request.participant.audio_leg is document_audio_port(leg)
+        grant = request.session.controllers.document_grant_for(leg.leg_id)
+        assert grant.leg is leg and grant.document_id == document_id and grant.user_id == user.id
+        assert not request.session.answer_committed
+        captured.append((execution, request))
+        return RouteLaunch(request.session, None)
+
+    lab.runtime.plan = compose_plan(hass, lab.resolver, "192.0.2.1", dial=inspect_admitted_dial)
+    call = ServiceCall(hass, "voip_stack", "call", {
+        "device_id": endpoint.device_id, "destination": target, "media_client_id": document_id,
+    }, context=Context(user_id=user.id))
+    try:
+        dispatch = softphone_originate.async_originate_browser_call(
+            call, endpoint_id=endpoint.endpoint_id,
+            browser_endpoint=lab.runtime.endpoints.require(endpoint.endpoint_id),
+        )
+        if not known and not admin:
+            with pytest.raises(Unauthorized):
+                await dispatch
+            assert not captured and not lab.calls.sessions
+        else:
+            result = await dispatch
+            assert len(captured) == 1
+            execution, request = captured[0]
+            assert result.call_id == request.session.call_id
+            assert execution.step.decision.sip_uri == (contact.sip_uri if known else target)
+            assert execution.step.decision.entry == (contact if known else None)
+            assert lab.calls.get_session(result.call_id) is request.session
+            assert not request.session.answer_committed
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+    finally:
+        await close_plan(lab)
+    assert not lab.runtime.sip.sessions
+    assert not lab.runtime.browser_documents.documents_for(endpoint.endpoint_id)

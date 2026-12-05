@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 from array import array
+from dataclasses import dataclass
 import importlib.util
+import inspect
 import socket
 import sys
 import types
@@ -104,7 +106,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = (PKG_DIR / ("core" if is_core else "") / Path(*name.split("."))).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
@@ -118,15 +120,17 @@ def _load_module(name: str):
     return module
 
 
-conference = _load_module("conference")
-endpoint_lifecycle = _load_module("endpoint_lifecycle")
+conference = _load_module("ha.composition.conference")
+mixer_room = _load_module("apps.conference.room")
+endpoint_lifecycle = _load_module("ha.composition.endpoint_lifecycle")
+runtime_composition = _load_module("ha.composition.runtime_composition")
 
 
 def _test_runtime_component(hass, key):
     runtime = getattr(hass, "runtime", None)
     sip = getattr(runtime, "sip", None)
     if sip is not None:
-        component = sip.component(key)
+        component = runtime.services.get(key)
         if component is not None:
             return component
     return hass.data.get("voip_stack", {}).get(key)
@@ -141,21 +145,28 @@ endpoint_lifecycle.conference_component = lambda hass: _test_runtime_component(
 endpoint_lifecycle.sip_endpoint_manager = lambda hass: _test_runtime_component(
     hass, "sip_endpoint"
 )
-endpoint_registry_module = _load_module("endpoint_registry")
-phone_endpoint = _load_module("phone_endpoint")
-runtime_data_module = _load_module("runtime_data")
-pbx_runtime_module = _load_module("pbx_runtime")
-trunk_runtime = _load_module("trunk_runtime")
+endpoint_registry_module = _load_module("pbx.account.endpoint_registry")
+phone_endpoint = _load_module("pbx.account.phone_endpoint")
+runtime_data_module = _load_module("ha.runtime.entry")
+pbx_runtime_module = _load_module('pbx.runtime.registry')
+trunk_runtime = _load_module("ha.sip.trunk_runtime")
 trunk_runtime.sip_trunk = lambda hass: _test_runtime_component(hass, "sip_trunk")
-sip_listener = _load_module("sip_listener")
-sip_client = _load_module("sip_client")
+sip_listener = _load_module("drivers.sip.sip_listener")
+sip_client = _load_module("drivers.sip.sip_client")
 sdp = _load_module("sdp")
 rtp = _load_module("rtp")
 voip_sip = _load_module("sip")
-const = _load_module("const")
-audio_media_leg = _load_module("audio_media_leg")
-media_leg = _load_module("media_leg")
-local_call_media = _load_module("local_call_media")
+const = _load_module("ha.configuration.const")
+audio_media_leg = _load_module("drivers.sip.audio_media_leg")
+media_stream = _load_module("drivers.sip.media_stream")
+local_call_media = _load_module("ha.media.local_call_media")
+audio_contract = _load_module("core.media.audio_contract")
+sip_calls = _load_module("drivers.sip.calls")
+participants = _load_module("pbx.bridge.participation")
+call_model = _load_module("pbx.call.session")
+call_phases = _load_module("pbx.call.phases")
+call_observations = _load_module("pbx.call.observations")
+plan = _load_module("pbx.plan.plan")
 
 
 class _FakeBus:
@@ -169,7 +180,7 @@ class _FakeBus:
 
 
 class _FakeHass:
-    def __init__(self, *, activate_calls: bool = True) -> None:
+    def __init__(self, *, activate_calls: bool = True, rtp_base: int | None = None) -> None:
         self.loop = asyncio.get_running_loop()
         endpoints = endpoint_registry_module.EndpointRegistry()
         endpoints.register(
@@ -181,44 +192,31 @@ class _FakeHass:
                 availability=phone_endpoint.EndpointAvailability.AVAILABLE,
             )
         )
-        self.data: dict = {const.DOMAIN: {"transport_config": {"sip_port": 5060, "rtp_port": _free_rtp_base()}}}
+        self.data: dict = {const.DOMAIN: {"transport_config": {"sip_port": 5060,
+            "rtp_port": _free_rtp_base() if rtp_base is None else rtp_base, "advertise_host": "127.0.0.1"}}}
+        self.wire_responses = []
         self.config = types.SimpleNamespace(location_name="HA")
         self.bus = _FakeBus()
         self.config_entries = types.SimpleNamespace(async_entries=lambda _domain: [])
-        self.runtime = types.SimpleNamespace(
+        self.runtime = runtime_data_module.VoipStackRuntime(
             transport_config=self.data[const.DOMAIN]["transport_config"],
-            trunk_configs={}, default_trunk_id="",
-            tasks=set(),
-            calls=None,
-            endpoints=endpoints,
-            directory=None,
-            preferred_phone_device_id="ha-softphone",
-            ha_bindings=None,
-            sip=None,
-            shutdown_task=None,
-            rtp_port_pool={},
-            next_rtp_port=0,
-            softphones={},
-            softphone_presence={},
-            sip_bridge_state={},
-            media=types.SimpleNamespace(
-                sessions_for=lambda _channel: {},
-                owners_for=lambda _channel: {},
-                identity_locks={},
-                transcoder=None,
-            ),
-            call_artifacts=types.SimpleNamespace(
-                named_task_count=lambda name: 0,
-            ),
-        )
+            assist_config={}, trunk_config={}, endpoints=endpoints, phones=None,
+            preferred_phone_device_id="ha-softphone")
+        entry = types.SimpleNamespace(runtime_data=self.runtime, subentries={}, data={
+            "service_timeouts": {"conference_sip_ringing_timeout": 0, "contact_step_timeout": 1}})
+        self.config_entries = types.SimpleNamespace(async_entries=lambda _domain: (entry,))
+        owner = runtime_composition.compose_call_runtime(self, self.runtime)
         if activate_calls:
-            endpoint_lifecycle.call_registry(self).activate()
+            owner.activate()
 
     def async_create_task(self, coro):
         return asyncio.create_task(coro)
 
     def async_create_background_task(self, coro, name, eager_start=True):
-        return asyncio.create_task(coro, name=name, eager_start=eager_start)
+        options = {"name": name}
+        if "eager_start" in inspect.signature(asyncio.create_task).parameters:
+            options["eager_start"] = eager_start
+        return asyncio.create_task(coro, **options)
 
 
 def _test_runtime(hass):
@@ -228,6 +226,7 @@ def _test_runtime(hass):
 runtime_data_module.require_runtime_data = _test_runtime
 runtime_data_module.runtime_data = _test_runtime
 endpoint_lifecycle.require_runtime_data = _test_runtime
+runtime_composition.require_runtime_data = _test_runtime
 
 
 def _free_rtp_base() -> int:
@@ -242,7 +241,7 @@ def _free_rtp_base() -> int:
 
 
 def _frame(value: int) -> bytes:
-    return array("h", [value] * (conference.CONFERENCE_FRAME_BYTES // 2)).tobytes()
+    return array("h", [value] * (mixer_room.CONFERENCE_FRAME_BYTES // 2)).tobytes()
 
 
 def _first_sample(frame: bytes) -> int:
@@ -265,13 +264,206 @@ def _install_browser_endpoints(hass: _FakeHass, *endpoint_ids: str):
             )
         )
     hass.runtime.endpoints = registry
-    endpoint_lifecycle.call_registry(hass).bind_endpoint_registry(registry)
+    runtime_data_module.call_runtime_artifacts(hass).bind_endpoint_registry(registry)
     return registry
 
 
 def _browser_lease(media, *, client_id="test-document"):
-    owner = _load_module("websocket_owner").MediaWebSocketOwner(client_id=client_id)
+    owner = _load_module("ha.web.websocket_owner").MediaWebSocketOwner(client_id=client_id)
     return media.acquire_document(owner, is_current=lambda: True)
+
+
+@dataclass(frozen=True)
+class _PcmSource:
+    audio_leg: object
+
+
+class _ReadyPcmDriver(participants.ParticipantDriver):
+    """Minimal ready PCM technology exercising the common application entry.
+
+    It owns an actual FrameAudioPort and one core CallLeg. These mixer tests
+    do not simulate browser permissions or READY; real document admission is
+    covered by the document/WS tests, independently of the room algorithm.
+    """
+
+    capabilities = frozenset({_load_module("pbx.call.leg_driver").DriverCapability.APPLICATION})
+
+    def __init__(self, registry, session, leg, port):
+        super().__init__(registry, session, leg)
+        self.source = _PcmSource(port)
+        self.answers = 0
+
+    async def acquire_source(self):
+        self.require_current()
+        return self.source
+
+    async def prepare_answer(self):
+        self.require_current()
+
+    async def answer(self, *, connected_party, route_kind, owner=None, media=None):
+        self.require_current()
+
+        def publish():
+            self.registry.transition(self.session.call_id, expected_control=self.session.control,
+                state="in_call", callee=connected_party, route_kind=route_kind, owner=owner)
+            self.registry.observe_leg(self.session.call_id, self.leg_id,
+                kind=self.leg.kind, role=self.leg.role, state="in_call", endpoint_id=self.endpoint_id)
+            return True
+
+        if self.session.answer_committed:
+            publish()
+        elif not self.session.claim_answer(self.session.token, publish):
+            raise RuntimeError("The PCM participant lost its answer admission")
+        self.answers += 1
+
+    def activate_membership(self):
+        self.require_current()
+
+
+def _pcm_participant(hass, *, call_id=None, endpoint_id="default"):
+    registry = runtime_data_module.call_runtime_artifacts(hass)
+    call_id = call_id or f"test-pcm:{uuid4().hex}"
+    session = registry.upsert(call_id, state="ringing", owner="router",
+        endpoint_id=endpoint_id, source_endpoint_id=endpoint_id, caller=endpoint_id)
+    assert registry.claim_endpoint(call_id, endpoint_id, role="caller")
+    port = _load_module("drivers.ws.frame_audio_port").FrameAudioPort(
+        input_format=mixer_room.CONFERENCE_FORMAT, output_format=mixer_room.CONFERENCE_FORMAT)
+    leg = call_model.CallLeg(f"test-pcm:{endpoint_id}", call_phases.LegKind.BROWSER,
+        endpoint_id=endpoint_id, role="caller", media_ports=(port,),
+        _observation=call_observations.CallState.RINGING)
+    driver = _ReadyPcmDriver(registry, session, leg, port)
+    leg.bind_driver(driver)
+    session.add_leg(leg)
+    registry.attach_leg_media(call_id, leg.leg_id, "audio", port)
+    return session, driver
+
+
+def _manager_for(owner):
+    if isinstance(owner, conference.ConferenceManager):
+        return owner
+    manager = conference.ConferenceManager(owner.hass, local_ip=owner.local_ip)
+    manager.rooms[owner.name] = owner
+    return manager
+
+
+async def _join_pcm(owner, *, call_id=None, endpoint_id="default", name=None):
+    manager = _manager_for(owner)
+    session, driver = _pcm_participant(manager.hass, call_id=call_id, endpoint_id=endpoint_id)
+    return await manager.join_participation(name or getattr(owner, "name", "Conference"),
+        session, driver, caller=endpoint_id)
+
+
+async def _pcm_media(room, *, call_id, endpoint_id="default"):
+    result = await _join_pcm(room, call_id=call_id, endpoint_id=endpoint_id)
+    assert result.disposition is plan.ApplicationDisposition.ACCEPTED
+    return result.application.media
+
+
+def _source_participant(hass, invite):
+    registry = runtime_data_module.call_runtime_artifacts(hass)
+    session = registry.get_session(invite.call_id)
+    if session is None:
+        session = registry.upsert(invite.call_id, state="ringing", owner="router",
+            caller=invite.caller, callee=invite.target)
+    if invite.call_id not in session.legs:
+        registry.observe_leg(session.call_id, invite.call_id, kind=call_phases.LegKind.SIP, role="caller",
+            state="in_call" if session.answer_committed else "ringing",
+            sip_call_id=invite.call_id)
+    registry.set_pending_invite(session.call_id, invite)
+    driver = session.legs[invite.call_id].driver
+    driver.bind_incoming_contract(invite)
+    return session, driver
+
+
+async def _join_source(owner, invite, *, name=None):
+    manager = _manager_for(owner)
+    session, driver = _source_participant(manager.hass, invite)
+    return await manager.join_participation(name or getattr(owner, "name", "Conference"),
+        session, driver, caller=invite.caller)
+
+
+async def _join_outgoing(owner, client, reservation, *, role="manual"):
+    manager = _manager_for(owner)
+    registry = runtime_data_module.call_runtime_artifacts(manager.hass)
+    session = registry.get_session(client.dialog_ids.call_id)
+    if session is None:
+        session = registry.upsert(client.dialog_ids.call_id, state="calling", owner="router")
+    sip_calls.attach_sip_client(registry, session.call_id, client.dialog_ids.call_id,
+        client, role="caller", state="in_call")
+    driver = sip_calls.client_leg_for(registry, client).driver
+    try:
+        return await manager.join_participation(getattr(owner, "name", "Conference"),
+            session, driver, caller="Desk", role=role)
+    finally:
+        reservation.release()
+
+
+def _invite_documents(manager, owner, members):
+    """Use production invitation policy, candidate admission and document Dial."""
+    ringing = _load_module("ha.composition.conference_ringing")
+    outbound = _load_module("drivers.ws.dial")
+    data = manager.hass.runtime
+    data.services.adopt("conference_manager", manager, closer=manager.close)
+    for endpoint_id in members:
+        data.browser_documents.acquire(endpoint_id, f"document-{endpoint_id}", object(), "test-user")
+
+    def documents(member, _peers, _entries):
+        endpoint = data.endpoints.require(member)
+        return tuple(outbound.BrowserLeg(member, member, endpoint.name, endpoint.device_id,
+            media_client_id=row.document_id, presence_token=row.token, presence_record=row)
+            for row in data.browser_documents.documents_for(member))
+
+    def no_network_offer(**_kwargs):
+        raise AssertionError("A document-only account must not allocate a SIP offer")
+
+    runtime = ringing.ConferenceRingRuntime(manager.hass, data.transport_config, "127.0.0.1",
+        documents, no_network_offer, lambda member, _peers, _entries: data.endpoints.get(member))
+    entry = _load_module("pbx.plan.roster").RosterEntry("Conference", metadata={"group_type": "conference", "ring_members": members})
+    return owner.create_task(ringing.async_ring_conference_members(runtime,
+        room_name="Conference", caller=owner.caller, source_host="", entry=entry,
+        peers=[], roster_entries=[], owner_call_id=owner.call_id), name="conference-invites")
+
+
+async def _pending_documents(manager, invitation, members):
+    registry = runtime_data_module.call_runtime_artifacts(manager.hass)
+    async with asyncio.timeout(1):
+        while True:
+            found = {session.participants.dest_endpoint_id: session
+                for session in registry.sessions.values()
+                if session.participants.dest_endpoint_id in members
+                and session.artifacts.dial_attempt is not None
+                and session.artifacts.dial_attempt.offers.pending}
+            if set(found) == set(members):
+                return found
+            if invitation.done():
+                invitation.result()
+                raise AssertionError("Invitation ended before its document offers appeared")
+            await asyncio.sleep(0)
+
+
+async def _answer_document(hass, session, endpoint_id):
+    dial = session.artifacts.dial_attempt
+    document_id = f"document-{endpoint_id}"
+    choice = _load_module("pbx.call.route_selection").RouteChoice(action="answer_ha",
+        endpoint_id=endpoint_id, media_client_id=document_id, status=200)
+    assert dial.offers.respond(choice)
+    registry = runtime_data_module.call_runtime_artifacts(hass)
+    async with asyncio.timeout(1):
+        while (descriptor := registry.resource_for(session.call_id,
+                f"softphone_media_endpoint:{endpoint_id}")) is None:
+            await asyncio.sleep(0)
+        assert not session.answer_committed
+        socket = object()
+        descriptor["browser_playback"].attach(socket)
+        descriptor["browser_playback"].ready(socket)
+        await dial.offers.wait_for_adoption(endpoint_id, document_id)
+    assert session.answer_committed
+    return descriptor["frame_audio"]
+
+
+def _answer_sdp(hass, call_id):
+    return next(answer for identity, status, answer in reversed(hass.wire_responses)
+        if identity == call_id and status == 200)
 
 
 async def _wait_for_sample(lease, expected: int) -> bytes:
@@ -310,54 +502,78 @@ def _add_sip_member(room, call_id, *, fmt=None, recv_formats=(),
                     lease=None, transport=None):
     """Attach the real media engine and call owner without starting a clock.
 
-    Tests which exercise UDP use ``room.join``. These focused clock/cleanup
+    Tests which exercise UDP use ``join_participation``. These clock/cleanup
     cases retain the actual codecs, RTP admission, attachment and CallLeg
     lifetime while controlling only the datagram transport and mixer task.
     """
     fmt = fmt or sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-    contract = local_call_media.LocalAudioContract(
+    contract = audio_contract.LocalAudioContract(
         call_id=call_id, remote_rtp_host="127.0.0.1", remote_rtp_port=40000,
         source_host="127.0.0.1", send_format=fmt, recv_format=fmt,
         recv_formats=recv_formats, local_audio_direction=direction,
         remote_audio_connection_held=held,
     )
-    stream = media_leg.MediaStream(40002, lease=lease)
+    stream = media_stream.MediaStream(40002, lease=lease)
     stream.rtp_transport = transport or _MemoryDatagramTransport()
+    registry = runtime_data_module.call_runtime_artifacts(room.hass)
+    session = registry.upsert(call_id, state="in_call", owner="conference")
+    if client is not None:
+        signaling = sip_client.SipCallClient(local_ip="127.0.0.1", local_name="Desk", local_sip_port=5060,
+            local_rtp_port=stream.local_port, call_id=call_id)
+        signaling.dialog = sip_client.SipDialog(target="Conference", remote_host="127.0.0.1",
+            remote_sip_port=5060, remote_rtp_host=contract.remote_rtp_host,
+            remote_rtp_port=contract.remote_rtp_port, local_rtp_port=stream.local_port,
+            call_id=call_id, local_uri="sip:Desk@127.0.0.1",
+            remote_uri="sip:Conference@127.0.0.1", send_format=fmt, recv_format=fmt,
+            recv_formats=recv_formats, local_audio_direction=direction,
+            remote_audio_connection_held=held)
+        # The driver adopts the complete accepted dialog. Use those same
+        # facts for its permanent audio stream, including DTMF and RTCP.
+        contract = _load_module("drivers.sip.audio_contract").audio_contract_from_negotiated(signaling.dialog)
+        signaling.terminate, signaling.close = client.terminate, client.close
+        sip_calls.attach_sip_client(registry, call_id, call_id, signaling,
+            role="caller", state="in_call")
+    else:
+        registry.observe_leg(call_id, call_id, kind=call_phases.LegKind.SIP, role="caller", state="in_call",
+            sip_call_id=call_id)
     media = audio_media_leg.AudioMediaLeg(contract, stream)
     stream.prepare_consumer(media, media.receive_rtp, media.receive_rtcp).commit()
-    session = room._admit_session(call_id)
-    room._own_media(call_id, media, control=session.control, client=client)
-    member = conference._ConferenceLeg(
+    registry.attach_leg_media(call_id, call_id, "audio", media)
+    application = conference.ConferenceApplication(session, room,
+        session.legs[call_id].driver, media)
+    session.add_resource(application.resource_name, application, application.close,
+        stage=call_model.CleanupStage.MEDIA)
+    session.control.bind_application(application)
+    application.control = session.control
+    application.commit_receipt = _load_module("pbx.call.application_receipt").ApplicationCommitReceipt.capture(
+        session, application, media=media)
+    member = mixer_room.ConferenceLeg(
         call_id=call_id, caller="Desk", role="manual", media=media, control=session.control,
+        call=conference.ApplicationCall(application),
     )
-    member.attachment = media.connect_pcm(
-        member, lambda pcm, _format: room._receive_pcm(member, pcm),
-        pcm_format=conference.CONFERENCE_FORMAT,
-        on_discontinuity=lambda: room._clear_input(member),
-    )
-    room.legs[call_id] = member
+    room._connect_member(member)
     return member
 
 
 class ConferenceMixerTest(unittest.TestCase):
     def test_mix_frames_is_n_minus_one(self) -> None:
-        out = conference.mix_frames([_frame(1000), _frame(2000), _frame(-500)])
+        out = mixer_room.mix_frames([_frame(1000), _frame(2000), _frame(-500)])
         self.assertEqual([_first_sample(frame) for frame in out], [1500, 500, 3000])
 
     def test_mix_frames_scales_only_when_sum_exceeds_int16(self) -> None:
-        out = conference.mix_frames([_frame(30000), _frame(30000), _frame(30000)])
+        out = mixer_room.mix_frames([_frame(30000), _frame(30000), _frame(30000)])
         self.assertEqual([_first_sample(frame) for frame in out], [32767, 32767, 32767])
 
     def test_mix_frames_clips_two_participant_sum(self) -> None:
-        out = conference.mix_frames([_frame(32767), _frame(-32768)])
+        out = mixer_room.mix_frames([_frame(32767), _frame(-32768)])
         self.assertEqual([_first_sample(frame) for frame in out], [-32768, 32767])
 
     def test_mix_frames_single_talker_is_unity_gain(self) -> None:
-        out = conference.mix_frames([_frame(30000), _frame(0), _frame(0)])
+        out = mixer_room.mix_frames([_frame(30000), _frame(0), _frame(0)])
         self.assertEqual([_first_sample(frame) for frame in out], [0, 30000, 30000])
 
     def test_bad_length_is_silence(self) -> None:
-        out = conference.mix_frames([_frame(1000), b""])
+        out = mixer_room.mix_frames([_frame(1000), b""])
         self.assertEqual([_first_sample(frame) for frame in out], [0, 1000])
 
 
@@ -367,12 +583,22 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(registry, "async_get", return_value=types.SimpleNamespace(
             async_get_entity_id=lambda *_args: None)))
         self.enterContext(patch.object(sys.modules["homeassistant.helpers"], "entity_registry", registry, create=True))
+        devices = sys.modules["homeassistant.helpers.device_registry"]
+        self.enterContext(patch.object(devices, "async_get", return_value=types.SimpleNamespace(
+            async_get=lambda _device_id: None)))
+        self.enterContext(patch.object(sys.modules["homeassistant.helpers"], "device_registry", devices, create=True))
+        def respond(hass, call_id, status, _phrase, **kwargs):
+            hass.wire_responses.append((call_id, status, kwargs.get("answer_sdp", "")))
+            return True
+        self.enterContext(patch.object(_load_module("ha.sip.signaling"),
+            "send_final_response", side_effect=respond))
 
     async def test_membership_occurrences_do_not_fail_a_live_browser_call(self) -> None:
         hass = _FakeHass()
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        call_id, _media = manager.start_ha_softphone("Conference")
-        registry = endpoint_lifecycle.call_registry(hass)
+        result = await _join_pcm(manager)
+        call_id = result.application.session.call_id
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         session = registry.get_session(call_id)
         try:
             occurrences = [payload for event_type, payload in hass.bus.events
@@ -380,7 +606,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([event["event"] for event in occurrences],
                 ["conference_started", "conference_participant_joined"])
             self.assertTrue(all(event["type"] == event["event"] for event in occurrences))
-            self.assertTrue(all(_load_module("automation_routing").automation_event_type(event)
+            self.assertTrue(all(_load_module("ha.automation.automation_routing").automation_event_type(event)
                 == "application_occurrence" for event in occurrences))
             self.assertTrue(all(event["state"] == "in_call" for event in occurrences))
             self.assertTrue(all(event["generation"] == session.generation for event in occurrences))
@@ -397,14 +623,14 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("state", ended[0])
         self.assertNotIn("call_id", ended[0])
         self.assertNotIn("terminal_reason", ended[0])
-        self.assertEqual(_load_module("automation_routing").automation_event_type(ended[0]),
+        self.assertEqual(_load_module("ha.automation.automation_routing").automation_event_type(ended[0]),
             "application_occurrence")
 
     async def test_lifecycle_publisher_rejects_application_labels_before_side_effects(self) -> None:
         hass = _FakeHass()
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         session = registry.upsert("still-live", state="ringing", owner="router")
-        events = _load_module("call_events")
+        events = _load_module("ha.presentation.call_events")
         before = list(hass.bus.events)
         snapshot = session.committed_state
         for label in ("conference_participant_joined", "arbitrary_application_event"):
@@ -414,23 +640,23 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(session.committed_state, snapshot)
         self.assertFalse(session.event_context.terminal_summary_claimed)
         await registry.request_termination(session.call_id,
-            _load_module("endpoint_session").TerminationIntent(conference.TerminalReason.LOCAL_HANGUP))
+            _load_module('pbx.call.session').TerminationIntent(conference.TerminalReason.LOCAL_HANGUP))
 
     async def test_application_occurrence_reads_committed_leg_after_batch(self) -> None:
         hass = _FakeHass()
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         session = registry.upsert("member", state="ringing", owner="router")
-        registry.observe_leg(session.call_id, "browser:default", role="callee",
+        registry.observe_leg(session.call_id, "browser:default", kind=call_phases.LegKind.SIP, role="callee",
             endpoint_id="default", state="ringing", generation=session.generation)
-        events = _load_module("call_events")
+        events = _load_module("ha.presentation.call_events")
         before = len(hass.bus.events)
-        policy = _load_module("phone_policy_runtime")
+        policy = _load_module("ha.automation.phone_policy_runtime")
         with patch.object(policy, "apply_phone_policy_state") as apply_policy:
             with registry.state_operation():
-                events.fire_call_occurrence(hass, "membership_changed", scope="application",
+                _load_module("ha.presentation.occurrence_events").fire_call_occurrence(hass, "membership_changed", scope="application",
                     call_id=session.call_id, endpoint_id="default", details={"room": "Conference"})
                 self.assertEqual(len(hass.bus.events), before)
-                registry.observe_leg(session.call_id, "browser:default", role="callee",
+                registry.observe_leg(session.call_id, "browser:default", kind=call_phases.LegKind.SIP, role="callee",
                     endpoint_id="default", state="in_call", generation=session.generation)
             self.assertFalse(any(call.args[1].get("event") == "membership_changed"
                 for call in apply_policy.call_args_list))
@@ -443,7 +669,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published[0]["sequence"], session.committed_state.sequence)
         self.assertFalse(session.event_context.terminal_summary_claimed)
         await registry.request_termination(session.call_id,
-            _load_module("endpoint_session").TerminationIntent(conference.TerminalReason.LOCAL_HANGUP))
+            _load_module('pbx.call.session').TerminationIntent(conference.TerminalReason.LOCAL_HANGUP))
 
     @staticmethod
     def _invite(*, call_id: str = "source-call"):
@@ -470,105 +696,103 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         hass = _FakeHass()
         endpoints = _install_browser_endpoints(hass, "kitchen", "hall")
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        original_reserve = manager._reserve_ha_call
+        result = await _join_source(manager, self._invite())
+        owner = result.application.session
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        admit = registry.upsert
         reservations = 0
-
         def fail_second_reservation(*args, **kwargs):
             nonlocal reservations
             reservations += 1
             if reservations == 2:
                 raise RuntimeError("simulated reservation failure")
-            return original_reserve(*args, **kwargs)
-
-        manager._reserve_ha_call = fail_second_reservation
-        with self.assertRaisesRegex(RuntimeError, "reservation failure"):
-            await manager.join(
-                self._invite(),
-                types.SimpleNamespace(name="Conference", id="Conference"),
-                ring_endpoint_ids=("kitchen", "hall"),
-            )
-
-        registry = endpoint_lifecycle.call_registry(hass)
-        await _wait_call_cleanup(registry)
-        self.assertFalse(manager.rooms)
-        self.assertFalse(manager.ha_calls)
-        self.assertFalse(registry.sessions)
-        self.assertFalse(registry.endpoint_claims_snapshot())
-        self.assertFalse(endpoints.require("kitchen").active_call_id)
-        self.assertFalse(endpoints.require("hall").active_call_id)
+            return admit(*args, **kwargs)
+        try:
+            with patch.object(registry, "upsert", fail_second_reservation):
+                task = _invite_documents(manager, owner, ("kitchen", "hall"))
+                with self.assertRaisesRegex(RuntimeError, "reservation failure"):
+                    await task
+            self.assertEqual(set(registry.sessions), {owner.call_id})
+            self.assertEqual(set(manager.rooms["Conference"].legs), {owner.call_id})
+            self.assertTrue(owner.live)
+            self.assertFalse(registry.endpoint_claims_snapshot())
+            self.assertFalse(endpoints.require("kitchen").active_call_id)
+            self.assertFalse(endpoints.require("hall").active_call_id)
+        finally:
+            await manager.close()
+            await registry.shutdown()
 
     async def test_conference_state_publication_failure_releases_all_claims(self) -> None:
         hass = _FakeHass()
         endpoints = _install_browser_endpoints(hass, "kitchen", "hall")
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        room = conference.ConferenceRoom(
-            hass,
-            name="Conference",
-            local_ip="127.0.0.1",
-        )
-        manager.rooms[room.name] = room
-        original_publish = room._set_softphone_ringing
-        publications = 0
-
-        def fail_second_publication(*args, **kwargs):
-            nonlocal publications
-            publications += 1
-            if publications == 2:
-                raise RuntimeError("simulated state publication failure")
-            return original_publish(*args, **kwargs)
-
-        room._set_softphone_ringing = fail_second_publication
-        with self.assertRaisesRegex(RuntimeError, "state publication failure"):
-            manager.ring_ha_endpoints(
-                "Conference",
-                ("kitchen", "hall"),
-                caller="Door",
-            )
-
-        registry = endpoint_lifecycle.call_registry(hass)
-        await _wait_call_cleanup(registry)
-        self.assertFalse(manager.ha_calls)
-        self.assertFalse(registry.sessions)
+        result = await _join_source(manager, self._invite())
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        owner = result.application.session
+        task = _invite_documents(manager, owner, ("kitchen", "hall"))
+        try:
+            pending = await _pending_documents(manager, task, ("kitchen", "hall"))
+            # Document publication is one outer transaction. A failure withdraws
+            # that candidate without cancelling the other account's Dial.
+            snapshot = registry.capture_view_facts
+            def fail_hall(session):
+                if session is pending["hall"] and registry.resource_for(session.call_id,
+                        "softphone_media_endpoint:hall") is not None:
+                    raise RuntimeError("simulated state publication failure")
+                return snapshot(session) if snapshot is not None else ((), ())
+            with patch.object(registry, "capture_view_facts", fail_hall):
+                dial = pending["hall"].artifacts.dial_attempt
+                self.assertTrue(dial.offers.respond(_load_module("pbx.call.route_selection").RouteChoice(
+                    action="answer_ha", endpoint_id="hall", media_client_id="document-hall")))
+                await asyncio.wait_for(pending["hall"].terminated.wait(), 1)
+            self.assertFalse(endpoints.require("hall").active_call_id)
+            self.assertEqual(endpoints.require("kitchen").active_call_id, pending["kitchen"].call_id)
+            self.assertTrue(pending["kitchen"].live and owner.live)
+            self.assertIsNone(registry.resource_for(pending["hall"].call_id, "softphone_media_endpoint:hall"))
+            await _answer_document(hass, pending["kitchen"], "kitchen")
+            await asyncio.wait_for(task, 1)
+            self.assertEqual(set(manager.rooms["Conference"].legs), {owner.call_id, pending["kitchen"].call_id})
+        finally:
+            await manager.close()
+            await registry.shutdown()
+            await asyncio.gather(task, return_exceptions=True)
         self.assertFalse(registry.endpoint_claims_snapshot())
-        self.assertFalse(room._ha_softphone_announced)
-        self.assertFalse(endpoints.require("kitchen").active_call_id)
-        self.assertFalse(endpoints.require("hall").active_call_id)
-        self.assertEqual(
-            hass.runtime.softphones["kitchen"]["state"],
-            "idle",
-        )
 
     async def test_conference_leg_failure_does_not_leave_empty_room_or_claim(self) -> None:
         hass = _FakeHass()
         endpoints = _install_browser_endpoints(hass, "kitchen")
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        room = conference.ConferenceRoom(
-            hass,
-            name="Conference",
-            local_ip="127.0.0.1",
-        )
-        manager.rooms[room.name] = room
-
-        def fail_add(*args, **kwargs):
-            raise RuntimeError("simulated HA leg failure")
-
-        room.add_browser_leg = fail_add
-        with self.assertRaisesRegex(RuntimeError, "HA leg failure"):
-            manager.start_ha_softphone("Conference", endpoint_id="kitchen")
-
-        registry = endpoint_lifecycle.call_registry(hass)
-        await _wait_call_cleanup(registry)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        session, driver = _pcm_participant(hass, endpoint_id="kitchen")
+        port = driver.source.audio_leg
+        def fail_add(*_args, **_kwargs):
+            raise RuntimeError("simulated member attachment failure")
+        with patch.object(conference.ConferenceRoom, "_connect_member", fail_add):
+            with self.assertRaisesRegex(RuntimeError, "attachment failure"):
+                await manager.join_participation("Conference", session, driver)
         self.assertFalse(manager.rooms)
-        self.assertFalse(manager.ha_calls)
+        self.assertIsNone(port.attachment)
+        self.assertFalse(session.answer_committed)
+        self.assertFalse(any(resource.name.startswith("conference_application:")
+            for resource in session.resources))
+        # The input Call remains with its caller until the failed Plan step is
+        # terminated; the room must not invent a second lifetime or a claim.
+        await registry.request_termination(session.call_id,
+            call_model.TerminationIntent(conference.TerminalReason.APPLICATION_FAILED))
         self.assertFalse(registry.sessions)
         self.assertFalse(registry.endpoint_claims_snapshot())
         self.assertFalse(endpoints.require("kitchen").active_call_id)
+        self.assertTrue(port.closed)
 
     async def test_dtx_silence_keeps_the_participant_until_dialog_termination(self) -> None:
         hass = _FakeHass()
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
-        media = room.add_browser_leg(call_id="silent", endpoint_id="default")
+        media = await _pcm_media(room, call_id="silent")
         output = _browser_lease(media)
+        # Install the synthetic clock before starting its mixer. The ordinary
+        # join has already scheduled a tick with the real monotonic epoch.
+        room._task.cancel()
+        await asyncio.gather(room._task, return_exceptions=True)
         now = 1.0
 
         def clock():
@@ -576,11 +800,11 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             now += 11.0
             return now
 
-        with patch.object(conference, "time", types.SimpleNamespace(monotonic=clock)):
-            mixer = room._task
+        with patch.object(mixer_room, "time", types.SimpleNamespace(monotonic=clock)):
+            mixer = room._task = asyncio.create_task(room._mix_loop())
             try:
                 for _ in range(3):
-                    self.assertEqual(await asyncio.wait_for(output.receive(), .5), bytes(conference.CONFERENCE_FRAME_BYTES))
+                    self.assertEqual(await asyncio.wait_for(output.receive(), .5), bytes(mixer_room.CONFERENCE_FRAME_BYTES))
                 self.assertGreater(now, 30)
                 self.assertIn("silent", room.legs)
                 self.assertFalse(room._closed)
@@ -632,11 +856,14 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await room._dispose_leg(leg, reason=conference.TerminalReason.COMPLETED)
 
     async def test_leg_disposal_closes_client_even_when_terminate_fails(self) -> None:
-        hass = _FakeHass()
+        hass = _FakeHass(rtp_base=40002)
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
         calls: list[str] = []
 
         class Client:
+            async def wait_for_dialog_termination(self):
+                await asyncio.Future()
+
             async def terminate(self) -> None:
                 calls.append("terminate")
                 raise RuntimeError("signaling path failed")
@@ -675,6 +902,12 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         test = self
 
         class Listener:
+            active_dialogs = {"inbound": object()}
+            pending_invites = {}
+
+            def invite_for_call(self, call_id):
+                return None
+
             async def async_send_bye(self, call_id):
                 calls.append(f"signal:{call_id}")
                 test.assertFalse(leg.media.closed)
@@ -682,8 +915,8 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 test.assertNotIn("release", calls)
                 return True
 
-        registry = endpoint_lifecycle.call_registry(hass)
-        registry.attach_component("udp_listener", Listener())
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        hass.runtime.services.attach("udp_listener", Listener())
         registry.activate()
         leg = _add_sip_member(room, "inbound", lease=Reservation())
         await room._dispose_leg(leg, reason=conference.TerminalReason.LOCAL_HANGUP)
@@ -691,7 +924,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(leg.media.closed)
 
     async def test_cancelled_room_close_finishes_client_and_releases_port(self) -> None:
-        hass = _FakeHass()
+        hass = _FakeHass(rtp_base=40002)
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
         terminate_entered = asyncio.Event()
         release_terminate = asyncio.Event()
@@ -751,7 +984,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(room.legs)
 
     async def test_manager_rejects_new_rooms_while_close_is_in_progress(self) -> None:
-        hass = _FakeHass()
+        hass = _FakeHass(rtp_base=40002)
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
         room = conference.ConferenceRoom(
             hass,
@@ -774,7 +1007,8 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         close_task = asyncio.create_task(manager.close())
         await asyncio.wait_for(terminate_entered.wait(), timeout=1)
-        self.assertIsNone(manager.start_ha_softphone("New"))
+        refused = await _join_pcm(manager, name="New")
+        self.assertIs(refused.disposition, plan.ApplicationDisposition.REFUSED)
         self.assertNotIn("New", manager.rooms)
         release_terminate.set()
         await asyncio.wait_for(close_task, timeout=1)
@@ -826,7 +1060,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(room.name, manager.rooms)
 
     async def test_manager_close_waits_for_mixer_and_terminates_client_legs(self) -> None:
-        hass = _FakeHass()
+        hass = _FakeHass(rtp_base=40002)
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
         manager.rooms[room.name] = room
@@ -859,7 +1093,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_endpoint_shutdown_closes_resources_before_clearing_registry(self) -> None:
         hass = _FakeHass(activate_calls=False)
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         calls: list[str] = []
 
         class Relay:
@@ -867,6 +1101,11 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 calls.append("relay_stop")
 
         class Client:
+            dialog = None
+
+            async def wait_for_dialog_termination(self):
+                await asyncio.Future()
+
             async def terminate(self) -> None:
                 calls.append("client_terminate")
 
@@ -889,6 +1128,12 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 calls.append("video_socket_close")
 
         class Endpoint:
+            active_dialogs = {"call": object(), "inbound": object()}
+            pending_invites = {}
+
+            def invite_for_call(self, _call_id):
+                return None
+
             def send_final_response(self, call_id, status, reason, **kwargs):
                 decline_reason = kwargs.get("decline_reason", "")
                 calls.append(f"final_{call_id}_{status}_{decline_reason}")
@@ -903,13 +1148,12 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             async def stop(self) -> None:
                 calls.append("endpoint_stop")
 
-        watcher = asyncio.create_task(asyncio.Event().wait())
-        runtime_task = endpoint_lifecycle.create_runtime_task(hass, asyncio.Event().wait())
+        runtime_task = _load_module("ha.runtime.tasks").create_runtime_task(hass, asyncio.Event().wait())
         endpoint = Endpoint()
         manager = Manager()
         owner = registry
-        owner.attach_component("conference_manager", manager, closer=manager.close)
-        owner.attach_component("udp_listener", endpoint, closer=endpoint.stop)
+        hass.runtime.services.attach("conference_manager", manager, closer=manager.close)
+        hass.runtime.services.attach("udp_listener", endpoint, closer=endpoint.stop)
         owner.activate()
         hass.runtime.sip = owner
         endpoint_lifecycle.sip_endpoint_manager = lambda _hass: endpoint
@@ -917,8 +1161,8 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         registry.upsert("inbound", state="in_call")
         registry.upsert("preanswered", state="ringing")
         registry.attach_relay("call", Relay())
-        registry.attach_sip_client("call", "call", Client())
-        registry.attach_client_watcher("call", watcher)
+        sip_calls.attach_sip_client(registry, "call", "call", Client())
+        watcher = registry.sessions["call"].legs["call"].driver.ensure_watcher()
         self.assertIs(owner.client_watchers_snapshot().get("call"), watcher)
         registry.attach_media("inbound", {
             "rtp_reservation": Reservation("inbound"),
@@ -941,7 +1185,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[-1], "endpoint_stop")
         self.assertFalse(registry.sessions)
         self.assertFalse(registry.relays_snapshot())
-        self.assertFalse(registry.sip_clients_snapshot())
+        self.assertFalse(sip_calls.sip_clients_snapshot(registry))
 
     async def test_endpoint_shutdown_mapping_survives_until_cancel_safe_stop(self) -> None:
         hass = _FakeHass()
@@ -964,8 +1208,8 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.stopped = True
 
         endpoint = Endpoint()
-        owner = pbx_runtime_module.SipEndpointRuntime()
-        owner.attach_component("udp_listener", endpoint, closer=endpoint.stop)
+        owner = pbx_runtime_module.CallRegistry()
+        hass.runtime.services.attach("udp_listener", endpoint, closer=endpoint.stop)
         owner.activate()
         hass.runtime.sip = owner
         endpoint_lifecycle.sip_endpoint_manager = lambda _hass: endpoint
@@ -980,7 +1224,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(stopping.done())
         self.assertIs(hass.runtime.sip, owner)
-        self.assertIs(owner.component("udp_listener"), endpoint)
+        self.assertIs(hass.runtime.services.get("udp_listener"), endpoint)
 
         endpoint.release.set()
         with self.assertRaises(asyncio.CancelledError):
@@ -1004,8 +1248,8 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.stopped = True
 
         trunk = Trunk()
-        owner = pbx_runtime_module.SipEndpointRuntime()
-        owner.attach_component("trunk", trunk, closer=trunk.stop)
+        owner = pbx_runtime_module.CallRegistry()
+        hass.runtime.services.attach("trunk", trunk, closer=trunk.stop)
         owner.activate()
         hass.runtime.sip = owner
         stopping = asyncio.create_task(trunk_runtime.async_stop_sip_trunk(hass))
@@ -1016,43 +1260,38 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
 
         self.assertFalse(stopping.done())
-        self.assertIs(owner.component("trunk"), trunk)
+        self.assertIs(hass.runtime.services.get("trunk"), trunk)
 
         trunk.release.set()
         with self.assertRaises(asyncio.CancelledError):
             await stopping
 
         self.assertTrue(trunk.stopped)
-        self.assertIsNone(owner.component("trunk"))
+        self.assertIsNone(hass.runtime.services.get("trunk"))
 
     async def test_outbound_and_ha_legs_cannot_exceed_room_capacity(self) -> None:
         hass = _FakeHass()
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
-        room.legs.update({f"leg-{index}": object() for index in range(conference.MAX_CONFERENCE_LEGS)})
-
-        class Reservation:
-            def __init__(self) -> None:
-                self.released = False
-
-            def release(self) -> None:
-                self.released = True
-
-        reservation = Reservation()
-        client = types.SimpleNamespace(dialog=object())
-        added = await room.add_client_leg(
-            call_id="overflow",
-            caller="Overflow",
-            client=client,
-            port_reservation=reservation,
-        )
-        self.assertFalse(added)
-        self.assertTrue(reservation.released)
-        self.assertIsNone(
-            room.add_browser_leg(
-                call_id="conference:overflow",
-                endpoint_id="default",
-            )
-        )
+        manager = _manager_for(room)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        occupied = {f"leg-{index}": object() for index in range(mixer_room.MAX_CONFERENCE_LEGS)}
+        room.legs.update(occupied)
+        try:
+            for session, driver in (_source_participant(hass, self._invite(call_id="overflow-sip")),
+                    _pcm_participant(hass, call_id="overflow-document")):
+                result = await manager.join_participation("Conference", session, driver)
+                self.assertIs(result.disposition, plan.ApplicationDisposition.REFUSED)
+                self.assertIs(result.cause, conference.TerminalReason.BUSY)
+                self.assertEqual(room.legs, occupied)
+                self.assertFalse(session.answer_committed)
+                self.assertFalse(hass.runtime.rtp_port_pool.snapshot().used_ports)
+                await registry.request_termination(session.call_id,
+                    call_model.TerminationIntent(conference.TerminalReason.BUSY))
+        finally:
+            room.legs.clear()
+            await manager.close()
+            await registry.shutdown()
+        self.assertFalse(registry.endpoint_claims_snapshot())
 
     async def test_remote_rtp_reaches_ha_softphone_participant(self) -> None:
         hass = _FakeHass()
@@ -1084,22 +1323,14 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_port=45678,
         )
         entry = types.SimpleNamespace(name="Conference", id="Conference")
-        result = await manager.join(
-            invite,
-            entry,
-            ring_endpoint_ids=("default",),
-        )
-        self.assertEqual(result.status, 200)
-        self.assertIn("m=audio", result.answer_sdp)
-        self.assertIn("m=video 0 RTP/AVP 102", result.answer_sdp)
+        result = await _join_source(manager, invite)
+        self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
+        self.assertIn("m=audio", _answer_sdp(hass, invite.call_id))
+        self.assertIn("m=video 0 RTP/AVP 102", _answer_sdp(hass, invite.call_id))
 
-        joined = manager.join_ha_softphone(
-            "Conference",
-            call_id=next(iter(manager.ha_calls)),
-        )
-        self.assertIsNotNone(joined)
-        assert joined is not None
-        softphone_call_id, media = joined
+        joined = await _join_pcm(manager)
+        self.assertIs(joined.disposition, plan.ApplicationDisposition.ACCEPTED)
+        softphone_call_id, media = joined.application.session.call_id, joined.application.media
         output = _browser_lease(media)
         room = manager.rooms["Conference"]
         payload = _frame(1200)
@@ -1120,18 +1351,15 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store["state"], "in_call")
         self.assertEqual(store["call_id"], softphone_call_id)
 
-        await manager.leave_ha_softphone(
-            "Conference",
-            call_id=softphone_call_id,
-        )
+        await manager.leave_call(softphone_call_id)
         await manager.leave_call("call-1", reason=conference.TerminalReason.REMOTE_HANGUP)
         self.assertNotIn("Conference", manager.rooms)
         pool = hass.runtime.rtp_port_pool
-        self.assertFalse(pool["used"])
+        self.assertFalse(pool.snapshot().used_ports)
 
     async def test_preanswered_uas_joins_on_its_existing_codecs_and_udp_pair(self) -> None:
         hass = _FakeHass()
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
         peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         peer.bind(("127.0.0.1", 0))
@@ -1145,9 +1373,10 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1])
         session = registry.upsert(invite.call_id, state="in_call", owner="bridge")
         session.answer_committed = True
-        reservation = conference.RtpPortReservation.allocate(hass)
-        owner = audio_media_leg.acquire_audio_leg(hass, invite, reservation.ports[0], reservation=reservation)
-        room._own_media(invite.call_id, owner, control=session.control)
+        reservation = _load_module("ha.media.media_ports").reserve_rtp_ports(hass)
+        owner = _load_module("ha.media.media_ports").acquire_audio_leg(hass, invite, reservation.ports[0], reservation=reservation)
+        _source_participant(hass, invite)
+        registry.attach_leg_media(invite.call_id, invite.call_id, "audio", owner)
         reservation.release()
         heard_before = []
         previous = owner.connect_pcm("answered browser", lambda pcm, _fmt: heard_before.append(pcm))
@@ -1156,24 +1385,26 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             identity = (owner, owner.receiver, owner.encoder, owner.sender,
                 owner.transport, owner.stream.rtcp_transport,
                 owner.stream.rtp_socket.fileno(), owner.stream.rtcp_socket.fileno())
-            ports = set(hass.runtime.rtp_port_pool["used"])
+            ports = set(hass.runtime.rtp_port_pool.snapshot().used_ports)
             packet = rtp.RtpPacket(96, 1, 320, 77, b"\x04\xb0" * 320)
             await hass.loop.sock_sendto(peer, rtp.build_packet(packet), ("127.0.0.1", owner.local_port))
             async with asyncio.timeout(1):
                 while not heard_before:
                     await asyncio.sleep(0)
-            result = await room.join(invite)
-            self.assertEqual(result.status, 200)
-            self.assertIn(f"m=audio {owner.local_port} ", result.answer_sdp)
+            result = await _join_source(room, invite)
+            self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
+            self.assertFalse(any(call_id == invite.call_id and status == 200
+                for call_id, status, _answer in hass.wire_responses),
+                "An already answered UAS must not send a second final response")
             member = room.legs[invite.call_id]
             self.assertIs(member.media, owner)
             self.assertFalse(previous.current)
             self.assertEqual(identity, (member.media, owner.receiver, owner.encoder, owner.sender,
                 owner.transport, owner.stream.rtcp_transport,
                 owner.stream.rtp_socket.fileno(), owner.stream.rtcp_socket.fileno()))
-            self.assertEqual(set(hass.runtime.rtp_port_pool["used"]), ports)
+            self.assertEqual(set(hass.runtime.rtp_port_pool.snapshot().used_ports), ports)
             self.assertEqual(owner.receiver.source_ssrc, 77)
-            listener = _browser_lease(room.add_browser_leg(call_id="conference:listener", endpoint_id="default"))
+            listener = _browser_lease(await _pcm_media(room, call_id="conference:listener"))
             packet = rtp.RtpPacket(96, 2, 640, 77, b"\x04\xb0" * 320)
             await hass.loop.sock_sendto(peer, rtp.build_packet(packet), ("127.0.0.1", owner.local_port))
             await _wait_for_sample(listener, 1200)
@@ -1183,13 +1414,13 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             await registry.shutdown()
             peer.close()
         self.assertTrue(owner.closed)
-        self.assertFalse(hass.runtime.rtp_port_pool["used"])
+        self.assertFalse(hass.runtime.rtp_port_pool.snapshot().used_ports)
 
     async def test_outgoing_member_uses_the_clients_already_bound_rtp_and_rtcp(self) -> None:
         hass = _FakeHass()
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
-        reservation = conference.RtpPortReservation.allocate(hass)
+        reservation = _load_module("ha.media.media_ports").reserve_rtp_ports(hass)
         reservation.bind_audio_sockets()
         port = reservation.ports[0]
         client = sip_client.SipCallClient(local_ip="127.0.0.1", local_name="Conference",
@@ -1215,17 +1446,16 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             return "terminated"
         client.terminate = terminate
         try:
-            added = await room.add_client_leg(call_id=client.dialog_ids.call_id, caller="Desk",
-                client=client, port_reservation=reservation)
-            self.assertTrue(added)
+            result = await _join_outgoing(room, client, reservation)
+            self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
             owner = room.legs[client.dialog_ids.call_id].media
             self.assertIs(owner, client.audio_media)
             self.assertIs(owner.stream.rtp_socket, data_socket)
             self.assertIs(owner.stream.rtcp_socket, control_socket)
             self.assertEqual((data_socket.fileno(), control_socket.fileno()), descriptors)
             self.assertTrue(reservation.released)
-            self.assertEqual(set(hass.runtime.rtp_port_pool["used"]), {port})
-            listener = _browser_lease(room.add_browser_leg(call_id="conference:listener", endpoint_id="default"))
+            self.assertEqual(set(hass.runtime.rtp_port_pool.snapshot().used_ports), {port})
+            listener = _browser_lease(await _pcm_media(room, call_id="conference:listener"))
             await hass.loop.sock_sendto(peer, rtp.build_packet(rtp.RtpPacket(96, 1, 320, 88,
                 b"\x04\xb0" * 320)), ("127.0.0.1", port))
             await _wait_for_sample(listener, 1200)
@@ -1244,17 +1474,18 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             peer.close()
         self.assertEqual(terminated, [(*descriptors, True)])
         self.assertEqual((data_socket.fileno(), control_socket.fileno()), (-1, -1))
-        self.assertFalse(hass.runtime.rtp_port_pool["used"])
+        self.assertFalse(hass.runtime.rtp_port_pool.snapshot().used_ports)
 
     async def _assert_retired_member_cannot_resume(self, *, reuse_call_id: bool) -> None:
         """The real media start yields after answer, before membership commit."""
         hass = _FakeHass()
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        owner_call_id, _ = manager.start_ha_softphone("Conference")
+        owner_result = await _join_pcm(manager)
+        owner_call_id = owner_result.application.session.call_id
         owner = registry.get_session(owner_call_id)
         room = manager.rooms["Conference"]
-        reservation = conference.RtpPortReservation.allocate(hass)
+        reservation = _load_module("ha.media.media_ports").reserve_rtp_ports(hass)
         reservation.bind_audio_sockets()
         port = reservation.ports[0]
         client = sip_client.SipCallClient(local_ip="127.0.0.1", local_name="Conference",
@@ -1274,7 +1505,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             return "terminated"
         client.terminate = terminate
         original = registry.upsert(client.dialog_ids.call_id, state="calling", owner="bridge")
-        registry.attach_sip_client(original.call_id, original.call_id, client,
+        sip_calls.attach_sip_client(registry, original.call_id, original.call_id, client,
             role="callee", state="calling")
         media_started = asyncio.Event()
         resume = asyncio.Event()
@@ -1286,11 +1517,10 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         joining = None
         try:
             with patch.object(audio_media_leg.AudioMediaLeg, "start", pause_before_commit):
-                joining = asyncio.create_task(manager.add_client_leg("Conference",
-                    call_id=original.call_id, caller="Desk", client=client,
-                    port_reservation=reservation, role="auto_invited"))
+                joining = asyncio.create_task(_join_outgoing(manager,
+                    client, reservation, role="auto_invited"))
                 await asyncio.wait_for(media_started.wait(), 1)
-                await original.terminate(_load_module("endpoint_session").TerminationIntent(
+                await original.terminate(_load_module('pbx.call.session').TerminationIntent(
                     conference.TerminalReason.LOCAL_HANGUP))
                 self.assertIsNone(registry.get_session(original.call_id))
                 successor = registry.upsert(original.call_id, state="ringing", owner="router") if reuse_call_id else None
@@ -1305,13 +1535,13 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 if successor is not None:
                     self.assertTrue(successor.live, "stale cleanup must preserve the successor")
                     self.assertEqual(successor.state, "ringing")
-                self.assertIs(result, False)
+                self.assertIsInstance(result, RuntimeError)
                 self.assertTrue(owner.live)
                 self.assertFalse(room._closed)
                 self.assertEqual(set(room.legs), {owner_call_id})
                 self.assertTrue(client.audio_media.closed)
                 self.assertEqual(tuple(sock.fileno() for sock in sockets), (-1, -1))
-                self.assertFalse(hass.runtime.rtp_port_pool["used"])
+                self.assertFalse(hass.runtime.rtp_port_pool.snapshot().used_ports)
         finally:
             resume.set()
             if joining is not None:
@@ -1329,16 +1559,16 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_retired_membership_cleanup_cannot_close_or_report_on_successor(self) -> None:
         hass = _FakeHass()
-        registry = endpoint_lifecycle.call_registry(hass)
+        registry = runtime_data_module.call_runtime_artifacts(hass)
         room = conference.ConferenceRoom(hass, name="Old room", local_ip="127.0.0.1")
-        room.add_browser_leg(call_id="member", endpoint_id="default")
+        await _pcm_media(room, call_id="member")
         original = room.legs["member"].session
-        await original.terminate(_load_module("endpoint_session").TerminationIntent(
+        await original.terminate(_load_module('pbx.call.session').TerminationIntent(
             conference.TerminalReason.LOCAL_HANGUP))
         successor = registry.upsert("member", state="ringing", owner="router")
         marker = len(hass.bus.events)
         try:
-            self.assertTrue(await room.leave("member", reason=conference.TerminalReason.REMOTE_HANGUP))
+            self.assertFalse(await room.leave("member", reason=conference.TerminalReason.REMOTE_HANGUP))
             self.assertIs(registry.get_session("member"), successor)
             self.assertTrue(successor.live)
             self.assertFalse(any(payload.get("call_id") == "member"
@@ -1352,128 +1582,74 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         hass = _FakeHass()
         endpoints = _install_browser_endpoints(hass, "kitchen", "hall")
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-        invite = sip_listener.SipInvite(
-            source_host="127.0.0.1",
-            source_port=5060,
-            request_uri=voip_sip.parse_sip_uri("sip:Conference@127.0.0.1"),
-            caller_uri=voip_sip.parse_sip_uri("sip:Door@127.0.0.1"),
-            target="Conference",
-            caller="Door",
-            call_id="source-call",
-            cseq="1 INVITE",
-            remote_sdp=b"",
-            send_format=fmt,
-            recv_format=fmt,
-            remote_rtp_host="127.0.0.1",
-            remote_rtp_port=45690,
-        )
-        result = await manager.join(
-            invite,
-            types.SimpleNamespace(name="Conference", id="Conference"),
-            ring_endpoint_ids=("kitchen", "hall"),
-        )
-        self.assertEqual(result.status, 200)
-
-        calls_by_endpoint = {
-            endpoint_id: call_id
-            for call_id, (_room, endpoint_id) in manager.ha_calls.items()
-        }
-        self.assertEqual(set(calls_by_endpoint), {"kitchen", "hall"})
-        self.assertNotEqual(calls_by_endpoint["kitchen"], calls_by_endpoint["hall"])
-        self.assertEqual(
-            hass.runtime.softphones["kitchen"]["state"],
-            "ringing",
-        )
-        self.assertEqual(
-            hass.runtime.softphones["hall"]["state"],
-            "ringing",
-        )
-
-        kitchen_join = manager.join_ha_softphone(
-            "Conference",
-            endpoint_id="kitchen",
-            call_id=calls_by_endpoint["kitchen"],
-        )
-        hall_join = manager.join_ha_softphone(
-            "Conference",
-            endpoint_id="hall",
-            call_id=calls_by_endpoint["hall"],
-        )
-        self.assertIsNotNone(kitchen_join)
-        self.assertIsNotNone(hall_join)
-        assert kitchen_join is not None and hall_join is not None
-        _kitchen_call_id, kitchen_media = kitchen_join
-        hall_call_id, hall_media = hall_join
-        kitchen_lease = _browser_lease(kitchen_media, client_id="kitchen-document")
-        hall_lease = _browser_lease(hall_media, client_id="hall-document")
-
-        kitchen_lease.send(_frame(1400))
-        heard = await _wait_for_sample(hall_lease, 1400)
-        self.assertEqual(_first_sample(heard), 1400)
-        # N-1 mixing never loops a participant's own microphone back to it.
-        own_mix = await asyncio.wait_for(kitchen_lease.receive(), timeout=1.0)
-        self.assertEqual(_first_sample(own_mix), 0)
-
-        await manager.leave_ha_softphone(
-            "Conference",
-            call_id=calls_by_endpoint["kitchen"],
-        )
-        self.assertFalse(endpoints.require("kitchen").active_call_id)
-        self.assertEqual(endpoints.require("hall").active_call_id, hall_call_id)
-        self.assertIn("source-call", manager.rooms["Conference"].legs)
-        self.assertIn(hall_call_id, manager.rooms["Conference"].legs)
-
-        await manager.leave_call("source-call", reason=conference.TerminalReason.REMOTE_HANGUP)
-        self.assertIn("Conference", manager.rooms)
-        await manager.leave_ha_softphone("Conference", call_id=hall_call_id)
-        self.assertFalse(endpoints.require("hall").active_call_id)
-        self.assertNotIn("Conference", manager.rooms)
+        result = await _join_source(manager, self._invite())
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        owner = result.application.session
+        task = _invite_documents(manager, owner, ("kitchen", "hall"))
+        try:
+            pending = await _pending_documents(manager, task, ("kitchen", "hall"))
+            self.assertNotEqual(pending["kitchen"].call_id, pending["hall"].call_id)
+            self.assertTrue(all(session.state == "ringing" for session in pending.values()))
+            kitchen_media = await _answer_document(hass, pending["kitchen"], "kitchen")
+            hall_media = await _answer_document(hass, pending["hall"], "hall")
+            await asyncio.wait_for(task, 1)
+            kitchen_lease = _browser_lease(kitchen_media, client_id="document-kitchen")
+            hall_lease = _browser_lease(hall_media, client_id="document-hall")
+            kitchen_lease.send(array("h", [1400] * (kitchen_media.input_format.nominal_frame_bytes // 2)).tobytes())
+            kitchen_lease.send(array("h", [1400] * (kitchen_media.input_format.nominal_frame_bytes // 2)).tobytes())
+            async with asyncio.timeout(1):
+                while True:
+                    received = array("h")
+                    received.frombytes(await hall_lease.receive())
+                    own = await kitchen_lease.receive()
+                    self.assertEqual(own, bytes(kitchen_media.output_format.nominal_frame_bytes))
+                    if any(received):
+                        # The native document path converts 48 -> 16 -> 48 kHz.
+                        # Ignore the FIR startup, retaining the original level
+                        # within two signed-PCM quantization steps and N-1 mute.
+                        self.assertTrue(all(1398 <= sample <= 1400
+                            for sample in received[len(received) // 2:]))
+                        break
+            await manager.leave_call(pending["kitchen"].call_id)
+            self.assertFalse(endpoints.require("kitchen").active_call_id)
+            self.assertEqual(endpoints.require("hall").active_call_id, pending["hall"].call_id)
+            self.assertEqual(set(manager.rooms["Conference"].legs), {owner.call_id, pending["hall"].call_id})
+            await manager.leave_call(owner.call_id)
+            self.assertIn("Conference", manager.rooms)
+            self.assertTrue(pending["hall"].live)
+            await manager.leave_call(pending["hall"].call_id)
+            self.assertFalse(endpoints.require("hall").active_call_id)
+            self.assertNotIn("Conference", manager.rooms)
+        finally:
+            await manager.close()
+            await registry.shutdown()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def test_one_browser_declining_conference_does_not_cancel_other_phone(self) -> None:
         hass = _FakeHass()
         endpoints = _install_browser_endpoints(hass, "kitchen", "hall")
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        room = conference.ConferenceRoom(
-            hass,
-            name="Conference",
-            local_ip="127.0.0.1",
-        )
-        manager.rooms[room.name] = room
-        call_ids = manager.ring_ha_endpoints(
-            "Conference",
-            ("kitchen", "hall"),
-            caller="Door",
-        )
-        calls_by_endpoint = {
-            manager.ha_calls[call_id][1]: call_id for call_id in call_ids
-        }
-
-        declined = await manager.decline_ha_softphone(
-            calls_by_endpoint["kitchen"],
-            "kitchen",
-        )
-        self.assertTrue(declined)
-        self.assertFalse(endpoints.require("kitchen").active_call_id)
-        self.assertEqual(
-            endpoints.require("hall").active_call_id,
-            calls_by_endpoint["hall"],
-        )
-        self.assertEqual(
-            hass.runtime.softphones["hall"]["state"],
-            "ringing",
-        )
-
-        joined = manager.join_ha_softphone(
-            "Conference",
-            endpoint_id="hall",
-            call_id=calls_by_endpoint["hall"],
-        )
-        self.assertIsNotNone(joined)
-        await manager.leave_ha_softphone(
-            "Conference",
-            call_id=calls_by_endpoint["hall"],
-        )
+        owner_result = await _join_source(manager, self._invite())
+        owner = owner_result.application.session
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        task = _invite_documents(manager, owner, ("kitchen", "hall"))
+        try:
+            pending = await _pending_documents(manager, task, ("kitchen", "hall"))
+            dial = pending["kitchen"].artifacts.dial_attempt
+            self.assertTrue(dial.offers.respond(_load_module("pbx.call.route_selection").RouteChoice(
+                action="decline", endpoint_id="kitchen", media_client_id="document-kitchen", status=603)))
+            await asyncio.wait_for(pending["kitchen"].terminated.wait(), 1)
+            self.assertFalse(endpoints.require("kitchen").active_call_id)
+            self.assertEqual(endpoints.require("hall").active_call_id, pending["hall"].call_id)
+            self.assertEqual(pending["hall"].state, "ringing")
+            await _answer_document(hass, pending["hall"], "hall")
+            await asyncio.wait_for(task, 1)
+            self.assertTrue(pending["hall"].live)
+            self.assertEqual(set(manager.rooms["Conference"].legs), {owner.call_id, pending["hall"].call_id})
+        finally:
+            await manager.close()
+            await registry.shutdown()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def test_conference_join_does_not_ring_ha_without_ring_flag(self) -> None:
         hass = _FakeHass()
@@ -1495,67 +1671,35 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_port=45679,
         )
         entry = types.SimpleNamespace(name="Conference", id="Conference")
-        result = await manager.join(invite, entry)
-        self.assertEqual(result.status, 200)
+        result = await _join_source(manager, invite)
+        self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
         self.assertNotIn("ha_softphone", hass.data[const.DOMAIN])
         await manager.leave_call("call-2", reason=conference.TerminalReason.REMOTE_HANGUP)
 
     async def test_ha_softphone_can_start_empty_conference_and_leave_without_closing_peers(self) -> None:
         hass = _FakeHass()
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
-        started = manager.start_ha_softphone("Conference")
-        self.assertIsNotNone(started)
-        assert started is not None
-        softphone_call_id, _queue = started
+        registry = runtime_data_module.call_runtime_artifacts(hass)
+        started = await _join_pcm(manager)
+        self.assertIs(started.disposition, plan.ApplicationDisposition.ACCEPTED)
+        softphone_call_id = started.application.session.call_id
         room = manager.rooms["Conference"]
-        self.assertIn(softphone_call_id, room.legs)
-        self.assertEqual(room.legs[softphone_call_id].role, "ha")
-
-        fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-        invite = sip_listener.SipInvite(
-            source_host="127.0.0.1",
-            source_port=5060,
-            request_uri=voip_sip.parse_sip_uri("sip:Conference@127.0.0.1"),
-            caller_uri=voip_sip.parse_sip_uri("sip:Kitchen@127.0.0.1"),
-            target="Conference",
-            caller="Kitchen",
-            call_id="call-3",
-            cseq="1 INVITE",
-            remote_sdp=b"",
-            send_format=fmt,
-            recv_format=fmt,
-            remote_rtp_host="127.0.0.1",
-            remote_rtp_port=45680,
-        )
-        result = await manager.join(invite, types.SimpleNamespace(name="Conference", id="Conference"))
-        self.assertEqual(result.status, 200)
-        self.assertIn("call-3", room.legs)
-
-        await manager.leave_ha_softphone(
-            "Conference",
-            call_id=softphone_call_id,
-        )
-        self.assertNotIn(softphone_call_id, manager.ha_calls)
+        self.assertEqual(room.legs[softphone_call_id].role, "owner")
+        result = await _join_source(manager, self._invite(call_id="call-3"))
+        self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
+        await manager.leave_call(softphone_call_id)
+        self.assertIsNone(registry.get_session(softphone_call_id))
         self.assertNotIn(softphone_call_id, room.legs)
         self.assertIn("call-3", room.legs)
-
         await manager.leave_call("call-3", reason=conference.TerminalReason.REMOTE_HANGUP)
         self.assertNotIn("Conference", manager.rooms)
-
-        rejoined = manager.start_ha_softphone("Conference")
-        self.assertIsNotNone(rejoined)
-        assert rejoined is not None
-        rejoined_call_id, _queue = rejoined
+        rejoined = await _join_pcm(manager)
+        self.assertIs(rejoined.disposition, plan.ApplicationDisposition.ACCEPTED)
+        rejoined_call_id = rejoined.application.session.call_id
         self.assertNotEqual(rejoined_call_id, softphone_call_id)
-        self.assertTrue(rejoined_call_id.startswith("conference:"))
-        registry = endpoint_lifecycle.call_registry(hass)
         self.assertFalse(registry.is_terminated(rejoined_call_id))
         self.assertEqual(registry.sessions[rejoined_call_id].state, "in_call")
-
-        await manager.leave_ha_softphone(
-            "Conference",
-            call_id=rejoined_call_id,
-        )
+        await manager.leave_call(rejoined_call_id)
         self.assertNotIn("Conference", manager.rooms)
 
     async def test_creator_leaving_does_not_close_room_with_remaining_participants(self) -> None:
@@ -1595,8 +1739,8 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_port=45682,
         )
 
-        self.assertEqual((await manager.join(first, entry)).status, 200)
-        self.assertEqual((await manager.join(second, entry)).status, 200)
+        self.assertIs((await _join_source(manager, first)).disposition, plan.ApplicationDisposition.ACCEPTED)
+        self.assertIs((await _join_source(manager, second)).disposition, plan.ApplicationDisposition.ACCEPTED)
         room = manager.rooms["Conference"]
         self.assertEqual(set(room.legs), {"owner-call", "second-call"})
 
@@ -1608,7 +1752,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await manager.leave_call("second-call", reason=conference.TerminalReason.REMOTE_HANGUP)
         self.assertNotIn("Conference", manager.rooms)
         pool = hass.runtime.rtp_port_pool
-        self.assertFalse(pool["used"])
+        self.assertFalse(pool.snapshot().used_ports)
 
 
     async def test_browser_burst_uses_one_room_clock_and_stale_attachment_cannot_leak_fifo(self):
@@ -1626,10 +1770,10 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         clock_asyncio = types.SimpleNamespace(**vars(asyncio))
         clock_asyncio.sleep = tick
-        with patch.object(conference, "asyncio", clock_asyncio), patch.object(
-                conference, "time", types.SimpleNamespace(monotonic=lambda: now)):
-            source = _browser_lease(room.add_browser_leg(call_id="source", endpoint_id="source"))
-            listener = _browser_lease(room.add_browser_leg(call_id="listener", endpoint_id="listener"))
+        with patch.object(mixer_room, "asyncio", clock_asyncio), patch.object(
+                mixer_room, "time", types.SimpleNamespace(monotonic=lambda: now)):
+            source = _browser_lease(await _pcm_media(room, call_id="source", endpoint_id="source"))
+            listener = _browser_lease(await _pcm_media(room, call_id="listener", endpoint_id="listener"))
             mixer = room._task
             try:
                 for value in range(1, 11):
@@ -1663,10 +1807,10 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_failed_pcm_member_replacement_restores_attachment_membership_and_clock(self):
         hass = _FakeHass()
         room = conference.ConferenceRoom(hass, name="Rollback room", local_ip="127.0.0.1")
-        port = room.add_browser_leg(call_id="member", endpoint_id="default")
+        port = await _pcm_media(room, call_id="member")
         lease = _browser_lease(port)
         member, mixer, attachment = room.legs["member"], room._task, port.attachment
-        replacement = conference._ConferenceLeg(call_id="member", caller="HA", role="ha",
+        replacement = mixer_room.ConferenceLeg(call_id="member", caller="HA", role="ha",
             endpoint_id="default", media=port, control=member.control)
         try:
             with patch.object(port, "flush_pending", side_effect=RuntimeError("flush failed")):
@@ -1679,8 +1823,9 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(lease.current)
             self.assertTrue(lease.send(_frame(42)))
             self.assertEqual(member.in_fifo, [_frame(42)])
-            session = endpoint_lifecycle.call_registry(hass).get_session("member")
-            self.assertIs(session.browser_participant("default").frame_transport, port)
+            session = runtime_data_module.call_runtime_artifacts(hass).get_session("member")
+            leg = session.legs["test-pcm:default"]
+            self.assertIs(_load_module("drivers.ws.frame_ports").document_audio_port(leg), port)
             self.assertTrue(session.live)
         finally:
             await room.close(reason=conference.TerminalReason.COMPLETED)
@@ -1692,20 +1837,20 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         source = _add_sip_member(room, "source", fmt=primary,
             recv_formats=(primary, cn), direction="recvonly")
         receiver = source.media.receiver
-        media = room.add_browser_leg(call_id="listener", endpoint_id="default")
+        media = await _pcm_media(room, call_id="listener")
         output = _browser_lease(media)
         sid = rtp.build_packet(rtp.RtpPacket(13, 1, 0, 55, bytes([40])))
         source.media.stream.receive(sid, ("127.0.0.1", 40000))
         try:
             frames = [await asyncio.wait_for(output.receive(), .5) for _ in range(4)]
-            self.assertTrue(all(len(frame) == conference.CONFERENCE_FRAME_BYTES and any(frame) for frame in frames))
+            self.assertTrue(all(len(frame) == mixer_room.CONFERENCE_FRAME_BYTES and any(frame) for frame in frames))
             self.assertTrue(receiver.comfort_noise_active)
             self.assertIn("source", room.legs)
             voice = rtp.build_packet(rtp.RtpPacket(0, 2, 160, 55, bytes([255]) * 160))
             source.media.stream.receive(voice, ("127.0.0.1", 40000))
             resumed = [await asyncio.wait_for(output.receive(), .5) for _ in range(5)]
             self.assertFalse(receiver.comfort_noise_active)
-            self.assertEqual(resumed[-2:], [bytes(conference.CONFERENCE_FRAME_BYTES)] * 2)
+            self.assertEqual(resumed[-2:], [bytes(mixer_room.CONFERENCE_FRAME_BYTES)] * 2)
         finally:
             await room.close(reason=conference.TerminalReason.COMPLETED)
         self.assertFalse(receiver.comfort_noise_active)

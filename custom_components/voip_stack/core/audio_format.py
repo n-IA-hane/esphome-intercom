@@ -87,17 +87,19 @@ class AudioFormat:
     def nominal_frame_bytes(self) -> int:
         return self.nominal_frame_samples * self.channels * self.container_bytes_per_sample
 
-    def fits_udp_payload(self, max_payload: int = UDP_SAFE_PAYLOAD_BYTES) -> bool:
-        return self.nominal_frame_bytes <= max_payload
-
     def wire_token(self) -> str:
         return f"{self.sample_rate}:{self.pcm_format.value}:{self.channels}:{self.frame_ms}"
 
+
+# The browser worklet captures PCM at its native clock, independently of SIP.
+BROWSER_CAPTURE_FORMAT = AudioFormat(48000, PcmFormat.S16LE, 1, 10)
 
 PREFERRED_FRAME_MS = (10, 16, 20, 32)
 # Packet time preference per sample rate, best first: 10 ms at 48 kHz, where
 # 20 ms does not fit one packet, and 20 ms at 16 kHz and below. Local format
 # lists and offer ranking are derived from this one table.
+LOCAL_PCM_FORMAT = AudioFormat(16000, PcmFormat.S16LE, 1, 20)
+
 PACKET_MS_PREFERENCE = {
     48000: (10,),
     32000: (16, 10),
@@ -114,7 +116,7 @@ HA_SIP_PCM_FORMATS = (
         for frame_ms in PACKET_MS_PREFERENCE[rate]
     ),
 )
-_HA_PREFERRED_PCM_TX_FORMAT = AudioFormat(48000, PcmFormat.S16LE, 1, 10)
+_HA_PREFERRED_PCM_TX_FORMAT = BROWSER_CAPTURE_FORMAT
 HA_SIP_PCM_TX_FORMATS = (
     _HA_PREFERRED_PCM_TX_FORMAT,
     *(fmt for fmt in HA_SIP_PCM_FORMATS if fmt != _HA_PREFERRED_PCM_TX_FORMAT),
@@ -152,14 +154,3 @@ def parse_audio_format_token(token: str | None) -> AudioFormat:
         channels=int(channels),
         frame_ms=float(frame_ms),
     )
-
-
-def parse_audio_format_list(value: str | None) -> list[AudioFormat]:
-    if not value:
-        return []
-    formats = [parse_audio_format_token(part.strip()) for part in value.split(";") if part.strip()]
-    if not formats:
-        return []
-    if len(formats) > 8:
-        raise ValueError("too many audio formats (max 8)")
-    return formats

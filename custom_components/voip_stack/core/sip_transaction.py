@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+
+from .task_runtime import create_deferred_task
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -508,5 +510,5 @@ class SipInvite2xxTransaction:
                 if self.task is asyncio.current_task():
                     self.task = None
 
-        self.task = asyncio.create_task(run(), name=task_name)
+        self.task = create_deferred_task(run(), name=task_name)
         return True

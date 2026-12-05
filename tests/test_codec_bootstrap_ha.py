@@ -14,13 +14,14 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("surface", ["setup", "global", "trunk", "account", "physical"])
 @pytest.mark.parametrize("backend", ["installed", "absent"])
 async def test_cold_setup_and_codec_forms_do_not_find_native_libraries_in_event_loop(hass, monkeypatch, surface, backend):
-    from custom_components import voip_stack
-    from custom_components.voip_stack.config_flow import PhoneSubentryFlowHandler, VoipStackConfigFlow
+    from custom_components.voip_stack.ha.composition import integration as voip_stack
+    from custom_components.voip_stack.ha.configuration.phone_flow import PhoneSubentryFlowHandler
+    from custom_components.voip_stack.config_flow import VoipStackConfigFlow
     from custom_components.voip_stack.core import codec_capabilities, g726_codec
     from custom_components.voip_stack.core import sdp, sip
     from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
     from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
-    from custom_components.voip_stack.sip_listener import SipUdpEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
     from .test_codec_policy_forms_ha import TrunkEditor
 
     codec_capabilities.codec_available.cache_clear()
@@ -41,7 +42,7 @@ async def test_cold_setup_and_codec_forms_do_not_find_native_libraries_in_event_
             monkeypatch.setattr(voip_stack, "_async_setup_shared", AsyncMock())
             assert await voip_stack.async_setup(hass, {})
         elif surface in {"account", "physical"}:
-            from custom_components.voip_stack.physical_phone_flow import PhysicalPhoneSubentryFlowHandler
+            from custom_components.voip_stack.ha.configuration.physical_phone_flow import PhysicalPhoneSubentryFlowHandler
 
             entry = MockConfigEntry(domain="voip_stack", data={"initial_phone_created": True,
                 "phone_provisioning": {"enabled": True}})

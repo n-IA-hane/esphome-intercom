@@ -23,9 +23,9 @@
     {
       "outcome": "accept",
       "send": {
-        "codec": "L16/48000/1",
-        "ptime": 10,
-        "payload": 101
+        "codec": "L16/16000/1",
+        "ptime": 20,
+        "payload": 103
       }
     }
   ],
@@ -33,11 +33,12 @@
     "S5",
     "S6",
     "P3",
-    "V3"
+    "V3",
+    "P1"
   ],
   "local_policy_decision": {
-    "source": "media_corpus_support.POLICIES.phone",
+    "source": "RFC3264 section7 peer receive preference",
     "capabilities": "HA_AUDIO_CAPABILITIES",
-    "reason": "Use the offered 48 kHz mono mapping with the supplied transmit preference. Its 10 ms packet is 960 bytes; 20 ms would exceed the 1200 byte transmit budget."
+    "reason": "Original answer first lists PT103 L16/16000 and ptime20. The default transmitter follows that feasible receiver preference; receive selection remains independent."
   }
 }

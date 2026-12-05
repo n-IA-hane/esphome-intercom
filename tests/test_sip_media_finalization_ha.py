@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.sip_client import PreparedDialogMediaUpdate
+from custom_components.voip_stack.drivers.sip.sip_client import PreparedDialogMediaUpdate
 from .test_sip_client_remote_video_nat_ha import confirmed as confirmed, assert_audio_socket_usable
 
 

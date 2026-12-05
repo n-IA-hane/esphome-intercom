@@ -2,6 +2,8 @@
 
 import json
 import asyncio
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock, Mock
@@ -12,10 +14,150 @@ from homeassistant.core import Context
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
 
-from .test_managed_phones_ha import phone_lab as phone_lab, custom_integration_path as custom_integration_path
+from .test_managed_phones_ha import phone_lab as phone_lab, custom_integration_path as custom_integration_path, managed as managed
 from .test_physical_phone_runtime_ha import add, phone
+from .test_queue_select_ha import select_lab as select_lab
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.fixture
+def native_device_info_only(monkeypatch):
+    """Reject the SDK mapping shim that performs frame inspection in HA2026.12."""
+    from homeassistant.helpers.device_registry import DeviceInfo
+
+    @contextmanager
+    def native_only():
+        calls = []
+
+        def deprecated(*_args, **_kwargs):
+            calls.append(True)
+            raise AssertionError("Deprecated DeviceInfo mapping API was used")
+
+        with monkeypatch.context() as patch:
+            for name in ("__getitem__", "__setitem__", "keys", "get", "items", "update"):
+                patch.setattr(DeviceInfo, name, deprecated)
+            yield
+        assert not calls, "Deprecated DeviceInfo mapping API was caught inside the native ingress"
+
+    return native_only
+
+
+@pytest.mark.parametrize("hardware", ["", "hardware/phone"])
+def test_account_device_info_without_sdk_mapping(native_device_info_only, hardware):
+    from homeassistant.helpers.device_registry import DeviceEntryType
+    from custom_components.voip_stack.ha.configuration.device_selection import account_device_info
+
+    with native_device_info_only():
+        info = account_device_info("Desk / phone", "Desk phone", hardware_device_id=hardware)
+    assert info.identifiers == {("voip_stack", "phone_endpoint:Desk / phone")}
+    assert info.name == "Desk phone" and info.manufacturer == "VoIP Stack"
+    assert info.model == "SIP account" and info.entry_type is DeviceEntryType.SERVICE
+    assert info.model_id == ("esphome_sip_account" if hardware else "sip_account")
+    assert info.configuration_url == (
+        "homeassistant://config/devices/device/hardware%2Fphone" if hardware else
+        "homeassistant://voip-stack-popup?endpoint_id=Desk%20%2F%20phone")
+
+
+async def test_account_device_registry_without_sdk_mapping(phone_lab, native_device_info_only):
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.entities import endpoint_device
+    from .test_group_devices_ha import add_phone
+
+    lab = phone_lab
+    add_phone(lab, "Desk / phone")
+    endpoint = lab.runtime.endpoints.require("Desk / phone")
+    with native_device_info_only():
+        device = endpoint_device.async_ensure_endpoint_device(lab.hass, lab.entry, endpoint, lab.runtime.endpoints)
+    assert device is not None and device.name == "Desk / phone"
+    assert device.identifiers == {("voip_stack", "phone_endpoint:Desk / phone")}
+    assert dr.async_get(lab.hass).async_get(device.id) is device
+    assert device.config_entry_id == lab.entry.entry_id
+    assert device.manufacturer == "VoIP Stack" and device.model == "SIP account"
+    assert device.model_id == "sip_account"
+    assert device.configuration_url == "homeassistant://voip-stack-popup?endpoint_id=Desk%20%2F%20phone"
+
+
+async def test_pbx_device_registry_without_sdk_mapping(phone_lab, native_device_info_only):
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers.device_registry import DeviceEntryType
+    from custom_components.voip_stack.ha.entities.pbx_device import (
+        PBX_NAME, async_ensure_pbx_device, pbx_device_info, pbx_subentry_id,
+    )
+
+    lab = phone_lab
+    entities = er.async_get(lab.hass)
+    event = entities.async_get_or_create("event", "voip_stack", "voip_stack_call_event",
+        config_entry=lab.entry)
+    devices = dr.async_get(lab.hass)
+    with native_device_info_only():
+        info = pbx_device_info(lab.entry)
+        async_ensure_pbx_device(lab.hass, lab.entry)
+        async_ensure_pbx_device(lab.hass, lab.entry)
+    device = devices.async_get_device_by_identifier(("voip_stack", lab.entry.entry_id), lab.entry.entry_id)
+    assert device is not None
+    assert device.identifiers == info.identifiers == {("voip_stack", lab.entry.entry_id)}
+    assert device.name == info.name == PBX_NAME and device.model == info.model == PBX_NAME
+    assert device.manufacturer == info.manufacturer == "VoIP Stack"
+    assert device.entry_type is info.entry_type is DeviceEntryType.SERVICE
+    assert device.config_subentry_id == pbx_subentry_id(lab.entry)
+    assert entities.async_get(event.entity_id).config_subentry_id == device.config_subentry_id
+
+
+async def test_managed_account_registry_without_sdk_mapping(managed, native_device_info_only):
+    from homeassistant.helpers import device_registry as dr
+    from .test_managed_phones_ha import account_service_device, phone_record, phone_subentry
+
+    lab = managed
+    hardware_id, origin_entry_id = lab.device.id, lab.native.entry_id
+    with native_device_info_only():
+        await lab.controller.async_sync()
+    account = phone_record(lab)
+    service = account_service_device(lab)
+    assert account.device_id == hardware_id and account.origin_entry_id == origin_entry_id
+    assert service.id != hardware_id and service.config_entry_id == lab.entry.entry_id
+    assert service.config_subentry_id == phone_subentry(lab).subentry_id
+    assert service.identifiers == {("voip_stack", "phone_endpoint:" + account.endpoint_id)}
+    assert service.name == account.display_name and service.model == "SIP account"
+    assert service.model_id == "esphome_sip_account" and service.manufacturer == "VoIP Stack"
+    assert service.configuration_url == f"homeassistant://config/devices/device/{hardware_id}"
+    hardware = dr.async_get(lab.hass).async_get(hardware_id)
+    assert hardware is not None and hardware.config_entry_id == origin_entry_id
+
+
+async def test_physical_device_info_without_sdk_mapping(physical_entities, native_device_info_only):
+    from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
+
+    lab = physical_entities
+    with native_device_info_only():
+        entity = PhysicalPhoneProvisioningSensor(lab.hass, lab.entry, lab.inventory["phone_id"])
+    identifiers = entity.device_info.identifiers
+    manufacturer, model = entity.device_info.manufacturer, entity.device_info.model
+    lab.hass.config_entries.async_update_subentry(lab.entry, lab.subentry,
+        data={**lab.inventory, "name": "Renamed desk"}, title="Renamed desk")
+    with native_device_info_only():
+        entity.apply_record()
+    assert entity.device_info.name == "Renamed desk"
+    assert entity.device_info.identifiers == identifiers == {
+        ("voip_stack", "physical_phone:" + lab.inventory["phone_id"])}
+    assert entity.device_info.manufacturer == manufacturer and entity.device_info.model == model
+    assert entity.native_value == "pending"
+
+
+async def test_queue_device_info_without_sdk_mapping(select_lab, native_device_info_only):
+    from custom_components.voip_stack.select import QueueAgentStateSelect
+
+    lab = select_lab
+    with native_device_info_only():
+        entity = QueueAgentStateSelect(lab.hass, lab.manager, lab.identity, "first")
+    identifiers = entity.device_info.identifiers
+    lab.manager.definitions[lab.identity] = replace(lab.manager.definitions[lab.identity], name="Renamed queue")
+    with native_device_info_only():
+        entity.apply_state()
+    assert entity.device_info.name == "Renamed queue"
+    assert entity.device_info.identifiers == identifiers == {("voip_stack", f"group:{lab.identity}")}
+    assert entity.current_option == "available"
+    assert entity.translation_placeholders == {"phone": lab.runtime.endpoints.require("first").name}
 
 
 @pytest.fixture
@@ -32,9 +174,9 @@ def ha11_device_info():
 
 @pytest.fixture
 async def physical_entities(phone_lab):
-    from custom_components.voip_stack.physical_phone import sync_physical_phone_devices
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.physical_phone_services import register_physical_phone_services, unregister_physical_phone_services
+    from custom_components.voip_stack.ha.configuration.physical_phone import sync_physical_phone_devices
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.services.physical_phone_services import register_physical_phone_services, unregister_physical_phone_services
     lab = phone_lab
     data = phone()
     subentry = add(lab, data)
@@ -52,7 +194,8 @@ async def physical_entities(phone_lab):
 
 async def test_physical_entities_follow_subentry_owner_state_and_never_publish_private_assets(physical_entities):
     from homeassistant.components.sensor import SensorEntity
-    from custom_components.voip_stack import physical_phone_entity, button
+    from custom_components.voip_stack.ha.entities import physical_phone_entity
+    from custom_components.voip_stack import button
     lab = physical_entities
     added = []
     registry = er.async_get(lab.hass)
@@ -119,7 +262,7 @@ async def test_physical_entities_follow_subentry_owner_state_and_never_publish_p
     ("requesting", ""), ("requested", ""), ("error", "phone_apply_authentication_failed"),
 ])
 async def test_physical_apply_attributes_observe_owner_without_claiming_adoption(physical_entities, status, error):
-    from custom_components.voip_stack.physical_phone_entity import PhysicalPhoneProvisioningSensor
+    from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
 
     lab = physical_entities
     state = {"state": "ready", "apply_status": status, "apply_error": error}
@@ -138,7 +281,7 @@ async def test_physical_apply_attributes_observe_owner_without_claiming_adoption
     ({"password": "private"}, {"body": "private"}),
 ])
 async def test_physical_apply_attributes_reject_unknown_or_private_values(physical_entities, status, error):
-    from custom_components.voip_stack.physical_phone_entity import PhysicalPhoneProvisioningSensor
+    from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
 
     lab = physical_entities
     lab.manager.states[lab.inventory["phone_id"]] = {"state": "ready", "apply_status": status,
@@ -155,7 +298,7 @@ async def test_physical_apply_attributes_reject_unknown_or_private_values(physic
     ("phone_apply_result_uncertain", "uncertain"),
 ])
 async def test_domain_error_codes_and_uncertain_outcome_are_visible(physical_entities, error, status):
-    from custom_components.voip_stack.physical_phone_entity import PhysicalPhoneProvisioningSensor
+    from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
 
     lab = physical_entities
     lab.manager.states[lab.inventory["phone_id"]] = {"state": "error", "error": error,
@@ -167,7 +310,7 @@ async def test_domain_error_codes_and_uncertain_outcome_are_visible(physical_ent
 
 
 async def test_physical_entities_can_enable_late_and_remove_on_feature_disable(physical_entities):
-    from custom_components.voip_stack import physical_phone_entity
+    from custom_components.voip_stack.ha.entities import physical_phone_entity
     lab = physical_entities
     added = []
 
@@ -195,7 +338,7 @@ async def test_physical_entities_can_enable_late_and_remove_on_feature_disable(p
 async def test_device_metadata_distinguishes_pbx_and_hardware_without_renaming(physical_entities):
     from homeassistant.helpers import device_registry as dr
     from custom_components.voip_stack.event import VoipStackCallEvent
-    from custom_components.voip_stack.physical_phone import sync_physical_phone_devices
+    from custom_components.voip_stack.ha.configuration.physical_phone import sync_physical_phone_devices
 
     lab = physical_entities
     devices = dr.async_get(lab.hass)
@@ -239,8 +382,8 @@ async def test_physical_buttons_use_real_admin_service_and_context_without_bypas
 
 
 async def test_registered_state_belongs_to_the_downloading_handset(physical_entities, monkeypatch):
-    from custom_components.voip_stack.physical_phone import physical_phone_id
-    from custom_components.voip_stack.physical_phone_entity import PhysicalPhoneProvisioningSensor
+    from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_id
+    from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
     from .test_physical_phone_runtime_ha import register_cached_account
 
     lab = physical_entities
@@ -250,7 +393,7 @@ async def test_registered_state_belongs_to_the_downloading_handset(physical_enti
     state = lab.manager.states[identity] = {"state": "downloaded", "device_download_host": "192.0.2.18"}
     contacts = [SimpleNamespace(source_host="192.0.2.19", instance_id="other")]
     monkeypatch.setattr(lab.registrar, "registered_contacts", lambda _name: contacts)
-    monkeypatch.setattr("custom_components.voip_stack.physical_phone_enrollment.phone_dhcp_host",
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.phone_enrollment.phone_dhcp_host",
                         lambda *_: "192.0.2.18")
     assert sensor.native_value == "downloaded"
     contacts.append(SimpleNamespace(source_host="192.0.2.18", instance_id="handset"))
@@ -264,10 +407,11 @@ async def test_registered_state_belongs_to_the_downloading_handset(physical_enti
 
 async def test_full_sensor_setup_with_ha11_device_info_keeps_phonebook_loaded(physical_entities, monkeypatch, ha11_device_info):
     from homeassistant.helpers.entity_platform import EntityPlatform
-    from custom_components.voip_stack import physical_phone_entity, sensor
+    from custom_components.voip_stack.ha.entities import physical_phone_entity
+    from custom_components.voip_stack import sensor
     lab = physical_entities
     monkeypatch.setattr(physical_phone_entity, "DeviceInfo", ha11_device_info)
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     coordinator = entry_phonebook(lab.hass, lab.runtime)
     await coordinator.async_start()
     platform = EntityPlatform(hass=lab.hass, logger=logging.getLogger(__name__), domain="sensor",

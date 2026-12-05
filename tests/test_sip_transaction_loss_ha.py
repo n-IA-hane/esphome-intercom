@@ -1,5 +1,10 @@
 """Lost terminal requests retain their production SIP owner after local cleanup."""
 
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import socket
 
@@ -7,9 +12,10 @@ import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import CleanupStage, TerminationIntent
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.pbx.call.session import CleanupStage
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 pytestmark = pytest.mark.ha
 
@@ -117,7 +123,7 @@ async def test_lost_byes_outlive_ui_and_media_close_until_real_200(socket_enable
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media.bind(("127.0.0.1", 0))
     client = None
-    calls = SipEndpointRuntime()
+    calls = CallRegistry()
     calls.activate()
     snapshots = []
     unsubscribe = calls.subscribe_state(snapshots.append)
@@ -134,7 +140,7 @@ async def test_lost_byes_outlive_ui_and_media_close_until_real_200(socket_enable
         # signaling task when close() returns at the UI wait budget.
         session.add_resource("sip-client", client, lambda _reason: client.close(), stage=CleanupStage.LEG)
         started = loop.time()
-        cleanup = calls.request_termination(session.call_id, TerminationIntent.from_external("local_hangup"))
+        cleanup = calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "local_hangup"))
         first, _, _, _ = await peer.receive("BYE")
         await asyncio.wait_for(asyncio.shield(cleanup), 2.5)
         ui_closed = loop.time()
@@ -156,7 +162,7 @@ async def test_lost_byes_outlive_ui_and_media_close_until_real_200(socket_enable
         assert await asyncio.wait_for(asyncio.shield(bye_owner), 2) == "remote_hangup"
         await asyncio.wait_for(asyncio.shield(client._close_task), 2)
         assert client.transport is None and client.dialog is None and client._closed
-        assert not calls.sessions and not calls.sip_clients_snapshot()
+        assert not calls.sessions and not sip_calls.sip_clients_snapshot(calls)
     finally:
         peer.finish()
         try:
@@ -177,7 +183,7 @@ async def test_trunk_423_retry_uses_owned_contact_expiry_and_keeps_udp_owner(soc
     import re
     import time
 
-    from custom_components.voip_stack.sip_trunk import SipTrunkClient, SipTrunkConfig
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient, SipTrunkConfig
 
     requests, errors = [], []
     realm, nonce, password = "provider.test", "registration-fixture", "test-only-password"

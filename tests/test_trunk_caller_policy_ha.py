@@ -1,5 +1,11 @@
 """Caller policy changes the wire identity without changing authentication."""
 
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
 import asyncio
 import hashlib
 import re
@@ -8,14 +14,14 @@ import socket
 import pytest
 from homeassistant.core import Context
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
 from .test_trunk_calls_ha import trunks as trunks, sip_test_account
 from .test_automation_originate_ha import lab as lab, dial
@@ -116,28 +122,31 @@ async def test_registered_phone_caller_policy_is_applied_on_real_trunk_wire(trun
 
 
 @pytest.mark.parametrize("mode,expected", [("caller", "+39061234101"), ("account", "101"), ("trunk", "work")])
-async def test_account_card_uses_its_account_caller_policy(trunks, monkeypatch, mode, expected):
-    from unittest.mock import AsyncMock
+async def test_account_card_uses_its_account_caller_policy(
+    trunks, monkeypatch, mode, expected, hass_admin_user,
+):
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_control import CallControlRequest, PhoneOperation
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, PhoneOperation
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
 
     lab = trunks
     lab.runtime.trunk_configs["work"]["trunk_caller_id_policy"] = mode
     phone = PhoneEndpoint(endpoint_id="101", username="101", name="Reception",
         kind=EndpointKind.SIP_ACCOUNT, device_id="card-device", availability="available",
         policy=PhonePolicy(outbound_trunk_id="work", outbound_caller_id="+39061234101"))
-    lab.runtime.endpoints.register(phone)
-    lab.hass.states.async_set("sensor.voip_phonebook", "3", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
-    call = ServiceCall(lab.hass, "voip_stack", "call", {"device_id": phone.device_id, "destination": "External"})
+    document_id = 'caller-policy-document'
+    context = await register_documents(lab, (phone,), hass_admin_user, (document_id,))
+    tasks = []
     try:
-        await softphone_originate.async_originate_browser_call(call, endpoint_id=phone.endpoint_id, browser_endpoint=phone)
+        session, document, command = await begin_call(
+            lab, phone, 'External', document_id, context, tasks
+        )
+        await command
         async with asyncio.timeout(3):
             while not lab.phones[1].invites or not any(session.state == "in_call" for session in lab.calls.sessions.values()):
                 await asyncio.sleep(0.005)
+        assert document_audio_port(find_document_participant(session, phone.endpoint_id)) is document.media.frame_audio
+        assert document.media.frame_audio.attachment.current
         request = lab.phones[1].invites[0]
         assert sip.parse_sip_uri(sip.name_addr_uri(request.header("From"))).user == expected
         assert sip.parse_sip_uri(sip.name_addr_uri(request.header("Contact"))).user == "work"
@@ -145,9 +154,12 @@ async def test_account_card_uses_its_account_caller_policy(trunks, monkeypatch, 
         current = lab.runtime.endpoints.require(phone.endpoint_id)
         if current.active_call_id:
             await lab.runtime.phones.control(
-                ServiceCall(lab.hass, "voip_stack", "hangup", {"device_id": phone.device_id, "call_id": current.active_call_id}),
+                ServiceCall(lab.hass, "voip_stack", "hangup", {
+                    "device_id": phone.device_id, "call_id": current.active_call_id,
+                }, context=context),
                 PhoneOperation.HANGUP, CallControlRequest(call_id=current.active_call_id),
             )
+        await drain_tasks(tasks)
 
 
 @pytest.mark.parametrize("mode,expected", [("caller", "Wakeup-Caller"), ("account", "Wakeup-Caller"), ("trunk", "home")])

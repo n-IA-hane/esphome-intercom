@@ -13,20 +13,20 @@ pytestmark = pytest.mark.ha
 
 
 def add_phone(lab, identity, *, ring="", queues=()):
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
     lab.hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(
         subentry_type="phone", title=identity, unique_id=identity,
         data={"endpoint_id": identity, "kind": "browser", "name": identity,
               "ring_group": ring, "queues": list(queues), "enabled": True}))
     sync_registry_from_entry(lab.hass, lab.entry)
     if lab.entry.data.get("group_membership_version") == 1 and (ring or queues):
-        from custom_components.voip_stack.phone_queue_membership import _apply_membership_updates
-        _apply_membership_updates(lab.hass, lab.entry, {identity: {"ring_group": ring, "queues": list(queues)}})
+        from custom_components.voip_stack.ha.configuration.group_updates import apply_membership_updates
+        apply_membership_updates(lab.hass, lab.entry, {identity: {"ring_group": ring, "queues": list(queues)}})
 
 
 async def test_queue_picker_uses_managed_account_device_and_legacy_esp_hardware(managed):
-    from custom_components.voip_stack.endpoint_device import selection_device_refs
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.configuration.device_selection import selection_device_refs
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
     from .test_managed_phones_ha import account_service_device, phone_record
 
     lab = managed
@@ -43,8 +43,8 @@ async def test_queue_picker_uses_managed_account_device_and_legacy_esp_hardware(
 
 
 async def test_missing_saved_queue_member_device_cannot_be_dropped_on_open(phone_lab):
-    from custom_components.voip_stack.group_config import group_subentries, reconcile_group_records
-    from custom_components.voip_stack.phone_queue_membership import iter_phone_memberships
+    from custom_components.voip_stack.ha.configuration.group_config import group_subentries, reconcile_group_records
+    from custom_components.voip_stack.ha.configuration.group_memberships import iter_phone_memberships
     from .support.ha_frontend import prepare_frontend_dependency
 
     lab = phone_lab
@@ -65,7 +65,7 @@ async def test_missing_saved_queue_member_device_cannot_be_dropped_on_open(phone
 
 
 async def test_auto_group_device_shared_by_two_phones_and_removed_only_when_empty(phone_lab):
-    from custom_components.voip_stack.group_config import reconcile_group_records, group_records
+    from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records, group_records
     lab = phone_lab
     add_phone(lab, "first", ring="Reception", queues=["1002"])
     reconcile_group_records(lab.hass, lab.entry)
@@ -82,20 +82,20 @@ async def test_auto_group_device_shared_by_two_phones_and_removed_only_when_empt
     lab.runtime.endpoints.update("first", availability="offline")
     reconcile_group_records(lab.hass, lab.entry)
     assert group_records(lab.entry) == updated
-    from custom_components.voip_stack.phone_queue_membership import _apply_membership_updates
-    _apply_membership_updates(lab.hass, lab.entry, {identity: {"ring_group": "", "queues": []}
+    from custom_components.voip_stack.ha.configuration.group_updates import apply_membership_updates
+    apply_membership_updates(lab.hass, lab.entry, {identity: {"ring_group": "", "queues": []}
                                                 for identity in ("first", "second")})
     for phone in tuple(lab.entry.subentries.values()):
         if phone.subentry_type == "phone":
             lab.hass.config_entries.async_remove_subentry(lab.entry, phone.subentry_id)
-    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
     sync_registry_from_entry(lab.hass, lab.entry)
     reconcile_group_records(lab.hass, lab.entry)
     assert group_records(lab.entry) == {}
 
 
 async def test_manual_empty_group_survives_and_keeps_identity_on_rename(phone_lab):
-    from custom_components.voip_stack.group_config import normalize_group_data, reconcile_group_records, group_records
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, reconcile_group_records, group_records
     lab = phone_lab
     data = normalize_group_data({"kind": "queue", "name": "Support", "extension": "1002"})
     item = ConfigSubentry(subentry_type="group", title="Support", data=data, unique_id=f"group:{data['group_id']}")
@@ -111,8 +111,8 @@ async def test_manual_empty_group_survives_and_keeps_identity_on_rename(phone_la
 
 
 async def test_queue_rename_keeps_logged_out_intent_and_service_changes_policy(phone_lab):
-    from custom_components.voip_stack.group_config import group_subentries
-    from custom_components.voip_stack.call_queues import QueueManager
+    from custom_components.voip_stack.ha.configuration.group_config import group_subentries
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
     lab = phone_lab
     add_phone(lab, "first", queues=["Support"])
     manager = QueueManager(lab.hass, lab.entry)
@@ -130,7 +130,7 @@ async def test_queue_rename_keeps_logged_out_intent_and_service_changes_policy(p
 
 
 async def test_namespace_conflict_rejected_before_manual_group_save(phone_lab):
-    from custom_components.voip_stack.group_config import normalize_group_data, validate_group_namespace
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data, validate_group_namespace
     lab = phone_lab
     add_phone(lab, "Existing")
     with pytest.raises(ValueError, match="another destination"):
@@ -139,10 +139,11 @@ async def test_namespace_conflict_rejected_before_manual_group_save(phone_lab):
 
 async def test_existing_long_ring_text_survives_import_and_group_reconcile(managed, caplog):
     from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.group_config import reconcile_group_records, group_records
-    from custom_components.voip_stack.managed_phones import managed_records
-    from custom_components.voip_stack.router import RouteAction, resolve_ha_router
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records, group_records
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_records
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
     lab = managed
     name = "Legacy ring group with a name longer than thirty two bytes"
     old = 'esphome:' + lab.device.id
@@ -173,15 +174,17 @@ async def test_existing_long_ring_text_survives_import_and_group_reconcile(manag
 @pytest.mark.parametrize("kind", ["ring", "queue"])
 async def test_native_group_flow_updates_canonical_membership_rename_and_empty_lifecycle(phone_lab, monkeypatch, kind):
     """Exercise HA's subentry flow and its production update listener together."""
-    from custom_components.voip_stack import config_entry_runtime, phone_services, trunk_runtime
-    from custom_components.voip_stack.call_queues import QueueManager
-    from custom_components.voip_stack.group_config import group_records
-    from custom_components.voip_stack.phone_queue_membership import iter_phone_memberships
+    from custom_components.voip_stack.ha.composition import config_entry_runtime
+    from custom_components.voip_stack.ha.sip import trunk_runtime
+    from custom_components.voip_stack.ha.device import phone_services
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.configuration.group_config import group_records
+    from custom_components.voip_stack.ha.configuration.group_memberships import iter_phone_memberships
 
     lab = phone_lab
     add_phone(lab, "first")
     add_phone(lab, "second")
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
     registry = lab.runtime.endpoints
     phone_devices = {key: async_ensure_endpoint_device(lab.hass, lab.entry, registry.require(key), registry).id
                      for key in ("first", "second")}

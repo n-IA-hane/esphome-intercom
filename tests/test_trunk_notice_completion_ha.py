@@ -36,7 +36,7 @@ def hass_config_dir(tmp_path):
 
 async def pending_notice(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     await ir.async_load(hass)
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=5, data={})
@@ -49,8 +49,8 @@ async def pending_notice(hass):
 
 async def test_durable_notice_closes_journal_and_stays_ignored_after_reload(hass, tmp_path):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack import duration_config
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration import duration_config
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     entry, row, issue_id = await pending_notice(hass)
     registry = ir.async_get(hass)
@@ -85,7 +85,8 @@ async def test_durable_notice_closes_journal_and_stays_ignored_after_reload(hass
 
 
 async def test_pending_notice_does_not_reenter_completed_duration_migration(hass):
-    from custom_components.voip_stack import async_ensure_duration_policies, duration_config
+    from custom_components.voip_stack.ha.configuration.migrations import async_ensure_duration_policies
+    from custom_components.voip_stack.ha.configuration import duration_config
 
     entry, _, _ = await pending_notice(hass)
     with patch.object(duration_config, "migrate_duration_policies",
@@ -97,7 +98,7 @@ async def test_pending_notice_does_not_reenter_completed_duration_migration(hass
 
 async def test_issue_present_only_in_memory_keeps_crash_recovery_journal(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     entry, row, issue_id = await pending_notice(hass)
     await flush_store(hass.config_entries._store)
@@ -110,7 +111,7 @@ async def test_issue_present_only_in_memory_keeps_crash_recovery_journal(hass):
 @pytest.mark.parametrize("unconfirmed", ["wrong-owner", "not-persistent", "future-schema", "future-minor", "malformed"])
 async def test_unconfirmed_disk_record_does_not_acknowledge_notice(hass, unconfirmed):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     entry, row, issue_id = await pending_notice(hass)
     issue = ir.async_get(hass).async_get_issue("voip_stack", issue_id).to_json()
@@ -135,7 +136,7 @@ async def test_unreadable_issue_storage_keeps_recovery_without_blocking_migratio
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.util import json as json_util
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     entry, row, _ = await pending_notice(hass)
 
@@ -150,7 +151,7 @@ async def test_unreadable_issue_storage_keeps_recovery_without_blocking_migratio
 async def test_new_journal_entry_is_preserved_when_configuration_changes_during_read(hass, monkeypatch):
     from homeassistant.util.json import load_json
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.trunk_config import PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import PENDING_TRUNK_MENU_NOTICES
 
     entry, _, _ = await pending_notice(hass)
     await flush_store(ir.async_get(hass)._store)
@@ -177,7 +178,7 @@ async def test_new_journal_entry_is_preserved_when_configuration_changes_during_
 
 async def test_issue_changed_during_storage_read_keeps_recovery_journal(hass, monkeypatch):
     from homeassistant.util.json import load_json
-    from custom_components.voip_stack.trunk_config import async_complete_trunk_menu_notices, PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import async_complete_trunk_menu_notices, PENDING_TRUNK_MENU_NOTICES
 
     entry, row, issue_id = await pending_notice(hass)
     registry = ir.async_get(hass)
@@ -198,7 +199,7 @@ async def test_issue_changed_during_storage_read_keeps_recovery_journal(hass, mo
 
 async def test_replaced_entry_during_storage_read_cannot_acknowledge_old_owner(hass, monkeypatch):
     from homeassistant.util.json import load_json
-    from custom_components.voip_stack.trunk_config import async_complete_trunk_menu_notices, PENDING_TRUNK_MENU_NOTICES
+    from custom_components.voip_stack.ha.configuration.trunk_config import async_complete_trunk_menu_notices, PENDING_TRUNK_MENU_NOTICES
 
     entry, row, _ = await pending_notice(hass)
     await flush_store(ir.async_get(hass)._store)

@@ -22,14 +22,14 @@ pytestmark = pytest.mark.ha
     ({"caller_extension": ".*", "caller_match": "pattern"}, False),
 ])
 def test_explicit_value_modes_preserve_default_exact_aliases(options, expected):
-    from custom_components.voip_stack.automation_routing import matches_call
+    from custom_components.voip_stack.ha.automation.automation_routing import matches_call
     payload = {"caller": "Alice", "caller_number": "+3902050", "callee": "Reception", "called_extension": "301"}
     assert matches_call(payload, options) is expected
 
 
 async def test_account_selector_retains_native_device_id_and_follows_username_rename(phone_lab):
-    from custom_components.voip_stack.automation_routing import matches_call
-    from custom_components.voip_stack.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.automation.automation_routing import matches_call
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
     from custom_components.voip_stack.trigger import VoipCallTrigger
 
     lab = phone_lab
@@ -51,8 +51,8 @@ async def test_account_selector_retains_native_device_id_and_follows_username_re
 
 
 async def test_route_window_uses_the_same_account_and_extension_filters(phone_lab):
-    from custom_components.voip_stack.automation_routing import RouteRequest, has_native_route_window
-    from custom_components.voip_stack.runtime_data import registration_data
+    from custom_components.voip_stack.ha.automation.automation_routing import RouteRequest, has_native_route_window
+    from custom_components.voip_stack.ha.runtime.entry import registration_data
 
     lab = phone_lab
     _row, device = add_account(lab, "Literal SIP account", extension="301")
@@ -80,8 +80,8 @@ async def test_native_configuration_rejects_invalid_range_or_pattern(phone_lab, 
 
 
 async def test_native_account_trigger_fires_once_and_keeps_automatic_call_context(phone_lab):
-    from custom_components.voip_stack import automation_context
-    from custom_components.voip_stack.const import CALL_EVENT
+    from custom_components.voip_stack.ha.automation import automation_context
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
     from custom_components.voip_stack.trigger import VoipCallTrigger
     from homeassistant.core import ServiceCall
 

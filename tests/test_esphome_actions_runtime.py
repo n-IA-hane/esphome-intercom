@@ -52,26 +52,26 @@ def _load_esphome_actions(get_devices: AsyncMock):
         "homeassistant.exceptions": types.SimpleNamespace(
             ServiceValidationError=ServiceValidationError
         ),
-        f"{PKG_NAME}.const": types.SimpleNamespace(DOMAIN="voip_stack"),
-        f"{PKG_NAME}.device_resolver": types.SimpleNamespace(
+        f"{PKG_NAME}.ha.configuration.const": types.SimpleNamespace(DOMAIN="voip_stack"),
+        f"{PKG_NAME}.ha.directory.device_resolver": types.SimpleNamespace(
             get_resolver=lambda _hass: types.SimpleNamespace(
                 resolve_target=AsyncMock(return_value=None)
             )
         ),
-        f"{PKG_NAME}.phone_endpoint": types.SimpleNamespace(EndpointKind=EndpointKind),
-        f"{PKG_NAME}.runtime_data": types.SimpleNamespace(
+        f"{PKG_NAME}.pbx.account.phone_endpoint": types.SimpleNamespace(EndpointKind=EndpointKind),
+        f"{PKG_NAME}.ha.runtime.entry": types.SimpleNamespace(
             endpoint_directory=lambda hass: hass.data.get("voip_stack", {}).get(
                 "endpoint_registry"
             )
         ),
-        f"{PKG_NAME}.esphome_phone_inventory": types.SimpleNamespace(
+        f"{PKG_NAME}.ha.directory.esphome_phone_inventory": types.SimpleNamespace(
             _get_voip_devices=get_devices
         ),
     }
-    module_name = f"{PKG_NAME}._test_esphome_actions_runtime"
+    module_name = f"{PKG_NAME}.ha.device._test_esphome_actions_runtime"
     spec = importlib.util.spec_from_file_location(
         module_name,
-        PKG_DIR / "esphome_actions.py",
+        PKG_DIR / "ha/device/esphome_actions.py",
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -98,19 +98,20 @@ def test_known_esp_never_falls_through_to_browser_resolver() -> None:
         device_id="esp-device",
         name="Kitchen",
         kind=EndpointKind.ESPHOME,
+        account_device_id="",
     )
     hass = types.SimpleNamespace(
         data={"voip_stack": {"endpoint_registry": _registry(endpoint)}}
     )
 
     with pytest.raises(ServiceValidationError) as raised:
-        asyncio.run(module.async_resolve_command_phone(hass, _call("esp-device")))
+        asyncio.run(module.async_resolve_source_device(hass, _call("esp-device")))
     assert raised.value.translation_key == "phone_unavailable"
     assert raised.value.translation_placeholders == {"phone": "Kitchen"}
 
     endpoint.kind = EndpointKind.BROWSER
     assert asyncio.run(
-        module.async_resolve_command_phone(hass, _call("esp-device"))
+        module.async_resolve_source_device(hass, _call("esp-device"))
     ) is None
 
 
@@ -129,7 +130,7 @@ def test_live_esp_resolves_and_missing_native_action_is_explained() -> None:
     hass = types.SimpleNamespace(data={"voip_stack": {}}, services=services)
 
     assert (
-        asyncio.run(module.async_resolve_command_phone(hass, _call("esp-device")))
+        asyncio.run(module.async_resolve_source_device(hass, _call("esp-device")))
         is device
     )
     with pytest.raises(ServiceValidationError) as raised:

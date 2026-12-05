@@ -1,5 +1,14 @@
 """HA and SIP consumers read the same phone dialogs and mailbox state."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.ha.presentation import call_occurrence
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from types import SimpleNamespace
 
@@ -8,18 +17,18 @@ from homeassistant.helpers.trigger import TriggerConfig
 from homeassistant.helpers.condition import ConditionConfig
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.runtime_data import VoipStackRuntime
-from custom_components.voip_stack.phone_state import phone_states, phone_state_observer
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_observer
 from custom_components.voip_stack.trigger import PhoneStateTrigger, CALL_EVENT
 from custom_components.voip_stack.condition import (
     PhoneStateCondition,
     HasRingingCallCondition,
 )
-from custom_components.voip_stack.automation_context import current_execution
-from custom_components.voip_stack.automation_routing import CALL_EVENT_SCHEMA_VERSION
+from custom_components.voip_stack.ha.automation.automation_context import current_execution
+from custom_components.voip_stack.ha.automation.automation_routing import CALL_EVENT_SCHEMA_VERSION
 
 pytestmark = pytest.mark.ha
 
@@ -40,7 +49,7 @@ async def phones(hass):
                 availability="available",
             )
         )
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     calls.activate()
     calls.bind_endpoint_registry(endpoints)
     entry.runtime_data = VoipStackRuntime(
@@ -51,13 +60,15 @@ async def phones(hass):
         phones=None,
         sip=calls,
     )
-    yield SimpleNamespace(calls=calls, endpoints=endpoints, runtime=entry.runtime_data)
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    compose_call_runtime(hass, entry.runtime_data)
+    yield SimpleNamespace(hass=hass, calls=calls, endpoints=endpoints, runtime=entry.runtime_data)
     await calls.shutdown()
 
 
 async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones):
-    from custom_components.voip_stack import _async_register_services
-    from custom_components.voip_stack.dialog_info import snapshot
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services as _async_register_services
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 
     await _async_register_services(hass)
     session = phones.calls.upsert(
@@ -69,7 +80,7 @@ async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones
         source_endpoint_id="office",
         dest_endpoint_id="kitchen",
     )
-    phones.calls.add_leg(session.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
+    phones.calls.add_leg(session.call_id, 'recipient-kitchen', kind=LegKind.SIP, role='callee', state='ringing', endpoint_id='kitchen')
     phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
     response = await hass.services.async_call(
         "voip_stack",
@@ -95,7 +106,7 @@ async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones
 
 
 async def test_recipient_reservation_is_invisible_until_delivery_owns_a_leg(hass, phones):
-    from custom_components.voip_stack.dialog_info import snapshot
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 
     calls = phones.calls
     session = calls.upsert(
@@ -114,7 +125,7 @@ async def test_recipient_reservation_is_invisible_until_delivery_owns_a_leg(hass
     assert phone_states(hass)["kitchen"]["state"] == "idle"
     assert calls.get_session(session.call_id) is session and session.live
 
-    calls.observe_leg(session.call_id, "recipient-kitchen", role="callee",
+    calls.observe_leg(session.call_id, "recipient-kitchen", kind=LegKind.SIP, role="callee",
                       endpoint_id="kitchen", state="ringing")
     recipient = snapshot(phones.runtime, "kitchen")
     assert len(recipient) == 1 and recipient[0].state == "early"
@@ -126,7 +137,7 @@ async def test_recipient_reservation_is_invisible_until_delivery_owns_a_leg(hass
 async def test_state_trigger_keeps_exact_call_context_and_suppresses_duplicate_state(
     hass, phones
 ):
-    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
 
     entry = hass.config_entries.async_entries("voip_stack")[0]
     device = async_ensure_endpoint_device(hass, entry, phones.endpoints.require("kitchen"), phones.endpoints)
@@ -162,7 +173,7 @@ async def test_state_trigger_keeps_exact_call_context_and_suppresses_duplicate_s
             source_endpoint_id="office",
             dest_endpoint_id="kitchen",
         )
-        phones.calls.add_leg(session.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
+        phones.calls.add_leg(session.call_id, 'recipient-kitchen', kind=LegKind.SIP, role='callee', state='ringing', endpoint_id='kitchen')
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
         await hass.async_block_till_done()
         hass.bus.async_fire(
@@ -181,8 +192,8 @@ async def test_state_trigger_keeps_exact_call_context_and_suppresses_duplicate_s
 async def test_one_observer_fans_out_and_retains_identity_after_rename(
     hass, phones, monkeypatch
 ):
-    from custom_components.voip_stack import phone_state
-    from custom_components.voip_stack.call_projection import publish_bridge_projection
+    from custom_components.voip_stack.ha.presentation import phone_state
+    from custom_components.voip_stack.ha.presentation.call_projection import publish_bridge_projection
 
     scans = []
     original = phone_state.snapshot_all
@@ -211,7 +222,7 @@ async def test_one_observer_fans_out_and_retains_identity_after_rename(
             dest_endpoint_id="kitchen",
         )
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
-        phones.calls.observe_leg(session.call_id, "recipient-kitchen", role="callee",
+        phones.calls.observe_leg(session.call_id, "recipient-kitchen", kind=LegKind.SIP, role="callee",
                                   endpoint_id="kitchen", state="ringing")
         publish_bridge_projection(hass, session)
         await hass.async_block_till_done()
@@ -242,7 +253,7 @@ async def test_one_observer_fans_out_and_retains_identity_after_rename(
 async def test_complete_registry_operation_publishes_without_a_manual_call_event(
     hass, phones
 ):
-    from custom_components.voip_stack.call_projection import publish_bridge_projection
+    from custom_components.voip_stack.ha.presentation.call_projection import publish_bridge_projection
 
     changes = []
     observer = phone_state_observer(hass)
@@ -264,7 +275,7 @@ async def test_complete_registry_operation_publishes_without_a_manual_call_event
         publish_bridge_projection(hass, session)
         with phones.calls.state_operation():
             phones.calls.transition(session.call_id, state="ringing")
-            phones.calls.add_leg(session.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
+            phones.calls.add_leg(session.call_id, 'recipient-kitchen', kind=LegKind.SIP, role='callee', state='ringing', endpoint_id='kitchen')
             phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
             assert changes == []
         await hass.async_block_till_done()
@@ -293,8 +304,8 @@ async def test_complete_registry_operation_publishes_without_a_manual_call_event
 async def test_mailbox_change_does_not_bind_an_unrelated_active_call(
     hass, phones, monkeypatch, outer_context
 ):
-    from custom_components.voip_stack import phone_state
-    from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_CHANGED
+    from custom_components.voip_stack.ha.presentation import phone_state
+    from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_CHANGED
 
     count = 0
     monkeypatch.setattr(
@@ -334,7 +345,7 @@ async def test_mailbox_change_does_not_bind_an_unrelated_active_call(
     detach = await subject.async_attach_runner(runner)
     try:
         count = 1
-        from custom_components.voip_stack.automation_context import CallExecution
+        from custom_components.voip_stack.ha.automation.automation_context import CallExecution
 
         binding = (
             current_execution.set(CallExecution(session.token, {}))
@@ -356,7 +367,7 @@ async def test_mailbox_change_does_not_bind_an_unrelated_active_call(
 @pytest.mark.parametrize('owned', [True, False])
 async def test_esp_observation_cannot_release_a_pbx_owned_phone(hass, phones, monkeypatch, owned):
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import esphome_state_bridge
+    from custom_components.voip_stack.ha.presentation import esphome_state_bridge
 
     phones.endpoints.register(PhoneEndpoint(endpoint_id='esp', name='ESP', kind='esphome',
                                            device_id='esp-device', availability='available'))
@@ -395,8 +406,8 @@ async def test_esp_observation_cannot_release_a_pbx_owned_phone(hass, phones, mo
 
 
 async def test_released_caller_leg_keeps_the_connected_party(hass, phones):
-    from custom_components.voip_stack.endpoint_lifecycle import call_registry
-    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 
     calls = call_registry(hass)
     with calls.state_operation():
@@ -404,7 +415,7 @@ async def test_released_caller_leg_keeps_the_connected_party(hass, phones):
                                callee="Casa", connected_party="Mario Rossi",
                                source_endpoint_id="office", endpoint_id="office")
         calls.claim_endpoint(session.call_id, "office", role="source")
-        calls.observe_leg(session.call_id, "browser:office", role="ha_softphone",
+        calls.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
                           endpoint_id="office", state="in_call")
     await hass.async_block_till_done()
     assert _ha_softphone_state(hass, "office")["peer_name"] == "Mario Rossi"
@@ -418,9 +429,9 @@ async def test_released_caller_leg_keeps_the_connected_party(hass, phones):
 
 
 async def test_registry_commit_updates_card_and_releases_losing_browser_without_manual_events(hass, phones):
-    from custom_components.voip_stack.endpoint_lifecycle import call_registry
-    from custom_components.voip_stack.websocket_api import _ha_softphone_state
-    from custom_components.voip_stack.dialog_info import snapshot
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 
     calls = call_registry(hass)
     with calls.state_operation():
@@ -428,12 +439,12 @@ async def test_registry_commit_updates_card_and_releases_losing_browser_without_
                                caller='Office', callee='Kitchen',
                                dest_endpoint_id='kitchen', endpoint_id='kitchen')
         calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
-        calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone',
+        calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
                           endpoint_id='kitchen', state='ringing')
     await hass.async_block_till_done()
     assert _ha_softphone_state(hass, 'kitchen')['state'] == 'ringing'
     calls.transition(session.call_id, state='in_call', expected_generation=session.generation)
-    calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone',
+    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
                       endpoint_id='kitchen', state='in_call')
     await hass.async_block_till_done()
     assert _ha_softphone_state(hass, 'kitchen')['state'] == 'in_call'
@@ -447,11 +458,31 @@ async def test_registry_commit_updates_card_and_releases_losing_browser_without_
     assert _ha_softphone_state(hass, 'kitchen')['state'] == 'idle'
     assert not calls.event_context(session.call_id).terminal_summary_claimed
     assert session.live
-    from custom_components.voip_stack.endpoint_session import TerminationIntent
-    await calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
-    await hass.async_block_till_done()
-    publisher = calls.component('state_publisher')
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+    previous_snapshot = session.committed_state
+    terminal_events = []
+    unsubscribe = hass.bus.async_listen(CALL_EVENT, lambda event: terminal_events.append(event.data))
+    try:
+        await calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'test_done'))
+        await hass.async_block_till_done()
+    finally:
+        unsubscribe()
+    ended = [event for event in terminal_events if event.get('terminal_reason')]
+    assert len(ended) == 1
+    assert (ended[0]['call_id'], ended[0]['generation'], ended[0]['terminal_reason']) == (
+        session.call_id, session.generation, session.termination_intent.reason)
+    publisher = _integration_services(hass).get('state_publisher')
     assert not publisher.delivered and not publisher.activities
+    successor = calls.upsert(session.call_id, state='ringing', caller='Next caller', callee='Office')
+    assert successor.generation != session.generation
+    expected = {key: dict(value) for key, value in publisher.delivered.items()}
+    expected_activities = dict(publisher.activities)
+    assert set(expected) == {(successor.call_id, successor.generation)}
+    for scope, endpoint in (('sip_bridge', ''), ('phone', 'kitchen')):
+        publisher.acknowledge(session, scope, endpoint)
+        publisher.acknowledge(session, scope, endpoint, snapshot=previous_snapshot)
+    assert publisher.delivered == expected
+    assert publisher.activities == expected_activities
 
 
 async def test_retained_answered_caller_does_not_answer_new_browser_destination(hass, phones):
@@ -461,7 +492,7 @@ async def test_retained_answered_caller_does_not_answer_new_browser_destination(
         calls.transition(session.call_id, owner='ha_softphone', state='ringing',
                          endpoint_id='kitchen', dest_endpoint_id='kitchen', callee='Kitchen')
         calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
-        calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone',
+        calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
                           endpoint_id='kitchen', state='ringing')
     assert session.state == 'in_call'
     assert session.legs['browser:kitchen'].state == 'ringing'
@@ -476,7 +507,7 @@ async def test_outgoing_browser_state_never_creates_browser_leg_for_sip_destinat
     assert not session.legs, 'Presentation metadata cannot create a participant'
     with phones.calls.state_operation():
         phones.calls.claim_endpoint(session.call_id, 'office', role='source')
-        phones.calls.observe_leg(session.call_id, 'browser:office', role='ha_softphone',
+        phones.calls.observe_leg(session.call_id, 'browser:office', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
                                 endpoint_id='office', state='remote_ringing')
     assert 'browser:desk' not in session.legs
     assert session.legs['browser:office'].state == 'remote_ringing'
@@ -484,21 +515,22 @@ async def test_outgoing_browser_state_never_creates_browser_leg_for_sip_destinat
 
 async def test_control_precondition_uses_the_selected_leg_not_the_last_published_state(hass, phones):
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack.call_state import CallPrecondition, validate_call_snapshot
+    from custom_components.voip_stack.pbx.call.snapshots import CallPrecondition
+    from custom_components.voip_stack.ha.runtime.call_guards import validate_call_snapshot
 
     calls = phones.calls
     session = calls.upsert('retained-guard', state='in_call', owner='router',
                            source_endpoint_id='office', dest_endpoint_id='kitchen')
-    calls.observe_leg(session.call_id, 'browser:office', role='ha_softphone', endpoint_id='office', state='in_call')
-    calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone', endpoint_id='kitchen', state='ringing')
+    calls.observe_leg(session.call_id, 'browser:office', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='office', state='in_call')
+    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='kitchen', state='ringing')
     guard = CallPrecondition.capture(session)
-    calls.event_fields(session.call_id, 'remote_ringing')
+    call_occurrence.event_fields(calls, session.call_id, 'remote_ringing')
     assert guard.matches(session)
     validate_call_snapshot(calls, session.call_id, endpoint_id='kitchen', expected_state='ringing')
     validate_call_snapshot(calls, session.call_id, endpoint_id='office', expected_state='in_call')
     with pytest.raises(ServiceValidationError):
         validate_call_snapshot(calls, session.call_id, endpoint_id='kitchen', expected_state='in_call')
-    calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone', endpoint_id='kitchen', state='in_call')
+    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='kitchen', state='in_call')
     assert not guard.matches(session)
 
 
@@ -510,8 +542,9 @@ async def test_absorbed_public_id_cannot_control_retained_call_through_native_se
     hass, phones, service, extra,
 ):
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack import _async_register_services
-    from custom_components.voip_stack.endpoint_session import SessionHandoff, TerminationIntent
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services as _async_register_services
+    from custom_components.voip_stack.pbx.call.session import SessionHandoff
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 
     await _async_register_services(hass)
     calls = phones.calls
@@ -519,13 +552,13 @@ async def test_absorbed_public_id_cannot_control_retained_call_through_native_se
                             source_endpoint_id="office", dest_endpoint_id="kitchen")
     consultation = calls.upsert("consultation", state="in_call", owner="bridge",
                                 source_endpoint_id="office", dest_endpoint_id="kitchen")
-    surviving_leg = calls.add_leg("consultation", "consultation", role="callee", state="in_call")
+    surviving_leg = calls.add_leg("consultation", "consultation", kind=LegKind.SIP, role="callee", state="in_call")
     with SessionHandoff(calls, original, consultation):
         calls.remove_leg("consultation", surviving_leg.leg_id)
         original.add_leg(surviving_leg)
-        calls.add_leg("original", surviving_leg.leg_id, role="callee", state="in_call")
+        calls.add_leg("original", surviving_leg.leg_id, kind=LegKind.SIP, role="callee", state="in_call")
         original.absorb_consultation(consultation)
-    await calls.request_termination("consultation", TerminationIntent.from_external("forwarded"))
+    await calls.request_termination("consultation", legacy_intent_from(TerminationIntent, "forwarded"))
     assert calls.resolve_session_id("consultation") == "original"
     with pytest.raises(ServiceValidationError, match="absorbed"):
         await hass.services.async_call("voip_stack", service,
@@ -543,7 +576,7 @@ async def test_batched_independent_calls_keep_each_phone_trigger_context(hass, p
                 session = phones.calls.upsert('call-' + name, state='ringing', owner='router',
                                                callee=name, dest_endpoint_id=name)
                 phones.calls.claim_endpoint(session.call_id, name, role='destination')
-                phones.calls.observe_leg(session.call_id, 'recipient-' + name, role='callee',
+                phones.calls.observe_leg(session.call_id, 'recipient-' + name, kind=LegKind.SIP, role='callee',
                                           endpoint_id=name, state='ringing')
         assert {p['endpoint_id']: p['call']['call_id'] for p in changes} == {
             'kitchen': 'call-kitchen', 'office': 'call-office',
@@ -555,7 +588,7 @@ async def test_batched_independent_calls_keep_each_phone_trigger_context(hass, p
 
 
 async def test_queue_agent_change_pushes_phone_projection_without_call_or_entity_change(hass, phones):
-    from custom_components.voip_stack.call_queues import EVENT_QUEUE_CHANGED
+    from custom_components.voip_stack.ha.configuration.const import EVENT_QUEUE_CHANGED
 
     state = {"value": "available"}
     phones.runtime.queues = SimpleNamespace(phone_summary=lambda endpoint_id: [

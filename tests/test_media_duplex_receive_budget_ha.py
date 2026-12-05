@@ -1,5 +1,7 @@
 """Duplex RX uses its own envelope and preserves the exact offered receiver."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 from dataclasses import replace
 import hashlib
@@ -46,7 +48,7 @@ def single_format_sdp(rate, channels, *, payload=97, ptime=20, maximum=20, direc
 def test_duplex_receive_48000_stereo20_fits_rx_envelope_with_bounded_tx_fallback():
     """RX3840 fits12KiB; the common stereo mapping has a real5ms/960B sender."""
     body = multiformat_sdp()
-    result = sdp.negotiate_directional(body, [TX], [AudioFormat(48000, "s16le", 2, 20)],
+    result = media_inputs.negotiate_directional(body, [TX], [AudioFormat(48000, "s16le", 2, 20)],
         local_capabilities=HA_AUDIO_CAPABILITIES)
     assert result is not None
     assert (result.send.payload_type, result.send.sample_rate, result.send.channels,
@@ -70,22 +72,22 @@ def test_44100_stereo_duplex_alternative_requires_a_real_sender_under_1200_bytes
     # Whole-millisecond44100Hz packets need multiples of10ms: the smallest
     # stereo packet is1764B, exceeding this sender's1200B hard budget.
     assert 44100 * 10 * 2 * 2 // 1000 == 1764 > HA_AUDIO_CAPABILITIES.transmit_payload_bytes
-    shared = sdp.negotiate_directional(multiformat_sdp(44100, 2), [TX], [pcm],
+    shared = media_inputs.negotiate_directional(multiformat_sdp(44100, 2), [TX], [pcm],
         local_capabilities=HA_AUDIO_CAPABILITIES)
     assert shared is not None
     assert {fmt.sample_rate for fmt in (*shared.send_formats, *shared.recv_formats)} == {16000}
     unsupported = single_format_sdp(44100, 2, direction="sendrecv")
-    assert sdp.negotiate_directional(unsupported, [TX], [pcm],
+    assert media_inputs.negotiate_directional(unsupported, [TX], [pcm],
         local_capabilities=HA_AUDIO_CAPABILITIES) is None
 
 
 def test_44100_stereo_receive_only_preserves_the_exact_offered_receiver():
-    from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+    from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 
     pcm = AudioFormat(44100, "s16le", 2, 20)
     offer = single_format_sdp(44100, 2, direction="recvonly")
     answer = single_format_sdp(44100, 2, payload=111, ptime=10, maximum=10, direction="sendonly")
-    result = sdp.negotiate_answer_directional(answer, [], [pcm], local_offer_sdp=offer,
+    result = media_inputs.negotiate_answer_directional(answer, [], [pcm], local_offer_sdp=offer,
         local_capabilities=HA_AUDIO_CAPABILITIES)
     assert result is not None and not result.send_formats
     assert (result.recv.payload_type, result.recv.frame_ms, result.recv.max_frame_ms) == (97, 20, 20)
@@ -103,7 +105,7 @@ def test_apply_answer_preserves_the_offered_receive_time_and_bounds(rate, channe
     offer = multiformat_sdp(rate, channels, maximum=20)
     answer = multiformat_sdp(rate, channels, ptime=10, maximum=10,
         transmit_payload=110, receive_payload=111)
-    result = sdp.negotiate_answer_directional(answer, [TX], [AudioFormat(rate, "s16le", channels, 20)],
+    result = media_inputs.negotiate_answer_directional(answer, [TX], [AudioFormat(rate, "s16le", channels, 20)],
         local_offer_sdp=offer, local_capabilities=HA_AUDIO_CAPABILITIES)
     assert result is not None
     assert (result.send.payload_type, result.send.frame_ms) == (110, 10)
@@ -116,7 +118,7 @@ def test_apply_answer_preserves_the_offered_receive_time_and_bounds(rate, channe
 @pytest.mark.parametrize("receive_bytes,expected_ms", [(2000, 10), (1000, None)])
 def test_receive_only_obeys_the_actual_receiver_budget(receive_bytes, expected_ms):
     capabilities = AudioCapabilities(receive_payload_bytes=receive_bytes)
-    result = sdp.negotiate_directional(single_format_sdp(44100, 2), [], [AudioFormat(44100, "s16le", 2, 20)],
+    result = media_inputs.negotiate_directional(single_format_sdp(44100, 2), [], [AudioFormat(44100, "s16le", 2, 20)],
         local_capabilities=capabilities)
     if expected_ms is None:
         assert result is None
@@ -131,7 +133,7 @@ def test_apply_answer_refuses_an_unusable_offered_receive_time_instead_of_retimi
     """An inconsistent offer/capability input must not rewrite the advertised RX."""
     offer = single_format_sdp(48000, 1, direction="recvonly")
     answer = single_format_sdp(48000, 1, ptime=10, maximum=10, direction="sendonly")
-    result = sdp.negotiate_answer_directional(answer, [TX], [AudioFormat(48000, "s16le", 1, 20)],
+    result = media_inputs.negotiate_answer_directional(answer, [TX], [AudioFormat(48000, "s16le", 1, 20)],
         local_offer_sdp=offer, local_capabilities=AudioCapabilities(receive_payload_bytes=1000))
     assert result is None
 
@@ -139,7 +141,7 @@ def test_apply_answer_refuses_an_unusable_offered_receive_time_instead_of_retimi
 def test_directional_offer_tries_the_next_feasible_receive_mapping():
     body = multiformat_sdp(44100, 2).replace(b"RTP/AVP 96 97", b"RTP/AVP 96 97 98")
     body += b"a=rtpmap:98 L16/8000/1\r\n"
-    result = sdp.negotiate_directional(body, [TX],
+    result = media_inputs.negotiate_directional(body, [TX],
         [AudioFormat(44100, "s16le", 2, 20), AudioFormat(8000, "s16le", 1, 20)],
         local_capabilities=AudioCapabilities(receive_payload_bytes=1000))
     assert result is not None
@@ -156,7 +158,7 @@ def test_apply_answer_preserves_opus_receive_times_supported_by_the_public_offer
     receiver = RtpPcmFormat(97, "OPUS", 48000, 2, receive_ms)
     receive_pcm = receiver.audio_format
     assert HA_AUDIO_CAPABILITIES.supports_rtp(receiver, receive=True)
-    offer = sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 4000,
+    offer = media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 4000,
         [TX], [receive_pcm], send_rtp_formats=(RtpPcmFormat(96, "L16", 16000, 1, 20), replace(receiver, frame_ms=20)),
         recv_rtp_formats=(receiver, RtpPcmFormat(96, "L16", 16000, 1, 20)), local_capabilities=HA_AUDIO_CAPABILITIES)
     assert f"a=ptime:{receive_ms}\r\n" in offer
@@ -164,7 +166,7 @@ def test_apply_answer_preserves_opus_receive_times_supported_by_the_public_offer
     assert (offered_receiver.frame_ms, offered_receiver.max_frame_ms) == (receive_ms, 120)
     answer = multiformat_sdp(48000, 2, ptime=20,
         transmit_payload=110, receive_payload=111).replace("L16/48000/2".encode(), b"OPUS/48000/2")
-    result = sdp.negotiate_answer_directional(answer, [TX], [receive_pcm],
+    result = media_inputs.negotiate_answer_directional(answer, [TX], [receive_pcm],
         local_offer_sdp=offer, local_capabilities=HA_AUDIO_CAPABILITIES)
     assert result is not None
     assert (result.send.payload_type, result.send.frame_ms) == (110, 20)
@@ -182,12 +184,12 @@ async def test_duplex_l16_udp_preserves_large_receive_packets_and_bounded_transm
     socket_enabled, tmp_path, rate, channels, peer_ptime, transmit_ms
 ):
     """Independent wire decoding distinguishes the RX envelope from the TX budget."""
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay
 
     body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Independent L16 peer\r\n"
         "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 5000 RTP/AVP 96\r\n"
         f"a=rtpmap:96 L16/{rate}/{channels}\r\na=ptime:{peer_ptime}\r\na=sendrecv\r\n").encode()
-    selected = sdp.negotiate_directional(body, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS),
+    selected = media_inputs.negotiate_directional(body, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS),
         local_capabilities=HA_AUDIO_CAPABILITIES)
     assert selected is not None
     assert (selected.send.frame_ms, selected.recv.frame_ms) == (transmit_ms, 20)

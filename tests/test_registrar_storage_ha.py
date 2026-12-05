@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack.registrar_storage import RegistrarLeaseStore
-from custom_components.voip_stack.sip_registrar import SipAccount, SipRegistrar, SipRegistration
+from custom_components.voip_stack.ha.sip.registrar_storage import RegistrarLeaseStore
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar, SipRegistration
 
 pytestmark = pytest.mark.ha
 
@@ -60,3 +60,42 @@ async def test_invalid_stored_data_does_not_prevent_a_fresh_registration(hass, b
     await state.async_restore()
     assert not current.registrations
     await state.async_close()
+
+
+def test_registrar_scheduler_replaces_old_deadlines_and_retires_expired_contacts(hass, monkeypatch):
+    from custom_components.voip_stack.ha.composition import endpoint_runtime
+
+    active = {}
+
+    def schedule(_hass, delay, callback):
+        handle = object()
+        active[handle] = (delay, callback)
+
+        def cancel():
+            del active[handle]
+
+        return cancel
+
+    monkeypatch.setattr(endpoint_runtime, "async_call_later", schedule)
+    accounts = registrar()
+    lease = SipRegistration("Desk", "sip:Desk@127.0.0.2:5062", "127.0.0.2", 5062,
+                            "UDP", time.time() + 100, call_id="original-contact")
+    accounts.registrations["desk"] = lease
+    timer = endpoint_runtime._RegistrarExpiryScheduler(hass, accounts)
+    timer.reschedule()
+    (first, _), = active.values()
+    assert 95 < first <= 100
+    accounts.registrations["desk"] = replace(lease, expires_at=time.time() + 30)
+    timer.reschedule()
+    (renewed, _), = active.values()
+    assert 25 < renewed <= 30
+    accounts.registrations["desk"] = replace(lease, expires_at=time.time() - 1)
+    accounts.registrations["desk#other"] = replace(lease, source_port=5063)
+    (_, callback), = active.values()
+    active.clear()
+    callback(None)
+    assert list(accounts.registrations) == ["desk#other"]
+    (remaining, _), = active.values()
+    assert remaining > renewed
+    timer.close()
+    assert not active

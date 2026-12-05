@@ -8,44 +8,16 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .phone_entity import PhoneEndpointEntity
-from .endpoint_entity_manager import (
+from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     register_endpoint_entity_manager,
 )
-from .runtime_data import endpoint_directory
-from .service_entity import NativeServiceEntity, async_setup_native_service_entities
+from .ha.runtime.entry import endpoint_directory
+from .ha.entities.service_entity import NativeServiceEntity, async_setup_native_service_entities
 
 
-async def async_set_endpoint_dnd(
-    hass: HomeAssistant,
-    endpoint_id: str,
-    enabled: bool,
-) -> None:
-    """Persist DND through the canonical phone configuration."""
-    registry = endpoint_directory(hass)
-    endpoint = registry.get(endpoint_id)
-    if endpoint is None:
-        raise ValueError(f"Unknown phone endpoint: {endpoint_id}")
-
-    from .phone_config import CONF_PHONE_DND, update_phone_subentry
-    from .store import config_entry
-
-    entry = config_entry(hass)
-    if entry is not None:
-        update_phone_subentry(
-            hass,
-            entry,
-            endpoint_id,
-            {CONF_PHONE_DND: bool(enabled)},
-        )
-
-    current = registry.get(endpoint_id)
-    if current is not None and bool(current.dnd) != bool(enabled):
-        registry.update(endpoint_id, dnd=bool(enabled))
-    if endpoint.supports_ha_client:
-        from .browser_phone_runtime import _publish_ha_softphone_state
-        _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+from .ha.services.account_policy import async_set_endpoint_dnd
 
 
 async def async_setup_entry(
@@ -154,8 +126,8 @@ class PhoneEndpointSettingSwitch(PhoneEndpointEntity, SwitchEntity):
             self.async_write_ha_state()
 
     async def _async_set(self, enabled: bool) -> None:
-        from .browser_phone_runtime import async_set_ha_softphone_settings
-        await async_set_ha_softphone_settings(self.hass, endpoint_id=self.endpoint.endpoint_id,
+        from .ha.presentation.browser_phone_runtime import async_set_account_settings
+        await async_set_account_settings(self.hass, endpoint_id=self.endpoint.endpoint_id,
                                               **{self.entity_description.key: enabled})
 
     async def async_turn_on(self, **kwargs) -> None:
@@ -197,14 +169,14 @@ class PhoneEndpointExternalCallAccessSwitch(PhoneEndpointEntity, SwitchEntity):
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, hass, endpoint, registry):
-        from .store import config_entry
+        from .ha.configuration.store import config_entry
 
         super().__init__(endpoint, registry, key="external_call_access")
         self.entry = config_entry(hass)
 
     @property
     def is_on(self):
-        from .trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
+        from .pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 
         return self.endpoint.endpoint_id not in self.entry.data.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())
 
@@ -216,8 +188,8 @@ class PhoneEndpointExternalCallAccessSwitch(PhoneEndpointEntity, SwitchEntity):
         self.async_write_ha_state()
 
     async def _async_set(self, allowed):
-        from .const import DOMAIN
-        from .external_call_access import async_set_external_call_access
+        from .ha.configuration.const import DOMAIN
+        from .ha.services.external_call_access import async_set_external_call_access
 
         # Carry the real entity-service context through the existing admin check.
         # A user allowed to toggle other phone switches cannot grant trunk access.

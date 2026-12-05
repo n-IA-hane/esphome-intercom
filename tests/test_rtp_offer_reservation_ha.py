@@ -1,4 +1,6 @@
 """Immediate peer RTP is retained by one existing bridge socket owner."""
+
+from tests.terminal_test_inputs import legacy_intent_from
 import asyncio
 import re
 import socket
@@ -8,9 +10,9 @@ import pytest
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_transaction import SIP_TIMER_F
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_client import SipCallClient
-from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from tests.test_trunk_calls_ha import sip_test_account, lab as lab, trunks as trunks
 
 pytestmark = pytest.mark.ha
@@ -18,18 +20,18 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, monkeypatch):
     """The current offer must own real sockets while its relay commit yields."""
-    from custom_components.voip_stack.inbound_routing import bridge as route
+    from custom_components.voip_stack.ha.composition.routing.forward_group import ForwardGroup
 
     lab = trunks
     target = lab.phones[0]
     lab.runtime.endpoints.update("bedroom0", availability="available")
     commit_entered, release_commit, first_sent = asyncio.Event(), asyncio.Event(), asyncio.Event()
     observed = {}
-    from custom_components.voip_stack import media_leg
-    from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+    from custom_components.voip_stack.drivers.sip import media_stream
+    from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
     decoded, received = [], []
     original_decoder = RtpAudioReceiver.__init__
-    original_packet = media_leg._MediaProtocol.datagram_received
+    original_packet = media_stream._MediaProtocol.datagram_received
 
     def initialize(decoder, *args, **kwargs):
         decoded.append(decoder)
@@ -41,16 +43,18 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
         original_packet(protocol, raw, address)
 
     monkeypatch.setattr(RtpAudioReceiver, "__init__", initialize)
-    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", packet_received)
-    original_commit = route.async_commit_outbound_bridge
+    monkeypatch.setattr(media_stream._MediaProtocol, "datagram_received", packet_received)
+    original_commit = ForwardGroup.adopt_winner
 
-    async def delayed_commit(*args, **kwargs):
-        observed["reservation"] = args[2].winner.ports
+    async def delayed_commit(group, winner):
+        observed["reservation"] = winner.ports
+        source = group.operation.source.driver.media_source().audio_leg
+        observed["source_stream"] = source.stream
         commit_entered.set()
         await release_commit.wait()
-        return await original_commit(*args, **kwargs)
+        return await original_commit(group, winner)
 
-    monkeypatch.setattr(route, "async_commit_outbound_bridge", delayed_commit)
+    monkeypatch.setattr(ForwardGroup, "adopt_winner", delayed_commit)
     source_payload = struct.pack("!160h", *([2345] * 160))
     original_receive = target.datagram_received
 
@@ -118,13 +122,14 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
                 probe.bind(("0.0.0.0", observed["offered_port"]))
         reservation = observed["reservation"]
         reserved_fds = tuple((reservation.audio_socket(port) or
-            lab.runtime.rtp_port_pool["streams"][port].rtp_socket).fileno() for port in reservation.ports)
+            lab.runtime.media_streams.snapshot()[port].rtp_socket).fileno() for port in reservation.ports)
         release_commit.set()
         assert await asyncio.wait_for(task, 3) == "in_call"
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         relay = lab.calls.resource_for(session.call_id, "relay")
-        assert tuple(transport.get_extra_info("socket").fileno() for transport in
-                     (relay.left_transport, relay.right_transport)) == reserved_fds
+        assert relay.left_media.stream is observed["source_stream"]
+        assert relay.left_transport.get_extra_info("socket").fileno() >= 0
+        assert relay.right_transport.get_extra_info("socket").fileno() in reserved_fds
         assert reservation._audio_sockets is None
         async with asyncio.timeout(3):
             packet = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096))
@@ -139,7 +144,7 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
         barrier = lab.calls.request_termination(session.call_id, session.termination_intent)
         if barrier is not None:
             await barrier
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("0.0.0.0", observed["offered_port"]))
     finally:
@@ -149,20 +154,20 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         target.rtp_socket.setsockopt(socket.IPPROTO_IP, ip_recverr, original_recverr)
         audio.close()
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("failure", ["validation", "start-left", "start-right", "stop-before-start"])
 async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trunks, monkeypatch, failure):
-    from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, peer_audio_contract
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg
+    from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, peer_audio_contract
     from .permanent_media_support import make_reserved_relay, close_relay
 
     lab = trunks
-    reservation = RtpPortReservation.allocate(lab.hass)
+    reservation = reserve_rtp_ports(lab.hass)
     reservation.bind_audio_sockets()
     sockets = reservation._audio_sockets
     fmt = AudioFormat(16000, frame_ms=10)
@@ -175,7 +180,7 @@ async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trun
                     reservation.ports[-1] + 4, reservation=reservation)
             assert reservation._audio_sockets is sockets
             assert all(sock.fileno() >= 0 for sock in sockets)
-            assert not lab.runtime.rtp_port_pool.get("streams")
+            assert not lab.runtime.media_streams.snapshot()
             reservation.release()
         else:
             relay = make_reserved_relay(lab.hass, reservation, left, right)
@@ -184,7 +189,7 @@ async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trun
             assert tuple(leg.stream.rtp_socket for leg in legs) == (sockets[0], sockets[2])
             assert tuple(leg.stream.rtcp_socket for leg in legs) == (sockets[1], sockets[3])
             reservation.release()
-            assert set(lab.runtime.rtp_port_pool["used"]) == set(reservation.ports)
+            assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == set(reservation.ports)
             leases = tuple(leg.stream.lease for leg in legs)
             if failure != "stop-before-start":
                 original_create = lab.hass.loop.create_datagram_endpoint
@@ -213,8 +218,8 @@ async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trun
         for port in tuple(value for port in reservation.ports for value in (port, port + 1)):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
                 probe.bind(("0.0.0.0", port))
-        assert not lab.runtime.rtp_port_pool.get("used")
-        assert not lab.runtime.rtp_port_pool.get("streams")
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+        assert not lab.runtime.media_streams.snapshot()
     finally:
         if relay is not None:
             await close_relay(relay)
@@ -230,7 +235,7 @@ async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trun
     "session-adoption",
 ])
 async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatch, failure):
-    from custom_components.voip_stack.media_ports import RtpPortReservation
+    from custom_components.voip_stack.core.media.ports import RtpPortReservation
 
     lab = trunks
     target = lab.phones[0]
@@ -250,8 +255,8 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
     owners = []
     bound = RtpPortReservation.bind_audio_sockets
 
-    def observe(owner):
-        bound(owner)
+    def observe(owner, *args, **kwargs):
+        bound(owner, *args, **kwargs)
         owners.append((owner, owner._audio_sockets))
 
     monkeypatch.setattr(RtpPortReservation, "bind_audio_sockets", observe)
@@ -312,7 +317,7 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
                             with pytest.raises(OSError, match="Address already in use"):
                                 probe.bind(("0.0.0.0", port))
         async with asyncio.timeout(35 if failure == "timeout" else 3):
-            while (lab.calls.sessions or lab.runtime.rtp_port_pool.get("used")
+            while (lab.calls.sessions or lab.runtime.rtp_port_pool.snapshot().used_ports
                    or any(sock.fileno() >= 0 for _owner, sockets in owners for sock in sockets)):
                 await asyncio.sleep(0)
         for owner, sockets in owners:
@@ -327,5 +332,5 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         audio.close()

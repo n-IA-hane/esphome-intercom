@@ -10,6 +10,9 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from chromium_driver_input import input_lines
+from worker_websocket_observer import observe_websockets
+
 base, wav, output, user_id = sys.argv[1:5]
 device_id = sys.argv[5] if len(sys.argv) > 5 else "browser-casa"
 native_access_token = os.environ.get("VOIP_TEST_NATIVE_HA_ACCESS_TOKEN")
@@ -54,13 +57,12 @@ with sync_playwright() as runner:
         ),
     )
     cdp = context.new_cdp_session(page)
-    cdp.send("Network.enable")
+    observer = None
     def created(event):
         if "/api/voip_stack/ws?" in event["url"]:
             media.add(event["requestId"])
             document_media.add(event["requestId"])
 
-    cdp.on("Network.webSocketCreated", created)
     # CDP can omit websocketClosed when navigation destroys the old document.
     # Count the current document here; backend release is asserted separately.
     page.on("framenavigated", lambda frame: document_media.clear() if frame == page.main_frame else None)
@@ -81,10 +83,11 @@ with sync_playwright() as runner:
             assert value[0] == 1
             audio.setdefault((request, direction), bytearray()).extend(value[1:])
 
-    cdp.on("Network.webSocketClosed", lambda event: closed_media.add(event["requestId"]))
-    cdp.on("Network.webSocketFrameReceived", lambda event: frame(event, "rx"))
-    cdp.on("Network.webSocketFrameSent", lambda event: frame(event, "tx"))
     try:
+        observer = observe_websockets(cdp, created=created,
+            closed=lambda event: closed_media.add(event["requestId"]),
+            frame_received=lambda event: frame(event, "rx"),
+            frame_sent=lambda event: frame(event, "tx"))
         page.goto(base)
         bootstrap = """async ({userId, accessToken, isAdmin}) => {
           const ws=new WebSocket(location.origin.replace('http','ws')+(accessToken?'/api/websocket':'/control/ws'));
@@ -130,20 +133,26 @@ with sync_playwright() as runner:
             page.evaluate("""() => {
               let count = 0;
               const snapshot = () => ({call: engine._callId,
-                claim: engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
+                claim: engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
                 cleanup: !!engine._mediaCleanupPromise, socket: engine._ws?.readyState,
                 direction:engine._audioDirection, mode:engine._audioMode,
-                capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream});
+                capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream,
+                acceptedCall:engine.softphoneStateFor({endpoint_id:engine.endpointId})?.call_id,
+                acceptedVideo:engine.softphoneStateFor({endpoint_id:engine.endpointId})?.video_active,
+                videoCall:engine._video?.callId, videoActive:engine.videoActive,
+                videoAttachGeneration:engine._videoAttachGeneration});
               for (const name of ['_adoptSoftphoneReplacement','resumeSession','_resumeSessionLocked',
                   '_setupAudioOrAbort','_setupAudio','_reconcileAudioMedia',
-                  '_connect','close','releaseSoftphoneSession','_mediaAttachState','_waitForMediaCleanup']) {
+                  '_publishSoftphoneSnapshot','reconcileSession','_ensureVideo',
+                  '_connect','close','releaseLocalMedia','_mediaAttachState','_waitForMediaCleanup']) {
                 const original = engine[name];
                 engine[name] = function(...args) {
                   const id = ++count;
                   if (id < 300) console.log('ENGINE_TRACE', JSON.stringify({id,name,event:'enter',
                     wanted:args.find(x=>x && typeof x==='object' && x.call_id)?.call_id,
+                    inputVideo:args.find(x=>x && typeof x==='object' && x.call_id)?.video_active,
                     closeReason:name==='close'?args[0]:undefined,
-                    releasedCall:name==='releaseSoftphoneSession'?args[0]:undefined,
+                    releasedCall:name==='releaseLocalMedia'?args[0]:undefined,
                     inputDirection:args.find(x=>x && typeof x==='object' && x.audio_direction)?.audio_direction,
                     inputMode:args.find(x=>x && typeof x==='object' && x.audio_mode)?.audio_mode,...snapshot()}));
                   const result = original.apply(this,args);
@@ -159,7 +168,7 @@ with sync_playwright() as runner:
               }
             }""")
         print(json.dumps({"result": "ready"}), flush=True)
-        for line in sys.stdin:
+        for line in input_lines(page, sys.stdin):
             command = json.loads(line)
             action = command["action"]
             try:
@@ -238,6 +247,12 @@ with sync_playwright() as runner:
                     result = True
                 elif action == "stats":
                     page.wait_for_timeout(10)
+                    browser_state = page.evaluate("""() => ({
+                      native_auth: nativeAuth,
+                      control_events: controlEvents.filter(message=>message.type==='event'||message.success===false),
+                      card: {state:card._softphoneSnapshot?.state,mediaHandoff:card._softphoneSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive,videoCallId:engine._video?.callId,videoEndpointId:engine._video?.endpointId}
+                    })""")
+                    observer.check()
                     files = []
                     for (identity, direction), data in audio.items():
                         path = output / (
@@ -253,20 +268,15 @@ with sync_playwright() as runner:
                             }
                         )
                     result = {
-                        "formats": formats,
-                        "calls": calls,
+                        "formats": dict(formats),
+                        "calls": dict(calls),
                         "streams": files,
-                        "messages": messages,
-                        "errors": errors,
-                        "native_auth": page.evaluate("()=>nativeAuth"),
+                        "messages": list(messages),
+                        "errors": list(errors),
+                        "worker_observer": observer.snapshot(),
                         "media_connections": len(media),
                         "active_media": list(document_media - closed_media),
-                        "control_events": page.evaluate(
-                            "()=>controlEvents.filter(message=>message.type==='event'||message.success===false)"
-                        ),
-                        "card": page.evaluate(
-                            "()=>({state:card._softphoneSnapshot?.state,mediaHandoff:card._softphoneSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,ownedCallId:engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive})"
-                        ),
+                        **browser_state,
                     }
                 elif action == "close":
                     page.evaluate("()=>card.remove()")
@@ -282,4 +292,10 @@ with sync_playwright() as runner:
         print(json.dumps({"error": str(error)}), flush=True)
         raise
     finally:
-        browser.close()
+        try:
+            if observer is not None:
+                observer.close()
+                (output / "worker-websocket-observer.json").write_text(
+                    json.dumps(observer.snapshot(), indent=2) + "\n")
+        finally:
+            browser.close()

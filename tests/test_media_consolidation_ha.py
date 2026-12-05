@@ -1,6 +1,9 @@
 """Production media contracts for the approved standard-SDP consolidation."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
+from tests import media_negotiation_inputs as media_inputs
+
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 from dataclasses import replace
 import math
@@ -14,9 +17,9 @@ from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABI
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
 from custom_components.voip_stack.core.media.bridge import payload_relay_compatible
-from custom_components.voip_stack.core.media.payload_map import PayloadMap
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+from custom_components.voip_stack.core.rtp_payload_map import PayloadMap
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, SipRtpRelay
 from .permanent_media_support import (
     make_relay, make_memory_relay, close_relay, MemoryDatagramTransport, connect_memory_video,
 )
@@ -35,7 +38,7 @@ def standard_offer():
 
 def test_standard_multiformat_answer_preserves_independent_native_audio():
     send, receive = [AudioFormat(48000, frame_ms=10)], [AudioFormat(16000, frame_ms=20)]
-    negotiated = sdp.negotiate_directional(standard_offer(), send, receive,
+    negotiated = media_inputs.negotiate_directional(standard_offer(), send, receive,
                                          local_capabilities=HA_AUDIO_CAPABILITIES)
     assert negotiated is not None
     assert (negotiated.send.sample_rate, negotiated.send.frame_ms) == (48000, 10)
@@ -53,7 +56,7 @@ def test_standard_multiformat_answer_preserves_independent_native_audio():
 def test_local_offer_keeps_retired_payload_meanings():
     previous = PayloadMap(receive={96: ("L16", 48000, 1)})
     formats = [AudioFormat(16000, frame_ms=20)]
-    offer = sdp.build_offer_directional("192.0.2.1", "192.0.2.1", 42000,
+    offer = media_inputs.build_offer_directional("192.0.2.1", "192.0.2.1", 42000,
         formats, formats, previous_payloads=previous)
     assert "a=rtpmap:96 L16/16000/1" not in offer
 
@@ -61,7 +64,7 @@ def test_local_offer_keeps_retired_payload_meanings():
 def test_all_accepted_event_aliases_keep_their_own_clock_and_digit_identity():
     import struct
     from custom_components.voip_stack.core.media.negotiator import negotiate_dtmf
-    from custom_components.voip_stack.dtmf import RtpDtmfDecoder
+    from custom_components.voip_stack.core.dtmf import RtpDtmfDecoder
 
     description = standard_offer().replace("RTP/AVP 96 97", "RTP/AVP 96 97 110 111") + (
         "a=rtpmap:110 telephone-event/16000\r\na=fmtp:110 0-15\r\n"
@@ -88,8 +91,8 @@ def test_all_accepted_event_aliases_keep_their_own_clock_and_digit_identity():
 
 def test_uas_parser_preserves_retired_payloads_across_three_generations():
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-    from custom_components.voip_stack.sip_server_state import _ActiveDialog
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_server_state import _ActiveDialog
 
     formats = [AudioFormat(16000, frame_ms=20), AudioFormat(48000, frame_ms=10)]
     endpoint = SipUdpEndpoint(local_ip="192.0.2.1", local_rtp_port=42000,
@@ -239,7 +242,7 @@ def test_streaming_downsampling_rejects_independent_out_of_band_signal(
 
 
 async def test_rtp_dtmf_bridge_keeps_progress_duration_and_end_without_repeating_ivr_callback():
-    from custom_components.voip_stack.dtmf import build_telephone_event_payload
+    from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
 
     fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
     left = RtpPeer("192.0.2.2", 40000, 96, fmt.audio_format, rtp_format=fmt,
@@ -266,7 +269,7 @@ async def test_rtp_dtmf_bridge_keeps_progress_duration_and_end_without_repeating
 
 async def test_mixed_video_transcoding_keeps_feedback_for_the_relayed_direction():
     from custom_components.voip_stack.core import video_rtcp
-    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+    from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 
     class RtcpTransport:
         def __init__(self):
@@ -320,10 +323,10 @@ def test_inverse_rate_conversion_preserves_duration_and_passband(source_rate, ta
 
 def test_standard_options_geometry_constrains_a_contact_without_inventing_transmit_quanta():
     from types import SimpleNamespace
-    from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 
     capabilities = sdp.options_capabilities(standard_offer().replace("m=audio 40000", "m=audio 0"))
-    entry = SimpleNamespace(metadata={"sip_capabilities_known": True, **capabilities})
+    entry = ContactEntry("contact", metadata={"sip_capabilities_known": True, **capabilities})
     profile = sip_target_rtp_audio_profile(entry)
     evidence = profile.evidence
     assert not evidence.complete
@@ -341,10 +344,10 @@ def test_standard_options_geometry_constrains_a_contact_without_inventing_transm
 
 def test_unobserved_hardware_hints_cannot_grant_or_remove_a_sip_codec():
     from types import SimpleNamespace
-    from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
 
-    entry = SimpleNamespace(metadata={"endpoint_kind": "esphome", "tx_formats": ["16000:s16le:1:20"],
+    entry = ContactEntry("contact", metadata={"endpoint_kind": "esphome", "tx_formats": ["16000:s16le:1:20"],
         "sip_audio_tx_formats": ["L16/16000/1/20"], "sip_audio_rx_formats": ["L16/48000/1/10"]})
     profile = sip_target_rtp_audio_profile(entry, codec_policy=CodecPolicy(audio=("PCMU",)))
     assert {fmt.encoding for fmt in profile.send_rtp_formats} == {"PCMU"}
@@ -353,10 +356,13 @@ def test_unobserved_hardware_hints_cannot_grant_or_remove_a_sip_codec():
 
 def test_bridge_preserves_the_destination_receiver_rate_when_source_is_narrower():
     from types import SimpleNamespace
-    from custom_components.voip_stack.endpoint_routing import bridge_audio_profile, sip_target_rtp_audio_profile
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import (
+        bridge_audio_profile,
+        sip_target_rtp_audio_profile,
+    )
 
     capabilities = sdp.options_capabilities(standard_offer().replace("m=audio 40000", "m=audio 0"))
-    profile = sip_target_rtp_audio_profile(SimpleNamespace(metadata={"sip_capabilities_known": True, **capabilities}))
+    profile = sip_target_rtp_audio_profile(ContactEntry("contact", metadata={"sip_capabilities_known": True, **capabilities}))
     source = sdp.RtpPcmFormat(110, "L16", 16000, 1, 20)
     optimized = bridge_audio_profile(SimpleNamespace(recv_format=source), profile)
     assert optimized.send_rtp_formats[0].sample_rate == 48000
@@ -364,7 +370,7 @@ def test_bridge_preserves_the_destination_receiver_rate_when_source_is_narrower(
 
 
 async def test_long_dtmf_clock_conversion_preserves_elapsed_time_across_segments():
-    from custom_components.voip_stack.dtmf import build_telephone_event_payload
+    from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
 
     source = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
     target = sdp.RtpPcmFormat(97, "L16", 48000, 1, 10, max_frame_ms=20)
@@ -390,7 +396,7 @@ async def test_long_dtmf_clock_conversion_preserves_elapsed_time_across_segments
 
 
 def test_segmented_input_press_triggers_ivr_only_once():
-    from custom_components.voip_stack.dtmf import RtpDtmfDecoder, build_telephone_event_payload
+    from custom_components.voip_stack.core.dtmf import RtpDtmfDecoder, build_telephone_event_payload
 
     decoder = RtpDtmfDecoder(101)
     results = []

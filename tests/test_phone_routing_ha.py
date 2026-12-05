@@ -4,12 +4,14 @@ import logging
 
 import pytest
 
-from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.inbound_routing.targets import resolve_phone_target
-from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.router import RouteAction, resolve_ha_router
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.drivers.sip.admission import target_failure_response
+from custom_components.voip_stack.pbx.plan.targets import resolve_phone_target
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+from custom_components.voip_stack.pbx.plan.routing import RouteAction
+from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
 
 
 pytestmark = pytest.mark.ha
@@ -47,7 +49,7 @@ def resolve(data, *, kind="browser", availability="available", dnd=False,
 
 
 def test_unconditional_forward_follows_stable_identity_after_rename(caplog):
-    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.inbound_routing.targets")
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.pbx.plan.targets")
     result = resolve({"always": {"target": "second"}})
     assert result.failure is None
     assert result.endpoint.endpoint_id == "second"
@@ -60,11 +62,11 @@ def test_unconditional_forward_follows_stable_identity_after_rename(caplog):
 
 def test_forwarded_identity_still_limits_later_trunk_legs():
     from types import SimpleNamespace
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.trunk_policy import call_external_call_denied
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.sip.trunk_access import call_external_call_denied
 
     result = resolve({"always": {"target": "second"}})
-    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls = CallRegistry(allow_dark_sessions=True)
     calls.upsert("parent", state="in_call", owner="bridge", policy_endpoint_ids=result.forwarded_endpoint_ids)
     calls.upsert("child", state="in_call", owner="bridge", source_call_id="parent")
     runtime = SimpleNamespace(
@@ -83,7 +85,7 @@ def test_forwarding_can_select_existing_automation_application():
 
 @pytest.mark.parametrize("changes", [{"dnd": True}, {"active_call_id": "other-call"}])
 def test_busy_fallback_before_transport(changes, caplog):
-    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.inbound_routing.targets")
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.pbx.plan.targets")
     result = resolve({"busy": {"target": "second"}}, **changes)
     assert result.endpoint.endpoint_id == "second"
     cause = "do not disturb" if changes.get("dnd") else "busy"
@@ -120,13 +122,15 @@ def test_disabled_phone_cannot_be_used_as_forwarding_route():
 def test_cycle_terminates_without_creating_transport():
     result = resolve({"always": {"target": "second"}},
                      second_policy={"always": {"target": "first"}})
-    assert result.failure.decline_reason == "forward_loop"
+    response = target_failure_response(result.failure)
+    assert (response.status, response.decline_reason) == (480, "forward_loop")
 
 
 def test_hangup_fallback_is_explicit_and_does_not_dial_contact_named_hangup(caplog):
-    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.inbound_routing.targets")
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.pbx.plan.targets")
     result = resolve({"busy": {"kind": "hangup"}}, dnd=True)
-    assert result.failure.decline_reason == "phone_policy"
+    response = target_failure_response(result.failure)
+    assert (response.status, response.decline_reason) == (486, "phone_policy")
     assert "Phone Kitchen policy rejects the call: do not disturb" in caplog.text
 
 

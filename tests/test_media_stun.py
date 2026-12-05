@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-from pathlib import Path
 import socket
 import struct
 import unittest
@@ -12,12 +10,9 @@ from unittest.mock import patch
 import zlib
 
 
-# This pure protocol module does not import the integration/HA entry point.
-_PATH = Path(__file__).resolve().parents[1] / "custom_components/voip_stack/core/media_stun.py"
-_SPEC = importlib.util.spec_from_file_location("media_stun_under_test", _PATH)
-assert _SPEC is not None and _SPEC.loader is not None
-media_stun = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(media_stun)
+from tests.support.module_loader import load_voip_stack_module
+
+media_stun = load_voip_stack_module("core.media_stun")
 _COOKIE = 0x2112A442
 
 

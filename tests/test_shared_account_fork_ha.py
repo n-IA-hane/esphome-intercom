@@ -1,5 +1,8 @@
 """One canonical account offers its saved HA card and independent SIP Contacts."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -14,18 +17,41 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.sip_registrar import SipAccount
-from custom_components.voip_stack.store import config_entry
+from custom_components.voip_stack.pbx.call.phases import LegKind, LegPhase
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from custom_components.voip_stack.ha.configuration.store import config_entry
 from tools.ha_softphone_matrix import BareSip
 from .test_canonical_account_calls_ha import (
     canonical_browser as canonical_browser, logical_browser as logical_browser,
     registered_phones as registered_phones, trunks as trunks, lab as lab,
 )
 from .test_browser_logical_availability_ha import (
-    assert_no_browser_media_owner, browser_snapshot, end_call, open_browser_ws, public_phone,
+    assert_no_browser_media_owner, browser_snapshot, end_call, open_browser_ws, public_phone, ws_request,
 )
 
+from .document_media_test_inputs import document_context
+
 pytestmark = pytest.mark.ha
+
+
+async def open_shared_document(lab, hass_ws_client):
+    client = await open_browser_ws(lab, hass_ws_client)
+    await ws_request(client, "voip_stack/subscribe_browser_terminal",
+        endpoint_id=lab.browser_endpoint_id, document_id="shared-account-card", connection_epoch=1)
+    return client
+
+
+async def document_answer(lab, call_id):
+    await lab.hass.services.async_call("voip_stack", "answer", {
+        "device_id": "browser-casa", "call_id": call_id, "media_client_id": "shared-account-card",
+    }, context=document_context(lab.runtime, lab.browser_endpoint_id, "shared-account-card"),
+        blocking=True)
+
+
+async def document_snapshot(lab, client):
+    state, _ = await ws_request(client, "voip_stack/ha_softphone_state",
+        endpoint_id=lab.browser_endpoint_id, media_client_id="shared-account-card")
+    return state
 
 
 @pytest.fixture
@@ -34,7 +60,7 @@ async def shared_account(canonical_browser, registered_phones, tmp_path):
     runtime = canonical_browser
     data = runtime.browser_subentry.data
     username, password = data["username"], data["password"]
-    registrar = runtime.calls.component("registrar")
+    registrar = _integration_services(runtime.hass).get("registrar")
     registrar.update_accounts([*registrar.accounts.values(), SipAccount(username, data["name"], password,
         extension=str(data.get("extension") or ""))])
     peers = []
@@ -93,16 +119,19 @@ async def assert_no_active_calls(peers):
     This command only observes; it never hangs up or changes the call.
     """
     for peer in peers:
-        await asyncio.to_thread(peer.command, "/listcalls")
-        await asyncio.to_thread(peer.wait_for, "Active calls (0)", 3)
+        marker = len(peer.read())
+        async with asyncio.timeout(3):
+            while "Active calls (0)" not in peer.read()[marker:]:
+                await asyncio.to_thread(peer.command, "/listcalls")
+                await asyncio.sleep(.03)
 
 
 @asynccontextmanager
 async def no_digits_trunk(lab, monkeypatch, unused_udp_port_factory, tmp_path, fallback, *, calls=1):
     """Originate from an independent provider at the trusted trunk IP."""
-    from custom_components.voip_stack.config import normalized_trunk_config
-    from custom_components.voip_stack.sip_trunk import SipTrunkClient
-    from custom_components.voip_stack.trunk_runtime import trunk_client_config
+    from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+    from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
     executable = shutil.which("sipp")
     if executable is None:
@@ -117,7 +146,7 @@ async def no_digits_trunk(lab, monkeypatch, unused_udp_port_factory, tmp_path, f
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip="127.0.0.1",
                               local_sip_port=port, trunk_id="office")
     lab.runtime.trunk_configs["office"] = config
-    lab.calls.adopt_component("trunk:office", provider, closer=provider.stop)
+    _integration_services(lab.hass).adopt("trunk:office", provider, closer=provider.stop)
     caller = await asyncio.create_subprocess_exec(
         executable, "-sn", "uac", f"127.0.0.1:{port}", "-s", "450", "-i", "127.0.0.2",
         "-p", str(unused_udp_port_factory()), "-mi", "127.0.0.2", "-mp", str(unused_udp_port_factory()),
@@ -141,8 +170,8 @@ async def test_dtmf_trunk_fallback_offers_each_client_after_account_policy(
     shared_account, hass_ws_client, monkeypatch, unused_udp_port_factory, tmp_path, answering_client, forward_when,
 ):
     """The site-named fallback can be the mixed account or an offline phone forwarding to it."""
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.phone_policy import PhonePolicy
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
     from .test_browser_logical_availability_ha import resources
 
     lab, _, handsets = shared_account
@@ -154,7 +183,7 @@ async def test_dtmf_trunk_fallback_offers_each_client_after_account_policy(
             policy=PhonePolicy.from_data({forward_when: {"kind": "contact", "target": lab.browser_endpoint_id}}),
         ))
     monkeypatch.setattr(lab.hass.config, "location_name", fallback)
-    observer = await open_browser_ws(lab, hass_ws_client)
+    observer = await open_shared_document(lab, hass_ws_client)
     try:
         async with no_digits_trunk(lab, monkeypatch, unused_udp_port_factory, tmp_path, fallback) as caller:
             for handset in handsets:
@@ -163,14 +192,12 @@ async def test_dtmf_trunk_fallback_offers_each_client_after_account_policy(
             assert ringing["state"] == "ringing" and ringing["can_answer"]
             call_id = ringing["call_id"]
             if answering_client == "browser":
-                await lab.hass.services.async_call("voip_stack", "answer", {
-                    "device_id": "browser-casa", "call_id": call_id, "media_client_id": "office-card",
-                }, blocking=True)
+                await document_answer(lab, call_id)
             else:
                 await asyncio.to_thread(handsets[0].command, "/accept")
                 await asyncio.to_thread(handsets[0].wait_for, "Call established", 4)
             await wait_for(lambda: lab.calls.get_session(call_id).state == "in_call")
-            current = await browser_snapshot(observer)
+            current = await document_snapshot(lab, observer)
             assert current["call_id"] == call_id
             assert current["can_attach_media"] is (answering_client == "browser")
             assert await asyncio.wait_for(caller.wait(), 5) == 0
@@ -188,7 +215,7 @@ async def test_dtmf_trunk_fallback_offers_each_client_after_account_policy(
 async def test_trunk_compatibility_alias_cannot_override_a_disabled_account(
     shared_account, hass_ws_client, monkeypatch, unused_udp_port_factory, tmp_path, fallback, forbidden,
 ):
-    from custom_components.voip_stack.phone_endpoint import EndpointAvailability, EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointAvailability, EndpointKind, PhoneEndpoint
     from .test_browser_logical_availability_ha import resources
 
     lab, _, handsets = shared_account
@@ -205,7 +232,7 @@ async def test_trunk_compatibility_alias_cannot_override_a_disabled_account(
             "blocked", fallback, EndpointKind.SIP_ACCOUNT, username="blocked",
             availability=EndpointAvailability.UNAVAILABLE,
         ))
-    observer = await open_browser_ws(lab, hass_ws_client)
+    observer = await open_shared_document(lab, hass_ws_client)
     try:
         async with no_digits_trunk(lab, monkeypatch, unused_udp_port_factory, tmp_path, fallback) as caller:
             if forbidden:
@@ -225,9 +252,7 @@ async def test_trunk_compatibility_alias_cannot_override_a_disabled_account(
                 async with asyncio.timeout(4):
                     while (ringing := await browser_snapshot(observer))["state"] != "ringing":
                         await asyncio.sleep(.01)
-                await lab.hass.services.async_call("voip_stack", "answer", {
-                    "device_id": "browser-casa", "call_id": ringing["call_id"], "media_client_id": "legacy-card",
-                }, blocking=True)
+                await document_answer(lab, ringing["call_id"])
                 assert await asyncio.wait_for(caller.wait(), 5) == 0
             assert all(("Incoming call" not in handset.read()) is forbidden for handset in handsets)
             await wait_for(lambda: not lab.calls.sessions)
@@ -244,7 +269,7 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
 ):
     runtime, caller, peers = shared_account
     runtime.runtime.endpoints.update(runtime.browser_endpoint_id, name="Home reception")
-    observer = await open_browser_ws(runtime, hass_ws_client)
+    observer = await open_shared_document(runtime, hass_ws_client)
     try:
         target = f'sip:221@127.0.0.1:{runtime.runtime.transport_config["sip_port"]}'
         await asyncio.to_thread(caller.command, f"/dial {target}")
@@ -255,6 +280,10 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
                 await asyncio.sleep(.01)
         call_id = initial["calls"][0]["call_id"]
         assert_no_browser_media_owner(runtime)
+        offered = runtime.calls.get_session(call_id)
+        document_offer, = (leg for leg in offered.legs.values() if leg.kind is LegKind.BROWSER)
+        assert document_offer.endpoint_id == runtime.browser_endpoint_id
+        assert document_offer.phase is LegPhase.RINGING
         connected_after = time.time()
         await asyncio.to_thread(peers[0].command, "/accept")
         await asyncio.to_thread(caller.wait_for, "Call established", 3)
@@ -263,20 +292,21 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
         # wait for the very account projection this regression must verify.
         session = runtime.calls.get_session(call_id)
         assert session is not None
-        await wait_for(lambda: "connected_party" in session.metadata)
-        assert session.metadata["connected_party"] == "Home reception"
+        await wait_for(lambda: session.answer_committed)
+        assert session.callee == "Home reception"
+        assert session.participants.dest_endpoint_id == runtime.browser_endpoint_id
         phone = await public_phone(runtime)
         snapshot = await browser_snapshot(observer)
         evidence = {"call_id": session.call_id, "owner": session.owner, "session_state": session.state,
             "account_claim_retained": runtime.browser_endpoint_id in session.endpoint_claims,
             "account_state": phone["state"], "browser_snapshot_state": snapshot.get("state"),
             "connected_at": snapshot.get("connected_at"),
-            "actual_contacts": len(runtime.calls.component("registrar").registered_contacts(runtime.browser_subentry.data["username"])),
+            "actual_contacts": len(_integration_services(runtime.hass).get("registrar").registered_contacts(runtime.browser_subentry.data["username"])),
             "callee_console_answered": "Call established" in peers[0].read(),
             "caller_console_answered_once": caller.read().count("Call established") == 1,
             "can_attach_media": snapshot.get("can_attach_media"),
             "ha_legs": [{"id": leg.leg_id, "state": leg.state, "phase": leg.phase.value}
-                        for leg in session.legs.values() if leg.role == "ha_softphone"]}
+                        for leg in session.legs.values() if leg.kind is LegKind.BROWSER]}
         output = tmp_path
         output.mkdir(parents=True, exist_ok=True)
         (output / "shared-account-sip-winner.json").write_text(json.dumps(evidence, indent=2) + "\n")
@@ -285,10 +315,12 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
         assert runtime.browser_endpoint_id in session.endpoint_claims, evidence
         assert phone["state"] == "in_call", evidence
         assert snapshot["state"] == "in_call", evidence
+        assert snapshot["connected_party"] == snapshot["answered_by"] == session.caller
+        assert not snapshot["terminal_reason"] and not snapshot["terminal_detail"]
         assert snapshot["can_attach_media"] is False, evidence
         assert snapshot["can_control"] is True, evidence
         assert connected_after <= snapshot["connected_at"] <= time.time(), evidence
-        from custom_components.voip_stack.websocket_api import _client_phone_state
+        from custom_components.voip_stack.ha.web.websocket_api import _client_phone_state
         readonly = _client_phone_state(runtime.hass, SimpleNamespace(user=hass_read_only_user), runtime.browser_endpoint_id)
         assert readonly["state"] == "in_call" and readonly["can_control"] is False
         assert readonly["connected_at"] == snapshot["connected_at"]
@@ -299,8 +331,10 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
             "if(formatCallDuration(snapshot.connected_at,snapshot.connected_at+65)!=='01:05')throw Error('SIP observer lost its duration');}"],
             input=json.dumps([snapshot, readonly]), text=True, check=True)
         (tmp_path / "account-observer-payloads.json").write_text(json.dumps([snapshot, readonly], indent=2))
-        ha_legs = [leg for leg in session.legs.values() if leg.role == "ha_softphone"]
-        assert len(ha_legs) == 1 and ha_legs[0].phase.value == "closed", evidence
+        assert all(leg.kind is not LegKind.BROWSER for leg in session.legs.values()), evidence
+        assert session.controllers.document_grant_for(document_offer.leg_id) is None
+        await wait_for(lambda: document_offer.closed)
+        assert document_offer.phase is LegPhase.CLOSED, evidence
         assert runtime.calls.resource_for(call_id, "softphone_media") is None
         assert runtime.calls.resource_for(call_id, f"softphone_media_endpoint:{runtime.browser_endpoint_id}") is None
         assert_no_browser_media_owner(runtime)
@@ -310,7 +344,7 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
         async with asyncio.timeout(3):
             while min(relay.left_tx_packets, relay.right_tx_packets) < 30:
                 await asyncio.sleep(.01)
-        from custom_components.voip_stack.phone_state import phone_states
+        from custom_components.voip_stack.ha.presentation.phone_state import phone_states
 
         await asyncio.to_thread(peers[0].command, "/hold")
         await wait_for(lambda: phone_states(runtime.hass)[runtime.browser_endpoint_id]["state"] == "held")
@@ -341,28 +375,28 @@ async def test_sip_winner_preserves_shared_account_claim_and_ha_is_observer_only
 async def test_different_account_winner_removes_the_losing_account_projection(
     canonical_browser, registered_phones, hass_ws_client, tmp_path,
 ):
-    from custom_components.voip_stack.dialog_info import snapshot
-    from custom_components.voip_stack.phone_state import phone_states
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_states
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     from dataclasses import replace
 
     lab = canonical_browser
     entry = config_entry(lab.hass)
     record = lab.browser_subentry
     lab.hass.config_entries.async_update_subentry(entry, record, data={**record.data, "ring_group": "UxGroup"})
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.update_accounts([replace(account, ring_group="UxGroup") if account.username == "transfer_b" else account
                                for account in registrar.accounts.values()])
     for identity in (lab.browser_endpoint_id, "transfer_b"):
         lab.runtime.endpoints.update(identity, ring_group="UxGroup")
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
     group = normalize_group_data({"kind": "ring", "name": "UxGroup",
         "members": [lab.browser_endpoint_id, "transfer_b"], "policy": {"step_timeout": 15}})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
         subentry_type="group", title=group["name"], data=group,
         unique_id="group:ring:" + group["group_id"]))
-    observer = await open_browser_ws(lab, hass_ws_client)
+    observer = await open_shared_document(lab, hass_ws_client)
     caller, winner, _other = registered_phones
     try:
         await asyncio.to_thread(caller.command, "/dial UxGroup")
@@ -393,15 +427,16 @@ async def test_incoming_account_application_takeover_publishes_no_false_outgoing
     canonical_browser, registered_phones, hass_ws_client, monkeypatch, tmp_path,
 ):
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack import automation_call, automation_context, peer_snapshot
-    from custom_components.voip_stack.const import CALL_EVENT
+    from custom_components.voip_stack.ha.automation import automation_call
+    from custom_components.voip_stack.ha.automation import automation_context
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
     from unittest.mock import AsyncMock
 
     lab = canonical_browser
-    monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+    monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     events = []
     detach_events = lab.hass.bus.async_listen(CALL_EVENT, lambda event: events.append(dict(event.data)))
-    observer = await open_browser_ws(lab, hass_ws_client)
+    observer = await open_shared_document(lab, hass_ws_client)
     caller = registered_phones[0]
     binding = None
     try:
@@ -444,10 +479,10 @@ async def test_incoming_account_application_takeover_publishes_no_false_outgoing
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 6}], indirect=True)
 async def test_ha_winner_cancels_both_shared_sip_contacts(shared_account, hass_ws_client):
-    from custom_components.voip_stack.const import CALL_EVENT, SIP_CALL_STATE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT, SIP_CALL_STATE_EVENT
 
     runtime, caller, peers = shared_account
-    observer = await open_browser_ws(runtime, hass_ws_client)
+    observer = await open_shared_document(runtime, hass_ws_client)
     events = {CALL_EVENT: [], SIP_CALL_STATE_EVENT: []}
     unsubscribe = [runtime.hass.bus.async_listen(name,
         lambda event: events[event.event_type].append(dict(event.data))) for name in events]
@@ -461,12 +496,11 @@ async def test_ha_winner_cancels_both_shared_sip_contacts(shared_account, hass_w
                 await asyncio.sleep(.01)
         call_id, generation = initial["calls"][0]["call_id"], initial["calls"][0]["generation"]
         connected_after = time.time()
-        await runtime.hass.services.async_call("voip_stack", "answer", {"device_id": "browser-casa",
-            "call_id": call_id, "media_client_id": "shared-ha-winner"}, blocking=True)
+        await document_answer(runtime, call_id)
         await asyncio.to_thread(caller.wait_for, "Call established", 3)
         session = runtime.calls.get_session(call_id)
         assert session is not None and session.generation == generation and runtime.browser_endpoint_id in session.endpoint_claims
-        snapshot = await browser_snapshot(observer)
+        snapshot = await document_snapshot(runtime, observer)
         assert snapshot["state"] == "in_call" and snapshot["can_attach_media"] is True
         assert connected_after <= snapshot["connected_at"] <= time.time()
         await runtime.hass.async_block_till_done()
@@ -474,7 +508,11 @@ async def test_ha_winner_cancels_both_shared_sip_contacts(shared_account, hass_w
             answered = [event for event in values if event.get("call_id") == call_id
                         and event.get("scope") == "session" and event.get("state") == "in_call"]
             assert answered
-            assert all(event.get("connected_at") == snapshot["connected_at"] for event in answered)
+            assert answered[0]["event_type"] == "answered" and answered[0]["pbx_phase"] == "ringing"
+            assert answered[0]["connected_at"] == 0
+            assert len(answered) > 1
+            assert all(event["pbx_phase"] == "established"
+                and event["connected_at"] == snapshot["connected_at"] for event in answered[1:])
         assert caller.read().count("Call established") == 1
         assert all("Call established" not in peer.read() for peer in peers)
         await assert_no_active_calls(peers)
@@ -521,7 +559,7 @@ async def test_ha_winner_acknowledges_and_retires_late_sip_200_without_losing_cl
     peer = runtime.phones[0]
     peer.auto_answer, peer.answer_on_cancel = False, True
     account = runtime.browser_subentry.data
-    registrar = runtime.calls.component("registrar")
+    registrar = _integration_services(runtime.hass).get("registrar")
     registrar.update_accounts([*registrar.accounts.values(), SipAccount(account["username"], account["name"], account["password"],
         extension=str(account.get("extension") or ""))])
     host, port = peer.transport.get_extra_info("sockname")[:2]
@@ -547,7 +585,7 @@ async def test_ha_winner_acknowledges_and_retires_late_sip_200_without_losing_cl
         username=account["username"], password=account["password"], method="REGISTER", uri=uri)
     assert (await register(2, authorization)).status_code == 200
     assert len(registrar.registered_contacts(account["username"])) == 1
-    observer = await open_browser_ws(runtime, hass_ws_client)
+    observer = await open_shared_document(runtime, hass_ws_client)
     try:
         await asyncio.to_thread(caller.command, f'/dial sip:221@127.0.0.1:{listener[1]}')
         await asyncio.wait_for(peer.invited.wait(), 3)
@@ -555,8 +593,7 @@ async def test_ha_winner_acknowledges_and_retires_late_sip_200_without_losing_cl
             while (initial := await public_phone(runtime))["state"] != "ringing":
                 await asyncio.sleep(.01)
         call_id = initial["calls"][0]["call_id"]
-        await runtime.hass.services.async_call("voip_stack", "answer", {"device_id": "browser-casa",
-            "call_id": call_id, "media_client_id": "shared-late-ha-winner"}, blocking=True)
+        await document_answer(runtime, call_id)
         await asyncio.wait_for(peer.bye.wait(), 3)
         await asyncio.to_thread(caller.wait_for, "Call established", 3)
         methods = [item.method for item in peer.requests if item.is_request
@@ -565,7 +602,7 @@ async def test_ha_winner_acknowledges_and_retires_late_sip_200_without_losing_cl
         assert peer.answered.is_set()
         session = runtime.calls.get_session(call_id)
         assert session is not None and runtime.browser_endpoint_id in session.endpoint_claims
-        state = await browser_snapshot(observer)
+        state = await document_snapshot(runtime, observer)
         assert state["state"] == "in_call" and state["can_attach_media"] is True
         assert caller.read().count("Call established") == 1
         output = tmp_path

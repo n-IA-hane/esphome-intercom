@@ -1,93 +1,107 @@
-"""A selected browser can attach its document before acknowledging READY."""
+"""The real document descriptor and grant precede READY and common cutover."""
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
 
 import asyncio
-from types import SimpleNamespace
 
-from aiohttp import WSMsgType
 import pytest
 
-from custom_components.voip_stack import browser_application_handoff as handoff
-from custom_components.voip_stack.endpoint_session import LegKind
-from custom_components.voip_stack.media_call_lifetime import active_media_call
-from custom_components.voip_stack.runtime_data import require_runtime_data
+from custom_components.voip_stack.ha.web import audio_ws_view
+from custom_components.voip_stack.ha.media.document import prepare_document_endpoint
+from custom_components.voip_stack.ha.web.media_call_lifetime import active_media_call
+from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.ha.web.websocket_owner import (
+    MediaWebSocketOwner, async_claim_call_media_owner, async_release_media_owner,
+)
 from .test_automation_call import application as application
-from .test_browser_application_rollback_ha import prepare_forward
-from .test_retained_browser_video_handoff_ha import attach_recipient_audio
-
+from .test_browser_application_rollback_ha import prepare_forward, audio_identity
+from .test_browser_paging_ha import Browser
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("existing_participant", [False, True])
 @pytest.mark.parametrize("cached_call_id", ["", "stale-renderer-call"])
-async def test_staged_browser_authority_precedes_ready(
-    application, existing_participant, cached_call_id,
-):
+async def test_staged_browser_authority_precedes_ready(application, existing_participant, cached_call_id):
     app, registry, _playback, target, _events, unsubscribe, runtime = await prepare_forward(application)
-    data = require_runtime_data(app.hass)
     session, media = app.session, app.media.audio_leg
     original_attachment = media.attachment
-    identity = (media, media.sender, media.encoder, media.receiver,
-        media.stream.rtp_socket.fileno(), media.stream.rtcp_socket.fileno())
+    identity = audio_identity(media)
     if existing_participant:
         with registry.state_operation():
             registry.claim_endpoint(session.call_id, target.endpoint_id, role="group_candidate")
             registry.observe_leg(session.call_id, f"browser:{target.endpoint_id}",
-                role="ha_softphone", endpoint_id=target.endpoint_id, state="ringing",
+                kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id=target.endpoint_id, state="ringing",
                 generation=session.generation)
-    data.softphones[target.endpoint_id] = {"call_id": cached_call_id, "state": "in_call"}
+    runtime.softphones[target.endpoint_id] = {"call_id": cached_call_id, "state": "in_call"}
     observations = []
 
     def observe(_snapshot):
-        if registry.resource_for(session.call_id,
-                f"softphone_media_endpoint:{target.endpoint_id}") is not None:
+        if registry.resource_for(session.call_id, f"softphone_media_endpoint:{target.endpoint_id}") is not None:
             observations.append(active_media_call(app.hass, target.endpoint_id,
-                call_id=session.call_id, token=session.token))
+                call_id=session.call_id, token=session.token, document_id="selected-document"))
 
     remove_observer = registry.subscribe_state(observe)
-    state = SimpleNamespace(lab=SimpleNamespace(hass=app.hass, runtime=data, calls=registry),
-        call_id=session.call_id, tasks=[])
-    boundary = None
-    transfer = asyncio.create_task(handoff.forward_application_to_browser(runtime,
-        registry, session, app.invite, target, app,
-        accepted_decision={"action": "answer_ha", "endpoint_id": target.endpoint_id,
-            "media_client_id": "transfer-video-owner"}))
+    sip_ports = runtime.rtp_port_pool.snapshot().used_ports
+    endpoint = prepare_document_endpoint(app.hass, session, target.endpoint_id, "selected-document")
+    connection = None
+
+    async def connect():
+        nonlocal connection
+        await endpoint.wait_ready()
+        connection = await prepare_participant_connection(session,
+            app.source_driver, endpoint.leg.driver)
+
+        def publish(_media):
+            endpoint.adopt_connection(connection.receipt)
+
+        connection.commit(publish=publish)
+        await connection.complete()
+
+    transfer = asyncio.create_task(connect())
+    browser = Browser()
+    owner = MediaWebSocketOwner(websocket=browser, user_id="test-user", client_id="selected-document")
+    owner_map, owner_lock, owner_key = await async_claim_call_media_owner(
+        runtime.media, registry, session.call_id, target.endpoint_id, owner,
+        channel="audio", timeout=1)
+    endpoint.playback.attach(browser)
+    audio = audio_ws_view._active_softphone_media_session(app.hass,
+        target.endpoint_id, document_id="selected-document")
+    worker = asyncio.create_task(audio_ws_view._run_audio_session(app.hass, browser, audio,
+        endpoint_id=target.endpoint_id, playback=endpoint.playback, document_owner=owner))
     try:
-        async with asyncio.timeout(2):
-            while registry.resource_for(session.call_id,
-                    f"softphone_media_endpoint:{target.endpoint_id}") is None:
-                if transfer.done():
-                    await transfer
-                await asyncio.sleep(0)
-        descriptor = registry.resource_for(session.call_id,
-            f"softphone_media_endpoint:{target.endpoint_id}")
-        participant = session.browser_participant(target.endpoint_id)
-        assert participant is not None and participant.kind is LegKind.BROWSER
+        participant = find_document_participant(session, target.endpoint_id, media_client_id="selected-document")
+        assert participant is endpoint.leg and participant.kind is LegKind.BROWSER
         assert observations and all(active is not None and active.participant is participant
-            for active in observations), "A staged descriptor was published without its admitted participant"
+            for active in observations)
+        assert audio.frame_audio is endpoint.audio
+        assert runtime.rtp_port_pool.snapshot().used_ports == sip_ports
+        assert audio_ws_view._active_softphone_media_session(app.hass, target.endpoint_id,
+            document_id="another-document", call_id=session.call_id) is None
+        await asyncio.sleep(0)
+        assert not transfer.done(), "READY must precede replacement of the source consumer"
         assert media.attachment is original_attachment and original_attachment.current
-        audio, boundary = await attach_recipient_audio(state, target, ready=False)
-        assert audio.audio_leg is media and audio.defer_attachment
-        assert not transfer.done(), "The source was replaced before the browser acknowledged READY"
-        assert media.attachment is original_attachment and original_attachment.current
-        boundary.messages.put_nowait(SimpleNamespace(type=WSMsgType.TEXT,
-            data='{"type":"audio_ready"}'))
+        browser.ready()
         await asyncio.wait_for(transfer, 2)
-        assert registry.resource_for(session.call_id, "softphone_media") is descriptor
-        assert descriptor["defer_audio_commit"] is False
-        assert registry.resource_for(session.call_id, "relay").audio_leg is media
-        assert (media, media.sender, media.encoder, media.receiver,
-            media.stream.rtp_socket.fileno(), media.stream.rtcp_socket.fileno()) == identity
-        assert session.browser_participant(target.endpoint_id) is participant
-        assert session.live
+        assert endpoint.committed and connection.committed and connection.receipt.current
+        assert registry.resource_for(session.call_id,
+            f"softphone_media_endpoint:{target.endpoint_id}") is endpoint.descriptor
+        assert registry.resource_for(session.call_id, "relay") is connection.relay
+        assert media.attachment is not original_attachment and not original_attachment.current
+        after = audio_identity(media)
+        assert after[:4] == identity[:4] and after[5:] == identity[5:]
+        assert find_document_participant(session, target.endpoint_id, media_client_id="selected-document") is participant
+        assert endpoint.audio.document.current and session.live
     finally:
         remove_observer()
         unsubscribe()
-        if boundary is not None:
-            boundary.force_close()
-        for task in state.tasks:
-            if not task.done():
-                task.cancel()
+        browser.force_close()
         if not transfer.done():
             transfer.cancel()
-        await asyncio.gather(transfer, *state.tasks, return_exceptions=True)
+        await asyncio.gather(transfer, worker, return_exceptions=True)
+        await async_release_media_owner(owner_map, owner_lock, owner_key, owner)
+        if connection is not None:
+            await connection.rollback()
+        await endpoint.rollback()

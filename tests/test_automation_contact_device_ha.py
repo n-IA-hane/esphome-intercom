@@ -5,7 +5,7 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.automation_contact_device import (
+from custom_components.voip_stack.ha.configuration.contact_devices import (
     AUTOMATION_CONTACT_MODEL,
     async_sync_automation_contact_devices,
     automation_contact_device_identifier,
@@ -13,7 +13,7 @@ from custom_components.voip_stack.automation_contact_device import (
     automation_contact_id_for_device,
     automation_contact_id_for_entity,
 )
-from custom_components.voip_stack.const import DOMAIN
+from custom_components.voip_stack.ha.configuration.const import DOMAIN
 
 pytestmark = pytest.mark.ha
 
@@ -26,6 +26,22 @@ def contact_entry(hass):
               "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}})
     hass.config_entries.async_add_subentry(entry, contact)
     return entry, contact
+
+
+async def test_contact_sync_preserves_foreign_composite_identifier(hass):
+    entry, contact = contact_entry(hass)
+    devices = dr.async_get(hass)
+    foreign = MockConfigEntry(domain="other", title="Other integration", data={})
+    foreign.add_to_hass(hass)
+    compound = ("other", "bridge", "channel", "one")
+    unrelated = devices.async_get_or_create(config_entry_id=foreign.entry_id, identifiers={compound})
+
+    async_sync_automation_contact_devices(hass, entry)
+    identity = automation_contact_device_identifier(entry.entry_id, contact.data["id"])
+    current = devices.async_get_device_by_identifier((DOMAIN, identity), entry.entry_id)
+    assert current.config_subentry_id == contact.subentry_id
+    assert automation_contact_id_for_device(hass, unrelated.id) is None
+    assert devices.async_get(unrelated.id).identifiers == {compound}
 
 
 async def test_native_contact_identity_survives_rename_disable_and_removal(hass):
@@ -89,10 +105,10 @@ async def test_native_contact_mapping_rejects_other_owners_and_entity_kinds(hass
 async def test_contact_event_is_native_projection_and_reconciles_entry_changes(hass, enable_custom_integrations):
     from homeassistant.config_entries import ConfigEntryState
     from pytest_homeassistant.common import mock_component
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.const import CALL_EVENT
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 
     entry, contact = contact_entry(hass)
     # The actual event platform/registries run; unrelated UI/audio dependencies
@@ -150,3 +166,29 @@ async def test_merged_ambiguous_contact_device_is_not_a_routing_selection(hass):
     devices.async_update_device(device.id, new_identifiers={*device.identifiers,
         (DOMAIN, automation_contact_device_identifier(entry.entry_id, "other-id"))})
     assert automation_contact_id_for_device(hass, device.id, entry.entry_id) is None
+
+
+@pytest.mark.parametrize("already_saved", [False, True])
+async def test_legacy_named_contact_keeps_its_subentry_and_device_on_replacement(hass, already_saved):
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+
+    entry = MockConfigEntry(domain=DOMAIN, title="PBX", data={})
+    entry.add_to_hass(hass)
+    legacy = {"name": "Legacy", "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}
+    if already_saved:
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_type="contact", title="Legacy", unique_id="contact:Legacy", data=legacy,
+        ))
+        async_sync_automation_contact_devices(hass, entry)
+    else:
+        replace_contacts(hass, entry, [legacy])
+    original, = entry.subentries.values()
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, automation_contact_device_identifier(entry.entry_id, "Legacy")), entry.entry_id)
+    assert device is not None
+    replace_contacts(hass, entry, [{**legacy, "extension": "602"}])
+    current, = entry.subentries.values()
+    assert current.subentry_id == original.subentry_id
+    assert current.data["id"] == "Legacy" and current.data["extension"] == "602"
+    assert device.config_subentry_id == current.subentry_id
+    assert automation_contact_id_for_device(hass, device.id, entry.entry_id) == "Legacy"

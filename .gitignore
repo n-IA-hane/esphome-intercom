@@ -21,6 +21,7 @@ codex.md
 /.ruff_cache/
 /.test-deps/
 /test-results/
+/qualification/
 /.coverage
 /.coverage.*
 /.hypothesis/

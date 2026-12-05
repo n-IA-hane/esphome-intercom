@@ -1,5 +1,9 @@
 """Negotiated symmetric encoder and RTP source-clock behavior."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.frame_ports import bind_document_audio
+
+
 import struct
 import asyncio
 from importlib import import_module
@@ -14,6 +18,7 @@ from .test_negotiated_audio_consumers import (
 )
 from .voip_phase1_support import _load_intercom_module, rtp, sdp, sip_client
 rtp_payload = import_module(sip_client.RtpPayloadEncoder.__module__)
+audio_contract = _load_intercom_module("core.media.audio_contract")
 
 
 PCMU = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
@@ -74,8 +79,8 @@ def test_failed_encoder_change_leaves_active_contract_intact(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("symmetric", [False, True])
 async def test_local_media_sends_negotiated_tx_payload_after_valid_rx(symmetric, media_owners, monkeypatch):
-    media = _load_intercom_module("local_call_media")
-    contract = media.LocalAudioContract(
+    media = _load_intercom_module("ha.media.local_call_media")
+    contract = audio_contract.LocalAudioContract(
         call_id="local", remote_rtp_host="127.0.0.2", remote_rtp_port=40000,
         source_host="127.0.0.2",
         send_format=PCMU, recv_format=PCMU, recv_formats=(PCMU, PCM_RX),
@@ -83,9 +88,11 @@ async def test_local_media_sends_negotiated_tx_payload_after_valid_rx(symmetric,
     )
     owner = media_owners.own(make_memory_audio_leg(contract))
     permanent = _owner_state(owner)
-    session = media.LocalCallMedia(media_owners.hass, invite=contract,
-                                   local_rtp_port=owner.local_port, reservation=None,
-                                   on_complete=None, audio_leg=owner)
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    session = bind_local_call_media(
+        media_owners.hass, invite=contract, port=owner, reservation=None,
+        session_id=contract.call_id, leg_id=contract.call_id, on_complete=None,
+    )
     session._attachment = owner.connect_pcm(
         session, session._receive_pcm, pcm_format=media.LOCAL_PCM_FORMAT,
         on_discontinuity=session._drain_rx,
@@ -139,9 +146,9 @@ async def test_local_media_sends_negotiated_tx_payload_after_valid_rx(symmetric,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("symmetric", [False, True])
 async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_contract(symmetric, media_owners, monkeypatch):
-    conference = _load_intercom_module("conference")
-    media = _load_intercom_module("local_call_media")
-    contract = media.LocalAudioContract(
+    conference = _load_intercom_module("ha.composition.conference")
+    mixer_room = _load_intercom_module("apps.conference.room")
+    contract = audio_contract.LocalAudioContract(
         call_id="door", remote_rtp_host="127.0.0.2", remote_rtp_port=40000,
         source_host="127.0.0.2",
         send_format=PCMU, recv_format=PCMU, recv_formats=(PCMU, PCM_RX),
@@ -150,25 +157,25 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
     owner = media_owners.own(make_memory_audio_leg(contract))
     permanent = _owner_state(owner)
     room = conference.ConferenceRoom(media_owners.hass, name="Room", local_ip="127.0.0.1")
-    leg = conference._ConferenceLeg("door", "Door", "sip", media=owner,
+    leg = mixer_room.ConferenceLeg("door", "Door", "sip", media=owner,
         control=media_owners.registry.get_session("door").control)
     leg.attachment = owner.connect_pcm(
         leg, lambda pcm, _format: room._receive_pcm(leg, pcm),
-        pcm_format=conference.CONFERENCE_FORMAT,
+        pcm_format=mixer_room.CONFERENCE_FORMAT,
         on_discontinuity=lambda: room._clear_input(leg),
     )
     session = media_owners.registry.upsert("browser", state="in_call", owner="bridge")
-    browser = _load_intercom_module("frame_audio_port").FrameAudioPort(
-        input_format=conference.CONFERENCE_FORMAT, output_format=conference.CONFERENCE_FORMAT)
-    participant = media_owners.registry.add_leg("browser", "browser:phone", role="ha_softphone", state="in_call")
-    participant.frame_transport = browser
-    other = conference._ConferenceLeg("browser", "Browser", "local", media=browser,
+    browser = _load_intercom_module("drivers.ws.frame_audio_port").FrameAudioPort(
+        input_format=mixer_room.CONFERENCE_FORMAT, output_format=mixer_room.CONFERENCE_FORMAT)
+    participant = media_owners.registry.add_leg("browser", "browser:phone", kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+    bind_document_audio(participant, browser)
+    other = mixer_room.ConferenceLeg("browser", "Browser", "local", media=browser,
         control=session.control)
     other.attachment = browser.prepare_consumer(other,
         on_pcm=lambda pcm, _format: room._receive_pcm(other, pcm),
-        pcm_format=conference.CONFERENCE_FORMAT).commit()
+        pcm_format=mixer_room.CONFERENCE_FORMAT).commit()
     document = browser.acquire_document(
-        _load_intercom_module("websocket_owner").MediaWebSocketOwner(client_id="mixer-listener"),
+        _load_intercom_module("ha.web.websocket_owner").MediaWebSocketOwner(client_id="mixer-listener"),
         is_current=lambda: True)
     room.legs.update(door=leg, browser=other)
     assert document.send(struct.pack("<320h", *([2000] * 320)))
@@ -177,8 +184,8 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
         payload_type=97, sequence=1, timestamp=0, ssrc=44, payload=bytes(640),
     )), (owner.remote_host, owner.remote_port))
     assert leg.rx_packets == 1
-    assert leg.attachment.pcm_format == conference.CONFERENCE_FORMAT
-    assert len(fifo) == 1 and fifo[0] == bytes(conference.CONFERENCE_FRAME_BYTES)
+    assert leg.attachment.pcm_format == mixer_room.CONFERENCE_FORMAT
+    assert len(fifo) == 1 and fifo[0] == bytes(mixer_room.CONFERENCE_FRAME_BYTES)
     sent = []
     emitted = asyncio.Event()
     transport = owner.transport
@@ -201,14 +208,14 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
     try:
         heard = await asyncio.wait_for(document.receive(), 1)
     finally:
-        await participant.close(_load_intercom_module("fsm").TerminalReason.COMPLETED)
+        await participant.close(_load_intercom_module("pbx.call.causes").TerminalReason.COMPLETED)
     assert isinstance(outcomes[0], asyncio.CancelledError)
     expected = PCM_TX if symmetric else PCMU
     assert owner.encoder.input_format == expected.audio_format
     assert owner.contract.send_format == PCMU
-    assert owner.tx_converter.src == conference.CONFERENCE_FORMAT
+    assert owner.tx_converter.src == mixer_room.CONFERENCE_FORMAT
     assert owner.tx_converter.dst == expected.audio_format
-    assert leg.attachment.pcm_format == conference.CONFERENCE_FORMAT
+    assert leg.attachment.pcm_format == mixer_room.CONFERENCE_FORMAT
     assert leg.in_fifo is fifo and not fifo
     assert len(sent) == 1
     assert sent[0].payload_type == (112 if symmetric else 0)
@@ -218,6 +225,6 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
     if symmetric:
         samples = struct.unpack("<320h", sent[0].payload)
         assert all(abs(value - 2000) <= 5 for value in samples[64:])
-    assert heard == bytes(conference.CONFERENCE_FRAME_BYTES)
+    assert heard == bytes(mixer_room.CONFERENCE_FRAME_BYTES)
     assert leg.attachment.current and leg.attachment.owner is leg
     _assert_owner_retained(owner, permanent)

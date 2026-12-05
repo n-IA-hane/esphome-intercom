@@ -211,10 +211,10 @@ def test_native_video_codecs_camera_switch_eof_observer_and_redial(tmp_path):
                         if(request.type==='auth/sign_path'){signatures++;throw Error('Observer requested media path');}
                         return state;
                       }});
-                      engine.claimSoftphoneSession(state.call_id,'desk');
+                      engine.retainLocalMedia(state.call_id,'desk');
                       await engine.resumeSession({endpoint_id:'desk'},'desk-device',state);
                       await engine.reconcileSession(state);await engine.close('observer-complete');
-                      return {acquisitions,signatures,callId:engine.callId,owned:engine.softphoneCallIdFor('desk')};
+                      return {acquisitions,signatures,callId:engine.callId,owned:engine.localMediaCallIdFor('desk')};
                     }""", VERSION)
                     assert receipt["observer"] == {"acquisitions": 0, "signatures": 0, "callId": "", "owned": ""}
                     await observer.close()

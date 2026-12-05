@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack"
 
 
 def test_conference_has_no_parallel_browser_audio_pipeline():
-    conference = (ROOT / "conference.py").read_text()
-    websocket = (ROOT / "audio_ws_view.py").read_text()
+    conference = (ROOT / "apps/conference/room.py").read_text()
+    websocket = (ROOT / "ha/web/audio_ws_view.py").read_text()
     for path in ROOT.rglob("*.py"):
         source = path.read_text()
         for replaced in ("push_ha_audio", "conference_queue", "add_ha_softphone_leg"):
@@ -28,11 +28,11 @@ def test_conference_has_no_parallel_browser_audio_pipeline():
         assert "isinstance" not in ast.unparse(node)
         assert "endpoint_id" not in ast.unparse(node)
     assert "conference_component" not in websocket
-    assert "RtpPcmFormat" not in (ROOT / "frame_audio_port.py").read_text()
+    assert "RtpPcmFormat" not in (ROOT / "drivers/ws/frame_audio_port.py").read_text()
 
 
 def test_conference_occurrences_cannot_publish_a_second_call_lifecycle():
-    tree = ast.parse((ROOT / "conference.py").read_text())
+    tree = ast.parse((ROOT / "ha/composition/conference.py").read_text())
     event = next(node for node in ast.walk(tree)
                  if isinstance(node, ast.FunctionDef) and node.name == "_fire")
     source = ast.unparse(event)
@@ -43,7 +43,9 @@ def test_conference_occurrences_cannot_publish_a_second_call_lifecycle():
 
 
 def test_conference_media_and_membership_cannot_readmit_a_retired_call():
-    tree = ast.parse((ROOT / "conference.py").read_text())
+    room = (ROOT / "apps/conference/room.py").read_text()
+    host = (ROOT / "ha/composition/conference.py").read_text()
+    tree = ast.Module(body=[*ast.parse(room).body, *ast.parse(host).body], type_ignores=[])
     admissions = []
     for function in (node for node in ast.walk(tree)
                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
@@ -51,7 +53,9 @@ def test_conference_media_and_membership_cannot_readmit_a_retired_call():
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr in {"upsert", "ensure_session"}):
                 admissions.append(function.name)
-    assert sorted(admissions) == ["_admit_session", "_reserve_ha_call"]
+    # Admission belongs to Plan/Dial. Joining a conference consumes an exact
+    # existing session and driver, including its revocation token.
+    assert not admissions
     for function in (node for node in ast.walk(tree)
                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                      and node.name in {"_own_media", "_connect_member", "_own_membership"}):

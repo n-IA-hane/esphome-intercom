@@ -6,11 +6,15 @@ must stay independent of the negotiator and the offer/answer adapters.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .audio_format import UDP_SAFE_PAYLOAD_BYTES, AudioFormat, PcmFormat
-from .media.codecs import CODECS
+from .rtp_codecs import CODECS, DEFAULT_OPUS_RECEIVE_FMTP
 from .sdp_parser import STATIC_RTPMAP as _STATIC_RTPMAP, parse_sdp
 from .sdp_parser import parse_packet_time as _packet_time
-from .sdp_types import RtpDtmfFormat, RtpPcmFormat, SdpError
+from .sdp_types import RtpDtmfFormat, RtpPcmDirection, RtpPcmFormat, SdpError
+from .sdp_document import SdpDocument
+from .sdp_parser import format_direction_for_remote, normalize_direction
 
 
 def parse_rtp_audio_capability(token: str, payload_type: int = 96) -> RtpPcmFormat:
@@ -49,7 +53,9 @@ def _pcm_wire_bytes(fmt: AudioFormat) -> int:
 
 def audio_format_to_rtp(fmt: AudioFormat, payload_type: int) -> RtpPcmFormat:
     if not 96 <= int(payload_type) <= 127:
-        raise SdpError("PCM format construction requires dynamic RTP payload types 96-127")
+        raise SdpError(
+            "PCM format construction requires dynamic RTP payload types 96-127"
+        )
     if _pcm_wire_bytes(fmt) > UDP_SAFE_PAYLOAD_BYTES:
         raise SdpError(
             f"RTP PCM transmit frame exceeds payload budget: "
@@ -71,48 +77,6 @@ def is_rtp_pcm_mappable(fmt: AudioFormat) -> bool:
     if _pcm_wire_bytes(fmt) > UDP_SAFE_PAYLOAD_BYTES:
         return False
     return fmt.pcm_format in {PcmFormat.S16LE, PcmFormat.S24LE, PcmFormat.S24LE_IN_S32}
-
-
-def _rtp_contract_key(fmt: RtpPcmFormat) -> tuple[int, str, int, int, int]:
-    return (
-        fmt.payload_type,
-        fmt.encoding,
-        fmt.sample_rate,
-        fmt.channels,
-        fmt.frame_ms,
-    )
-
-
-def _rtp_encoding_key(fmt: RtpPcmFormat) -> tuple[str, int, int]:
-    """Identify one RTP encoding independently of packetization time."""
-
-    return (fmt.encoding.upper(), fmt.sample_rate, fmt.channels)
-
-
-def _dedupe_rtp_offer_encodings(
-    formats: list[RtpPcmFormat] | tuple[RtpPcmFormat, ...],
-) -> list[RtpPcmFormat]:
-    """Keep the preferred packetization for each advertised RTP encoding."""
-
-    seen: set[tuple[str, int, int]] = set()
-    out: list[RtpPcmFormat] = []
-    for fmt in formats:
-        key = _rtp_encoding_key(fmt)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(fmt)
-    return out
-
-
-def _same_rtp_audio_codec(left: RtpPcmFormat, right: RtpPcmFormat) -> bool:
-    """Return whether two directional payloads identify the same codec."""
-
-    return bool(
-        left.encoding == right.encoding
-        and left.sample_rate == right.sample_rate
-        and left.channels == right.channels
-    )
 
 
 def offered_pcm_formats(
@@ -142,7 +106,9 @@ def offered_pcm_formats(
                 encoding,
                 rate,
                 channels,
-                codec.assumed_packet_ms if codec.requires_opt_in and not parsed["ptime"] else parsed["ptime"],
+                codec.assumed_packet_ms
+                if codec.requires_opt_in and not parsed["ptime"]
+                else parsed["ptime"],
                 parsed["minptime"],
                 parsed["maxptime"],
                 str(parsed["fmtp"].get(pt) or ""),
@@ -216,7 +182,9 @@ def first_offered_dtmf_format(
     return formats[0] if formats else None
 
 
-def dtmf_format_for_clock(remote_sdp: str | bytes, clock_rate: int) -> RtpDtmfFormat | None:
+def dtmf_format_for_clock(
+    remote_sdp: str | bytes, clock_rate: int
+) -> RtpDtmfFormat | None:
     """Prefer the active audio clock, then a negotiated 8000 Hz alternative."""
     formats = offered_dtmf_formats(remote_sdp)
     for clock in dict.fromkeys((clock_rate, 8000)):
@@ -253,3 +221,81 @@ def _offered_audio_mapping(parsed: dict, payload_type: int):
             return None
         return static
     return explicit
+
+
+def answer_audio_projection(
+    audio: RtpPcmDirection,
+    *,
+    direction: str,
+    remote_sdp: str | bytes | SdpDocument | None = None,
+) -> tuple[tuple[RtpPcmFormat, ...], float, float]:
+    """Serialize the chosen mappings and local receiver envelope without negotiating.
+
+    RFC 3264 section 6.1 constructs an inactive answer's format list from the
+    offer direction. Peer receiver bounds belong to local TX, never to the
+    local receiver's advertised maxptime.
+    """
+    remote_direction = parse_sdp(remote_sdp)["direction"] if remote_sdp else "sendrecv"
+    format_direction = format_direction_for_remote(
+        remote_direction, normalize_direction(direction)
+    )
+    send, recv = audio.send, audio.recv
+
+    def key(fmt):
+        return fmt.payload_type, fmt.encoding, fmt.sample_rate, fmt.channels
+
+    if format_direction == "sendonly":
+        selected = [send]
+        alternatives = audio.send_formats
+    elif format_direction == "recvonly":
+        selected = [recv]
+        alternatives = audio.recv_formats
+    else:
+        selected = [recv] if key(send) == key(recv) else [recv, send]
+        alternatives = audio.recv_formats
+    for fmt in alternatives:
+        if fmt.encoding != "CN" and all(
+            fmt.payload_type != item.payload_type for item in selected
+        ):
+            selected.append(fmt)
+    if format_direction in {"recvonly", "sendrecv"}:
+        if (recv.sample_rate, recv.channels) == (CODECS["CN"].static_clock_rate, 1):
+            offered = (
+                {
+                    key(fmt)
+                    for fmt in offered_pcm_formats(remote_sdp, include_auxiliary=True)
+                }
+                if remote_sdp
+                else None
+            )
+            for fmt in audio.recv_formats:
+                if (
+                    fmt.encoding == "CN"
+                    and (fmt.sample_rate, fmt.channels) == (recv.sample_rate, 1)
+                    and (offered is None or key(fmt) in offered)
+                    and all(fmt.payload_type != item.payload_type for item in selected)
+                ):
+                    selected.append(fmt)
+        receivers = {fmt.payload_type: fmt for fmt in audio.recv_formats}
+        receivers[recv.payload_type] = recv
+        selected = [
+            receivers.get(
+                fmt.payload_type,
+                replace(fmt, fmtp=DEFAULT_OPUS_RECEIVE_FMTP)
+                if fmt.encoding == "OPUS"
+                else fmt,
+            )
+            for fmt in selected
+        ]
+        bounds = [
+            fmt.max_frame_ms
+            for fmt in (audio.recv_formats or (recv,))
+            if fmt.max_frame_ms
+        ]
+        maximum = min(bounds) if bounds else max(recv.frame_ms, recv.max_frame_ms)
+        packet_ms = recv.frame_ms
+    else:
+        # No peer media is received on a sendonly stream. Retain the existing
+        # harmless timing attributes, without treating them as a TX promise.
+        packet_ms = maximum = send.frame_ms
+    return tuple(selected), packet_ms, maximum

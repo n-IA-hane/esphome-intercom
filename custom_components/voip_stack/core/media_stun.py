@@ -18,6 +18,10 @@ import socket
 import struct
 import zlib
 
+from .task_cleanup import async_wait_for_cleanup
+from .task_runtime import create_deferred_task
+from .worker_tasks import WorkerTasks
+
 
 _COOKIE = 0x2112A442
 _URI = re.compile(r"stun:([^:/?#@\s]+)(?::([0-9]+))?", re.IGNORECASE)
@@ -121,7 +125,8 @@ async def _discover_socket(
             if not transactions and not pending_dns:
                 return None
             if receiver is None and transactions:
-                receiver = asyncio.create_task(loop.sock_recvfrom(sock, 65535))
+                receiver = create_deferred_task(loop.sock_recvfrom(sock, 65535),
+                    name="voip-media-stun-receive")
             for endpoint, transaction in tuple(transactions.items()):
                 if loop.time() >= transaction[2]:
                     try:
@@ -157,7 +162,7 @@ async def _discover_socket(
     finally:
         if receiver is not None:
             receiver.cancel()
-            await asyncio.gather(receiver, return_exceptions=True)
+            await async_wait_for_cleanup(asyncio.gather(receiver, return_exceptions=True))
     return None
 
 
@@ -190,7 +195,7 @@ async def discover_media_endpoints(
         descriptors.add(descriptor)
     if not sockets or not server_urls:
         return {}
-    resolutions = [asyncio.create_task(_resolve_server(url)) for url in dict.fromkeys(server_urls)]
+    discovery = WorkerTasks()
     results: dict[str, tuple[str, int]] = {}
 
     async def discover_component(name: str, sock: socket.socket) -> None:
@@ -198,14 +203,15 @@ async def discover_media_endpoints(
         if mapped is not None:
             results[name] = mapped
 
-    workers = [asyncio.create_task(discover_component(name, sock)) for name, sock in sockets.items()]
     try:
+        resolutions = [discovery.start(_resolve_server(url), name="voip-media-stun-resolution")
+            for url in dict.fromkeys(server_urls)]
+        workers = [discovery.start(discover_component(name, sock), name=f"voip-media-stun-{name}")
+            for name, sock in sockets.items()]
         async with asyncio.timeout_at(deadline):
             await asyncio.gather(*workers)
     except TimeoutError:
         pass
     finally:
-        for task in (*workers, *resolutions):
-            task.cancel()
-        await asyncio.gather(*workers, *resolutions, return_exceptions=True)
+        await discovery.close()
     return results

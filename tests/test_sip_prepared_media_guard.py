@@ -1,5 +1,7 @@
 """The serialized SIP response cannot accept an obsolete media preparation."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 import asyncio
 
 import pytest
@@ -31,7 +33,7 @@ def test_client_refuses_stale_media_before_success_response_and_accepts_fresh_re
             return sip_client.PreparedDialogMediaUpdate(commit, rollback, validate=validate)
 
         client.on_media_update = prepare
-        body = sdp.build_offer_directional("127.0.0.2", "127.0.0.2", 43000,
+        body = media_inputs.build_offer_directional("127.0.0.2", "127.0.0.2", 43000,
             [negotiated.audio_format], [negotiated.audio_format])
         try:
             for sequence, status in ((2, 488), (3, 200)):
@@ -95,7 +97,7 @@ def test_listener_refuses_stale_media_before_success_response(phase, method):
             on_media_update=updated, send_override=lambda raw, _addr: not sent.append(raw))
 
         def request(sequence, request_method, *, tag="", port=42000):
-            body = sdp.build_offer_directional("127.0.0.2", "127.0.0.2", port, [audio], [audio])
+            body = media_inputs.build_offer_directional("127.0.0.2", "127.0.0.2", port, [audio], [audio])
             headers = [("Via", f"SIP/2.0/UDP 127.0.0.2:5060;branch=z9hG4bK-guard-{sequence}"),
                 ("From", "<sip:peer@127.0.0.2>;tag=peer"),
                 ("To", "<sip:desk@127.0.0.1>" + (f";tag={tag}" if tag else "")),

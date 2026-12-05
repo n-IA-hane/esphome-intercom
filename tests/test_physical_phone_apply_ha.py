@@ -24,7 +24,7 @@ SERVER = "https://ha.example.test/private-fixture"
 
 @pytest.fixture
 async def fanvil_http(aiohttp_server, hass, socket_enabled):
-    from custom_components.voip_stack.physical_phone_apply import async_apply_fanvil
+    from custom_components.voip_stack.ha.device.physical_phone_apply import async_apply_fanvil
 
     state = SimpleNamespace(mac="00:11:22:33:44:55", model="X3U Pro", firmware="2.12.20",
         calls=0, posts=[], gets=[], revoked=False, late_busy=False, auth_ok=True, redirect=False, server=SERVER,
@@ -372,7 +372,7 @@ async def test_rapidlogic_implicit_policy_has_the_observed_invalid_chunk_framing
 
 
 async def test_rapidlogic_explicit_keepalive_completes_one_connection_auth_and_trigger(rapidlogic_http):
-    from custom_components.voip_stack.physical_phone_apply import async_apply_fanvil
+    from custom_components.voip_stack.ha.device.physical_phone_apply import async_apply_fanvil
 
     state = rapidlogic_http
     phone = {"mac": "001122334455", "admin_username": "fixture-admin", "admin_password": "fixture-secret"}
@@ -392,7 +392,7 @@ async def test_rapidlogic_explicit_keepalive_completes_one_connection_auth_and_t
 
 
 async def test_AutoP_disconnect_after_receipt_cannot_trigger_aiohttp_automatic_GET_replay(rapidlogic_http):
-    from custom_components.voip_stack.physical_phone_apply import async_apply_fanvil
+    from custom_components.voip_stack.ha.device.physical_phone_apply import async_apply_fanvil
 
     state = rapidlogic_http
     state.drop_command = True
@@ -430,7 +430,7 @@ async def test_rapidlogic_close_branch_ends_the_stream_before_a_next_auth_reques
 
 @pytest.fixture
 async def apply_owner(cached_physical_config, monkeypatch, request):
-    from custom_components.voip_stack import physical_phone_apply
+    from custom_components.voip_stack.ha.device import physical_phone_apply
 
     state = cached_physical_config
     profile, templates = await state.manager.catalog.async_profile(state.data["profile_id"], commit="")
@@ -493,7 +493,7 @@ async def test_auto_apply_defers_busy_and_reuses_the_existing_idle_signal(apply_
 
 
 async def test_a_new_revision_retires_the_inflight_candidate_before_native_post(apply_owner):
-    from custom_components.voip_stack.physical_phone_apply import PhoneApplyDeferred
+    from custom_components.voip_stack.ha.device.physical_phone_apply import PhoneApplyDeferred
 
     state = apply_owner
     entered, release = asyncio.Event(), asyncio.Event()
@@ -520,7 +520,7 @@ async def test_a_new_revision_retires_the_inflight_candidate_before_native_post(
 
 
 async def test_failed_authentication_is_not_retried_until_credentials_are_changed(apply_owner):
-    from custom_components.voip_stack.physical_phone_apply import PhoneApplyError
+    from custom_components.voip_stack.ha.device.physical_phone_apply import PhoneApplyError
 
     state = apply_owner
     state.apply.side_effect = PhoneApplyError("phone_apply_authentication_failed")
@@ -572,8 +572,8 @@ async def test_native_diagnostics_redact_administrative_credentials(hass):
 
 
 async def test_idle_wakeup_uses_real_HA_bus_on_the_event_loop(apply_owner, monkeypatch):
-    from custom_components.voip_stack.physical_phone_discovery import PhoneDiscovery
-    from custom_components.voip_stack.websocket_api import CALL_EVENT
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 
     state = apply_owner
     monkeypatch.setattr(PhoneDiscovery, "async_start", AsyncMock(side_effect=OSError("fixture no multicast")))
@@ -589,8 +589,8 @@ async def test_idle_wakeup_uses_real_HA_bus_on_the_event_loop(apply_owner, monke
 
 def use_real_native_HTTP(state, peer, monkeypatch):
     """Replace only target resolution; execute the actual adapter and HTTP I/O."""
-    from custom_components.voip_stack import physical_phone_apply
-    from custom_components.voip_stack.physical_phone_provisioning import phone_provisioning_url
+    from custom_components.voip_stack.ha.device import physical_phone_apply
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import phone_provisioning_url
 
     peer.password = state.data["admin_password"]
     peer.basic_password = state.data["admin_password"]
@@ -633,7 +633,7 @@ async def test_HTTP_AutoP_received_before_busy_ACK_is_never_replayed(apply_owner
 async def test_admin_credentials_changed_during_AutoP_ACK_do_not_orphan_requesting(
         apply_owner, fanvil_http, monkeypatch, hass_admin_user, outcome):
     from homeassistant.core import Context, ServiceCall
-    from custom_components.voip_stack.physical_phone_services import async_provision_phone
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_provision_phone
 
     state, peer = apply_owner, fanvil_http
     use_real_native_HTTP(state, peer, monkeypatch)
@@ -681,7 +681,7 @@ async def test_admin_credentials_changed_during_AutoP_ACK_do_not_orphan_requesti
 async def test_orphan_requesting_uses_task_liveness_and_explicit_admin_retry(
         apply_owner, fanvil_http, monkeypatch, hass_admin_user, normalise_first):
     from homeassistant.core import Context, ServiceCall
-    from custom_components.voip_stack.physical_phone_services import async_provision_phone
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_provision_phone
 
     state, peer = apply_owner, fanvil_http
     use_real_native_HTTP(state, peer, monkeypatch)
@@ -709,7 +709,7 @@ async def test_uncertain_HTTP_result_requires_explicit_admin_retry(apply_owner, 
     from homeassistant.core import Context, ServiceCall
     from homeassistant.util import dt as dt_util
     from pytest_homeassistant.common import async_fire_time_changed_exact
-    from custom_components.voip_stack.physical_phone_services import async_provision_phone, async_provisioning_state
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_provision_phone, async_provisioning_state
 
     state, peer = apply_owner, fanvil_http
     use_real_native_HTTP(state, peer, monkeypatch)
@@ -896,7 +896,7 @@ async def test_pending_idle_timer_is_cancelled_when_owner_is_removed(apply_owner
 
 async def test_worker_and_service_redact_unexpected_exception_messages(apply_owner, hass_admin_user):
     from homeassistant.core import Context, ServiceCall
-    from custom_components.voip_stack.physical_phone_services import async_provisioning_state
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_provisioning_state
 
     state = apply_owner
     state.apply.side_effect = RuntimeError("secret-password at https://private.invalid/token")
@@ -912,8 +912,8 @@ async def test_worker_and_service_redact_unexpected_exception_messages(apply_own
 
 @pytest.mark.parametrize("outcome", [200, 403, 489, None])
 async def test_snom_resync_targets_downloaded_handset_once_after_idle(cached_physical_config, monkeypatch, outcome):
-    from custom_components.voip_stack import physical_phone_enrollment
-    from custom_components.voip_stack.sip_registrar import SipRegistration
+    from custom_components.voip_stack.ha.device import physical_phone_enrollment
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistration
     from .test_physical_phone_dhcp_ha import native_cache
     from .test_physical_phone_runtime_ha import add, phone
 
@@ -944,7 +944,7 @@ async def test_snom_resync_targets_downloaded_handset_once_after_idle(cached_phy
         return SimpleNamespace(status_code=outcome) if outcome else None
 
     sender = SimpleNamespace(async_snom_check_sync=AsyncMock(side_effect=send))
-    lab.runtime.sip.adopt_component("udp_listener", sender)
+    lab.runtime.services.adopt("udp_listener", sender)
     await manager.async_prepare(data)
     identity = data["phone_id"]
     state = manager.states[identity]

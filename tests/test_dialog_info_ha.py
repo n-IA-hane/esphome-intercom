@@ -1,5 +1,18 @@
 """BLF uses canonical call ownership and the existing SIP subscription owner."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.drivers.ws.frame_ports import bind_document_audio, document_audio_port
+
+
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
 from tests.terminal_test_inputs import legacy_intent_for
 
 
@@ -12,9 +25,9 @@ from xml.etree import ElementTree
 import pytest
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.call_projection import publish_bridge_projection
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.sip_registrar import SipRegistrar, SipAccount, SipRegistration
+from custom_components.voip_stack.ha.presentation.call_projection import publish_bridge_projection
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistrar, SipAccount, SipRegistration
 from .test_automation_originate_ha import lab as lab
 from .test_trunk_calls_ha import trunks as trunks
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
@@ -43,13 +56,13 @@ async def blf(lab):
         username="watcher", contact_uri="sip:watcher@127.0.0.3:5060", source_host="127.0.0.3",
         source_port=5060, transport="UDP", expires_at=time.time() + 300,
     )
-    methods, notifications = SipApplicationMethods(lab.hass, registrar), asyncio.Queue()
+    methods, notifications = compose_sip_application(lab.hass, registrar), asyncio.Queue()
     async def send(_request, _address, result):
         await notifications.put(result.follow_up)
         return sip.SipMessage(status_code=200, reason="OK")
     yield methods, notifications, send
     await methods.stop()
-    assert not methods.tasks and methods.dialog_unsubscribe is None and methods.endpoint_unsubscribe is None
+    assert not methods.tasks and methods.dialog_unsubscribe is None
 
 
 async def test_blf_tracks_ringing_answer_multiple_calls_and_final_idle(lab, blf):
@@ -62,13 +75,13 @@ async def test_blf_tracks_ringing_answer_multiple_calls_and_final_idle(lab, blf)
     assert not root.findall("d:dialog", NS)
     first = lab.calls.upsert("first", state="ringing", owner="router", route_kind="sip",
                              source_endpoint_id="other", dest_endpoint_id="bedroom0")
-    lab.calls.observe_leg(first.call_id, "first-wire", role="callee", state="ringing", endpoint_id="bedroom0")
+    lab.calls.observe_leg(first.call_id, "first-wire", kind=LegKind.SIP, role="callee", state="ringing", endpoint_id="bedroom0")
     lab.calls.claim_endpoint(first.call_id, "bedroom0", role="destination")
     publish_bridge_projection(lab.hass, first)
     ringing = ElementTree.fromstring((await asyncio.wait_for(notifications.get(), 1)).body)
     assert ringing.find("d:dialog/d:state", NS).text == "early"
     lab.calls.transition(first.call_id, state="in_call")
-    lab.calls.observe_leg(first.call_id, "first-wire", role="callee", state="in_call", endpoint_id="bedroom0")
+    lab.calls.observe_leg(first.call_id, "first-wire", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id="bedroom0")
     publish_bridge_projection(lab.hass, first)
     answered = ElementTree.fromstring((await asyncio.wait_for(notifications.get(), 1)).body)
     assert answered.find("d:dialog/d:state", NS).text == "confirmed"
@@ -109,7 +122,7 @@ async def test_blf_refresh_keeps_dialog_version_and_removal_terminates_subscript
     final = await asyncio.wait_for(notifications.get(), 1)
     assert dict(final.headers)["Subscription-State"] == "terminated;reason=noresource"
     assert not methods.subscriptions
-    assert methods.dialog_unsubscribe is None and methods.endpoint_unsubscribe is None
+    assert methods.dialog_unsubscribe is None
 
 
 @pytest.mark.parametrize("changes,status", [
@@ -130,10 +143,10 @@ async def test_dialog_filter_uses_monitored_phone_tags_and_does_not_mix_dialogs(
     methods, _notifications, send = blf
     lab.calls.upsert("parent", state="in_call", owner="bridge", source_endpoint_id="other",
                      dest_endpoint_id="bedroom0")
-    lab.calls.add_leg("parent", "wire", role="callee", state="in_call", endpoint_id="bedroom0")
+    lab.calls.add_leg("parent", "wire", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id="bedroom0")
     client = SimpleNamespace(dialog=object(), dialog_ids=sip.SipDialogIds("wire", "ha-tag", "phone-tag"),
                              on_refer=None, terminate=AsyncMock(), close=AsyncMock())
-    lab.calls.attach_sip_client("parent", "wire", client, state="in_call")
+    sip_calls.attach_sip_client(lab.calls, "parent", "wire", client, state="in_call")
     lab.calls.claim_endpoint("parent", "bedroom0", role="destination")
     for index, remote in enumerate(("ha-tag", "wrong")):
         result = await methods.handle(subscribe(
@@ -162,13 +175,13 @@ async def test_sipp_observes_baresip_ring_answer_hangup_and_resource_removal(reg
     if executable is None:
         pytest.skip("SIPp is not installed")
     lab = trunks
-    registrar = lab.calls.component("registrar")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("blfwatch", "BLF watcher", "isolated-test-only")])
     lab.runtime.endpoints.update("transfer_c", extension="101", device_id="blf-phone-device")
-    methods = lab.calls.component("sip_application")
+    methods = _integration_services(lab.hass).get("sip_application")
     from homeassistant.helpers.trigger import TriggerConfig
     from custom_components.voip_stack.trigger import PhoneStateTrigger
-    from custom_components.voip_stack.automation_context import current_execution
+    from custom_components.voip_stack.ha.automation.automation_context import current_execution
     native, native_tasks = [], []
     subject = PhoneStateTrigger(lab.hass, TriggerConfig("voip_stack.phone_state_changed",
         options={"phone": "blf-phone-device", "to": "held"}))
@@ -209,7 +222,7 @@ async def test_sipp_observes_baresip_ring_answer_hangup_and_resource_removal(reg
         before_hold=len(captured())
         await asyncio.to_thread(destination.command, "/hold")
         await wait_for(lambda: 'pname="+sip.rendering" pval="no"' in captured()[before_hold:])
-        from custom_components.voip_stack.phone_state import phone_states
+        from custom_components.voip_stack.ha.presentation.phone_state import phone_states
         assert phone_states(lab.hass)["transfer_c"]["state"] == "held"
         await asyncio.gather(*native_tasks)
         assert native == [(next(iter(lab.calls.sessions.values())).token, "held")]
@@ -238,8 +251,8 @@ async def test_sipp_observes_baresip_ring_answer_hangup_and_resource_removal(reg
 
 
 async def test_parking_slot_blf_tracks_reservation_without_a_fake_phone(lab, blf):
-    from custom_components.voip_stack.store import config_entry
-    from custom_components.voip_stack.parking import get_parking_lot
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.composition.parking import get_parking_lot
 
     entry=config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry,data={**entry.data,'parking':{**entry.data['parking'],'enabled':True}})
@@ -260,26 +273,26 @@ async def test_parking_slot_blf_tracks_reservation_without_a_fake_phone(lab, blf
     assert len(lab.runtime.endpoints.endpoints)==count
     result=await methods.handle(subscribe(target='701',tag=result.to_tag,cseq=2,expires=0),('127.0.0.3',5060),'UDP',send)
     assert result.status==200
-    assert methods.parking_unsubscribe is None and methods.dialog_unsubscribe is None
+    assert methods.dialog_unsubscribe is None and not methods.subscriptions
     await lab.calls.terminate_call_wait(session.call_id,intent=legacy_intent_for(lab.calls.terminate_call_wait, 'test_complete'))
 
 
 async def test_activity_projection_tracks_dialogs_and_occupied_slots(lab, blf):
-    from custom_components.voip_stack.dialog_info import activity_snapshot
-    from custom_components.voip_stack.parking_lot import ParkingLot
+    from custom_components.voip_stack.ha.presentation.dialog_info import activity_snapshot
+    from custom_components.voip_stack.pbx.park import ParkingLot
 
     assert activity_snapshot(lab.runtime) == {"parked": [], "phones": []}
     session = lab.calls.upsert("activity", state="ringing", owner="router", route_kind="sip",
                                source_endpoint_id="other", dest_endpoint_id="bedroom0")
-    lab.calls.observe_leg(session.call_id, "activity-wire", role="callee", state="ringing", endpoint_id="bedroom0")
+    lab.calls.observe_leg(session.call_id, "activity-wire", kind=LegKind.SIP, role="callee", state="ringing", endpoint_id="bedroom0")
     lab.calls.claim_endpoint(session.call_id, "bedroom0", role="destination")
     assert activity_snapshot(lab.runtime)["phones"][0]["state"] == "ringing"
     assert activity_snapshot(lab.runtime)["phones"][0]["call_ids"] == [session.call_id]
     lab.calls.transition(session.call_id, state="in_call")
-    lab.calls.observe_leg(session.call_id, "activity-wire", role="callee", state="in_call", endpoint_id="bedroom0")
+    lab.calls.observe_leg(session.call_id, "activity-wire", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id="bedroom0")
     assert activity_snapshot(lab.runtime)["phones"][0]["state"] == "busy"
-    lot = ParkingLot(("701", "702"))
-    lab.calls.adopt_component("parking", lot, closer=lot.close)
+    lot = _integration_services(lab.hass).get("parking") or ParkingLot(("701", "702"))
+    _integration_services(lab.hass).adopt("parking", lot, closer=lot.close)
     parked = lot.reserve(session)
     assert activity_snapshot(lab.runtime)["parked"] == ["701"]
     lot.release(parked)
@@ -290,9 +303,9 @@ async def test_activity_projection_tracks_dialogs_and_occupied_slots(lab, blf):
 
 async def test_activity_subscription_updates_and_unsubscribes(lab, blf, monkeypatch, hass_admin_user):
     from types import SimpleNamespace
-    from custom_components.voip_stack import websocket_api
-    from custom_components.voip_stack.parking import PARKING_CHANGED
-    from custom_components.voip_stack.parking_lot import ParkingLot
+    from custom_components.voip_stack.ha.web import websocket_api
+    from custom_components.voip_stack.ha.configuration.const import PARKING_CHANGED
+    from custom_components.voip_stack.pbx.park import ParkingLot
 
     events = []
     connection = SimpleNamespace(user=hass_admin_user, subscriptions={}, send_result=lambda *args: None,
@@ -301,10 +314,10 @@ async def test_activity_subscription_updates_and_unsubscribes(lab, blf, monkeypa
     monkeypatch.setattr(websocket_api, "require_websocket_endpoint_read", lambda *args: None)
     websocket_api.websocket_subscribe_call_events(lab.hass, connection, {"id": 77, "include_activity": True})
     assert events[-1] == {"event_type": "voip_stack.activity", "data": {"parked": [], "phones": []}}
-    lot = ParkingLot(("701",), lambda: lab.hass.bus.async_fire(PARKING_CHANGED))
-    lab.calls.adopt_component("parking", lot, closer=lot.close)
+    lot = _integration_services(lab.hass).get("parking") or ParkingLot(("701",))
+    _integration_services(lab.hass).adopt("parking", lot, closer=lot.close)
     session = lab.calls.upsert("activity-stream", state="in_call", owner="router", route_kind="sip")
-    lab.calls.observe_leg(session.call_id, "activity-wire", role="callee", state="in_call", endpoint_id="bedroom0")
+    lab.calls.observe_leg(session.call_id, "activity-wire", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id="bedroom0")
     lab.calls.claim_endpoint(session.call_id, "bedroom0", role="destination")
     parked = lot.reserve(session)
     await lab.hass.async_block_till_done()
@@ -332,83 +345,146 @@ async def test_activity_subscription_updates_and_unsubscribes(lab, blf, monkeypa
     connection.subscriptions[78]()
 
 
-async def test_browser_dialog_tags_use_the_observed_local_phone_perspective(lab):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from .test_ha_call_transfer import _established
-    from custom_components.voip_stack.dialog_info import snapshot
-    phone=PhoneEndpoint(endpoint_id='browser-blf',name='Browser',kind='browser',device_id='browser-device')
+def _native_browser_participant(lab, session, endpoint_id):
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.drivers.ws.frame_audio_port import FrameAudioPort
+    from custom_components.voip_stack.drivers.ws.web_participation_driver import WebLegDriver
+
+    leg_id = f"browser:{endpoint_id}"
+    lab.calls.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+        state="in_call", endpoint_id=endpoint_id)
+    leg = session.legs[leg_id]
+    assert isinstance(leg.driver, WebLegDriver)
+    bind_document_audio(leg, FrameAudioPort(input_format=AudioFormat(48000, "s16le", 1, 10),
+        output_format=AudioFormat(48000, "s16le", 1, 20)))
+    lab.calls.attach_leg_media(session.call_id, leg_id, "audio", document_audio_port(leg))
+    assert leg.accepted_media_receipt.current
+    return leg
+
+
+async def test_native_browser_identity_does_not_borrow_its_sip_peers_tags(lab):
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    from .accepted_sip_test_inputs import accepted_sip_participant
+
+    phone = PhoneEndpoint(endpoint_id="browser-blf", name="Browser", kind="browser",
+        device_id="browser-device")
     lab.runtime.endpoints.register(phone)
-    client=_established('browser-dialog','peer-tag','desk')
-    session=lab.calls.upsert('browser-dialog',state='in_call',owner='ha_softphone',source_endpoint_id=phone.endpoint_id)
-    lab.calls.observe_leg(session.call_id,session.call_id,role='ha_softphone',state='in_call',endpoint_id=phone.endpoint_id,dialog=client)
-    observed=snapshot(lab.runtime,phone.endpoint_id)[0]
-    assert (observed.local_tag,observed.remote_tag)==(client.dialog_ids.local_tag,'peer-tag')
-    assert observed.peer_endpoint_id == ""
+    session = lab.calls.upsert("browser-dialog", state="in_call", owner="ha_softphone",
+        source_endpoint_id=phone.endpoint_id, dest_endpoint_id="bedroom0")
+    browser = _native_browser_participant(lab, session, phone.endpoint_id)
+    sip_peer = accepted_sip_participant(lab.calls, session,
+        endpoint_id="bedroom0", wire_id="browser-dialog-wire", remote_tag="peer-tag")
+    observed = snapshot(lab.runtime, phone.endpoint_id)[0]
+    # Native PCM has a Call/Leg identity, never an invented SIP dialog alias.
+    assert observed.identity == f"{session.call_id}:{session.generation}"
+    assert observed.leg_id == browser.leg_id
+    assert (observed.call_id, observed.local_tag, observed.remote_tag) == ("", "", "")
+    assert observed.peer_endpoint_id == "bedroom0"
+    peer = snapshot(lab.runtime, "bedroom0")[0]
+    assert (peer.call_id, peer.local_tag, peer.remote_tag) == (
+        sip_peer.client.dialog_ids.call_id, "peer-tag", sip_peer.client.dialog_ids.local_tag)
+    assert peer.local_target == sip_peer.client.dialog.remote_target_uri
 
 
 async def test_connected_destination_precedes_requested_target_in_peer_projection(lab):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.dialog_info import snapshot
-    from .test_ha_call_transfer import _established
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    from .accepted_sip_test_inputs import accepted_sip_participant
 
     phone = PhoneEndpoint(endpoint_id="projection-browser", name="Browser", kind="browser")
     lab.runtime.endpoints.register(phone)
-    client = _established("projection-priority", "peer-tag", "desk")
     session = lab.calls.upsert(
         "projection-priority", state="in_call", owner="ha_softphone",
         source_endpoint_id=phone.endpoint_id, target_endpoint_id="old-requested-target",
         dest_endpoint_id="bedroom0",
     )
-    lab.calls.observe_leg(session.call_id, session.call_id, role="ha_softphone",
-        state="in_call", endpoint_id=phone.endpoint_id, dialog=client)
+    _native_browser_participant(lab, session, phone.endpoint_id)
+    accepted_sip_participant(lab.calls, session, endpoint_id="bedroom0", remote_tag="peer-tag")
     assert snapshot(lab.runtime, phone.endpoint_id)[0].peer_endpoint_id == "bedroom0"
 
 
 async def test_blf_hold_uses_negotiated_media_and_contact_with_rfc_parameter_names(lab):
-    from .test_ha_call_transfer import _established
-    from custom_components.voip_stack.dialog_info import snapshot,document
-    client=_established('held-dialog','phone-tag','desk')
-    client.dialog.remote_audio_direction='sendonly'
-    client.dialog.local_audio_direction='recvonly'
-    client.dialog.remote_target_uri='sip:desk@127.0.0.4:5090'
-    session=lab.calls.upsert('held-dialog',state='in_call',owner='bridge',dest_endpoint_id='bedroom0')
-    lab.calls.observe_leg(session.call_id,session.call_id,role='callee',state='in_call',endpoint_id='bedroom0',dialog=client)
-    states=snapshot(lab.runtime,'bedroom0')
-    assert len(states)==1 and states[0].held
-    root=ElementTree.fromstring(document('sip:101@127.0.0.1',1,states))
-    target=root.find('d:dialog/d:local/d:target',NS)
-    assert target.attrib['uri']==client.dialog.remote_target_uri
-    assert target.find('d:param',NS).attrib=={'pname':'+sip.rendering','pval':'no'}
+    from dataclasses import replace
+    from custom_components.voip_stack.drivers.sip.dialog_info import document
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+    from custom_components.voip_stack.drivers.sip.hold import PreparedSipHold
+    from .accepted_sip_test_inputs import accepted_sip_participant
+
+    session = lab.calls.upsert("held-dialog", state="in_call", owner="bridge",
+        dest_endpoint_id="bedroom0")
+    participant = accepted_sip_participant(lab.calls, session, endpoint_id="bedroom0")
+    client, driver, audio = participant.client, participant.driver, participant.audio
+    original = client.dialog
+    held = replace(original, remote_audio_direction="sendonly", local_audio_direction="recvonly")
+    assert not snapshot(lab.runtime, "bedroom0")[0].held
+    preparation = PreparedSipHold(driver, audio, held)
+    try:
+        # A proposed/rejected description cannot publish a held phone.
+        assert not snapshot(lab.runtime, "bedroom0")[0].held
+        preparation.discard()
+        assert not snapshot(lab.runtime, "bedroom0")[0].held
+        preparation = PreparedSipHold(driver, audio, held)
+        preparation.commit()
+        assert not snapshot(lab.runtime, "bedroom0")[0].held
+        client.dialog = held
+        preparation.commit_accepted(held)
+        states = snapshot(lab.runtime, "bedroom0")
+        assert len(states) == 1 and states[0].held
+        root = ElementTree.fromstring(document("sip:101@127.0.0.1", 1, states))
+        target = root.find("d:dialog/d:local/d:target", NS)
+        assert target.attrib["uri"] == "sip:desk@127.0.0.4:5090"
+        assert target.find("d:param", NS).attrib == {"pname": "+sip.rendering", "pval": "no"}
+        await preparation.retire()
+        preparation = PreparedSipHold(driver, audio, original)
+        preparation.commit()
+        client.dialog = original
+        preparation.commit_accepted(original)
+        states = snapshot(lab.runtime, "bedroom0")
+        assert len(states) == 1 and not states[0].held
+        root = ElementTree.fromstring(document("sip:101@127.0.0.1", 2, states))
+        assert root.find("d:dialog/d:local/d:target/d:param", NS) is None
+        await preparation.retire()
+    finally:
+        preparation.discard()
 
 
 @pytest.mark.parametrize("gruu", [False, True])
-async def test_direct_browser_notify_has_real_early_dialog_identity_and_caller_target(lab, blf, monkeypatch, gruu, tmp_path):
+async def test_direct_browser_notify_has_real_early_dialog_identity_and_caller_target(
+    lab, blf, monkeypatch, gruu, tmp_path, hass_admin_user,
+):
     import json
     from dataclasses import replace
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
 
     methods, _notifications, send = blf
     source = PhoneEndpoint(endpoint_id="browser-casa", name="Casa", username="Casa",
         device_id="browser-casa-device", kind="browser", availability="available")
-    lab.runtime.endpoints.register(source)
+    document_id = 'blf-caller-document'
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
     lab.runtime.endpoints.update("bedroom0", availability="available")
-    lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     phone = lab.phones[0]
     phone.auto_answer = False
     initial = await methods.handle(subscribe(), ("127.0.0.3", 5060), "UDP", send)
     assert initial.status == 200
     call_id = ""
+    tasks = []
     try:
-        await lab.hass.services.async_call("voip_stack", "call", {
-            "device_id": source.device_id, "destination": "bedroom0",
-        }, blocking=True)
-        call_id = lab.runtime.endpoints.get(source.endpoint_id).active_call_id
-        client = lab.calls.sip_client_for(call_id)
+        session, document, command = await begin_call(
+            lab, source, 'bedroom0', document_id, context, tasks
+        )
+        call_id = session.call_id
+        await asyncio.wait_for(phone.invited.wait(), 2)
+        client, = (leg.dialog for leg in session.legs.values() if leg.dialog is not None)
+        async with asyncio.timeout(2):
+            while not client.early_dialogs:
+                await asyncio.sleep(.005)
+        # RouteLaunch admission can complete while the exact SIP leg rings.
+        assert not session.answer_committed
+        assert not session.committed_state.answer_committed
+        assert find_document_participant(session, source.endpoint_id).state == "remote_ringing"
+        assert document_audio_port(find_document_participant(session, source.endpoint_id)) is document.media.frame_audio
         assert client is not None and client.dialog is None and len(client.early_dialogs) == 1
         assert tuple(client.early_dialogs.values()) == (None,)
         request = subscribe(tag=initial.to_tag, cseq=2)
@@ -422,7 +498,7 @@ async def test_direct_browser_notify_has_real_early_dialog_identity_and_caller_t
         dialog = root.find("d:dialog", NS)
         session = lab.calls.get_session(call_id)
         watched = lab.runtime.endpoints.resolve("101")
-        from custom_components.voip_stack.dialog_info import snapshot_all
+        from custom_components.voip_stack.ha.presentation.dialog_info import snapshot_all
 
         diagnostics = {
             "watched_endpoint": watched.endpoint_id if watched is not None else None,
@@ -456,13 +532,14 @@ async def test_direct_browser_notify_has_real_early_dialog_identity_and_caller_t
             session = lab.calls.get_session(call_id)
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": source.device_id, "call_id": call_id,
-            }, blocking=True)
+            }, blocking=True, context=context)
             await asyncio.wait_for(session.terminated.wait(), 2)
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+        await drain_tasks(tasks)
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 def test_dialog_fallback_peer_aor_does_not_inherit_watched_gruu():
-    from custom_components.voip_stack.dialog_info import DialogState, document
+    from custom_components.voip_stack.drivers.sip.dialog_info import DialogState, document
 
     entity = "sip:430@127.0.0.1:5060;transport=udp;gr=watched-instance"
     local = "sip:430@127.0.0.4:5060;gr=actual-phone-instance"

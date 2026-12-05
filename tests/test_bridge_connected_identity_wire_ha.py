@@ -1,14 +1,21 @@
 """Connected identity crosses the PBX without replacing either SIP/RTP leg."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from custom_components.voip_stack.drivers.sip import calls as sip_calls
+
+
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import struct
 
 import pytest
 
 from custom_components.voip_stack.core import rtp, sip
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.roster import RosterEntry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 
@@ -62,8 +69,10 @@ def _dialog_identity(request):
 @pytest.mark.parametrize("source_role", ["UAS", "retained-UAC"])
 @pytest.mark.parametrize("reject_update", [False, True], ids=["accepted", "rejected"])
 async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_duplex_rtp(
-    queue_lab, monkeypatch, source_role, reject_update,
+    queue_lab, monkeypatch, hass_admin_user, source_role, reject_update,
 ):
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
+
     runtime = queue_lab
     target, source_phone = runtime.phones[1], runtime.phones[0]
     _identity_phone(monkeypatch, target, "Connected reception")
@@ -73,7 +82,8 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
     caller = lifetime = None
     card = None
     session = None
-    baseline_ports = set(runtime.runtime.rtp_port_pool.get("used", ()))
+    baseline_ports = set(runtime.runtime.rtp_port_pool.snapshot().used_ports)
+    tasks = []
     try:
         if source_role == "UAS":
             caller, source_audio = await runtime.caller()
@@ -100,33 +110,32 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
             assert state == "in_call"
             call_id = caller.dialog_ids.call_id
             source_key = (call_id, caller.dialog_ids.remote_tag, caller.dialog_ids.local_tag)
-            source_target = runtime.calls.component("udp_listener").remote_target_for_call(call_id)
+            source_target = _integration_services(runtime.hass).get("udp_listener").remote_target_for_call(call_id)
             lifetime = asyncio.create_task(caller.wait_for_dialog_termination(), name="identity-source-dialog")
         else:
             card = PhoneEndpoint(endpoint_id="identity-source-card", username="identity-source-card",
                 name="Source card", device_id="identity-source-device", kind=EndpointKind.BROWSER,
                 availability="available", capabilities=frozenset({"audio", "dtmf"}))
-            runtime.runtime.endpoints.register(card)
-            runtime.roster.append(RosterEntry(card.username, name=card.name,
-                metadata={"local_ha": True, "endpoint_id": card.endpoint_id}))
-            runtime.runtime.directory.replace(runtime.roster)
-            await runtime.hass.services.async_call("voip_stack", "call", {
-                "device_id": card.device_id, "destination": "bedroom0",
-                "media_client_id": "identity-source-owner"}, blocking=True)
-            call_id = runtime.runtime.endpoints.require(card.endpoint_id).active_call_id
-            await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
-            source_client = runtime.calls.sip_client_for(call_id)
+            document_id = "identity-source-owner"
+            context = await register_documents(runtime, (card,), hass_admin_user, (document_id,))
+            session, _document, command = await begin_call(runtime, card, "bedroom0",
+                document_id, context, tasks)
+            call_id = session.call_id
+            await command
+            await wait_until(lambda: session.state == "in_call")
+            source_leg, = (leg for leg in session.legs.values() if leg.dialog is not None)
+            source_client = source_leg.dialog
             source_dialog = source_client.dialog
             retained_port = source_dialog.local_rtp_port
             source_target = source_dialog.remote_target_uri
-            source_key = (call_id, source_client.dialog_ids.local_tag, source_client.dialog_ids.remote_tag)
+            source_key = (source_dialog.call_id, source_client.dialog_ids.local_tag, source_client.dialog_ids.remote_tag)
             source_audio = source_phone.rtp_socket
             source_requests = source_phone.requests
             response = await runtime.hass.services.async_call("voip_stack", "transfer", {
                 "device_id": card.device_id, "call_id": call_id, "destination": "bedroom1"},
-                blocking=True, return_response=True)
+                blocking=True, return_response=True, context=context)
             assert response["success"], response
-            assert runtime.calls.source_sip_client_for(call_id) is source_client
+            assert sip_calls.source_sip_client_for(runtime.calls, call_id) is source_client
             assert source_client.dialog.call_id == source_dialog.call_id
             assert len(source_phone.invites) == 1
 
@@ -140,7 +149,7 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
         source_fd = relay.left_transport.get_extra_info("socket").fileno()
         target_fd = relay.right_transport.get_extra_info("socket").fileno()
         destination_id = runtime.calls.bridge_link_for(call_id)
-        destination = runtime.calls.sip_client_for(destination_id)
+        destination = sip_calls.sip_client_for(runtime.calls, destination_id)
         target_dialog = destination.dialog
         target_media = (target_dialog.send_format, target_dialog.recv_format,
                         target_dialog.remote_rtp_host, target_dialog.remote_rtp_port,
@@ -151,6 +160,17 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
         await wait_until(lambda: any(message.method == "UPDATE"
             and sip.name_addr_display_name(message.header("From")) == "Connected reception"
             for message in source_requests))
+
+        if source_role == "retained-UAC":
+            await wait_until(lambda: any(message.method == "UPDATE"
+                and sip.name_addr_display_name(message.header("From")) == "Original source"
+                for message in target.requests))
+            peer_update = next(message for message in target.requests if message.method == "UPDATE"
+                and sip.name_addr_display_name(message.header("From")) == "Original source")
+            assert _dialog_identity(peer_update) == (destination_id,
+                destination.dialog_ids.local_tag, destination.dialog_ids.remote_tag)
+            assert sip.name_addr_uri(peer_update.header("From")) == source_dialog.remote_uri
+            assert peer_update.uri == target_dialog.remote_target_uri and not peer_update.body
 
         async def receive_audio(queue, sock, expected, payload_type):
             async with asyncio.timeout(3):
@@ -220,16 +240,17 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
             assert 0 < (current.timestamp - previous.timestamp) % 2**32 < 2**31
         assert len(target.invites) == 1
         assert not any(message.method == "REFER" for message in source_requests)
-        await runtime.calls.request_termination(call_id, TerminationIntent.from_external("test_complete"))
+        await runtime.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, "test_complete"))
         await wait_until(lambda: not runtime.calls.sessions)
         bye = next(message for message in reversed(source_requests) if message.method == "BYE")
         assert _dialog_identity(bye) == source_key
         assert sip.parse_sip_uri(bye.header("From")).user == "206"
         assert sip.name_addr_display_name(bye.header("From")) == ""
-        assert set(runtime.runtime.rtp_port_pool.get("used", ())) == baseline_ports
+        assert set(runtime.runtime.rtp_port_pool.snapshot().used_ports) == baseline_ports
     finally:
         for active in tuple(runtime.calls.sessions.values()):
             if active.live:
-                await runtime.calls.request_termination(active.call_id, TerminationIntent.from_external("test_cleanup"))
+                await runtime.calls.request_termination(active.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         if lifetime is not None:
             await asyncio.wait_for(lifetime, 3)
+        await drain_tasks(tasks)

@@ -1,5 +1,12 @@
 # Breaking changes
 
+## Account settings action
+
+Replace `voip_stack.set_ha_softphone_settings` with
+`voip_stack.set_account_settings` in saved automations and scripts.
+The new action accepts the same payload and selectors and requires an administrator.
+
+
 Follow the entries between your installed version and the version you are
 upgrading to. Each section describes the migration for that release.
 For a fresh installation, use the [deployment guide](DEPLOYMENT_GUIDE.md).
@@ -820,7 +827,7 @@ browser phone when Reception must place the call:
 Omit `device_id` only when a preferred phone is configured or exactly one
 compatible phone exists. An ambiguous request fails explicitly. This same
 local-phone selector rule applies to `answer`, `decline`, `hangup`, `forward`,
-`set_dnd` and `set_ha_softphone_settings`. `call_id` remains an optional flat
+`set_dnd` and `set_account_settings`. `call_id` remains an optional flat
 action field when one of several concurrent calls must be selected;
 **Advanced options** is only how the automation editor groups that field
 visually.

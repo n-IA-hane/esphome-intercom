@@ -1,5 +1,7 @@
 """The common SIP candidate driver preserves final results and cancellation."""
 
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 import importlib.util
 from pathlib import Path
@@ -14,15 +16,15 @@ ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack"
 package = ModuleType(PACKAGE)
 package.__path__ = [str(ROOT)]
 sys.modules[PACKAGE] = package
-spec = importlib.util.spec_from_file_location(f"{PACKAGE}.outbound_dial", ROOT / "outbound_dial.py")
+spec = importlib.util.spec_from_file_location(f"{PACKAGE}.drivers.sip.outbound_dial", ROOT / "drivers/sip/outbound_dial.py")
 driver = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = driver
 spec.loader.exec_module(driver)
 parse_sip_uri = importlib.import_module(f"{PACKAGE}.core.sip").parse_sip_uri
-fork = importlib.import_module(f"{PACKAGE}.dial_fork")
+fork = importlib.import_module(f"{PACKAGE}.pbx.dial.dial_fork")
 DialCandidate, DialForkController, DialDisposition = fork.DialCandidate, fork.DialForkController, fork.DialDisposition
-sessions = importlib.import_module(f"{PACKAGE}.endpoint_session")
-EndpointCallSession, TerminationIntent = sessions.EndpointCallSession, sessions.TerminationIntent
+sessions = importlib.import_module(f"{PACKAGE}.pbx.call.session")
+CallSession, TerminationIntent = sessions.CallSession, sessions.TerminationIntent
 
 
 class Client:
@@ -59,8 +61,41 @@ class Client:
 
 
 def attempt(client):
-    return SimpleNamespace(client=client, uri=parse_sip_uri("sip:desk@phone.example:5071;transport=tcp"),
-                           member="Desk")
+    return SimpleNamespace(
+        client=client,
+        uri=parse_sip_uri("sip:desk@phone.example:5071;transport=tcp"),
+        member="Desk",
+        target_display_name=None,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("selected_name", "explicit_name", "expected_name"),
+    [
+        (None, None, "Desk"),
+        ("Casa", None, "Casa"),
+        ("Casa", "Reception", "Reception"),
+        ("Casa", "", ""),
+    ],
+)
+async def test_candidate_display_name_preserves_selection_and_explicit_override(
+    selected_name, explicit_name, expected_name
+):
+    """Presentation cannot replace the selected account or its SIP destination."""
+    client = Client(first="in_call")
+    leg = attempt(client)
+    leg.target_display_name = selected_name
+
+    result = await driver.async_dial_outbound_leg(leg, display_name=explicit_name)
+
+    assert result.answered and client.dialog is not None
+    assert client.invite_args["target_display_name"] == expected_name
+    assert client.invite_args["target"] == "desk"
+    assert client.invite_args["request_uri"] == str(leg.uri)
+    assert client.invite_args["remote_sip_port"] == 5071
+    assert leg.member == "Desk"
+    assert client.final_waits == 0
 
 
 @pytest.mark.asyncio
@@ -115,7 +150,7 @@ async def test_unlimited_ringing_waits_until_answer_and_keeps_answer_mode(ringin
 @pytest.mark.asyncio
 async def test_parent_termination_releases_pending_candidate_without_accepting_late_answer():
     client = Client(gate=asyncio.Event())
-    session = EndpointCallSession("source", 1)
+    session = CallSession("source", 1)
     closed, accepted = [], []
 
     async def dial():
@@ -129,7 +164,7 @@ async def test_parent_termination_releases_pending_candidate_without_accepting_l
     task = asyncio.create_task(DialForkController(session, (candidate,)).run(
         lambda *_: accepted.append(True) or True))
     await client.waiting.wait()
-    session.claim_termination(TerminationIntent.from_external("cancelled"))
+    session.claim_termination(legacy_intent_from(TerminationIntent, "cancelled"))
     outcome = await asyncio.wait_for(task, 1)
     client.gate.set()
     assert not outcome.outcome.answered and outcome.winner is None

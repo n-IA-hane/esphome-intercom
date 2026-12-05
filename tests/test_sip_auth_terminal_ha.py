@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
 from .test_automation_originate_ha import lab as lab
 

@@ -17,7 +17,7 @@ pytestmark = pytest.mark.ha
 
 async def test_pbx_registry_migration_preserves_ids_names_and_other_owners(phone_lab):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.pbx_device import async_ensure_pbx_device, pbx_subentry_id
+    from custom_components.voip_stack.ha.entities.pbx_device import async_ensure_pbx_device, pbx_subentry_id
     from custom_components.voip_stack.config_flow import VoipStackConfigFlow
 
     lab = phone_lab
@@ -72,10 +72,10 @@ async def test_pbx_registry_migration_preserves_ids_names_and_other_owners(phone
 
 async def test_native_pbx_platforms_reload_and_delete_only_the_admin_projection(phone_lab, monkeypatch):
     from custom_components.voip_stack import event, sensor
-    from custom_components.voip_stack.config_entry_runtime import async_config_entry_updated, entry_runtime_signature
-    from custom_components.voip_stack.phonebook_coordinator import entry_phonebook
-    from custom_components.voip_stack.pbx_device import async_ensure_pbx_device, pbx_subentry_id
-    from custom_components.voip_stack.group_config import reconcile_group_records
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated, entry_runtime_signature
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+    from custom_components.voip_stack.ha.entities.pbx_device import async_ensure_pbx_device, pbx_subentry_id
+    from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records
 
     lab = phone_lab
     lab.runtime.phonebook = entry_phonebook(lab.hass, lab.runtime)

@@ -213,7 +213,9 @@ system error number and elapsed time, even when no INVITE was sent.
 
 Calls to a current authenticated UDP registration keep UDP without probing
 TCP first, including for large INVITEs. The registrar validates the selected
-Contact before the client acquires its signaling flow. This transport policy
+Contact before the client acquires its signaling flow. A call through a trunk
+with a current UDP registration also keeps its registration socket for the
+initial INVITE and the authenticated retry. This transport policy
 does not pin ordinary registrations to an observed source address: Contact and
 Record-Route still control dialog routing. RFC 5626 Outbound registrations
 retain their existing fixed-flow behavior. An arbitrary URI or a borrowed UDP

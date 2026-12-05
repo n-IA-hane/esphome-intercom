@@ -3,8 +3,8 @@
 from homeassistant.components.button import ButtonEntity
 from homeassistant.helpers.entity import EntityCategory
 
-from .const import DOMAIN
-from .physical_phone_entity import PhysicalPhoneEntity, async_setup_physical_phone_entities
+from .ha.configuration.const import DOMAIN
+from .ha.entities.physical_phone_entity import PhysicalPhoneEntity, async_setup_physical_phone_entities
 
 
 class PhysicalPhoneProvisionButton(PhysicalPhoneEntity, ButtonEntity):

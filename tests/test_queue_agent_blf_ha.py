@@ -12,9 +12,9 @@ pytestmark = pytest.mark.ha
 
 def declared_queue(lab, members):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.call_queues import QueueManager
-    from custom_components.voip_stack.group_config import normalize_group_data
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.store import config_entry
 
     entry = config_entry(lab.hass)
     group = ConfigSubentry(subentry_type="group", title="Support", unique_id="group:support",
@@ -29,8 +29,8 @@ def declared_queue(lab, members):
 
 
 async def test_queue_blf_login_pause_logout_and_removal_are_real_notifications(lab, blf):
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.configuration.store import config_entry
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="sip:watcher", name="Watcher", username="watcher", kind=EndpointKind.SIP_ACCOUNT))
     manager, group = declared_queue(lab, ["sip:watcher"])
     methods, notifications, send = blf

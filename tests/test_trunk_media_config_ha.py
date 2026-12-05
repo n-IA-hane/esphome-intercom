@@ -6,9 +6,10 @@ import pytest
 import voluptuous as vol
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.voip_stack.config import normalized_trunk_config
-from custom_components.voip_stack.config_flow import TrunkFormMixin, VoipStackConfigFlow
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.trunk_form import TrunkFormMixin
+from custom_components.voip_stack.config_flow import VoipStackConfigFlow
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
 
 
 pytestmark = pytest.mark.ha
@@ -125,7 +126,7 @@ async def test_unknown_mode_rejected_by_selector_and_handler(hass):
 @pytest.mark.parametrize("mode", ["direct", "manual"])
 async def test_explicit_modes_do_not_consult_stun_or_change_signaling(hass, mode):
     from types import SimpleNamespace
-    from custom_components.voip_stack.trunk_media import prepare_trunk_media
+    from custom_components.voip_stack.drivers.sip.trunk_media import prepare_trunk_media
 
     config = trunk_client_config(normalized_trunk_config({"trunk_options_interval": 30,
         "trunk_media_nat": mode, "trunk_outbound_media_address": "198.51.100.22",
@@ -151,7 +152,7 @@ def test_normalization_without_form_keeps_legacy_override_and_default_auto():
     ("auto", ""), ("auto", "198.51.100.22"), ("direct", ""), ("manual", "198.51.100.22"),
 ])
 def test_disabling_trunk_preserves_media_mode_and_account_credentials(mode, address):
-    from custom_components.voip_stack.config_flow import _disabled_trunk_data
+    from custom_components.voip_stack.ha.configuration.trunk_form import _disabled_trunk_data
 
     accounts = [{"username": "local-phone", "password": "fixture-local-only"}]
     previous = {

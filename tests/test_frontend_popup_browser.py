@@ -23,6 +23,7 @@ BOOTSTRAP = """async () => {
           const connection=new EventTarget();
           connection.subscribeMessage=async(callback,request)=>{
             const record={callback,request,active:true};streams.push(record);
+            if(request.type==='voip_stack/subscribe_browser_terminal')queueMicrotask(()=>callback({endpoint_id:request.endpoint_id||phone.endpoint_id,renew_after:60}));
             if(request.type==='voip_stack/subscribe_ha_softphone_state')queueMicrotask(()=>callback(current));
             if(request.type==='voip_stack/subscribe_phone_states')queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[]}));
             return()=>{record.active=false;};
@@ -30,6 +31,7 @@ BOOTSTRAP = """async () => {
           connection.sendMessagePromise=async request=>{
             if(request.type==='voip_stack/ha_popup_binding'){bindingRequests.push(request);return popupBindings[request.binding_id]||null;}
             if(request.type==='voip_stack/set_ha_popup_binding'){bindingRequests.push(request);return popupBindings[request.binding_id]={...request};}
+            if(request.type==='voip_stack/renew_browser_terminal')return {endpoint_ids:[phone.endpoint_id],renew_after:60};
             if(request.type==='voip_stack/list_devices')return {devices:[phone],entity_ids:{}};
             if(request.type==='voip_stack/ha_softphone_state')return current;
             throw Error('Unexpected WS request '+request.type);
@@ -87,6 +89,209 @@ def popup_page():
             yield page
         finally:
             browser.close()
+
+
+def setup_camera_sender(page, request):
+    """Use native audio READY and JPEG; replace only HA, peer and camera hardware."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json
+    from threading import Thread
+    from urllib.parse import parse_qs, urlsplit
+
+    peer = {"audio": {}, "video": {}, "contracts": {}, "packets": {},
+            "ready": [], "errors": []}
+    page.on("pageerror", lambda error: peer["errors"].append(str(error)))
+
+    class Assets(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            source = FRONT / Path(path).name
+            if Path(path).name == "audio_worker_platform.mjs":
+                content, kind = (ROOT / "tests/support/audio_worker_platform.mjs").read_bytes(), "text/javascript"
+            elif source.is_file() and source.suffix == ".js":
+                content, kind = source.read_bytes(), "text/javascript"
+            elif path == "/":
+                content, kind = b"<html><body></body></html>", "text/html"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Assets)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def close_assets():
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    request.addfinalizer(close_assets)
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def audio(socket):
+        call_id = parse_qs(urlsplit(socket.url).query)["call_id"][0]
+        peer["audio"][call_id] = socket
+
+        def received(packet):
+            if isinstance(packet, str) and json.loads(packet).get("type") == "audio_ready":
+                peer["ready"].append(call_id)
+
+        socket.on_message(received)
+        # The test releases the real hello after observing the prepared
+        # descriptor. Camera acquisition must still be zero at this gate.
+
+    def video(socket):
+        call_id = parse_qs(urlsplit(socket.url).query)["call_id"][0]
+        peer["video"][call_id] = socket
+        peer["packets"][call_id] = []
+        if call_id not in peer["ready"]:
+            peer["errors"].append(f"Video socket preceded audio READY for {call_id}")
+        socket.on_message(lambda packet: peer["packets"][call_id].append(packet)
+                          if isinstance(packet, bytes) else None)
+        send, receive = peer["contracts"][call_id]
+        socket.send(json.dumps({
+            "can_send": send, "can_receive": receive, "camera_send_enabled": send,
+            "media_generation": 0,
+            "send": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000,
+                     "max_framerate": 10},
+            "receive": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000},
+        }))
+
+    page.route_web_socket(base.replace("http:", "ws:") + "/api/voip_stack/ws?*", audio)
+    page.route_web_socket(base.replace("http:", "ws:") + "/api/voip_stack/video_ws?*", video)
+    # Loopback is a native trustworthy origin. A real asset server preserves
+    # the worklet's ordinary relative imports; no loader or rewritten source.
+    page.goto(base)
+    assert page.evaluate("isSecureContext") is True
+    page.evaluate(BOOTSTRAP)
+    # A real gesture permits the subsequent native playback context to resume;
+    # no autoplay or permission security switch is changed.
+    page.mouse.click(10, 10)
+    page.evaluate("""async()=>{
+      window.cameraRequests=0;window.cameraQueries=0;window.audioPreparations=0;
+      window.cameraCaptures=[];window.cameraCaptureFacts=[];window.cameraAudioReady=[];
+      window.cameraAudioContexts=[];window.cameraCallAudioContexts=[];window.cameraSockets=[];
+      window.cameraOscillators=[];
+      const engine=__voipStackEngine;
+      const original={prepareAudioCall:engine.prepareAudioCall,resumeSession:engine.resumeSession,
+        prepareVideoCameraPermission:engine.prepareVideoCameraPermission,
+        request:hass.connection.sendMessagePromise,capture:navigator.mediaDevices.getUserMedia,
+        send:WebSocket.prototype.send,WebSocket:window.WebSocket,Worker:window.Worker,AudioContext:window.AudioContext};
+      const source=document.createElement('canvas');source.width=160;source.height=120;
+      const paint=()=>{const ctx=source.getContext('2d');ctx.fillStyle='#00ff00';ctx.fillRect(0,0,160,120);};
+      paint();const timer=setInterval(paint,40);
+      const capture=async options=>{
+        if(!options.video||options.audio!==false)throw Error('Unexpected microphone acquisition');
+        const snapshot=engine.softphoneStateFor({endpoint_id:engine.endpointId});
+        cameraCaptureFacts.push({call_id:engine.callId,generation:snapshot?.generation,
+          audio_ready:cameraAudioReady.includes(engine.callId),audio_running:engine._audioSession.audioContext?.state==='running',
+          authorized:engine.documentMediaAuthorized(engine.callId,engine.endpointId),
+          can_send:engine._video?.cameraEnabled===true});
+        cameraRequests++;const stream=source.captureStream(15);cameraCaptures.push(stream);return stream;
+      };
+      const prepareAudio=async()=>{audioPreparations++;return true;};
+      window.cameraHarness={original,capture,prepareAudio,
+        restore(){clearInterval(timer);engine.prepareAudioCall=original.prepareAudioCall;
+          engine.resumeSession=original.resumeSession;hass.connection.sendMessagePromise=original.request;
+          navigator.mediaDevices.getUserMedia=original.capture;WebSocket.prototype.send=original.send;
+          window.WebSocket=original.WebSocket;window.Worker=original.Worker;window.AudioContext=original.AudioContext;}};
+      engine.prepareAudioCall=prepareAudio;
+      navigator.mediaDevices.getUserMedia=capture;
+      window.AudioContext=class extends original.AudioContext{
+        constructor(...args){
+          super(...args);cameraAudioContexts.push(this);
+          const create=this.createOscillator.bind(this);
+          this.createOscillator=(...options)=>{
+            const node=create(...options),record={context:this,node,ended:false};
+            cameraOscillators.push(record);node.addEventListener('ended',()=>{record.ended=true;});return node;
+          };
+        }
+      };
+      window.WebSocket=class extends original.WebSocket{
+        constructor(url,...args){super(url,...args);cameraSockets.push(this);}
+      };
+      WebSocket.prototype.send=function(data){
+        if(typeof data==='string'&&JSON.parse(data).type==='audio_ready'){
+          cameraAudioReady.push(new URL(this.url).searchParams.get('call_id'));
+        }
+        return original.send.call(this,data);
+      };
+      Object.defineProperty(navigator.permissions,'query',{configurable:true,value:async({name})=>{
+        if(name==='camera'){cameraQueries++;throw new TypeError('camera permission query unsupported');}
+        return {state:'granted'};
+      }});
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='auth/sign_path')return {path:request.path};
+        return original.request(request);
+      };
+      const {installAudioWorkerPlatform}=await import('/audio_worker_platform.mjs');
+      // UI acquisition/readiness unit: native ports and production media
+      // driver, with the peer routed through the controlled main socket.
+      // Off-main transport isolation has its separate native Chromium test.
+      installAudioWorkerPlatform(globalThis,{nativePorts:true});
+    }""")
+    return peer
+
+
+def publish_camera_media(page, peer, call_id, generation, *, send=True, receive=True, state="calling"):
+    """Publish the peer's descriptor, then release audio hello before video."""
+    import json
+
+    before = page.evaluate("cameraRequests")
+    peer["contracts"][call_id] = (send, receive)
+    page.evaluate("patch=>push(patch)", {
+        "state": state, "call_id": call_id, "generation": generation,
+        "media_prepared": True, "can_attach_media": True, "media_owner": "self",
+        "audio_direction": "recvonly", "video_active": send or receive,
+    })
+    page.wait_for_function("id=>__voipStackEngine.callId===id&&__voipStackEngine._ws?.readyState===WebSocket.OPEN", arg=call_id)
+    assert page.evaluate("cameraRequests") == before
+    assert call_id not in peer["video"] and call_id not in peer["ready"]
+    peer["audio"][call_id].send(json.dumps({
+        "tx_format": "16000:s16le:1:20", "rx_format": "16000:s16le:1:20",
+        "audio_direction": "recvonly",
+    }))
+    page.wait_for_function("id=>cameraAudioReady.includes(id)&&__voipStackEngine._audioSession.ready", arg=call_id)
+    assert peer["ready"].count(call_id) == 1
+    page.evaluate("id=>cameraCallAudioContexts.push({call_id:id,context:__voipStackEngine._audioSession.audioContext})", call_id)
+    if send or receive:
+        page.wait_for_function("id=>__voipStackEngine._video?.callId===id&&__voipStackEngine._video.active", arg=call_id)
+    if send:
+        page.wait_for_function("__voipStackEngine._video.stats.sent>=2")
+        assert any(packet[6:8] == b"\xff\xd8" for packet in peer["packets"][call_id])
+    else:
+        assert page.evaluate("cameraRequests") == before
+        assert not peer["packets"].get(call_id)
+
+
+def retire_camera_media(page, peer, call_id):
+    """Observe track, context and socket retirement before closing the page."""
+    page.evaluate("""async()=>{
+      push({state:'idle',media_prepared:false,can_attach_media:false,media_owner:'other',video_active:false});
+      await __voipStackEngine.close('camera-test-peer-terminal');
+    }""")
+    page.wait_for_function("!__voipStackEngine.mediaCleanupPending&&!__voipStackEngine._ws&&!__voipStackEngine._audioSession.audioContext")
+    # Complete the peer side of the close handshake. Observe the actual native
+    # socket afterward without intercepting Playwright's on_close control path.
+    peer["audio"][call_id].close(code=1000)
+    if call_id in peer["video"]:
+        peer["video"][call_id].close(code=1000)
+    page.wait_for_function("id=>cameraSockets.filter(socket=>new URL(socket.url).searchParams.get('call_id')===id).every(socket=>socket.readyState===WebSocket.CLOSED)", arg=call_id)
+    assert page.evaluate("cameraCaptures.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
+    assert page.evaluate("cameraCallAudioContexts.every(item=>item.context?.state==='closed')")
+    assert page.evaluate("cameraAudioContexts.every(context=>context===__voipStackEngine._ringtoneContext||cameraCallAudioContexts.some(item=>item.context===context))")
+    assert page.evaluate("__voipStackEngine._ringtoneTimer===null&&__voipStackEngine._ringtoneRequests.size===0")
+    oscillators = page.evaluate("cameraOscillators.map(item=>({ended:item.ended,context:item.context.state,document_ringtone:item.context===__voipStackEngine._ringtoneContext}))")
+    assert all(item["ended"] for item in oscillators), oscillators
+    assert not peer["errors"]
 
 
 def enable(page):
@@ -397,7 +602,7 @@ def test_card_setting_request_contains_only_the_changed_fields(popup_page):
       settingCard._softphoneGroups={ring_group:'stale-group',conference_group:'conference',conference_ring:false};
       await settingCard._setHaSoftphoneSettings({conference_ring:true});
     }""")
-    settings = page.evaluate("services.filter(s=>s.service==='set_ha_softphone_settings')")
+    settings = page.evaluate("services.filter(s=>s.service==='set_account_settings')")
     assert len(settings) == 1
     assert settings[0]["data"] == {"device_id": "desk-device", "conference_ring": True}
 
@@ -452,6 +657,7 @@ def test_shared_phone_terminal_resyncs_passive_browser_without_reload(popup_page
           // including when this observer missed the terminal event.
           connection.subscribeMessage=async(callback,request)=>{
             const item={callback,request,active:true};streams.push(item);
+            if(request.type==='voip_stack/subscribe_browser_terminal')queueMicrotask(()=>callback({endpoint_id:request.endpoint_id||phone.endpoint_id,renew_after:60}));
             if(request.type==='voip_stack/subscribe_ha_softphone_state')queueMicrotask(()=>callback(current));
             if(request.type==='voip_stack/subscribe_phone_states')queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[]}));
             return()=>{item.active=false;};
@@ -488,23 +694,16 @@ def test_shared_phone_terminal_resyncs_passive_browser_without_reload(popup_page
 
 
 @pytest.mark.parametrize('answer_path', ['card-button', 'popup-button', 'url', 'automatic'])
-def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsupported(popup_page, answer_path):
+def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsupported(popup_page, answer_path, request):
     """Companion may support GUM but reject Permissions.query(camera)."""
     page = popup_page
+    peer = setup_camera_sender(page, request)
     page.evaluate("""()=>{
-      window.cameraRequests=0;window.cameraQueries=0;window.audioPreparations=0;
-      Object.defineProperty(navigator.permissions,'query',{configurable:true,value:async({name})=>{
-        if(name==='camera'){cameraQueries++;throw new TypeError('camera permission query unsupported');}
-        return {state:'granted'};
-      }});
-      navigator.mediaDevices.getUserMedia=async options=>{
-        if(!options.video||options.audio!==false)throw Error('Unexpected capture request');
-        cameraRequests++;const track={stop(){},kind:'video'};
-        return {getVideoTracks:()=>[track],getTracks:()=>[track]};
+      const service=hass.callService;
+      hass.callService=async(domain,action,data)=>{
+        await service(domain,action,data);
+        if(action==='answer')await new Promise(resolve=>{window.finishAnswerService=resolve;});
       };
-      // The audio preparation contract is covered separately; keep this
-      // camera decision test independent from real audio devices/HA services.
-      __voipStackEngine.prepareAudioCall=async()=>{audioPreparations++;return true;};
     }""")
     if answer_path == 'popup-button':
         enable(page)
@@ -515,9 +714,9 @@ def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsu
           card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
           root.shadowRoot.append(card);
         }""")
-    page.evaluate("""automatic=>push({state:'ringing',direction:'incoming',call_id:'camera-A',
+    page.evaluate("""automatic=>push({state:'ringing',direction:'incoming',call_id:'camera-A',generation:7,dial_id:3,
       caller:'Dashboard',send_video:true,video_camera_send_enabled:true,video_offered:true,
-      auto_answer:automatic})""", answer_path == 'automatic')
+      can_control:true,can_attach_media:false,media_owner:'other',auto_answer:automatic})""", answer_path == 'automatic')
     if answer_path in ('card-button', 'popup-button'):
         # The production Answer pulse keeps changing its bounds. A human
         # clicks its stable centre; do the same with a trusted pointer event,
@@ -536,9 +735,24 @@ def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsu
         }""")
     page.wait_for_function("services.some(x=>x.service==='answer')")
     assert page.evaluate("services.find(x=>x.service==='answer').data.send_video") is True
-    assert page.evaluate('cameraRequests') == 1
-    assert page.evaluate('cameraQueries') == (1 if answer_path == 'automatic' else 0)
+    assert page.evaluate('cameraRequests') == 0
     assert page.evaluate('audioPreparations') == 1
+    publish_camera_media(page, peer, 'camera-A', 7, state='ringing')
+    page.evaluate("""()=>{
+      push({state:'in_call',media_prepared:false});finishAnswerService();
+    }""")
+    page.wait_for_function("!__voipStackEngine._phoneCommands.busy(phone.endpoint_id)")
+    assert page.evaluate('cameraRequests') == 1
+    assert page.evaluate('cameraCaptureFacts') == [{
+        "call_id": "camera-A", "generation": 7, "audio_ready": True,
+        "audio_running": True, "authorized": True, "can_send": True,
+    }]
+    # The sender obtains an actual MediaStream only after native audio READY.
+    # Both automatic and explicit paths remain independent of Permissions API.
+    assert page.evaluate('cameraQueries') == 0
+    assert page.evaluate('audioPreparations') == 1
+    retire_camera_media(page, peer, 'camera-A')
+    page.evaluate("cameraHarness.restore()")
 
 
 def setup_mailbox(page, outcome='success'):
@@ -554,13 +768,14 @@ def setup_mailbox(page, outcome='success'):
         cameraRequests++;const track={stop(){},kind:'video'};
         return {getVideoTracks:()=>[track],getTracks:()=>[track]};
       };
-      current={...current,send_video:true,video_camera_send_enabled:true,
+      current={...current,generation:7,can_control:true,send_video:true,video_camera_send_enabled:true,
         voicemail:{enabled:true,available:true,new:1,old:0,total:1}};
       const originalQuery=hass.connection.sendMessagePromise;
       hass.connection.sendMessagePromise=async request=>{
         if(request.type==='call_service'&&request.service==='call'){
           originations.push(request.service_data);
-          current={...current,state:'in_call',call_id:'mailbox-A',video_active:false};
+          current={...current,state:'in_call',call_id:'mailbox-A',generation:7,
+            can_attach_media:true,media_owner:'self',video_active:false};
           return {...current};
         }
         if(request.type==='voip_stack/voicemail/list')return {
@@ -575,6 +790,7 @@ def setup_mailbox(page, outcome='success'):
       // Preserve the actual engine's sendDtmf/control/termination methods.
       engine.resumeSession=async(_info,device,payload)=>{
         engine._deviceId=device;engine._endpointId=phone.endpoint_id;engine._callId=payload.call_id;
+        engine._callGeneration=payload.generation;
         engine._state='IN_CALL';engine._ws={readyState:WebSocket.OPEN,close(){this.readyState=WebSocket.CLOSED;},send(text){
           const data=JSON.parse(text);if(data.type!=='dtmf')throw Error('Unexpected media control');
           digits.push(data.digit);
@@ -582,7 +798,7 @@ def setup_mailbox(page, outcome='success'):
             savedMessages=[];
             // Actual backend order: archive committed, MWI snapshot, operation ACK.
             push({voicemail:{enabled:true,available:true,new:0,old:0,total:0}});
-            operationListener?.({data:{call_id:'mailbox-A',mailbox_id:phone.endpoint_id,message_id:'saved-1',operation:'deleted'}});
+            operationListener?.({data:{call_id:'mailbox-A',generation:7,mailbox_id:phone.endpoint_id,message_id:'saved-1',operation:'deleted'}});
           }
         }};
         return true;
@@ -616,19 +832,47 @@ def test_mailbox_dtmf_call_never_requests_camera_with_global_send_camera_enabled
     assert page.evaluate('mailboxCard._softphoneSnapshot.send_video') is True
 
 
-def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_page):
+def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_page, request):
     page = popup_page
+    peer = setup_camera_sender(page, request)
     setup_mailbox(page)
     page.get_by_role('button', name='Delete: Fixture,').click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._softphoneSnapshot.state==='idle'")
     assert page.evaluate('originations[0].send_video') is False
     assert page.evaluate('cameraRequests') == 0
-    page.evaluate("mailboxCard._startCall('Ordinary peer', {receiveVideo:true})")
+    page.evaluate("""()=>{
+      const engine=__voipStackEngine;
+      engine.resumeSession=cameraHarness.original.resumeSession;
+      engine.prepareAudioCall=cameraHarness.prepareAudio;
+      navigator.mediaDevices.getUserMedia=cameraHarness.capture;
+      const query=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='call_service'&&request.service==='call'){
+          originations.push(request.service_data);
+          return new Promise(resolve=>{window.finishOrdinaryCall=resolve;});
+        }
+        return query(request);
+      };
+      push({state:'idle',call_id:'',generation:8,can_control:true,can_attach_media:false,media_owner:'other'});
+      window.ordinaryCall=mailboxCard._startCall('Ordinary peer',{receiveVideo:true});
+    }""")
+    page.wait_for_function("originations.length===2")
     assert page.evaluate('originations[1].destination') == 'Ordinary peer'
     assert page.evaluate('originations[1].send_video') is True
     assert page.evaluate('originations[1].receive_video') is True
+    assert page.evaluate('cameraRequests') == 0
+    publish_camera_media(page, peer, 'ordinary-after-mailbox', 8)
+    page.evaluate("""async()=>{
+      push({state:'in_call',media_prepared:false});finishOrdinaryCall({response:current});await ordinaryCall;
+    }""")
     assert page.evaluate('cameraRequests') == 1
+    assert page.evaluate('cameraCaptureFacts') == [{
+        "call_id": "ordinary-after-mailbox", "generation": 8, "audio_ready": True,
+        "audio_running": True, "authorized": True, "can_send": True,
+    }]
     assert page.evaluate('mailboxCard._softphoneSnapshot.send_video') is True
+    retire_camera_media(page, peer, 'ordinary-after-mailbox')
+    page.evaluate("cameraHarness.restore()")
 
 
 def test_mailbox_failed_delete_keeps_authoritative_message_count(popup_page):
@@ -711,6 +955,36 @@ def test_popup_has_one_themed_glass_surface(popup_page):
     assert not mini["hidden"] and mini["blur"] == surfaces["outerBlur"]
     assert mini["shadow"] == surfaces["outerShadow"]
     assert page.evaluate("services") == []
+
+
+def test_preferred_phone_restores_its_ringtone_after_dashboard_reload(popup_page):
+    """The preferred account's public snapshot arrives after the card is configured."""
+    from playwright.sync_api import expect
+
+    page = popup_page
+
+    def open_preferences():
+        page.evaluate("""async () => {
+          await import('/voip-stack-card.js');
+          const card = document.createElement('voip-stack-card');
+          card.setConfig({mode: 'ha_softphone'});
+          root.shadowRoot.append(card);
+          root.provideHass(card);
+        }""")
+        card = page.locator("voip-stack-card")
+        page.wait_for_function(
+            "streams.some(s => s.active && s.request.type === 'voip_stack/subscribe_ha_softphone_state')"
+        )
+        card.get_by_role("button", name="Options", exact=True).click()
+        return card.locator("#ha-softphone-ringtone-cb")
+
+    checkbox = open_preferences()
+    expect(checkbox).not_to_be_checked()
+    checkbox.check()
+    expect(checkbox).to_be_checked()
+    page.reload()
+    page.evaluate(BOOTSTRAP)
+    expect(open_preferences()).to_be_checked()
 
 
 def test_cold_without_card_persistence_and_shared_owner(popup_page):
@@ -1364,63 +1638,84 @@ def test_video_handset_and_each_runtime_icon_keep_independent_native_hit_targets
     assert page.evaluate("videoLayout()") == {"fit": "contain", "position": "50% 50%"}
 
 
-def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_separate(popup_page, tmp_path):
+def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_separate(popup_page, tmp_path, request):
     import json
 
     page = popup_page
-    observed = page.evaluate("""async()=>{
+    peer = setup_camera_sender(page, request)
+    page.evaluate("""async()=>{
       await import('/voip-stack-card.js');
       const {buildMainCardSkeleton}=await import('/voip-stack-card-view.js');
       const Card=customElements.get('voip-stack-card');
-      const view=document.createElement('div');view.attachShadow({mode:'open'});
+      const view=window.intentView=document.createElement('div');view.attachShadow({mode:'open'});
       view._observeLayout=()=>{};view._attachEventHandlers=()=>Card.prototype._attachEventHandlers.call(view);
-      const controls=[];view._startCall=(destination='',options={})=>controls.push({destination,options});
+      window.intentControls=[];view._startCall=(destination='',options={})=>intentControls.push({destination,options});
       buildMainCardSkeleton.call(view,'single-call-camera-intent');
       view._els.callBtn.click();
-      const card=new Card();card._render=()=>{};card._callOperationId=0;
-      card._getSoftphoneTargetDevice=()=>({name:'Peer with video',capabilities:['audio','video']});
-      card._softphoneRequestScope=()=>({endpoint_id:'Desk',device_id:'desk-device'});
-      card._getSoftphoneEndpointId=()=>'Desk';card._getHaName=()=>'Desk';
-      card._microphoneAntiAliasEnabled=()=>true;
-      const requests=[],scopes=[];let cameraRequests=0;
+      phone={...phone,endpoint_id:'Desk'};current={...current,endpoint_id:'Desk',can_control:true};
+      const card=window.intentCard=new Card();
+      card.setConfig({mode:'ha_softphone',device_id:'desk-device'});
+      root.shadowRoot.append(card);root.provideHass(card);
+      window.intentRequests=[];window.intentScopes=[];
       const engine=__voipStackEngine;
-      const original={prepareAudioCall:engine.prepareAudioCall,
-        prepareVideoCameraPermission:engine.prepareVideoCameraPermission,startHaSoftphone:engine.startHaSoftphone};
-      let result;
-      try {
-        engine.prepareAudioCall=async()=>{};
-        engine.prepareVideoCameraPermission=async()=>{cameraRequests++;return true;};
-        engine.startHaSoftphone=async(peer,source,intent)=>{
-          requests.push({receive:intent.receiveVideo,send:intent.sendVideo});
-          scopes.push({peer,device_id:source.device_id,endpoint_id:source.endpoint_id,
-            negotiation_fields:['codec','video_codec','sip_video_codec','payload_type','sdp'].filter(key=>key in intent)});
-          return null;
-        };
-        // Programmatic restrictions remain explicit. The single UI Call
-        // invokes default options, preserving automatic receive and camera intent.
-        for(const [options,cameraEnabled,preference] of [
-          [{receiveVideo:false,sendVideo:false},true,true],
-          [{receiveVideo:true},false,true],
-          [{receiveVideo:true},true,true],
-          [{receiveVideo:false,sendVideo:true},true,false],
-          [{},true,true],
-          [{receiveVideo:true},true,false],
-          [{},true,false],
-          [{},false,true],
-        ]){
-          card._softphoneSnapshot={capabilities:["audio","video"],send_video:preference,video_camera_send_enabled:cameraEnabled};
-          await card._startHaSoftphoneCall({},0,'Peer with video',options);
-        }
-        result={controls,requests,scopes,cameraRequests,
-          callLabel:view._els.callBtn.getAttribute('aria-label'),
-          callCount:view.shadowRoot.querySelectorAll('button[aria-label="Call"]').length,
-          removedVideoControl:!view._els.videoCallBtn && !view.shadowRoot.querySelector('button[aria-label="Video call"]')};
-      } finally {
-        Object.assign(engine,original);
-        view.remove();card.remove();
-        await engine.close('single-call-intent-test-complete');
-      }
-      result.cleanup={methods_restored:Object.keys(original).every(key=>engine[key]===original[key]),
+      window.intentOriginalRequest=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type!=='call_service'||request.service!=='call')return intentOriginalRequest(request);
+        const intent=request.service_data;
+        intentRequests.push({receive:intent.receive_video,send:intent.send_video});
+        intentScopes.push({peer:intent.destination,device_id:intent.device_id,endpoint_id:engine._mediaIntent?.endpointId,
+          negotiation_fields:['codec','video_codec','sip_video_codec','payload_type','sdp'].filter(key=>key in intent)});
+        return new Promise(resolve=>{window.finishIntentCall=resolve;});
+      };
+    }""")
+    page.wait_for_function("intentCard._softphoneSnapshot?.endpoint_id==='Desk'")
+    # Keep all eight input/payload combinations, but prove acquisition through
+    # each call's authorized sender instead of counting permission preflights.
+    variants = [
+        ({"receiveVideo": False, "sendVideo": False}, True, True, False, False),
+        ({"receiveVideo": True}, False, True, False, True),
+        ({"receiveVideo": True}, True, True, True, True),
+        ({"receiveVideo": False, "sendVideo": True}, True, False, True, False),
+        ({}, True, True, True, True),
+        ({"receiveVideo": True}, True, False, False, True),
+        ({}, True, False, False, True),
+        ({}, False, True, False, True),
+    ]
+    for index, (options, camera_enabled, preference, send, receive) in enumerate(variants):
+        call_id = f"camera-intent-{index}"
+        generation = 100 + index
+        before = page.evaluate("cameraRequests")
+        page.evaluate("""value=>{
+          push({state:'idle',call_id:'',generation:value.generation,direction:'outgoing',
+            capabilities:['audio','video'],send_video:value.preference,video_camera_send_enabled:value.cameraEnabled,
+            can_attach_media:false,media_owner:'other',media_prepared:false,video_active:false});
+          window.intentCall=intentCard._startHaSoftphoneCall({},intentCard._callOperationId,'Peer with video',value.options);
+        }""", {"generation": generation, "cameraEnabled": camera_enabled,
+                  "preference": preference, "options": options})
+        page.wait_for_function("count=>intentRequests.length===count", arg=index + 1)
+        assert page.evaluate("cameraRequests") == before
+        publish_camera_media(page, peer, call_id, generation, send=send, receive=receive)
+        page.evaluate("""async()=>{
+          push({state:'in_call',media_prepared:false});finishIntentCall({response:current});await intentCall;
+        }""")
+        assert page.evaluate("cameraRequests") == before + int(send)
+        assert page.evaluate("current.send_video") is preference
+        retire_camera_media(page, peer, call_id)
+    observed = page.evaluate("""async()=>{
+      const view=intentView,card=intentCard,engine=__voipStackEngine;
+      const result={controls:intentControls,requests:intentRequests,scopes:intentScopes,cameraRequests,
+        captureFacts:cameraCaptureFacts,audioPreparations,
+        callLabel:view._els.callBtn.getAttribute('aria-label'),
+        callCount:view.shadowRoot.querySelectorAll('button[aria-label="Call"]').length,
+        removedVideoControl:!view._els.videoCallBtn&&!view.shadowRoot.querySelector('button[aria-label="Video call"]')};
+      hass.connection.sendMessagePromise=intentOriginalRequest;
+      view.remove();card.remove();await engine.close('single-call-intent-test-complete');
+      cameraHarness.restore();const original=cameraHarness.original;
+      result.cleanup={methods_restored:hass.connection.sendMessagePromise===original.request&&
+        engine.prepareAudioCall===original.prepareAudioCall&&engine.resumeSession===original.resumeSession&&
+        engine.prepareVideoCameraPermission===original.prepareVideoCameraPermission&&
+        navigator.mediaDevices.getUserMedia===original.capture&&WebSocket===original.WebSocket&&
+        WebSocket.prototype.send===original.send&&AudioContext===original.AudioContext,
         audio_context:!!engine._audioSession.audioContext,ws:!!engine._ws,
         pending:engine.mediaCleanupPending,view_connected:view.isConnected,card_connected:card.isConnected};
       return result;
@@ -1436,10 +1731,16 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
     assert observed["scopes"] == [{"peer": "Peer with video", "device_id": "desk-device",
         "endpoint_id": "Desk", "negotiation_fields": []}] * 8
     assert observed["cameraRequests"] == 3
+    assert observed["captureFacts"] == [
+        {"call_id": f"camera-intent-{index}", "generation": 100 + index,
+         "audio_ready": True, "audio_running": True, "authorized": True, "can_send": True}
+        for index in (2, 3, 4)
+    ]
+    assert observed["audioPreparations"] == 8
     assert observed["callLabel"] == "Call" and observed["callCount"] == 1 and observed["removedVideoControl"]
     assert observed["cleanup"] == {"methods_restored": True, "audio_context": False,
         "ws": False, "pending": False, "view_connected": False, "card_connected": False}
-    assert page.evaluate("mics===0 && contexts===0")
+    assert page.evaluate("mics===0&&contexts===8&&cameraAudioContexts.every(context=>context.state==='closed')")
 
 
 @pytest.mark.parametrize("late_result", ["accepted", "failure", "reused-generation", "legacy-generation"])
@@ -1486,6 +1787,12 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
       await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
       window.dashboard=document.createElement('voip-stack-dashboard-card');dashboard.setConfig({device_id:phone.device_id});
       document.body.append(dashboard);root.provideHass(dashboard);window.engine=__voipStackEngine;
+      window.originateCompletions=[];
+      const originate=engine.originatePhone;let command=0;
+      engine.originatePhone=function(...args){
+        const occurrence=command++;
+        return originate.apply(this,args).finally(()=>originateCompletions.push(occurrence));
+      };
       engine.prepareAudioCall=async()=>{};
       engine._setupAudio=async()=>{audioAttaches.push(engine.callId)};
     }""")
@@ -1506,11 +1813,18 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
     page.wait_for_function("!dashboard._pending")
     tile.click()
     page.wait_for_function("pendingStarts.length===2")
+    assert page.evaluate("pendingStarts[0].request.service_data.request_id !== pendingStarts[1].request.service_data.request_id")
+    assert page.evaluate("pendingStarts[1].request.service_data.request_id.split(':')[0]") == "2"
     replacement_id = "call-A" if late_result == "reused-generation" else "call-B"
     page.evaluate("""identity=>{
       publish(identity,'calling',8);pendingStarts[1].resolve({response:{...current,state:'calling',can_attach_media:false}});
     }""", replacement_id)
-    page.wait_for_function("identity=>engine.softphoneCallIdFor(phone.endpoint_id)===identity", arg=replacement_id)
+    page.wait_for_function("""identity=>{
+      const snapshot=engine.softphoneStateFor({endpoint_id:phone.endpoint_id});
+      return snapshot?.call_id===identity&&snapshot.generation===8&&
+        dashboard._phoneView?._softphoneSnapshot?.call_id===identity&&originateCompletions.includes(1);
+    }""", arg=replacement_id)
+    assert page.evaluate("engine.localMediaCallIdFor(phone.endpoint_id)") == ""
     page.evaluate("""lateResult=>{
       if(lateResult==='failure')pendingStarts[0].reject(Error('Old originate failed'));
       else {
@@ -1521,8 +1835,10 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
       // A cleanup request for old A may complete after B owns the phone.
       if(window.finishHangup)finishHangup();
     }""", late_result)
-    page.wait_for_function("engine._dashboardOperations.size===0")
-    assert page.evaluate("engine.softphoneCallIdFor(phone.endpoint_id)") == replacement_id
+    page.wait_for_function("engine._phoneCommands.pendingCount===0&&originateCompletions.length===2")
+    assert page.evaluate("engine.softphoneStateFor({endpoint_id:phone.endpoint_id}).call_id") == replacement_id
+    assert page.evaluate("dashboard._phoneView._softphoneSnapshot.call_id") == replacement_id
+    assert page.evaluate("engine.localMediaCallIdFor(phone.endpoint_id)") == ""
     assert page.evaluate("current.generation") == 8
     assert page.evaluate("replacementTerminated") is False
     if late_result != "failure":
@@ -1530,9 +1846,12 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
     assert page.evaluate("hangups.every(data=>data.call_id==='call-A')")
     assert page.evaluate("audioAttaches.length") == 0
     assert page.evaluate("dashboard._error") == ""
+    assert page.evaluate("pendingStarts.length") == 2
     # A detached/reconnected view does not abort an otherwise valid call.
     page.evaluate("dashboard.remove();document.body.append(dashboard)")
-    assert page.evaluate("engine.softphoneCallIdFor(phone.endpoint_id)") == replacement_id
+    assert page.evaluate("engine.softphoneStateFor({endpoint_id:phone.endpoint_id}).call_id") == replacement_id
+    page.wait_for_function("identity=>dashboard._phoneView?._softphoneSnapshot?.call_id===identity", arg=replacement_id)
+    assert page.evaluate("engine.localMediaCallIdFor(phone.endpoint_id)") == ""
 
 
 @pytest.mark.parametrize("replacement", ["call", "account", "generation", "idle"])
@@ -1586,12 +1905,31 @@ def test_mirror_park_uses_known_wire_identity_and_only_supplied_generation(popup
       card._voipStateEntityId='sensor.mirror';hass.states['sensor.mirror']={state:'in_call'};
       card._availableDevices=[{device_id:phone.device_id,parking:{enabled:true}},
         {device_id:'another-device',parking:{enabled:true}}];
-      window.mirrorPark=[];hass.callWS=async request=>{mirrorPark.push(request);return {response:{slot:'701'}}};
+      window.mirrorPark=[];
+      const request=hass.callWS;
+      hass.callWS=async message=>{
+        if(message.type==='call_service'&&message.service==='park'){
+          mirrorPark.push(message);return {response:{slot:'701'}};
+        }
+        return request(message);
+      };
+      window.publishMirror=(revision,phones)=>{
+        for(const stream of streams){
+          if(stream.active&&stream.request.type==='voip_stack/subscribe_phone_states')
+            stream.callback({kind:'snapshot',revision,phones});
+        }
+      };
     }""")
     page.evaluate("card._parkCall()")
     assert page.evaluate("mirrorPark") == []
     page.evaluate("""generation=>card._onMirroredBridgeStateEvent({data:{device_id:phone.device_id,
       state:'in_call',call_id:'known-wire-call',...(generation===null?{}:{generation})}})""", generation)
+    page.evaluate("card._parkCall()")
+    assert page.evaluate("mirrorPark") == [], "An unordered bus event cannot authorize a Call control"
+    page.evaluate("""generation=>publishMirror(2,[{
+      endpoint_id:'esp:desk',device_id:phone.device_id,calls:[{id:'known-wire-call',state:'confirmed',
+        ...(generation===null?{}:{generation})}]
+    }])""", generation)
     page.evaluate("card._parkCall()")
     expected = {"device_id": "desk-device", "call_id": "known-wire-call"}
     if generation is not None:
@@ -1613,10 +1951,22 @@ def test_mirror_park_uses_known_wire_identity_and_only_supplied_generation(popup
       card._onMirroredBridgeStateEvent({data:{device_id:'another-device',state:'in_call',
         call_id:'new-device-wire-call',generation:10}});card._render();
     }""")
+    assert page.evaluate("card._els.parkBtn.disabled") is True
+    page.evaluate("""()=>publishMirror(3,[{
+      endpoint_id:'esp:another',device_id:'another-device',calls:[{
+        id:'new-device-wire-call',state:'confirmed',generation:10}]
+    }])""")
     assert page.evaluate("card._els.parkBtn.disabled") is False
     page.evaluate("card._parkCall()")
     assert page.evaluate("mirrorPark.at(-1).service_data") == {
         "device_id": "another-device", "call_id": "new-device-wire-call", "expected_generation": 10}
+    page.evaluate("""()=>{
+      card._onMirroredBridgeStateEvent({data:{device_id:'another-device',state:'cancelled',
+        call_id:'old-device-wire-call',generation:9}});
+      publishMirror(2,[{endpoint_id:'esp:another',device_id:'another-device',calls:[]}]);
+    }""")
+    assert page.evaluate("card._sessionCallId()") == "new-device-wire-call"
+    assert page.evaluate("card._sessionCallGeneration()") == 10
 
 
 @pytest.mark.parametrize("calls", [

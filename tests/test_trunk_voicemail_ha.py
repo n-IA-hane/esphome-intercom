@@ -1,5 +1,8 @@
 """A trusted trunk keeps the same SIP dialog when phone policy selects voicemail."""
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
 import asyncio
 import re
 import socket
@@ -11,15 +14,16 @@ import pytest
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import callback
 
-from custom_components.voip_stack.config import normalized_trunk_config
+from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core import rtp, sip
-from custom_components.voip_stack.mailbox import EVENT_VOICEMAIL_RECEIVED, get_archive
-from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.sip_trunk import SipTrunkClient
-from custom_components.voip_stack.store import config_entry
-from custom_components.voip_stack.trunk_runtime import trunk_client_config
-from custom_components.voip_stack.websocket_api import CALL_EVENT
+from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_RECEIVED
+from custom_components.voip_stack.ha.media.mailbox import get_archive
+from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
+from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
 
 from .test_automation_originate_ha import lab as lab
 from .test_browser_logical_availability_ha import resources
@@ -71,7 +75,7 @@ async def test_trunk_account_policy_deposits_caller_audio_twice(
             subentry_type="phone", title="Kitchen", unique_id=f"phone:{mailbox_id}", data=settings))
     endpoints = runtime.runtime.endpoints
     if policy in {"always", "no_answer"} or peer_failure:
-        assert runtime.calls.component("registrar").registered_contacts(mailbox_id)
+        assert _integration_services(runtime.hass).get("registrar").registered_contacts(mailbox_id)
     else:
         endpoints.register(PhoneEndpoint(mailbox_id, "Kitchen", EndpointKind.SIP_ACCOUNT, username=mailbox_id))
     effective_policy = "unavailable" if policy == "unavailable_response" else "busy" if policy == "busy_response" else policy
@@ -80,9 +84,9 @@ async def test_trunk_account_policy_deposits_caller_audio_twice(
                                                    **({"ringing_timeout": 1} if policy == "no_answer" else {})}))
     if policy == "always":
         endpoints.update(mailbox_id, dnd=True)
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
     automation = [row for row in runtime.roster if row.metadata.get("virtual_endpoint") == "automation"]
-    runtime.roster[:] = [*compose_directory_entries(hass, [], runtime.calls.component("registrar").registered_roster_entries()), *automation]
+    runtime.roster[:] = [*compose_directory_entries(hass, [], _integration_services(runtime.hass).get("registrar").registered_roster_entries()), *automation]
     runtime.runtime.directory.replace(runtime.roster)
     config = normalized_trunk_config({"trunk_options_interval": 0,
         "trunk_enabled": True, "trunk_register": False, "trunk_server": PROVIDER_HOST,
@@ -92,7 +96,7 @@ async def test_trunk_account_policy_deposits_caller_audio_twice(
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip=listener[0],
                               local_sip_port=listener[1], trunk_id="test-provider")
     runtime.runtime.trunk_configs["test-provider"] = config
-    runtime.calls.adopt_component("trunk:test-provider", provider, closer=provider.stop)
+    _integration_services(runtime.hass).adopt("trunk:test-provider", provider, closer=provider.stop)
     recording = asyncio.Event()
     saved = asyncio.Queue()
 

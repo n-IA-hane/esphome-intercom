@@ -1,5 +1,8 @@
 """A UAS refresh applies the complete wire answer on its permanent media leg."""
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_from
+
 import asyncio
 from dataclasses import replace
 import socket
@@ -10,14 +13,11 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.media_connections import (
-    acquire_incoming_endpoint, application_answer_sdp, connect_source_application,
-)
-from custom_components.voip_stack.media_renegotiation import async_prepare_media_update
-from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
-from custom_components.voip_stack.sip_local_media import (
-    bind_local_offer_admission, local_offer_is_admitted, same_media_contract,
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.ha.media.media_renegotiation import async_prepare_media_update
+from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResult, SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_local_media import (
+    admit_local_offer, local_offer_is_admitted, same_media_contract,
 )
 from .test_automation_originate_ha import lab as lab
 
@@ -101,19 +101,22 @@ async def test_uas_refresh_and_compensation_apply_actual_contract_without_rebind
 
     async def on_invite(invite):
         invite = replace(invite, audio_rtcp_min_interval=5)
-        lab.calls.upsert(call_id, state="in_call", owner="refresh_application")
-        lab.calls.observe_leg(call_id, call_id, role="caller", state="in_call", sip_call_id=call_id)
-        source = await acquire_incoming_endpoint(lab.hass, call_id, invite)
+        lab.calls.upsert(call_id, state="ringing", owner="refresh_application")
+        lab.calls.observe_leg(call_id, call_id, kind=LegKind.SIP, role="caller", state="ringing", sip_call_id=call_id)
+        driver = lab.calls.get_session(call_id).legs[call_id].driver
+        driver.bind_incoming_contract(invite)
+        source = await driver.acquire_source()
         async def completed(reason):
-            lab.calls.request_termination(call_id, TerminationIntent.from_external(reason))
-        media = await connect_source_application(source, completed)
+            lab.calls.request_termination(call_id, legacy_intent_from(TerminationIntent, reason))
+        prepared = await source.prepare_application(completed)
+        media = prepared.commit()
         lab.calls.attach_relay(call_id, media)
         state.media, state.source = media, source
-        return SipInviteResult(200, "OK", answer_sdp=application_answer_sdp(media, "127.0.0.1"),
+        return SipInviteResult(200, "OK", answer_sdp=driver.source_answer_sdp(media, local_ip="127.0.0.1"),
             media_contract=invite)
 
     async def on_terminated(identity, reason):
-        await lab.calls.request_termination(identity, TerminationIntent.from_external(reason))
+        await lab.calls.request_termination(identity, legacy_intent_from(TerminationIntent, reason))
 
     async def prepare(previous, candidate, method):
         session = lab.calls.get_session(call_id)
@@ -148,10 +151,15 @@ async def test_uas_refresh_and_compensation_apply_actual_contract_without_rebind
                 await release.wait()
         return replace(result, commit=commit, rollback=rollback)
 
+    async def acquire_local_offer(wire_id):
+        return await admit_local_offer(lab.calls.get_session(lab.calls.resolve_session_id(wire_id)))
+
+    prepare.local_offer_admission = acquire_local_offer
+
     owner = SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=port,
         local_rtp_port=40000, supported_formats=[AudioFormat(16000)],
         on_invite=on_invite, on_terminated=on_terminated,
-        on_media_update=bind_local_offer_admission(prepare, lab.hass, call_id))
+        on_media_update=prepare)
     transport, _ = await loop.create_datagram_endpoint(lambda: owner, sock=bound)
     peer_transport, peer = await loop.create_datagram_endpoint(lambda: IndependentPeer(pairs),
         local_addr=("127.0.0.1", 0))
@@ -174,6 +182,8 @@ async def test_uas_refresh_and_compensation_apply_actual_contract_without_rebind
         peer_transport.sendto(sip.build_request("ACK", f"sip:application@127.0.0.1:{port}", ack),
             ("127.0.0.1", port))
         await wait_for(lambda: call_id in owner.active_dialogs)
+        lab.calls.upsert(call_id, state="in_call", owner="refresh_application")
+        lab.calls.observe_leg(call_id, call_id, kind=LegKind.SIP, role="caller", state="in_call")
         active = owner.active_dialogs[call_id]
         previous = active.invite
         session = lab.calls.get_session(call_id)
@@ -268,4 +278,4 @@ async def test_uas_refresh_and_compensation_apply_actual_contract_without_rebind
         for pair in pairs:
             for value in pair:
                 value.close()
-    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool["used"]
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports

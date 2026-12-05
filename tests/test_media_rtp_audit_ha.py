@@ -1,6 +1,6 @@
 """Actual UDP witnesses for shared sequences and retained media continuity."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -15,9 +15,9 @@ from custom_components.voip_stack.core import rtp, sdp, video_rtcp
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter as PcmFrameConverter
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from custom_components.voip_stack.core.sip_stun import is_stun_message
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver as RtpAudioReceiver
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay, audio_reconfiguration_guard as audio_reconfiguration_guard
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver as RtpAudioReceiver
+from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, SipRtpRelay, audio_reconfiguration_guard as audio_reconfiguration_guard
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 
 from .permanent_media_support import make_relay, close_relay
 

@@ -36,9 +36,9 @@ def snom_profile(path="{mac}.xml"):
 
 @pytest.mark.parametrize("filename", ["{mac}.xml", "settings/phone-{mac}.xml"])
 async def test_manual_snom_url_fetches_declared_xml_and_embeds_same_next_boot_url(phone_lab, filename):
-    from custom_components.voip_stack.physical_phone_http import PhysicalPhoneView
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.physical_phone_services import (
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.services.physical_phone_services import (
         register_physical_phone_services, unregister_physical_phone_services,
     )
 
@@ -80,8 +80,8 @@ async def test_manual_snom_url_fetches_declared_xml_and_embeds_same_next_boot_ur
 
 
 async def test_fanvil_keeps_directory_url_without_fetching_catalog(phone_lab):
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner, phone_provisioning_url
-    from custom_components.voip_stack.physical_phone_services import async_provisioning_state
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner, phone_provisioning_url
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_provisioning_state
 
     lab = phone_lab
     data = phone()
@@ -103,7 +103,7 @@ async def test_fanvil_keeps_directory_url_without_fetching_catalog(phone_lab):
 
 
 async def test_snom_url_does_not_choose_an_arbitrary_xml_output(phone_lab):
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
 
     lab = phone_lab
     data = phone(profile_id="snom/360")
@@ -124,8 +124,8 @@ async def test_snom_url_does_not_choose_an_arbitrary_xml_output(phone_lab):
 
 @pytest.mark.parametrize("legacy", [True, False])
 async def test_grandstream_pnp_file_and_dhcp_directory_serve_same_xml(phone_lab, legacy):
-    from custom_components.voip_stack.physical_phone_http import PhysicalPhoneView
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
 
     lab = phone_lab
     data = phone(profile_id="grandstream/grp2614", catalog_commit="b" * 40)
@@ -165,8 +165,8 @@ async def test_grandstream_pnp_file_and_dhcp_directory_serve_same_xml(phone_lab,
 
 
 async def test_method_declares_output_when_other_xml_and_cfg_outputs_are_available(phone_lab):
-    from custom_components.voip_stack.physical_phone_provisioning import PhysicalPhoneProvisioner
-    from custom_components.voip_stack.physical_phone_services import async_provisioning_state
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_provisioning_state
 
     lab = phone_lab
     data = phone(profile_id="example/multiple", catalog_commit="a" * 40)

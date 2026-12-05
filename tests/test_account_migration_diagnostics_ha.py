@@ -105,8 +105,8 @@ async def test_home_and_replacement_esp_distinguish_native_ownership_from_reused
 @pytest.mark.parametrize("collision", ["device", "entity"])
 async def test_two_native_records_converging_on_one_identity_fail_during_preflight(hass, monkeypatch, caplog, collision):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.phone_config import PhoneIdentityConflict
-    from custom_components.voip_stack.sip_account_identity import account_identity_migration_plan
+    from custom_components.voip_stack.ha.configuration.account_records import PhoneIdentityConflict
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import account_identity_migration_plan
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=3,
         data={"initial_phone_created": True})
@@ -185,7 +185,7 @@ async def test_nonidentity_failure_reports_safe_origin_and_retry_without_editing
     from homeassistant.components.repairs.issue_handler import async_setup
     from homeassistant.config_entries import ConfigEntryState
     from custom_components import voip_stack
-    from custom_components.voip_stack import sip_account_identity
+    from custom_components.voip_stack.ha.configuration import sip_account_identity
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=3,
         data={"initial_phone_created": True})

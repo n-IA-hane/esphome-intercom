@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+
+from .task_cleanup import async_wait_for_cleanup
+from .task_runtime import create_deferred_task
 import errno
 import ipaddress
 import ssl
@@ -114,7 +117,7 @@ class SipMessageDispatcher:
 
     def start(self):
         if self.reader is None:
-            self.reader = asyncio.create_task(self._run(), name="voip-sip-dispatcher")
+            self.reader = create_deferred_task(self._run(), name="voip-sip-dispatcher")
 
     def register(self, matches):
         if self.closed:
@@ -150,7 +153,7 @@ class SipMessageDispatcher:
                 elif len(self.requests) >= (32 if self.is_control(message, addr) else 24):
                     self.reject_request(message, addr)
                 else:
-                    task = asyncio.create_task(self.on_request(message, addr), name="voip-sip-dispatch-request")
+                    task = create_deferred_task(self.on_request(message, addr), name="voip-sip-dispatch-request")
                     self.requests.add(task)
                     task.add_done_callback(self._done)
         except asyncio.CancelledError:
@@ -169,8 +172,10 @@ class SipMessageDispatcher:
                       if task is not None and task is not current)
         for task in tasks:
             task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        for mailbox in self.mailboxes:
-            mailbox.deliver(None)
-        self.mailboxes.clear()
+        try:
+            if tasks:
+                await async_wait_for_cleanup(asyncio.gather(*tasks, return_exceptions=True))
+        finally:
+            for mailbox in self.mailboxes:
+                mailbox.deliver(None)
+            self.mailboxes.clear()

@@ -15,9 +15,9 @@ pytestmark = pytest.mark.ha
 
 
 async def test_state_presence_discovers_unknown_route_without_inventing_formats(phone_lab):
-    from custom_components.voip_stack.device_resolver import VoipDeviceResolver
-    from custom_components.voip_stack.peer_snapshot import device_is_phonebook_available
-    from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
+    from custom_components.voip_stack.ha.directory.device_resolver import VoipDeviceResolver
+    from custom_components.voip_stack.ha.directory.peer_snapshot import device_is_phonebook_available
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 
     lab = phone_lab
     device, = await VoipDeviceResolver(lab.hass).list_devices()
@@ -43,7 +43,7 @@ async def test_state_presence_discovers_unknown_route_without_inventing_formats(
 
 
 async def test_state_entity_must_belong_to_esphome_and_legacy_alone_is_not_discovery(phone_lab):
-    from custom_components.voip_stack.device_resolver import VoipDeviceResolver
+    from custom_components.voip_stack.ha.directory.device_resolver import VoipDeviceResolver
 
     lab = phone_lab
     registry = er.async_get(lab.hass)
@@ -58,12 +58,13 @@ async def test_state_entity_must_belong_to_esphome_and_legacy_alone_is_not_disco
 @pytest.mark.parametrize("transport", ["udp", "tcp"])
 @pytest.mark.parametrize("identity_key", ["device_id", "endpoint_id"])
 async def test_direct_sip_uses_explicit_existing_contact_and_survives_entity_rename(phone_lab, transport, identity_key):
-    from custom_components.voip_stack.device_resolver import VoipDeviceResolver
-    from custom_components.voip_stack.peer_snapshot import device_is_phonebook_available
-    from custom_components.voip_stack.roster import RosterEntry, merge_roster_overrides
-    from custom_components.voip_stack.router import RouteAction, resolve_ha_router
-    from custom_components.voip_stack.websocket_api import _get_voip_devices
-    from custom_components.voip_stack.store import store_manual_roster_entries
+    from custom_components.voip_stack.ha.directory.device_resolver import VoipDeviceResolver
+    from custom_components.voip_stack.ha.directory.peer_snapshot import device_is_phonebook_available
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, merge_roster_overrides
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
 
     lab = phone_lab
     identity = lab.device.id if identity_key == "device_id" else f"esphome:{lab.device.id}"
@@ -91,7 +92,7 @@ async def test_direct_sip_uses_explicit_existing_contact_and_survives_entity_ren
 
 async def test_authenticated_contact_and_options_are_authoritative_without_endpoint(managed):
     from custom_components.voip_stack.core import sdp
-    from custom_components.voip_stack.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
 
     lab = managed
     await lab.controller.async_sync()
@@ -156,10 +157,10 @@ def test_unusable_optional_video_does_not_erase_audio_capabilities():
 
 
 async def test_card_directory_availability_requires_route_and_current_state(managed):
-    from custom_components.voip_stack.websocket_api import _get_voip_devices
-    from custom_components.voip_stack.phone_endpoint import EndpointAvailability
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.store import store_manual_roster_entries
+    from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointAvailability
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
 
     lab = managed
     await lab.controller.async_sync()
@@ -197,14 +198,14 @@ async def test_card_directory_availability_requires_route_and_current_state(mana
 async def test_observation_cannot_reassign_a_configured_physical_owner(phone_lab, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import esphome_phone_inventory as inventory
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.ha.directory import esphome_phone_inventory as inventory
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 
     lab = phone_lab
     identity = "esphome:existing-owner"
     owner = lab.runtime.endpoints.register(PhoneEndpoint(identity, "Existing owner", "esphome",
         device_id="other-native-device", username="existing_owner"))
-    monkeypatch.setattr("custom_components.voip_stack.device_resolver.get_resolver", lambda hass:
+    monkeypatch.setattr("custom_components.voip_stack.ha.directory.device_resolver.get_resolver", lambda hass:
         SimpleNamespace(list_devices=AsyncMock(return_value=[{
             "endpoint_id": identity, "device_id": lab.device.id, "name": "New observation",
         }])))
@@ -214,9 +215,9 @@ async def test_observation_cannot_reassign_a_configured_physical_owner(phone_lab
 
 
 async def test_peer_projection_uses_inventory_availability_once(managed, monkeypatch):
-    from custom_components.voip_stack import peer_snapshot
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.store import store_manual_roster_entries
+    from custom_components.voip_stack.ha.directory import peer_snapshot
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
 
     lab = managed
     await lab.controller.async_sync()
@@ -233,7 +234,7 @@ async def test_peer_projection_uses_inventory_availability_once(managed, monkeyp
 
 
 async def test_legacy_endpoint_label_does_not_replace_native_friendly_name(phone_lab):
-    from custom_components.voip_stack.device_resolver import VoipDeviceResolver
+    from custom_components.voip_stack.ha.directory.device_resolver import VoipDeviceResolver
 
     lab = phone_lab
     sensor = er.async_get(lab.hass).async_get_or_create("sensor", "esphome",

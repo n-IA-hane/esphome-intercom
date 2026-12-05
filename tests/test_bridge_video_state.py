@@ -7,7 +7,7 @@ import pytest
 from .voip_phase1_support import _load_intercom_module, sdp
 
 
-projection = _load_intercom_module("bridge_video_state")
+projection = _load_intercom_module("drivers.sip.bridge_video_state")
 
 
 def peer(direction, *, held=False):
