@@ -50,6 +50,8 @@ def trunk_client_config(cfg: dict, *, parent=None):
         audio_configured=codecs.audio_configured,
         allow_large_invite_tcp=cfg.get("trunk_allow_large_invite_tcp", False),
         path_mtu=cfg.get("trunk_path_mtu", 0),
+        digest_mode=cfg.get("trunk_digest_mode", "modern"),
+        media_security=cfg.get("trunk_media_security", "rtp"),
     )
 
 

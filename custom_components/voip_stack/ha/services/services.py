@@ -559,6 +559,7 @@ def _register_account_services(hass: HomeAssistant, handler_for: ActionHandlerFa
             vol.Optional("conference_group", default=""): SHORT_TEXT,
             vol.Optional("conference_ring", default=False): cv.boolean,
             vol.Optional("ring_group", default=""): SHORT_TEXT,
+            vol.Optional("digest_mode"): vol.In(("modern", "md5_auth", "legacy_2069")),
         },
         extra=vol.PREVENT_EXTRA,
     )

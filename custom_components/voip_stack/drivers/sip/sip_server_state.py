@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ...pbx.plan.roster import RosterEntry
+    from ...core.media.srtp import SrtpWire
+    from .srtp_sdp import PreparedSdes, RemoteSdesOffer, SdesNegotiator, SdesOffer
 
 from ...core.rtp_payload_map import PayloadMap
 
@@ -111,6 +113,31 @@ class SipInvite:
     audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
     audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
+    srtp_owner: SdesNegotiator | None = field(default=None, repr=False, compare=False)
+    srtp_remote_offer: RemoteSdesOffer | None = field(default=None, repr=False, compare=False)
+    srtp_revision: PreparedSdes | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def audio_protection(self) -> SrtpWire | None:
+        if self.srtp_owner is None:
+            return None
+        from .trunk_srtp import wire_for_media
+
+        description = self.srtp_revision or self.srtp_remote_offer
+        if description is None:
+            raise RuntimeError("Secure SIP audio has no negotiated description")
+        return wire_for_media(self.srtp_owner, description, "audio")
+
+    @property
+    def video_protection(self) -> SrtpWire | None:
+        if self.srtp_owner is None or self.video_format is None:
+            return None
+        from .trunk_srtp import wire_for_media
+
+        description = self.srtp_revision or self.srtp_remote_offer
+        if description is None:
+            raise RuntimeError("Secure SIP video has no negotiated description")
+        return wire_for_media(self.srtp_owner, description, "video")
 
     @property
     def selected_format(self) -> sdp.RtpPcmFormat:
@@ -236,6 +263,9 @@ class SipInitialInvite:
     audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
     offer_contact: RosterEntry | None = field(default=None, repr=False)
+    srtp_owner: SdesNegotiator | None = field(default=None, repr=False, compare=False)
+    srtp_remote_offer: RemoteSdesOffer | None = field(default=None, repr=False, compare=False)
+    srtp_revision: PreparedSdes | None = field(default=None, repr=False, compare=False)
 
     @property
     def routing_caller(self) -> str:
@@ -316,6 +346,35 @@ class UasDelayedOfferPlan:
 
 
 @dataclass(slots=True)
+class _SrtpResponse:
+    """One SIP response's immutable key proposal and one-shot commit receipt."""
+
+    owner: SdesNegotiator = field(repr=False)
+    revision: PreparedSdes = field(repr=False)
+    codec_sdp: str
+    wire_sdp: str = field(repr=False)
+    committed: bool = False
+    finished: bool = False
+
+    def validate(self) -> None:
+        if not self.committed:
+            self.revision.validate()
+
+    def commit(self) -> None:
+        if not self.committed:
+            self.revision.commit()
+            self.committed = True
+
+    def rollback(self) -> None:
+        self.revision.rollback()
+
+    def finish(self) -> None:
+        if self.committed and not self.finished:
+            self.revision.finish()
+            self.finished = True
+
+
+@dataclass(slots=True)
 class _PendingInvite:
     request: sip.SipMessage
     addr: tuple[str, int]
@@ -339,6 +398,8 @@ class _PendingInvite:
     identity: SipInvite | SipInitialInvite | None = None
     media_contract: SipInvite | None = None
     codec_policy: CodecPolicy = CodecPolicy()
+    srtp_response: _SrtpResponse | None = field(default=None, repr=False, compare=False)
+    srtp_offer: SdesOffer | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,6 +424,7 @@ class _ReliableProvisional:
     task: asyncio.Task[None] | None = None
     deferred_final: _DeferredInviteFinal | None = None
     deferred_progress: _DeferredInviteFinal | None = None
+    wire_response: bytes = field(default=b"", repr=False, compare=False)
 
 
 @dataclass(slots=True)
@@ -372,6 +434,7 @@ class _DialogResponse:
     status: int
     reason: str
     answer_sdp: str = ""
+    wire_response: bytes = field(default=b"", repr=False, compare=False)
 
 
 @dataclass(slots=True)
@@ -387,6 +450,7 @@ class _PendingDelayedOffer:
     accept_answer: DelayedOfferAnswer | None = None
     rollback: Callable[[], Awaitable[None]] | None = None
     settled: bool = False
+    srtp_offer: SdesOffer | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(slots=True)
@@ -437,6 +501,8 @@ class _ActiveDialog(DialogSignalingState):
     event_credentials: Callable[[], SipDigestCredentials | None] | None = None
     audio_payloads: PayloadMap = field(default_factory=PayloadMap)
     authenticated_flow: asyncio.StreamWriter | None = field(default=None, repr=False, compare=False)
+    srtp_response: _SrtpResponse | None = field(default=None, repr=False, compare=False)
+    srtp_offer: SdesOffer | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.invite is not None:

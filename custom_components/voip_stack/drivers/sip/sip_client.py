@@ -26,6 +26,7 @@ from .peer_capabilities import SipAudioCapabilityProfile
 from ...core.media.capability import MediaCompatibility
 from ...core.rtp_capabilities import PeerEvidence
 from ...core.sip_invite_size import InviteSizePolicy
+from ...core.sip_auth import ClientDigestMode
 from .sip_invite_exchange import SIP_CLIENT_LOGGER as _LOGGER
 from .sip_client_offers import SipLocalOffers
 from .sip_client_requests import SipDialogRequests
@@ -127,6 +128,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         audio_compatibility: MediaCompatibility | None = None,
         audio_evidence: PeerEvidence | None = None,
         compact_direct_udp_invite: bool = False,
+        digest_mode: ClientDigestMode | str = ClientDigestMode.MODERN,
         signaling_transport: str = "UDP",
         auth_username: str = "",
         username: str = "",
@@ -234,6 +236,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         # None keeps the established non-trunk transport-size behavior.
         self.invite_size_policy: InviteSizePolicy | None = None
         self.compact_direct_udp_invite = bool(compact_direct_udp_invite)
+        self.digest_mode = ClientDigestMode(digest_mode)
         self._completed_invite_acks: dict[tuple[int, str], tuple] = {}
         self._options_restriction_active = audio_profile is not None and audio_profile.options is not None
         self.on_initial_invite_retry: Callable[[], Awaitable[None]] | None = None
@@ -1693,6 +1696,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     uri=self._pending_request_uri,
                     nonce_count=count,
                     body=self._pending_invite_body,
+                    legacy_no_qop=self.digest_mode is ClientDigestMode.LEGACY_WHEN_UNOFFERED,
                 ),
                 count,
             )

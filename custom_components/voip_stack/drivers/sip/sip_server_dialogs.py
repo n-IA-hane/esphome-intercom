@@ -58,6 +58,10 @@ class SipServerDialogs:
         current.delayed_offer = None
         self._remember_terminated_invite(current)
         self.active_dialogs.pop(call_id, None)
+        contract = current.invite
+        if contract is None and delayed is not None:
+            contract = delayed.initial_invite or delayed.previous_invite
+        self._close_srtp_contract(contract)
         return delayed
 
 
@@ -537,6 +541,7 @@ class SipServerDialogs:
                     response, username=credentials.username, password=credentials.password,
                     auth_username=credentials.auth_username, method=follow_up.method,
                     uri=routing.request_uri, body=follow_up.body,
+                    legacy_no_qop=credentials.legacy_no_qop,
                 )
             except ValueError:
                 return response

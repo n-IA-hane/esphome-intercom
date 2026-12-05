@@ -27,13 +27,35 @@ from ...core.sip_transaction import SIP_T1 as _SIP_T1, SIP_T2 as _SIP_T2, SIP_TI
 from .inbound_identity import identity_fields
 import logging
 
-from .sip_server_state import (SipInitialInvite, SipInvite, SipInviteResult, UasDelayedOfferPlan, _ActiveDialog, _CompletedRequest, _DeferredInviteFinal, _PendingDelayedOffer, _PendingInvite, _ReliableProvisional, _cseq_number, _identity_header, _uri_from_header, _uri_text_from_header)
+from .sip_server_state import (SipInitialInvite, SipInvite, SipInviteResult, UasDelayedOfferPlan, _ActiveDialog, _CompletedRequest, _DeferredInviteFinal, _PendingDelayedOffer, _PendingInvite, _ReliableProvisional, _SrtpResponse, _cseq_number, _identity_header, _uri_from_header, _uri_text_from_header)
 
 
 _LOGGER = logging.getLogger(__name__)
 
 class SipIncomingInvites:
     """Use the endpoint-owned flows, locks, transactions and dialog records."""
+
+    @staticmethod
+    def _prepare_srtp_answer(contract, codec_sdp, cached=None):
+        if contract.srtp_owner is None:
+            return contract, None
+        if cached is not None and cached.owner is contract.srtp_owner and cached.codec_sdp == codec_sdp:
+            cached.validate()
+            return replace(contract, srtp_revision=cached.revision), cached
+        if contract.srtp_remote_offer is None:
+            raise sdp.SdpError("Secure SIP answer has no admitted remote offer")
+        revision = contract.srtp_owner.prepare_answer(contract.srtp_remote_offer, codec_sdp)
+        if revision.wire_sdp is None:
+            revision.rollback()
+            raise sdp.SdpError("Secure SIP answer has no protected wire description")
+        receipt = _SrtpResponse(contract.srtp_owner, revision, revision.codec_sdp, revision.wire_sdp)
+        return replace(contract, srtp_revision=revision), receipt
+
+    @staticmethod
+    def _close_srtp_contract(contract) -> None:
+        owner = getattr(contract, "srtp_owner", None)
+        if owner is not None:
+            owner.close()
 
     def revise_pending_answer(self, call_id, answer_sdp, media_contract):
         """Publish an untransmitted proposal with its queued native responses."""
@@ -64,7 +86,8 @@ class SipIncomingInvites:
             return False
         from ...core.media.negotiator import validate_answer_contract
         try:
-            sdp.validate_sdp_answer(pending.request.body, answer_sdp)
+            remote_sdp = chosen.remote_sdp if chosen.srtp_owner is not None else pending.request.body
+            sdp.validate_sdp_answer(remote_sdp, answer_sdp)
             if media_contract is None:
                 from .sip_server_state import answered_media_contract
                 video = answered_media_contract(chosen, answer_sdp)
@@ -75,7 +98,12 @@ class SipIncomingInvites:
                 chosen.recv_formats, chosen.send_formats), answer_sdp,
                 events=chosen.dtmf_direction, compatibility=(chosen.audio_compatibility
                     or legacy_pcm_compatibility(chosen.peer_profile == "dahua")),
-                remote_sdp=pending.request.body)
+                remote_sdp=remote_sdp)
+            if chosen.srtp_owner is not None:
+                codec_sdp = sdp.rewrite_sdp_origin(answer_sdp,
+                    pending.local_sdp_session_id, pending.local_sdp_session_version)
+                chosen, pending.srtp_response = self._prepare_srtp_answer(
+                    chosen, codec_sdp, pending.srtp_response)
         except (ValueError, sdp.SdpError) as error:
             _LOGGER.error("SIP answer media contract rejected call_id=%s: %s", chosen.call_id, error)
             return False
@@ -191,6 +219,7 @@ class SipIncomingInvites:
                 if pending.transport == "TCP" and signaling_invite.authenticated_username
                 and self.transaction_flow is not None else None),
             codec_policy=pending.codec_policy,
+            srtp_response=pending.srtp_response,
             remote_uri=_uri_text_from_header(request.header("From")),
             local_uri=_uri_text_from_header(request.header("To")),
             local_display_name=sip.name_addr_display_name(request.header("To")),
@@ -231,6 +260,7 @@ class SipIncomingInvites:
                 remote_target_uri=remote_target,
                 accept_answer=plan.accept_answer,
                 rollback=plan.rollback,
+                srtp_offer=pending.srtp_offer,
             )
         self.active_dialogs[call_id] = dialog
         self._arm_session_timer(
@@ -310,6 +340,9 @@ class SipIncomingInvites:
             return
         call_id = request.header("Call-ID")
         body = answer_sdp.encode("utf-8") if answer_sdp else b""
+        wire_response = (self._build_response(request, addr, status, reason,
+                            body=body, to_tag=dialog.to_tag)
+                         if dialog.srtp_response is not None or dialog.srtp_offer is not None else None)
 
         async def ack_timeout() -> None:
             dialog.invite_2xx.cancel()
@@ -322,14 +355,9 @@ class SipIncomingInvites:
         dialog.invite_2xx.start(
             request,
             transport=dialog.transport,
-            send=lambda: self._send_response(
-                request,
-                addr,
-                status,
-                reason,
-                body=body,
-                to_tag=dialog.to_tag,
-            ),
+            send=(lambda: self._send_response_bytes(wire_response, addr, status, reason))
+                if wire_response is not None else lambda: self._send_response(
+                    request, addr, status, reason, body=body, to_tag=dialog.to_tag),
             on_timeout=ack_timeout,
             still_owned=lambda: self.active_dialogs.get(call_id) is dialog,
             timeout=_INVITE_2XX_TIMEOUT,
@@ -505,6 +533,7 @@ class SipIncomingInvites:
         pending.reason = "Request Terminated"
         pending.decline_reason = "cancelled"
         self.pending_invites.pop(call_id, None)
+        self._close_srtp_contract(pending.media_contract or pending.identity)
         self._remember_completed(self.completed_invites, call_id, pending)
         self._send_response(request, addr, 200, "OK", to_tag=pending.to_tag)
         final_sent = self._send_response(
@@ -566,6 +595,7 @@ class SipIncomingInvites:
             return
         invite = self._parse_invite(request, addr, initial=initial_invite) if request.body else None
         if (request.body and invite is None) or (not request.body and self.on_offerless_invite is None):
+            self._close_srtp_contract(initial_invite)
             self._send_response(request, addr, 488, "Not Acceptable Here", to_tag=sip.make_tag())
             return
         signaling_invite = initial_invite
@@ -607,6 +637,12 @@ class SipIncomingInvites:
                     if not offer_sdp:
                         raise ValueError("delayed offer plan must provide SDP")
                     sdp.parse_sdp(offer_sdp.encode())
+                    if initial_invite.srtp_owner is not None:
+                        offer_sdp = sdp.rewrite_sdp_origin(offer_sdp,
+                            pending.local_sdp_session_id, pending.local_sdp_session_version)
+                        pending.srtp_offer = initial_invite.srtp_owner.offer(
+                            offer_sdp, signaling_transport=self.signaling_transport,
+                            tls_verified=self.signaling_transport == "TLS")
                     pending.delayed_offer_plan = delayed_plan
                     result = SipInviteResult(200, "OK", answer_sdp=offer_sdp)
         except BaseException:
@@ -747,6 +783,8 @@ class SipIncomingInvites:
             if sent:
                 self.pending_invites.pop(call_id, None)
             if sent and 200 <= int(result.status) < 300:
+                if pending.srtp_response is not None:
+                    pending.srtp_response.commit()
                 dialog = self._activate_dialog(call_id, pending, request, addr)
                 self._remember_dialog_response(
                     dialog,
@@ -769,6 +807,8 @@ class SipIncomingInvites:
                     await self._terminate_dialog(call_id, "media_update_failed")
                 elif dialog.invite is not None:
                     actual = dialog.invite
+                    if dialog.srtp_response is not None:
+                        dialog.srtp_response.finish()
                     try:
                         publication = commit_accepted_media(result.commit_accepted, actual)
                     except Exception:
@@ -779,6 +819,7 @@ class SipIncomingInvites:
                         if publication is AcceptedMediaCommitResult.COMMITTED:
                             notify_media_commit(result.on_committed, actual)
             elif sent and int(result.status) >= 300:
+                self._close_srtp_contract(pending.media_contract or pending.identity)
                 if result.rollback is not None:
                     media_cleanup_owned = True
                     await result.rollback()
@@ -794,6 +835,9 @@ class SipIncomingInvites:
                         result.decline_reason or "declined",
                     )
             elif not sent:
+                if pending.srtp_response is not None:
+                    pending.srtp_response.rollback()
+                self._close_srtp_contract(pending.media_contract or pending.identity)
                 if result.rollback is not None:
                     media_cleanup_owned = True
                     await result.rollback()
@@ -908,9 +952,15 @@ class SipIncomingInvites:
         ):
             return False
         if int(status) < 200:
+            if pending.srtp_response is not None:
+                pending.srtp_response.commit()
+                pending.srtp_response.finish()
             return True
         self.pending_invites.pop(call_id, None)
         if int(status) < 300:
+            if pending.srtp_response is not None:
+                pending.srtp_response.commit()
+                pending.srtp_response.finish()
             dialog = self._activate_dialog(
                 call_id,
                 pending,
@@ -934,6 +984,7 @@ class SipIncomingInvites:
                 answer_sdp,
             )
         else:
+            self._close_srtp_contract(pending.media_contract or pending.identity)
             self._remember_completed(self.completed_invites, call_id, pending)
             self._arm_invite_non2xx(call_id, pending)
         return True
@@ -1007,7 +1058,8 @@ class SipIncomingInvites:
                                   trunk_id=original.trunk_id,
                                   outbound_trunk_id=original.outbound_trunk_id,
                                   identified_source_endpoint_id=original.identified_source_endpoint_id,
-                                  authenticated_username=original.authenticated_username)
+                                  authenticated_username=original.authenticated_username,
+                                  srtp_owner=original.srtp_owner)
             elif self.invite_identity_resolver is not None:
                 initial = self.invite_identity_resolver(request, initial)
             policy = previous.codec_policy if previous is not None else (
@@ -1039,6 +1091,7 @@ class SipIncomingInvites:
         local_offer_sdp: str = "",
         codec_policy=None,
         initial: SipInitialInvite | None = None,
+        srtp_local_offer=None,
     ) -> SipInvite | None:
         try:
             initial = initial or self._parse_initial_invite(
@@ -1048,6 +1101,25 @@ class SipIncomingInvites:
             )
             if initial is None:
                 return None
+            owner = initial.srtp_owner
+            if owner is not None:
+                gate = {"signaling_transport": self.signaling_transport,
+                        "tls_verified": self.signaling_transport == "TLS"}
+                if local_offer_sdp:
+                    if srtp_local_offer is None:
+                        raise sdp.SdpError("Secure SIP answer has no matching local offer")
+                    revision = owner.receive_answer(srtp_local_offer, request.body, **gate)
+                    initial = replace(initial, srtp_revision=revision, srtp_remote_offer=None)
+                    codec_body = revision.codec_sdp
+                    local_offer_sdp = srtp_local_offer.codec_sdp
+                else:
+                    remote = owner.receive_offer(request.body, **gate)
+                    initial = replace(initial, srtp_remote_offer=remote, srtp_revision=None)
+                    codec_body = remote.codec_sdp
+                # Only this authorized dialog may project SAVP into the common
+                # codec engine. The PBX never receives inline key material.
+                request = replace(request, body=(codec_body.encode("utf-8")
+                    if isinstance(codec_body, str) else codec_body))
             peer_profile = initial.peer_profile
             codec_policy = codec_policy or initial.codec_policy
             local_audio_capabilities = HA_AUDIO_CAPABILITIES
@@ -1226,6 +1298,9 @@ class SipIncomingInvites:
                 outbound_trunk_id=initial.outbound_trunk_id,
                 identified_source_endpoint_id=initial.identified_source_endpoint_id,
                 authenticated_username=initial.authenticated_username,
+                srtp_owner=initial.srtp_owner,
+                srtp_remote_offer=initial.srtp_remote_offer,
+                srtp_revision=initial.srtp_revision,
                 **identity_fields(initial),
                 peer_profile=peer_profile,
                 codec_policy=codec_policy,

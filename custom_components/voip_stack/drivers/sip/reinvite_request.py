@@ -25,6 +25,7 @@ def finalize_reinvite(
                 challenge_header=challenge, username=credentials.username,
                 auth_username=credentials.auth_username, password=credentials.password,
                 method="INVITE", uri=message.uri, nonce_count=nonce_count, body=body,
+                legacy_no_qop=credentials.legacy_no_qop,
             )
             headers.append((key, value))
         return sip.build_request("INVITE", message.uri, headers, body)

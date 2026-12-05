@@ -17,7 +17,7 @@ from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core import sdp, sip
 from ...core.sip_reliable import next_reliable_provisional
 from ...core.sip_transport import SIP_UDP_MAX_REQUEST_BYTES
-from ...core.sip_auth import DigestChallengeTracker
+from ...core.sip_auth import ClientDigestMode, DigestChallengeTracker
 from ...core.sip_dialog import apply_remote_offer_media, build_dialog_request
 from ...core.sip_transaction import SIP_T1, SIP_T2, SIP_TIMER_B, SIP_TIMER_F, SipClientTransaction, async_run_dialog_request_transaction, matches_response
 import logging
@@ -816,6 +816,7 @@ class SipInviteTransactions:
                 uri=exchange.request_uri,
                 nonce_count=1,
                 body=self._pending_invite_body,
+                legacy_no_qop=self.digest_mode is ClientDigestMode.LEGACY_WHEN_UNOFFERED,
             )
         except Exception as err:
             _LOGGER.info("SIP digest auth failed to build INVITE response: %s", err)

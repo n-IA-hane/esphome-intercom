@@ -99,6 +99,11 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             validate_static_trunk_sources(configs)
             old = sip_trunk(self.hass, self._identity)
             parent = CodecPolicy.from_config(self._get_entry().data, prefix="")
+            from dataclasses import replace
+            desired = trunk_client_config(cfg, parent=parent)
+            if old is not None and old.ready and replace(old.config, digest_mode=desired.digest_mode) == desired:
+                # The runtime commits this policy edit on the existing flow.
+                return self._store_entry(data)
             if old is not None and old.config == trunk_client_config(cfg, parent=parent) and old.ready:
                 return self._store_entry(data)
             if old is not None and trunk_has_calls(self.hass, self._identity, old):

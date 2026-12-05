@@ -136,6 +136,10 @@ def save_managed_account(hass, entry, phone, *, username_source=None, row=_UNSET
         for field in ('name', 'display_name'):
             if field in row.data:
                 data[field] = row.data[field]
+    # The maintained ESPHome client implements MD5 with qop=auth. This is a
+    # provisioning decision, not a downgrade inferred from a failed response.
+    from ...core.sip_auth import AccountDigestMode
+    data.setdefault("digest_mode", AccountDigestMode.MD5_AUTH.value)
     if username_source is not None:
         data['username_source'] = username_source
     from ...pbx.account.membership import GROUP_MEMBERSHIP_VERSION

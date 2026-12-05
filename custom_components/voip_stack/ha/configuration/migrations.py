@@ -19,6 +19,14 @@ async def async_migrate_entry(
     from .account_records import PhoneRouteConflict
     from .account_issues import async_sync_account_route_issue
 
+    from .digest_config import DIGEST_MINOR_VERSION, prepare_legacy_digest_modes
+    if config_entry.version < 7 or (config_entry.version == 7 and config_entry.minor_version < DIGEST_MINOR_VERSION):
+        try:
+            prepare_legacy_digest_modes(hass, config_entry)
+        except (ValueError, TypeError, KeyError) as error:
+            _LOGGER.error("Cannot migrate stored Digest policies: %s", type(error).__name__)
+            return False
+
     if config_entry.version < 2:
         data = dict(config_entry.data)
         raw_timeout = data.get(CONF_TRUNK_DTMF_TIMEOUT_MS, 3000)
@@ -167,6 +175,13 @@ async def async_migrate_entry(
             return False
         from .trunk_config import async_complete_trunk_menu_notices
         await async_complete_trunk_menu_notices(hass, config_entry)
+    if config_entry.version == 7:
+        from .digest_config import finish_digest_migration
+        try:
+            finish_digest_migration(hass, config_entry)
+        except (ValueError, TypeError, KeyError) as error:
+            _LOGGER.error("Stored Digest policy is missing or invalid; reconfigure the affected account or trunk: %s", type(error).__name__)
+            return False
     return True
 
 

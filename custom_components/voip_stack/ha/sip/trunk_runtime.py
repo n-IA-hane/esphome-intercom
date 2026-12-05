@@ -7,6 +7,7 @@ from ..runtime.entry import integration_services as _integration_services
 
 import asyncio
 import logging
+from dataclasses import replace
 
 from homeassistant.core import HomeAssistant
 
@@ -101,11 +102,17 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
         clients = sip_trunks(hass)
         planned = []
         prepared = []
+        policy_updates = []
         try:
             for identity, cfg in configs.items():
                 old = clients.pop(identity, None)
-                if old is not None and trunk_enabled(cfg) and old.config == trunk_client_config(cfg, parent=parent):
-                    continue
+                if old is not None and trunk_enabled(cfg):
+                    desired = trunk_client_config(cfg, parent=parent)
+                    if replace(old.config, digest_mode=desired.digest_mode) == desired:
+                        # Digest policy changes only future transactions. Keep
+                        # the existing registration and its owned flow intact.
+                        policy_updates.append((old, desired))
+                        continue
                 pending_name = f"pending_trunk:{identity}"
                 candidate = runtime.services.get(pending_name)
                 if candidate is not None and (not trunk_enabled(cfg) or candidate.config != trunk_client_config(cfg, parent=parent)):
@@ -138,6 +145,8 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
                        for identity, client in clients.items())
         retired = []
         # No await during the ownership/configuration cutover.
+        for client, desired in policy_updates:
+            client.config = desired
         for name, old, pending_name, candidate in planned:
             if old is not None:
                 runtime.services.release(name, old)

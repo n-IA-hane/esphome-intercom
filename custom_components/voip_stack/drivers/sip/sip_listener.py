@@ -472,8 +472,8 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
                 return cached
         return None
 
-    @staticmethod
     def _remember_dialog_response(
+        self,
         dialog: _ActiveDialog,
         request: sip.SipMessage,
         addr: tuple[str, int],
@@ -481,9 +481,13 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         reason: str,
         answer_sdp: str = "",
     ) -> None:
-        dialog.response_cache.append(
-            _DialogResponse(request, addr, int(status), str(reason), str(answer_sdp or ""))
-        )
+        protected = bool((dialog.invite is not None and dialog.invite.srtp_owner is not None)
+                         or dialog.srtp_offer is not None)
+        wire = (self._build_response(request, addr, status, reason,
+                    body=answer_sdp.encode() if answer_sdp else b"", to_tag=dialog.to_tag)
+                if protected else b"")
+        dialog.response_cache.append(_DialogResponse(
+            request, addr, int(status), str(reason), str(answer_sdp or ""), wire))
         del dialog.response_cache[:-16]
 
     def cancel_request_tasks(self) -> None:
@@ -528,15 +532,20 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self,
         reliable: _ReliableProvisional,
     ) -> bool:
-        return self._send_response(
-            reliable.request,
-            reliable.addr,
-            reliable.response_status,
-            reliable.response_reason,
-            body=reliable.answer_sdp.encode() if reliable.answer_sdp else b"",
-            to_tag=reliable.to_tag,
-            extra_headers=(("Require", "100rel"), ("RSeq", str(reliable.rseq))),
-        )
+        if not reliable.wire_response:
+            reliable.wire_response = self._build_response(
+                reliable.request, reliable.addr, reliable.response_status, reliable.response_reason,
+                body=reliable.answer_sdp.encode() if reliable.answer_sdp else b"",
+                to_tag=reliable.to_tag,
+                extra_headers=(("Require", "100rel"), ("RSeq", str(reliable.rseq))),
+            )
+        sent = self._send_response_bytes(reliable.wire_response, reliable.addr,
+                                        reliable.response_status, reliable.response_reason)
+        if sent and reliable.answer_sdp:
+            pending = self.pending_invites.get(reliable.request.header("Call-ID"))
+            if pending is not None and pending.request.header("CSeq") == reliable.request.header("CSeq"):
+                pending.sent_sdp = reliable.answer_sdp
+        return sent
 
     def _arm_pending_expiry(self, call_id: str, pending: _PendingInvite) -> None:
         self._cancel_pending_expiry(pending)
@@ -765,6 +774,30 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         body: bytes = b"", to_tag: str = "", decline_reason: str = "",
         extra_headers: tuple[tuple[str, str], ...] = (),
     ) -> bytes:
+        dialog = self.active_dialogs.get(request.header("Call-ID"))
+        if dialog is not None:
+            cached = self._find_dialog_response(dialog, request, addr)
+            if cached is not None and cached.status == int(status) and cached.wire_response:
+                return cached.wire_response
+        if body and 100 < int(status) < 300:
+            pending = self.pending_invites.get(request.header("Call-ID"))
+            state = (pending if pending is not None
+                     and (pending.request.header("CSeq") == request.header("CSeq")
+                          or request.method == "PRACK") else dialog)
+            receipt = state.srtp_response if state is not None else None
+            offer = state.srtp_offer if state is not None else None
+            codec_sdp = body.decode("utf-8")
+            if receipt is not None and codec_sdp == receipt.codec_sdp:
+                receipt.validate()
+                body = receipt.wire_sdp.encode("utf-8")
+            elif offer is not None and codec_sdp in {offer.codec_sdp, offer.wire_sdp}:
+                body = offer.wire_sdp.encode("utf-8")
+            elif (receipt is not None or offer is not None or
+                  getattr(getattr(state, "media_contract", None) or getattr(state, "identity", None)
+                          or getattr(state, "invite", None), "srtp_owner", None) is not None):
+                from .srtp_sdp import SdesError
+
+                raise SdesError("Secure SIP response has no matching prepared description")
         return sip.build_uas_response(
             request,
             status,
@@ -1060,6 +1093,9 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         """Publish one progress response through the pending INVITE owner."""
         rewritten = (sdp.rewrite_sdp_origin(answer_sdp, pending.local_sdp_session_id,
             pending.local_sdp_session_version) if answer_sdp else "")
+        secure = getattr(pending.media_contract or pending.identity, "srtp_owner", None) is not None
+        if secure and rewritten and not self._stage_answer_contract(pending, rewritten):
+            return False
         if pending.status == int(status) and pending.reason == str(reason) and pending.answer_sdp == rewritten:
             if pending.expiry_task is None:
                 self._arm_pending_expiry(call_id, pending)
@@ -1077,6 +1113,9 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         sent = (self._send_reliable_provisional(call_id, pending) if use_reliable else
             self._send_response(pending.request, pending.addr, int(status), str(reason),
                 body=pending.answer_sdp.encode(), to_tag=pending.to_tag, decline_reason=decline_reason))
+        if sent and pending.srtp_response is not None:
+            pending.srtp_response.commit()
+            pending.srtp_response.finish()
         self._arm_pending_expiry(call_id, pending)
         return sent
 

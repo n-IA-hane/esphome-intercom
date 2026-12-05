@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
+from ...core.sip_auth import AccountDigestMode
 
 from ..runtime.entry import sip_registrar
 from ...drivers.sip.sip_registrar import (
@@ -32,6 +33,8 @@ def build_account_service_handlers(
         display_name = str(call.data.get("display_name") or username).strip()
         replace_existing = bool(call.data.get("replace", False))
         accounts = sip_account_dicts(hass)
+        previous = next((item for item in accounts
+            if str(item.get("username") or "").casefold() == username.casefold()), {})
         if (
             any(
                 str(item.get("username") or "").casefold() == username.casefold()
@@ -52,6 +55,8 @@ def build_account_service_handlers(
             conference_group=str(call.data.get("conference_group") or "").strip(),
             conference_ring=bool(call.data.get("conference_ring", False)),
             ring_group=str(call.data.get("ring_group") or "").strip(),
+            digest_mode=AccountDigestMode(call.data.get("digest_mode", previous.get(
+                "digest_mode", AccountDigestMode.MODERN))),
         )
         accounts = [
             item
