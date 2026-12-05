@@ -237,10 +237,13 @@ async def test_conference_reoffer_applies_audio_endpoint_clock_dtmf_rtcp_and_dup
         assert leg.attachment is member.attachment and member.attachment.current
         assert leg.encoder.fmt.payload_type == leg.receiver.selected_format.payload_type == 112
         assert leg.encoder.fmt.rtp_clock_rate == leg.receiver.selected_format.rtp_clock_rate == 48000
-        # The peer's ptime/maxptime constrain HA's transmission. HA retains
-        # its independently advertised receive quantum (20 ms in its answer).
+        # The peer requested 10 ms from HA. Read HA's independent receive
+        # preference from the 200 seen by the wire peer in each dialog.
         assert leg.encoder.fmt.frame_ms == leg.encoder.fmt.max_frame_ms == 10
-        assert leg.receiver.selected_format.frame_ms == 20
+        answer = next(message.body for message in replies if message.status_code == 200)
+        receive_ptime = int(re.search(rb"(?m)^a=ptime:(\d+)\r$", answer)[1])
+        assert receive_ptime == (10 if changed_leg == "incoming" else 20)
+        assert leg.receiver.selected_format.frame_ms == receive_ptime
         assert leg.dtmf_decoder.formats[126].sample_rate == 8000
         control = leg.rtcp
         assert control is not None and control.remote_port == control_port
@@ -279,7 +282,7 @@ async def test_conference_reoffer_applies_audio_endpoint_clock_dtmf_rtcp_and_dup
         async def produce():
             for index in range(40):
                 # A 10 ms packet is within HA's independent receive envelope
-                # and fits the RTP MTU; its receiver normalizes to 20 ms PCM.
+                # and fits the RTP MTU in either dialog.
                 raw = rtp.build_packet(rtp.RtpPacket(112, 1000 + index, index * 480, 0x11112222,
                     struct.pack("!480h", *([1234] * 480))))
                 await runtime.hass.loop.sock_sendto(new_audio, raw, ("127.0.0.1", leg.local_port))
@@ -333,7 +336,7 @@ async def test_conference_reoffer_applies_audio_endpoint_clock_dtmf_rtcp_and_dup
                     for item in parse_compound(report))
                 retired_sender = True
         info.update(two_way_pcm=True, old_port_silent=True, rtp_payload_type=112, audio_clock=48000,
-            send_ptime_ms=10, receive_ptime_ms=20, dtmf_clock=8000, dtmf_received="5", rtcp_target=control_port,
+            send_ptime_ms=10, receive_ptime_ms=receive_ptime, dtmf_clock=8000, dtmf_received="5", rtcp_target=control_port,
             applied_generation=leg.media_generation, retired_sender_bye=retired_sender)
     finally:
         remove_dtmf()
