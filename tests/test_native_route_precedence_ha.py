@@ -24,7 +24,7 @@ from .test_trunk_calls_ha import trunks as trunks, lab as lab
 pytestmark = pytest.mark.ha
 
 
-async def attach(lab, options, actions, *, gate=None):
+async def attach(lab, options, actions, *, gate=None, trigger_name="voip_stack.route_requested"):
     script = Script(lab.hass, await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(actions)),
                     "Ordered initial route", "automation", script_mode="parallel")
     run = SimpleNamespace(
@@ -48,7 +48,7 @@ async def attach(lab, options, actions, *, gate=None):
         run.tasks.append(task)
         return task
 
-    trigger = VoipCallTrigger(lab.hass, TriggerConfig("voip_stack.route_requested", options=options))
+    trigger = VoipCallTrigger(lab.hass, TriggerConfig(trigger_name, options=options))
     run.detach = await trigger.async_attach_runner(dispatch)
     return run
 
