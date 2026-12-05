@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ...drivers.ws.runtime import BrowserMediaRuntime
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 
 from .. import DOMAIN
 from ...pbx.account.browser_documents import BrowserDocuments
@@ -19,13 +19,12 @@ from ...core.media.ports import RtpPortPool
 from ...drivers.sip.streams import PermanentMediaStreams
 from ...pbx.account.phone_endpoint import PhoneEndpoint
 from .services import RuntimeServices
-from .phone_commands import PhoneDispatcher
-from .phone_commands import DocumentCommandResult
+from .phone_commands import DocumentCommandResult, PhoneDispatcher
 from .command_receipts import CommandReceipts
 from .ports import AutomationCommands, NativeDeviceLookup, PagingCommands, PhonebookRuntimePort
 
 if TYPE_CHECKING:
-    from ..composition.phone_callback import SipPhoneCallback
+    from .phone_commands import OriginateRequest, PhoneActionResult, PhoneHandle
     from .phone_profile_catalog import PhoneProfileCatalog
     from ...pbx.plan.plan import Plan
     from ...pbx.dial.forward_plan import ForwardAdmission
@@ -62,7 +61,7 @@ class VoipStackRuntime:
     trunk_stop_task: asyncio.Task[Any] | None = None
     plan: Plan | None = None
     forwarding: ForwardAdmission | None = None
-    phone_callback: SipPhoneCallback | None = None
+    phone_callback: Callable[[ServiceCall, PhoneHandle, OriginateRequest], Awaitable[PhoneActionResult]] | None = None
     pickup_route: PickupRouting | None = None
     parking_route: ParkReturnRouting | None = None
     queue_route: QueueRouting | None = None

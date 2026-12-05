@@ -342,7 +342,7 @@ def compose_call_routing(
     admission = bind_forward_admission(route_runtime, calls)
     from .phone_callback import SipPhoneCallback
 
-    integration.phone_callback = SipPhoneCallback(integration, dialer, admission)
+    integration.phone_callback = SipPhoneCallback(integration, dialer, admission).originate
     from custom_components.voip_stack.ha.composition.pickup import PickupRoute
 
     integration.pickup_route = PickupRoute(admission)

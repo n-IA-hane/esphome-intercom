@@ -220,7 +220,6 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
 @pytest.fixture
 async def lab(hass, monkeypatch, socket_enabled):
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack
-    from custom_components.voip_stack.ha.automation import automation_originate as module
     from custom_components.voip_stack.ha.services import services
     from custom_components.voip_stack.ha.automation import automation_call
     from custom_components.voip_stack.ha.composition import voicemail
@@ -645,7 +644,6 @@ async def test_busy_or_unanswered_peer_releases_call_without_tts(lab, monkeypatc
 
 @pytest.mark.parametrize("late_answer", [False, True])
 async def test_no_answer_policy_retargets_outgoing_announcement_without_replacing_session(lab, monkeypatch, late_answer):
-    from functools import partial
     from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
     from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
@@ -684,7 +682,6 @@ async def test_no_answer_policy_retargets_outgoing_announcement_without_replacin
 
 @pytest.mark.parametrize("outcome", ["busy", "timeout", "cancel"])
 async def test_retarget_failure_or_cancellation_releases_both_attempts(lab, monkeypatch, outcome):
-    from functools import partial
     from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
     from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 
@@ -1007,7 +1004,6 @@ async def test_outgoing_announcement_owns_rtp_port_before_invite_and_reuses_it(l
 
 
 async def test_outgoing_rtp_bind_failure_releases_call_and_allows_retry(lab, monkeypatch):
-    from custom_components.voip_stack.ha.media import media_ports
 
     def unavailable(_port):
         raise OSError("RTP socket unavailable")

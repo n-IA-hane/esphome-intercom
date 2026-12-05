@@ -105,7 +105,7 @@ class SipAccountPhoneAdapter:
         callback = require_runtime_data(call.hass).phone_callback
         if callback is None:
             raise ServiceValidationError("Phone routing is unavailable")
-        return await callback.originate(call, phone, request)
+        return await callback(call, phone, request)
 
     async def forward(self, phone, *, call, selection=None):
         await _forward_native_phone(phone, call, selection=selection)

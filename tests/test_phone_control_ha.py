@@ -156,7 +156,7 @@ async def test_native_origination_remains_selected_when_callback_is_available(ma
     advertised = next(service for service in native.services.values() if service.name == "start_call_on_line")
     _async_register_service(lab.hass, native, native.device_info, advertised)
     callback = AsyncMock(side_effect=AssertionError("The native action must not become a callback"))
-    monkeypatch.setattr(lab.runtime, "phone_callback", SimpleNamespace(originate=callback))
+    monkeypatch.setattr(lab.runtime, "phone_callback", callback)
     call = ServiceCall(lab.hass, "voip_stack", "call", {
         "device_id": lab.device.id, "destination": "Kitchen", "send_video": False,
         "receive_video": False,
@@ -375,7 +375,6 @@ async def test_esphome_control_requires_the_explicit_native_action(
 async def test_esphome_hangup_terminates_owned_pbx_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack.ha.composition import endpoint_lifecycle
     from custom_components.voip_stack.ha.sip import endpoint_termination
     from custom_components.voip_stack.ha.services import phone_control
     from custom_components.voip_stack.pbx.call.termination import TerminationIntent, TerminationInitiator

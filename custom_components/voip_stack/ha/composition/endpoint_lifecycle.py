@@ -7,18 +7,13 @@ import logging
 
 from homeassistant.core import HomeAssistant
 
-from ..runtime.entry import (
-    require_runtime_data,
-)
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.task_runtime import create_deferred_task
+from ..runtime.entry import require_runtime_data
 from ..runtime.services import ServicePhase
+from ..runtime.tasks import _cancel_runtime_tasks
 
 _LOGGER = logging.getLogger(__name__)
-
-
-
-from ..runtime.tasks import _cancel_runtime_tasks
 
 
 async def async_stop_sip_endpoint(hass: HomeAssistant) -> None:

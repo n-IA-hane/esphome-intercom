@@ -279,7 +279,7 @@ async def test_first_callback_offer_already_has_the_requested_video_directions(l
 
     caller, target = lab.phones
     caller.auto_answer = False
-    lab.runtime.phone_callback.dialer.config[CONF_SIP_VIDEO] = True
+    integration_services(lab.hass).get("endpoint_dialer").config[CONF_SIP_VIDEO] = True
     result = await _start(lab, send_video=send, receive_video=receive)
     session = lab.calls.get_session(result["call"]["call_id"])
     await asyncio.wait_for(caller.invited.wait(), 2)
