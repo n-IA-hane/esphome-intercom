@@ -12,17 +12,18 @@ from uuid import uuid4
 import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack.ha.automation import automation_routing
 from custom_components.voip_stack.ha.composition import automation_dial
 from custom_components.voip_stack.ha.directory.application_targets import async_prepare_application_calls
+from custom_components.voip_stack.ha.services import service_handlers, services
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
-from custom_components.voip_stack.ha.automation import inbound as route_automation
 from custom_components.voip_stack.pbx.plan.peer import Peer
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
-from .test_automation_originate_ha import lab as lab, PHONE_PASSWORD, assert_call_resources_released
+from custom_components.voip_stack.trigger import VoipCallTrigger
+from .test_automation_originate_ha import lab as lab, PHONE_PASSWORD, assert_call_resources_released, register_shared_phone
 
 pytestmark = pytest.mark.ha
 
@@ -70,27 +71,40 @@ async def originate(lab, preparation):
 
 
 @pytest.mark.parametrize("when", ["after_prepare", "during_route_window"])
-async def test_prepared_paging_dials_current_contact_after_registration_moves(lab, monkeypatch, when):
+async def test_prepared_paging_dials_current_contact_after_registration_moves(lab, when):
     preparation = await prepared_call(lab)
     old_address = lab.phones[0].transport.get_extra_info("sockname")
     new_address = lab.phones[1].transport.get_extra_info("sockname")
 
     async def rebind():
         await register_contact(lab, contact="*", address=old_address, expires=0)
-        await register_contact(lab, contact=f"<sip:bedroom0@{new_address[0]}:{new_address[1]}>",
-                               address=new_address, expires=120)
+        await register_shared_phone(lab, 0, network=True, peer=lab.phones[1])
 
+    tasks = []
+    detach = None
     if when == "during_route_window":
-        monkeypatch.setattr(automation_routing, "has_native_route_window", lambda *_: True)
-        async def decide(**_kwargs):
-            await asyncio.sleep(0)
+        await services.async_register_services(lab.hass, {"route": service_handlers._handle_sip_route_service})
+
+        async def move_and_resume(call, context):
             await rebind()
-            return route_automation.AutomationRoute()
-        monkeypatch.setattr(route_automation, "request_route_override", decide)
+            await lab.hass.services.async_call("voip_stack", "route", {
+                "action": "default", "call_id": call["call_id"], "expected_generation": call["generation"],
+            }, blocking=True, context=context)
+
+        def on_route(payload, _description, context):
+            task = lab.hass.async_create_task(move_and_resume(payload["call"], context))
+            tasks.append(task)
+            return task
+
+        trigger = VoipCallTrigger(lab.hass, TriggerConfig("voip_stack.route_requested", options={"caller": "Announcement"}))
+        detach = await trigger.async_attach_runner(on_route)
     else:
         await rebind()
-    token = await originate(lab, preparation)
+    token = None
     try:
+        token = await originate(lab, preparation)
+        await asyncio.gather(*tasks)
+        assert len(tasks) == int(when == "during_route_window")
         assert not lab.phones[0].invites
         assert len(lab.phones[1].invites) == 1
         actual = sip.parse_sip_uri(lab.phones[1].invites[0].uri)
@@ -98,7 +112,11 @@ async def test_prepared_paging_dials_current_contact_after_registration_moves(la
         endpoint = lab.runtime.endpoints.by_username("bedroom0")
         assert endpoint.active_call_id == token["call_id"]
     finally:
-        await lab.calls.terminate_call_wait(token["call_id"], intent=legacy_intent_from(TerminationIntent, "test_done"))
+        if detach is not None:
+            detach()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if token is not None:
+            await lab.calls.terminate_call_wait(token["call_id"], intent=legacy_intent_from(TerminationIntent, "test_done"))
     assert_call_resources_released(lab)
 
 

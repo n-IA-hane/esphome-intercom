@@ -5,7 +5,9 @@ from __future__ import annotations
 from ...drivers.ws.participants import find_document_participant
 
 
-from ..sip.trunk_access import admit_selection
+from ..automation.routing_automation import (
+    admit_outgoing_route_choice, prepare_outgoing_route_request, request_route_window,
+)
 
 from functools import partial
 from dataclasses import dataclass, replace
@@ -158,35 +160,24 @@ async def _async_resolve_browser_call_route(
     dialed_target = target
     routing_call_id = None
     explicit_route = False
-    from ..automation.automation_routing import RouteRequest, has_native_route_window
-
-    identity = RouteRequest("", local_name, target,
-        source_account_username=str(getattr(browser_endpoint, "username", "") or ""),
+    username = str(getattr(browser_endpoint, "username", "") or "")
+    identity = prepare_outgoing_route_request(hass, route,
+        destination=target, caller_name=local_name, source_account_username=username,
         source_extension=str(getattr(browser_endpoint, "extension", "") or ""),
-        caller_number=str(getattr(browser_endpoint, "extension", "") or getattr(browser_endpoint, "username", "") or local_name),
-        caller_name=local_name, called_number=str(getattr(route.entry, "number", "") or target),
-        outbound_trunk_id=trunk_selection.identity)
-    if has_native_route_window(hass, identity, route):
-        from ...core.sip import make_call_id
-
-        identity = replace(identity, call_id=make_call_id("ha"))
-        from types import SimpleNamespace
-        from ..automation.inbound import request_route_override
-
+        fallback_number=username or local_name, trunk_id=trunk_selection.identity)
+    if identity is not None:
         if getattr(browser_endpoint, "active_call_id", ""):
             raise _service_error("this phone already has an active call", "phone_busy", phone=local_name)
         registry = _call_registry(hass)
         session = registry.upsert(identity.call_id, state=CallState.CONNECTING.value, owner="router",
-            caller=local_name, callee=target, route_kind=route.action.value,
+            caller=local_name, callee=route.target or target, route_kind=route.action.value,
             endpoint_id=endpoint_id, source_endpoint_id=endpoint_id, session_device_id=source_device_id,
             caller_number=identity.caller_number, caller_name=local_name, called_number=identity.called_number,
             direction="outgoing", ingress="extension", dialed_target=dialed_target,
             outbound_trunk_id=trunk_selection.identity)
         routing_scope.update(session=session, control=session.control)
         _bind_service_call_controller(registry, session.call_id, call)
-        override = await request_route_override(runtime=SimpleNamespace(hass=hass, ha_peer_name=lambda _: local_name),
-            invite=identity, decision=route, authenticated_account=True, caller_is_trusted_endpoint=True,
-            automation_routing_enabled=True, trunk_invite=False, native_override=True)
+        override = await request_route_window(hass, session, invite=identity, decision=route)
         if override.action in {"decline", "busy", "cancel"}:
             raise _service_error("The routing automation declined this call", "phone_unavailable", phone=target)
         if override.trunk_id:
@@ -206,8 +197,7 @@ async def _async_resolve_browser_call_route(
             raise _service_error("The routing entry changed during admission", "call_changed_during_operation", call_id=session.call_id)
         if (target, trunk_selection.identity) != destination_scope:
             route = plan.lookup(target, contacts, source_endpoint_id=endpoint_id, trunk_id=trunk_selection.identity)
-        route = replace(route, ringing_timeout=override.ringing_timeout)
-        route = admit_selection(hass, override.selection, route)
+        route = admit_outgoing_route_choice(hass, route, override)
         routing_call_id = session.call_id
     from ...pbx.plan.targets import resolve_phone_target
 

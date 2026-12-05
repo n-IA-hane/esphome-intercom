@@ -31,6 +31,9 @@ pytestmark = pytest.mark.ha
 @pytest.fixture
 async def browser_route_lab(trunks, monkeypatch, hass_admin_user):
     lab = trunks
+    # Both providers in this routing fixture answer only L16/16000.
+    for config in lab.runtime.trunk_configs.values():
+        config["trunk_audio_codecs"] = ["L16"]
     applications = tuple(
         row for row in lab.roster
         if row.metadata.get("virtual_endpoint") == "automation"
@@ -126,9 +129,12 @@ async def test_browser_native_cid_and_weekday_choose_outbound_line_before_sip(br
         assert len(snapshots) == 1
         assert snapshots[0]["caller_number"] == "351123456"
         assert snapshots[0]["ingress"] == "extension"
+        assert snapshots[0]["source_account_username"] == source.username
+        assert snapshots[0]["source_extension"] == source.extension
         call_id = snapshots[0]["call_id"]
-        assert session.call_id == call_id
-        wire_id = lab.phones[index].invites[-1].header("Call-ID")
+        assert (session.call_id, session.generation) == (call_id, snapshots[0]["generation"])
+        invite, = lab.phones[index].invites
+        wire_id = invite.header("Call-ID")
         assert any(leg.sip_call_id == wire_id for leg in session.legs.values())
         assert not lab.phones[1 - index].invites
         assert session.policy.outbound_trunk_id == ("work" if index else "home")
@@ -214,7 +220,14 @@ async def test_application_caller_uses_the_same_native_window_before_its_sip_leg
         await dial(lab, context, destination="External")
         await asyncio.gather(*tasks)
         assert len(snapshots) == 1
-        assert lab.phones[1].invites[-1].header("Call-ID") == snapshots[0]["call_id"]
+        session, = lab.calls.sessions.values()
+        assert snapshots[0]["source_extension"] == configured.extension
+        assert snapshots[0]["caller_number"] == configured.extension
+        assert snapshots[0]["caller_name"] == configured.display_name
+        assert (session.call_id, session.generation) == (snapshots[0]["call_id"], snapshots[0]["generation"])
+        invite, = lab.phones[1].invites
+        assert invite.header("Call-ID") == session.call_id
+        assert b"m=video" not in invite.body
         assert not lab.phones[0].invites
     finally:
         if lab.calls.sessions:

@@ -1,18 +1,49 @@
 """One automation decision window per stage on the existing call generation."""
 
-from ...pbx.call.pending_route import PendingRoute
+from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import time
+from typing import TYPE_CHECKING
 
+from ...core.sip import make_call_id
 from ...pbx.call.activity import CallActivityKind
-from .automation_routing import route_window_snapshot
-from ..runtime.entry import call_runtime_artifacts as call_registry
-from ...pbx.plan.route_precedence import RouteProposalWindow
+from ...pbx.call.pending_route import PendingRoute
 from ...pbx.call.route_selection import RouteChoice
+from ...pbx.plan.route_precedence import RouteProposalWindow
+from ..runtime.entry import call_runtime_artifacts as call_registry
 from ..runtime.entry import registration_data
+from ..sip.trunk_access import admit_selection
+from .automation_routing import RouteRequest, has_native_route_window, route_window_snapshot
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from ...pbx.plan.routing import RouteDecision
 
 SIP_ROUTE_DECISION_TIMEOUT = 1.5
+
+
+def prepare_outgoing_route_request(
+    hass: HomeAssistant, decision: RouteDecision, *, destination: str, caller_name: str,
+    source_account_username: str, source_extension: str, fallback_number: str, trunk_id: str,
+) -> RouteRequest | None:
+    """Allocate a logical Call-ID only for a matching native route trigger."""
+    request = RouteRequest("", caller_name, destination,
+        caller_number=source_extension or fallback_number, caller_name=caller_name,
+        called_number=str(getattr(decision.entry, "number", "") or destination),
+        source_account_username=source_account_username, source_extension=source_extension,
+        outbound_trunk_id=trunk_id)
+    if not has_native_route_window(hass, request, decision):
+        return None
+    return replace(request, call_id=make_call_id("ha"))
+
+
+def admit_outgoing_route_choice(
+    hass: HomeAssistant, decision: RouteDecision, choice: RouteChoice,
+) -> RouteDecision:
+    """Check the selected destination and apply its ringing budget to the final route."""
+    return admit_selection(hass, choice.selection, replace(decision, ringing_timeout=choice.ringing_timeout))
 
 
 async def request_route_window(hass, session, *, invite=None, decision=None,

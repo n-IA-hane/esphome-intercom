@@ -6,6 +6,9 @@ from ...pbx.call.pending_route import PendingRoute
 
 from ...pbx.plan.directory import DirectoryService
 from ..sip.trunk_access import admit_selection
+from ..automation.routing_automation import (
+    admit_outgoing_route_choice, prepare_outgoing_route_request, request_route_window,
+)
 
 from ...drivers.sip import calls as sip_calls
 
@@ -172,32 +175,20 @@ async def _async_originate_application_call(
     initial_route = resolve_route(destination, entries)
     routing_call_id = None
     explicit_route = False
-    from ..automation.automation_routing import RouteRequest, has_native_route_window
-
     from ...pbx.plan.directory_aliases import directory_account_username
-    identity = RouteRequest("", source.display_name, destination,
-        source_account_username=directory_account_username(source),
-        source_extension=source.extension,
-        caller_number=source.extension or source.id, caller_name=source.display_name,
-        called_number=str(getattr(initial_route.entry, "number", "") or destination),
-        outbound_trunk_id=trunk_selection.identity)
-    if has_native_route_window(hass, identity, initial_route):
-        from ...core.sip import make_call_id
-
-        identity = replace(identity, call_id=make_call_id("ha"))
-        from types import SimpleNamespace
-        from ..automation.inbound import request_route_override
-
+    identity = prepare_outgoing_route_request(hass, initial_route,
+        destination=destination, caller_name=source.display_name,
+        source_account_username=directory_account_username(source), source_extension=source.extension,
+        fallback_number=source.id, trunk_id=trunk_selection.identity)
+    if identity is not None:
         routing_session = registry.upsert(identity.call_id, state=CallState.CONNECTING.value, owner="router",
-            caller=source.display_name, callee=destination, route_kind=initial_route.action.value,
+            caller=source.display_name, callee=initial_route.target or destination, route_kind=initial_route.action.value,
             caller_number=identity.caller_number, caller_name=identity.caller_name,
             source_automation=source.id, direction="outgoing", ingress="extension",
             outbound_trunk_id=trunk_selection.identity)
         on_preliminary(routing_session)
         registry.bind_controller(routing_session.call_id, context=call.context)
-        override = await request_route_override(runtime=SimpleNamespace(hass=hass, ha_peer_name=lambda _: source.display_name),
-            invite=identity, decision=initial_route, authenticated_account=True, caller_is_trusted_endpoint=True,
-            automation_routing_enabled=True, trunk_invite=False, native_override=True)
+        override = await request_route_window(hass, routing_session, invite=identity, decision=initial_route)
         if override.action in {"decline", "busy", "cancel"}:
             raise ServiceValidationError("The routing automation declined this call")
         if override.trunk_id:
@@ -206,8 +197,7 @@ async def _async_originate_application_call(
             destination = override.destination
             explicit_route = True
         peers, entries = application_call_routes(hass, preparation)
-        initial_route = replace(resolve_route(destination, entries), ringing_timeout=override.ringing_timeout)
-        initial_route = admit_selection(hass, override.selection, initial_route)
+        initial_route = admit_outgoing_route_choice(hass, resolve_route(destination, entries), override)
         routing_call_id = routing_session.call_id
     resolved = resolve_phone_target(
         decision=initial_route, endpoint_registry=runtime.endpoints,
