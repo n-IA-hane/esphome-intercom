@@ -42,9 +42,10 @@ boundary. See [account registration](ESP_REGISTRATION.md).
 
 Configured local SIP accounts are retained by the PBX as logical endpoints so
 their group membership and settings survive disconnects. Cards expose such an
-account as a callable contact when it is enabled and has a live SIP Contact or
-a saved HA client association. Browser presence describes the available media
-transport; it does not create or remove the account. See
+account as an online contact when it is enabled and has a valid SIP registration
+or a live associated HA document. A saved HA client association alone does not
+keep it online. Browser presence does not create or remove the saved account;
+without a receiving client, routing applies its unavailable rule. See
 [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
 
 Outbound audio/video offers remain video-capable. A standards-compliant answer

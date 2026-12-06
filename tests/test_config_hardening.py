@@ -243,19 +243,49 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
 
     expected_primary = {
         "call": {"device_id", "destination", "send_video", "receive_video", "source_automation", "answer_timeout", "trunk_id"},
-        "answer": {"device_id", "send_video"},
-        "decline": {"device_id"},
-        "hangup": {"device_id"},
-        "forward": {"device_id", "destination", "use_collected_digits", "allow_external_numbers", "on_failure", "trunk_id"},
+        "answer": {"send_video"},
+        "decline": set(),
+        "hangup": set(),
+        "forward": {"destination", "use_collected_digits", "allow_external_numbers", "on_failure", "trunk_id"},
         "select_inbound_destination": {"destination"},
+    }
+    expected_sections = {
+        "call": {"options": {"ha_bridge"}},
+        "answer": {"options": {"accept_video"}, "specific_call": {"device_id", "call_id"}},
+        "decline": {"options": {"status", "reason", "decline_reason"},
+                    "specific_call": {"device_id", "line_id", "call_id", "media_client_id"}},
+        "hangup": {"specific_call": {"device_id", "line_id", "call_id"}},
+        "forward": {"options": {"ringing_timeout"},
+                    "specific_call": {"device_id", "call_id", "expected_state", "expected_sequence"}},
+        "select_inbound_destination": {"options": {"ringing_timeout", "trunk_id"},
+                    "specific_call": {"call_id", "expected_state", "expected_sequence"}},
     }
     for service, primary in expected_primary.items():
         fields = document[service]["fields"]
-        assert set(fields) == {*primary, "advanced"}
-        assert fields["advanced"]["collapsed"] is True
+        sections = expected_sections[service]
+        assert set(fields) == primary | sections.keys()
+        for section, nested in sections.items():
+            assert fields[section]["collapsed"] is True
+            assert set(fields[section]["fields"]) == nested
+        visible = primary | {key for nested in sections.values() for key in nested}
+        assert not {"expected_generation", "call_generation", "dial_id", "attempt_id"} & visible
+        if "specific_call" in sections:
+            assert list(fields)[-1] == "specific_call"
 
-    # Caller-selected dial-out is an explicit routing choice beside collected
-    # input. Technical call identifiers remain in the collapsed section.
+    # Native sections organize the editor only. Existing flat YAML still
+    # carries its captured call identity and generation guards to the backend.
+    schemas = load_service_schemas()
+    guarded = {"call_id": "existing-call", "expected_generation": 7, "dial_id": 3}
+    compiled = yaml.safe_load(yaml.safe_dump({"action": "voip_stack.answer", "data": guarded}))
+    validated = schemas["answer"](compiled["data"])
+    assert all(validated[key] == value for key, value in guarded.items())
+    for service in ("call", "answer", "decline", "hangup", "forward", "select_inbound_destination"):
+        payload = {"destination": "Kitchen"} if service in {"call", "forward", "select_inbound_destination"} else {}
+        if service == "select_inbound_destination":
+            payload["call_id"] = "existing-call"
+        with pytest.raises(vol.Invalid):
+            schemas[service]({**payload, "specific_call": {"call_id": "existing-call"}})
+
     external = document["forward"]["fields"]["allow_external_numbers"]
     assert external["default"] is False
     assert external["selector"] == {"boolean": {}}

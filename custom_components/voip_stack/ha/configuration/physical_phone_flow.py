@@ -61,10 +61,6 @@ class _PhysicalKeyRowsSelector(ObjectSelector):
         return serialized
 
 
-def _slot(value):
-    return physical_slot(value)
-
-
 def _ordered_keys(rows, anchors, caps):
     """Map the submitted order onto existing positions and any compatible new ones."""
     explicit = [int(key["slot"]) for key in (*rows, *anchors) if "slot" in key]
@@ -413,7 +409,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         lines = []
         ordered, anchored, origins = [], [], set()
         for raw in raw_lines:
-            line = {"slot": _slot(raw.get("slot")), "transport": str(raw.get("transport") or "udp").lower()}
+            line = {"slot": physical_slot(raw.get("slot")), "transport": str(raw.get("transport") or "udp").lower()}
             if line["transport"] not in PHYSICAL_LINE_TRANSPORTS:
                 raise ValueError("invalid_phone_transport")
             device = raw.get("account_device")
@@ -438,15 +434,15 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 origins.add(origin)
             slot = raw.get("slot", origin)
             if slot is not None:
-                key["slot"] = _slot(slot)
+                key["slot"] = physical_slot(slot)
             line = raw.get("line")
             if line is None and len(bound_lines) == 1:
                 line = next(iter(bound_lines))
-            if not line or _slot(line) not in bound_lines:
+            if not line or physical_slot(line) not in bound_lines:
                 # A second SIP line may have been added in the same submission.
                 self._draft["lines"] = lines
                 raise ValueError("phone_key_line_required")
-            key["line"] = _slot(line)
+            key["line"] = physical_slot(line)
             key["function"] = self._functions.get(key.get("function"), key.get("function"))
             device, other = raw.get("target_device"), key.get("target")
             if device:

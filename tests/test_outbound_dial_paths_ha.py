@@ -104,17 +104,17 @@ async def test_inbound_bridge_returns_180_before_shared_attempt_completes(
     trunks, observe_attempt, end
 ):
     lab = trunks
-    from custom_components.voip_stack.ha.configuration.store import config_entry
-    entry = config_entry(lab.hass)
-    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
     phone = lab.phones[0]
     phone.auto_answer = False
     port = phone.transport.get_extra_info("sockname")[1]
+    uri = f"sip:independent@127.0.0.1:{port}"
+    lab.roster.append(await phone.static_entry(lab, uri, user="independent"))
+    lab.runtime.directory.replace(lab.roster)
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     config = normalized_trunk_config({
         "trunk_enabled": True, "trunk_register": False, "trunk_options_interval": 0,
         "trunk_server": "127.0.0.42", "trunk_allowed_ips": ["127.0.0.42/32"],
-        "trunk_inbound_default_target": f"sip:independent@127.0.0.1:{port}",
+        "trunk_inbound_default_target": uri,
     })
     provider = SipTrunkClient(config=trunk_client_config(config), local_ip=listener[0],
         local_sip_port=listener[1], trunk_id="attempt-provider")

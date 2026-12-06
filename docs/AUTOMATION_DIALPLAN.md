@@ -34,6 +34,12 @@ its context for the following actions. You do not need a copied Call-ID for
 these ordinary sequences. The advanced examples later explain explicit
 selection, concurrency and routing decisions when you need them.
 
+The action editor keeps manual phone and call selection in the closed
+**Specific call** section. Leave it empty for a native VoIP call trigger.
+Options that change the action itself have their own sections; the Phone
+target remains visible when starting a call or changing a saved setting.
+Existing flat YAML fields, including generation guards, remain supported.
+
 A call-control action can override the default for its own call. A notification
 alone does not take ownership or disable the phone's normal fallback.
 
@@ -1219,13 +1225,14 @@ caller, receiving phone, key and source side.
 **Wait for keypad input** accepts the caller's input on its Automation contact.
 By default it collects a complete sequence, up to 32 digits, and finishes after
 a three-second pause. No `#` is required: `1` followed by a pause is `1`, and
-`111` followed by a pause is `111`. **Input options** lets you change the pause
+`111` followed by a pause is `111`. **Options** lets you change the pause
 or maximum length and optionally select an end key. Setting the maximum to one
 makes a single-key choice immediate. An explicitly selected end key is excluded
 from the result; pressing it before any digits produces an empty string.
 The pause returns the existing timeout result with any collected digits.
-**Time between digits** (`inter_digit_timeout`, in seconds) restarts following
-each digit. The total `timeout` remains an absolute limit. For an
+**Pause between digits** (`inter_digit_timeout`, in seconds) restarts following
+each digit. **Optional end key** is a separate choice of `#` or `*`; it is not
+another typing timeout. The total `timeout` remains an absolute limit. For an
 extension menu, use the [complete Welcome recipe](#build-a-small-keypad-menu).
 It forwards collected digits even when the wait ends with `timeout`, so an
 inter-digit gap does not discard a valid extension.
@@ -1928,6 +1935,11 @@ setting or rewrite your automations.
 
 For example, let the reception phone use the provider during opening hours,
 while keeping internal calls available all day.
+
+For a fixed setting, open the SIP account configuration, expand **Outgoing
+caller ID** and change **Can call external numbers**. It applies to the
+account's browsers, SIP handsets and ESP clients. The former External calls
+switch is retired; scheduled rules keep using the same action below.
 
 1. Create an ordinary automation with your time, presence or other HA trigger.
 2. Add action **VoIP Stack: Set external call access**.

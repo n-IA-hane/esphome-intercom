@@ -105,7 +105,7 @@ int main(){
  // HA groups and services intentionally have no endpoint subscription.
  // Their absence of BLF data must not become a visible phone status.
  phone.contact.auto_blf=false;
- for (auto kind : {ContactKind::GROUP,ContactKind::AUTOMATION}) {
+ for (auto kind : {ContactKind::GROUP,ContactKind::AUTOMATION,ContactKind::SERVICE}) {
   phone.contact.kind=kind;
   row=output(BlfState::UNKNOWN,PresenceState::UNKNOWN,false);
   assert(row.detail.empty()&&row.trailing.empty()&&!row.blink&&row.action==0);

@@ -172,9 +172,9 @@ def _dialer(
     reused = Mock(return_value=True)
     resolver = Mock(spec=endpoint_routing.EndpointRouteResolver)
     resolver.route.side_effect = partial(endpoint_routing.resolve_ha_router, trunk_ready=False)
-    resolver.is_local_listener_uri.side_effect = partial(endpoint_routing.is_local_listener_uri,
-        local_ip="127.0.0.1", sip_port=5060)
-    resolver.logical_endpoint.return_value = None
+    resolver.hass = SimpleNamespace()
+    resolver.local_ip, resolver.sip_port = "127.0.0.1", 5060
+    monkeypatch.setattr(endpoint_dialing, "logical_endpoint_for_member", lambda *_args: None)
     dialer = endpoint_dialing.EndpointDialer(
         hass=SimpleNamespace(),
         local_ip="127.0.0.1",

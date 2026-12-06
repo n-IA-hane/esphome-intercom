@@ -172,9 +172,20 @@ def test_cn_is_auxiliary_and_new_primary_codecs_do_not_change_saved_defaults():
     encoder = payload.RtpPayloadEncoder(primary, send_formats=(primary, cn), match_received_codec=True)
     assert not encoder.follow_received(cn) and encoder.fmt == primary
     optional = RtpPcmFormat(4, "G723", 8000, 1, 30)
-    assert policy.CodecPolicy().audio_formats((optional, primary, cn)) == (primary,)
+    assert policy.CodecPolicy.from_config({}).audio_formats((optional, primary, cn)) == (primary,)
     with pytest.raises(ValueError, match="primary"):
         policy.CodecPolicy.from_config({"trunk_audio_codecs": ["CN"]})
+
+
+def test_automatic_codec_filter_keeps_declared_optional_and_auxiliary_mappings():
+    primary = RtpPcmFormat(0, "PCMU", 8000, 1, 20)
+    optional = RtpPcmFormat(4, "G723", 8000, 1, 30)
+    cn = RtpPcmFormat(13, "CN", 8000, 1, 20)
+    automatic = policy.CodecPolicy()
+    assert automatic.audio is None
+    assert automatic.audio_formats((optional, primary, cn)) == (optional, primary, cn)
+    assert registry.CODECS["CN"].auxiliary
+    assert not registry.CODECS["G723"].auxiliary
 
 
 def test_rtp_envelopes_use_codeword_quanta_and_tagged_frame_sizes():

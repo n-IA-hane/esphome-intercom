@@ -22,11 +22,11 @@ video offer later, too.
 
 To accept incoming calls from a local device that cannot use a SIP account,
 add a [static trunk](#static-trunk-without-register) for that device. For
-example, choose **Add SIP trunk**, clear **Register the trunk**, set **Trunk
-server** to the door station's address and select its **Trunk SIP transport**.
-In **Allowed incoming IP addresses**, enter the door station's single IP,
-such as `192.0.2.45/32`. Choose its **Incoming call handling** and **Fallback
-destination**. Use an IPv6 `/128` for one IPv6 device, or a restricted subnet
+example, choose **Add SIP trunk**, clear **Register with the provider** and press
+**Next**. Set **Provider server** to the door station's address and choose its
+**Connection type** in **Connection**. In **Incoming calls > Trusted incoming
+addresses**, enter the door station's single IP, such as `192.0.2.45/32`.
+Choose its **Incoming call destination**. Use an IPv6 `/128` for one IPv6 device, or a restricted subnet
 only when all its signaling peers should share that trunk's routing policy.
 This works with a local device without a provider subscription. The first
 trunk proposes becoming the outgoing default. Clear **Use as the default
@@ -100,23 +100,37 @@ it; the main integration's Reconfigure flow no longer contains provider settings
 ![Add a named SIP trunk](images/pbx-add-trunk-dark.png)
 
 The screenshot shows adding an additional line to an existing installation.
-Give the line a name, such as Home or Work, and choose **Register the trunk** if
+Give the line a name, such as Home or Work, and choose **Register with the provider** if
 the provider requires account registration. **Use as the default outgoing
 trunk** is initially checked for the first trunk and is editable for every
 line. Unchecking the current default clears that selection; editing a different
-line unchecked leaves the selected default alone. The following step asks for
-trunk details:
+line unchecked leaves the selected default alone. Press **Next** to enter
+**Provider server**, **SIP username**, **SIP password** and **Incoming call
+destination**. These common fields remain visible. Other settings start closed:
 
-- transport: `udp` or `tcp`; `tls` is available for registered trunks
-- server, port and optional domain
-- username, optional auth username and password
-- REGISTER expiration when registration is enabled
-- allowed incoming IP addresses, or an authenticated incoming account binding
-- outgoing caller identity policy and optional generic trunk number/name
-- optional outbound proxy
-- allowed audio codecs and video codecs for this line
-- inbound default target
-- optional experimental automation routing override
+| Section | Settings |
+| --- | --- |
+| Connection | UDP/TCP, or TLS for registered trunks; server port, domain, authentication username, registration duration and outbound proxy. |
+| Incoming calls | Called-number rules, trusted incoming addresses, an incoming SIP account binding and the automation routing override. |
+| Caller identity | Keep the caller's identity or use the trunk's outgoing number and name. |
+| Media | Network address handling and permitted audio/video formats. |
+| Advanced | Connection checks and known path-size constraints. |
+
+UDP and port 5060 are the starting defaults. Leave domain and authentication
+username empty to use the provider server and SIP username. Change them only
+when the provider requires it. When editing a saved trunk, the password field
+starts blank: leave it blank to keep the existing password, including any
+spaces. A new registered trunk still needs a password. A validation error opens
+the affected section so it can be corrected before saving.
+
+Turning **Enable this connection** off saves the disabled line from the first page;
+it does not open the connection-details step.
+
+<img src="images/pbx-trunk-details.png" width="580" alt="Native trunk draft with provider credentials and incoming destination above five closed settings sections"/>
+
+_Actual native Home Assistant LAB draft. Provider credentials are empty and the
+incoming destination is a LAB account. The draft was closed without saving or
+starting a provider connection._
 
 Registered trunks are tested before saving. A failed registration leaves the
 previous saved configuration and working connection intact. A successful edit
@@ -140,8 +154,8 @@ closes the owned registrations before releasing their transports.
 
 ### Choose codecs for each trunk
 
-Open the named trunk's configuration and edit **Allowed audio codecs** and **Allowed video
-codecs**. These selections apply to incoming and outgoing calls on that line.
+Open the named trunk's configuration, expand **Media** and edit **Allowed audio
+formats** and **Allowed video formats**. These selections apply to incoming and outgoing calls on that line.
 Each trunk has independent settings; local ESP and browser calls keep their
 own capabilities.
 
@@ -212,7 +226,7 @@ and TLS trunks keep their configured transport. [Transport diagnostics](troubles
 
 ### Route incoming calls to a particular phone
 
-Select the receiving phone under **Fallback destination**, for example
+Select the receiving phone under **Incoming call destination**, for example
 `Bedroom`. The selector includes native VoIP Stack devices and their entities,
 as well as configured phone and contact names. You can also enter a group,
 extension, account name or SIP URI manually. Select the actual Home Assistant
@@ -297,7 +311,7 @@ HA; calls made directly to another device IP bypass these rules.
 
 ### Static trunk without REGISTER
 
-Disable **Register the trunk** when the other PBX or provider routes calls to a
+Disable **Register with the provider** when the other PBX or provider routes calls to a
 fixed SIP address instead of accepting account registrations. In this mode (UDP or TCP):
 
 1. Set **Trunk server** and **Trunk SIP port** to the destination for outbound calls.
@@ -386,7 +400,7 @@ There is no proprietary intercom compatibility route.
 ## Inbound routing
 
 Provider inbound calls arrive at HA's SIP endpoint and use the shared phonebook
-as their default dial plan. **Fallback destination** accepts a phonebook name,
+as their default dial plan. **Incoming call destination** accepts a phonebook name,
 extension, group, registered SIP phone, Assist extension, SIP URI or routable
 number. Select the actual HA phone by its displayed name.
 
@@ -407,8 +421,9 @@ menu or digit-collection delay.
 
 The trunk and its Automation contact are separate native HA service devices.
 Choose the destination in the trunk form, then handle that contact's call in
-an automation if needed. Less common transport and timing controls stay in
-the forms' collapsed **Advanced** sections; a greeting does not require them.
+an automation if needed. Connection, incoming-number and media settings have
+their own collapsed sections. Call-handling actions put manual call selection
+under **Specific call**; a native VoIP trigger supplies its call automatically.
 
 Routing events distinguish the incoming number identities from the current
 destination. `caller_number` retains the incoming SIP From user.

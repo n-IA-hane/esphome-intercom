@@ -256,9 +256,10 @@ video in the popup too.
 
 Browser and Companion media require a running HA frontend, a secure context and
 media permissions. Mobile systems can suspend background clients. An enabled
-SIP account with a saved HA association remains callable and follows its
-no-answer rules without an open card. Actual browser audio and auto-answer need
-an active receiving client.
+SIP account is online while it has a valid SIP registration or a live associated
+HA page. A saved card or popup selection alone does not keep a closed browser
+online. With no receiving client, the account follows its unavailable rule;
+a present client that does not answer follows its no-answer rule.
 Companion uses its WebView, not a native operating-system telephone channel.
 See [popup setup](docs/USER_GUIDE.md#receive-calls-over-other-home-assistant-views)
 and [actionable notifications](docs/AUTOMATION_DIALPLAN.md#actionable-doorbell-notification).
@@ -437,7 +438,9 @@ or route to an Automation contact named `Welcome` for a greeting and keypad
 menu. The [Welcome recipe](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
 collects `1`, `2` or a full extension, waits for a pause between digits and can
 optionally accept `#`, all within the same call. Trunks have no automatic digit
-collector; technical controls stay in the relevant **Advanced** sections.
+collector. In call-handling actions, **Specific call** stays closed unless you
+need manual testing or want to control a different call. Native VoIP triggers
+already select their own call.
 
 <img src="docs/images/pbx-add-trunk-menu-dark.png" width="640" alt="Add a named SIP trunk from the Home Assistant integration menu"/>
 

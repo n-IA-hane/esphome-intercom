@@ -32,6 +32,7 @@ from ....drivers.sip.outbound_attempts import async_close_outbound_leg, retire_u
 from ....pbx.plan.pbx_routing import unique_group_members as _unique_group_members
 from ....drivers.ws.dial import settle_browser_candidates as _settle_ring_browser_candidates
 from .ring_group_fork import account_offer_outcome, build_ring_group_fork
+from .endpoint_routing import logical_endpoint_for_member
 from ....drivers.sip.dial_participant import group_leg_closer, group_leg_observer
 from ....pbx.dial.pickup_fork import run_pickup_fork
 from ....pbx.dial.route_abort import (
@@ -199,7 +200,7 @@ class ForwardGroup:
                 endpoint_registry=self.endpoints,
                 browser_legs_for_member=self.operation.runtime.browser_legs_for_member,
                 prepare_outbound_leg=self.operation.runtime.prepare_outbound_leg,
-                logical_endpoint_for_member=self.operation.runtime.route_resolver.logical_endpoint,
+                logical_endpoint_for_member=partial(logical_endpoint_for_member, self.operation.runtime.route_resolver.hass),
             )
             from ....pbx.plan.routing import RouteAction
             if self.operation.initial_offers:

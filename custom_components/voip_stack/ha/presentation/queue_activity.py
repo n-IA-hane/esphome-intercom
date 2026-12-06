@@ -74,7 +74,11 @@ def _recorder(hass):
 
 
 def _rows(hass, start, end, *, before=None, ascending=False):
-    """Stream the indexed raw event type in Recorder's own executor/session."""
+    """Adapt Recorder's event schema in its own executor and read-only session.
+
+    This is the sole SQL boundary. Public state history omits the raw event ID
+    needed to page equal timestamps without losing or duplicating occurrences.
+    """
     from homeassistant.components.recorder.db_schema import EventData, Events, EventTypes
     from homeassistant.helpers.recorder import session_scope
     from sqlalchemy import and_, or_, select

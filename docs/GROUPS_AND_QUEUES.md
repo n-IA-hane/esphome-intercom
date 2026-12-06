@@ -12,10 +12,13 @@ Choose a name, an optional numeric extension and the member phones. The group
 has its own configuration subentry and service device. Its internal identity
 stays the same when its name or extension changes.
 
-A group also appears automatically when a phone first declares its name in
-**Ring Group** or **Queues** (**Code** in Italian). Multiple phones declaring the
-same name join the same group. These fields accept new names as well as existing
-suggestions. Separate multiple names with commas. Queue names are limited to 32
+A group also appears when the SIP account configuration explicitly declares a
+new name under **Groups and queues**, or through an explicit firmware/YAML
+declaration. Multiple accounts declaring the same name join the same group.
+Device membership entities and card pickers select existing groups and do not
+create groups from typed text. Their multiple-choice controls need no keyboard
+modifiers; clear the selection to leave all selected groups. Firmware/YAML
+declarations retain comma-separated names. Queue names are limited to 32
 UTF-8 bytes and their declaration list to 240 bytes. Existing HA ring-group
 declarations retain their 255-byte text limit. ESP firmware retains its native
 group limits of 32 bytes per name and 240 bytes per list.

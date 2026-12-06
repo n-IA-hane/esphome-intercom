@@ -4,14 +4,12 @@ HA origination/Plan entry contracts live in test_browser_origination_plan_ha;
 these cases preserve the full codec and camera policy matrix at its real owner.
 """
 
-from tests import media_negotiation_inputs as media_inputs
-
 import asyncio
 
 import pytest
 
 from .browser_outbound_test_inputs import browser_outbound as browser_outbound
-from .voip_phase1_support import sdp
+from .voip_phase1_support import sdp, sip_client
 from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
@@ -76,6 +74,8 @@ async def test_outgoing_peer_video_offer_respects_camera_and_capabilities(
 async def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     browser_outbound, via_trunk, audio_choice, expect_pcm,
 ):
+    if via_trunk:
+        browser_outbound.runtime.trunk_config["trunk_audio_codecs"] = ["OPUS", "G722", "PCMA", "PCMU", "PCM"]
     captured = browser_outbound.capture(metadata={"sip_profile": "dahua", "dahua_audio": audio_choice},
         via_trunk=via_trunk)
     await asyncio.sleep(0)
@@ -83,20 +83,16 @@ async def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     assert captured["supported_send_rtp_formats"] and captured["supported_recv_rtp_formats"]
     assert any(fmt.sample_rate == 16000 and fmt.frame_ms == 20 for fmt in captured["supported_send_formats"])
     assert captured["peer_user_agent"] == ""
-    offer = media_inputs.build_offer_directional(
-        captured["local_ip"], captured["local_ip"], captured["local_rtp_port"],
-        captured["supported_send_formats"], captured["supported_recv_formats"],
-        send_rtp_formats=captured["supported_send_rtp_formats"],
-        recv_rtp_formats=captured["supported_recv_rtp_formats"],
-        include_common_codecs=captured["include_common_codecs"],
-        compatibility=legacy_pcm_compatibility(captured["include_dahua_pcm"]),
-        video_port=captured["local_video_rtp_port"], video_formats=captured["video_formats"],
-        video_direction=captured["video_direction"],
-    )
+    client = sip_client.SipCallClient(**captured)
+    try:
+        client._prepare_initial_offer(delayed_offer=False, audio_direction="sendrecv")
+        offer = client._local_sdp_body
+    finally:
+        await client.close()
     audio = sdp.offered_pcm_formats(offer, optional_mappings=legacy_pcm_compatibility(True).optional_mappings)
     assert any(fmt.encoding == "PCMU" for fmt in audio)
     assert any(fmt.encoding == "PCMA" for fmt in audio)
-    # An unconfigured trunk uses the compressed baseline; a direct explicit
+    # This trunk allows legacy PCM but excludes L16/L24. The direct explicit
     # PCM profile retains its full native catalog, including standard L16.
     assert any(fmt.encoding == "L16" and fmt.sample_rate == 16000 for fmt in audio) is (expect_pcm and not via_trunk)
     assert any(fmt.encoding == "PCM" for fmt in audio) is expect_pcm
@@ -104,6 +100,24 @@ async def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     assert sdp.parse_video_sdp(offer)["direction"] == "recvonly"
     assert "packetization-mode=0" in offer
     assert "profile-level-id=42001f" in offer
+
+
+@pytest.mark.asyncio
+async def test_default_trunk_filter_keeps_declared_dahua_pcm_geometry(browser_outbound):
+    from custom_components.voip_stack.core.codec_policy import DEFAULT_AUDIO_CODECS
+
+    captured = browser_outbound.capture(metadata={"sip_profile": "dahua", "dahua_audio": "pcm"},
+        via_trunk=True)
+    assert captured["codec_policy"].audio == DEFAULT_AUDIO_CODECS
+    client = sip_client.SipCallClient(**captured)
+    try:
+        client._prepare_initial_offer(delayed_offer=False, audio_direction="sendrecv")
+        audio = sdp.offered_pcm_formats(client._local_sdp_body,
+            optional_mappings=legacy_pcm_compatibility(True).optional_mappings)
+    finally:
+        await client.close()
+    assert any(fmt.encoding == "L16" and fmt.sample_rate == 16000 for fmt in audio)
+    assert {"PCMA", "PCMU", "PCM"} <= {fmt.encoding for fmt in audio}
 
 
 @pytest.mark.asyncio

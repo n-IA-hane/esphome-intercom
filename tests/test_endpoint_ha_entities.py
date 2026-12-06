@@ -503,7 +503,9 @@ def test_browser_phone_setting_entities_share_the_service_settings_writer(
     text_entity = endpoint_text.PhoneEndpointSettingText(
         None, endpoint, registry, setting=setting
     )
-    text_entity.hass = object()
+    text_entity.hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_entries=lambda _domain: ())
+    )
     asyncio.run(text_entity.async_set_value("Home, Upstairs"))
 
     conference_switch = endpoint_switch.PhoneEndpointConferenceRingSwitch(

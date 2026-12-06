@@ -53,15 +53,19 @@ class SectionedSchema(vol.Schema):
         return self.flat_schema(values)
 
 
-def phone_route_value(destination, own_targets=()):
+def phone_route_value(destination, own_targets=(), *, choices=None):
     """Keep editor actions distinct from literal directory names and numbers."""
     if destination is None:
-        return _ROUTE_PREFIX + "none"
-    if destination.kind == "hangup":
-        return _ROUTE_PREFIX + "hangup"
-    if destination.kind == "voicemail" and destination.target in own_targets:
-        return _ROUTE_PREFIX + "voicemail"
-    return _ROUTE_PREFIX + json.dumps([destination.kind.value, destination.target], separators=(",", ":"))
+        value = _ROUTE_PREFIX + "none"
+    elif destination.kind == "hangup":
+        value = _ROUTE_PREFIX + "hangup"
+    elif destination.kind == "voicemail" and destination.target in own_targets:
+        value = _ROUTE_PREFIX + "voicemail"
+    else:
+        value = _ROUTE_PREFIX + json.dumps([destination.kind.value, destination.target], separators=(",", ":"))
+    if choices is not None:
+        return next(label for label, canonical in choices.items() if canonical == value)
+    return value
 
 
 def phone_route_destination(value, own_target):
@@ -80,7 +84,7 @@ def phone_route_destination(value, own_target):
     return PhoneDestination("contact", value)
 
 
-def phone_route_selector(destinations, current, own_targets, labels, *, selected_label=None):
+def phone_route_selector(destinations, current, own_targets, labels, *, selected_label=None, choices=None):
     """One native menu for no rule, mailbox, termination or ordinary routing."""
     options = [{"value": _ROUTE_PREFIX + action, "label": labels[action]}
                for action in ("none", "voicemail", "hangup")]
@@ -93,7 +97,31 @@ def phone_route_selector(destinations, current, own_targets, labels, *, selected
         if current.kind == "voicemail":
             label = labels["mailbox_for"].format(name=label)
         options.append({"value": selected, "label": label})
-    return SelectSelector({"options": options, "custom_value": True, "mode": "dropdown"})
+    # HA's custom-value SelectSelector displays the value verbatim, without
+    # resolving its option label. Keep readable values in the form and translate
+    # through this form generation's choices before the existing policy decoder.
+    choices = choices if choices is not None else {}
+    reserved = {row["label"].casefold() for row in options[:3]}
+    counts = {}
+    for row in options[3:]:
+        label = row["label"].casefold()
+        counts[label] = counts.get(label, 0) + 1
+    seen = set()
+    for index, row in enumerate(options):
+        if row["value"] in seen:
+            continue
+        seen.add(row["value"])
+        label = row["label"]
+        if index >= 3 and (label.casefold() in reserved or counts[label.casefold()] > 1):
+            target = phone_route_destination(row["value"], "").target
+            label = f"{label} ({target})"
+        base, suffix = label, 2
+        while label in choices:
+            label = f"{base} ({suffix})"
+            suffix += 1
+        choices[label] = row["value"]
+    return SelectSelector({"options": [{"value": label, "label": label} for label in choices],
+                           "custom_value": True, "mode": "dropdown"})
 
 
 def _group_route_values(*values: object) -> list[str]:

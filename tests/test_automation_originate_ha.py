@@ -89,6 +89,23 @@ class Phone(asyncio.DatagramProtocol):
                   503: "Service Unavailable", 603: "Decline"}[status]
         self.transport.sendto(sip.build_response(status, reason, headers, body), address)
 
+    async def static_entry(self, lab, identity, *, user=None, metadata=None):
+        """Describe this static UDP peer using its actual standard OPTIONS reply."""
+        from custom_components.voip_stack.core import sdp
+        from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+        from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+        host, port = self.transport.get_extra_info("sockname")
+        uri = f"sip:{user or identity}@{host}:{port}"
+        response = await sip_endpoint_manager(lab.hass).async_options(uri, (host, port), "UDP")
+        assert response is not None and response.status_code == 200
+        assert response.header("Content-Type") == "application/sdp"
+        assert response.body == self.capabilities
+        entry = RosterEntry(identity, sip_uri=uri, metadata={**(metadata or {}),
+            "sip_capabilities_known": True, **sdp.options_capabilities(response.body)})
+        assert not entry.sip_contacts.registered
+        return entry
+
     def answer(self):
         request = self.last_request
         if self.final_status != 200:

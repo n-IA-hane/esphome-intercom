@@ -5,10 +5,11 @@ card is closed, and the ESP mirror card edits the same backend settings as a
 softphone card. Direct SIP calls sent to an ESP's IP bypass the HA dial plan.
 Use its HA phonebook route when the backend must apply these rules.
 
-An enabled account remains available when a saved HA card/popup association
-exists, even without an open browser. SIP registrations and HA associations
-contribute to the same availability rule. Use a no-answer rule when no client
-answers. See [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
+An enabled account is online while it has a valid SIP registration or a live
+associated HA page. A saved card or popup selection alone does not keep a
+closed browser online. Without a receiving client, the unavailable rule applies;
+a present client that does not answer reaches the no-answer rule. See
+[accounts and clients](ACCOUNTS_AND_CLIENTS.md).
 
 In the SIP account configuration, open **Incoming calls**. Each rule has one
 menu: **No rule**, **Voicemail**, **End the call**, or a directory destination.

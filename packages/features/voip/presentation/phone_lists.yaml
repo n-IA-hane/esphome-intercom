@@ -17,7 +17,8 @@ defaults:
   _contacts_blf_render: |-
     const auto state = id(phone).get_contact_blf(contact->stable_id(), id(phone).get_contact_account_view(*contact));
     if (!state.available && !contact->auto_blf &&
-        (contact->kind == ContactKind::GROUP || contact->kind == ContactKind::AUTOMATION)) return;
+        (contact->kind == ContactKind::GROUP || contact->kind == ContactKind::AUTOMATION ||
+         contact->kind == ContactKind::SERVICE)) return;
     if (!state.available && !contact->auto_blf &&
         contact->kind == ContactKind::CONTACT && !number.empty()) return;
     if (state.presence == PresenceState::CLOSED &&

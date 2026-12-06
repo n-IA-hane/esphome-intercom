@@ -27,6 +27,8 @@ from ..automation.automation_call import AutomationCall
 from ..automation.automation_context import current_execution
 from ...pbx.dial.dial_fork import DialCandidate, DialDisposition, DialForkController, DialOutcome
 from .routing.endpoint_dialing import OutboundLegPolicy
+from .routing.endpoint_routing import logical_endpoint_for_member
+from ...drivers.sip.listener_address import is_local_listener_uri
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ...pbx.account.endpoint_registry import EndpointBusyError
 from ...pbx.call.session import CleanupStage
@@ -216,7 +218,7 @@ async def _async_originate_application_call(
         if answer_mode:
             from ...pbx.dial.preflight import endpoint_preflight_disposition
 
-            endpoint = resolver.logical_endpoint(target, peers, entries)
+            endpoint = logical_endpoint_for_member(resolver.hass, target, peers, entries)
             disposition = endpoint_preflight_disposition(endpoint, call_id=routing_call_id or "")
             if disposition is not None:
                 raise ServiceValidationError(f"The paging destination is {disposition.value}")
@@ -244,7 +246,7 @@ async def _async_originate_application_call(
         if uri is None and target.lower().startswith(('sip:', 'sips:')):
             from ...core.sip import parse_sip_uri
             uri = parse_sip_uri(target)
-        if uri is None or resolver.is_local_listener_uri(uri):
+        if uri is None or is_local_listener_uri(uri, local_ip=resolver.local_ip, sip_port=resolver.sip_port):
             raise ServiceValidationError("Select a reachable SIP account, ESPHome phone or direct SIP address")
         if not use_trunk and is_trunk_uri(uri, cfg):
             raise ServiceValidationError("Select an external phonebook number to use the configured trunk")

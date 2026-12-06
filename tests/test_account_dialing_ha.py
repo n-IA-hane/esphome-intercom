@@ -207,13 +207,15 @@ async def test_normal_ring_group_adapts_into_the_same_offer_builder(monkeypatch)
 
 async def test_resolved_browser_endpoint_uses_the_shared_live_documents_without_roster(hass, routing):
     from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+    from custom_components.voip_stack.pbx.plan.peer import Peer
     from .browser_document_test_inputs import connect_browser
 
     runtime, _events = routing
     browser = PhoneEndpoint(endpoint_id="rowless-browser", name="Card", username="card",
                             kind=EndpointKind.BROWSER, availability=EndpointAvailability.AVAILABLE)
     runtime.endpoints.register(browser)
-    resolver = SimpleNamespace(logical_endpoint=lambda *_: None, is_ha_target=lambda _: False)
+    resolver = EndpointRouteResolver(hass, "127.0.0.1", 5060)
     dialer = EndpointDialer(hass=hass, local_ip="127.0.0.1", config={}, route_resolver=resolver,
                           sip_uri_transport=lambda _: "UDP", enable_reused_tcp_connection=lambda *_: False)
     assert dialer.browser_legs_for_member("card", [], []) == ()
@@ -222,8 +224,8 @@ async def test_resolved_browser_endpoint_uses_the_shared_live_documents_without_
     resolved, = dialer.browser_legs_for_endpoint(browser, "card")
     assert resolved.endpoint_id == browser.endpoint_id and resolved.member == "card"
     assert resolved.presence_record is contact and resolved.media_client_id == contact.document_id
-    resolver.logical_endpoint = lambda *_: browser
-    ordinary, = dialer.browser_legs_for_member("card", [], [])
+    peer = Peer(name="card", host="", endpoint_id=browser.endpoint_id)
+    ordinary, = dialer.browser_legs_for_member("card", [peer], [])
     assert ordinary == resolved
     assert dialer.browser_legs_for_endpoint(None, "missing") == ()
     managed = PhoneEndpoint(endpoint_id="sip:managed", name="Account", username="managed",

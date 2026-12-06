@@ -493,7 +493,7 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
         from custom_components.voip_stack.ha.configuration.store import config_entry
         _add_phone_subentry(lab.hass, config_entry(lab.hass), title="Legacy", data={
             "endpoint_id": "legacy", "kind": "sip_account", "name": "Legacy", "username": "legacy",
-            "password": "isolated-test-only", "audio_codecs": ["L16"]})
+            "password": "isolated-test-only"})
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="legacy", name="Legacy", username="legacy",
                                                    kind="sip_account", availability="available"))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -512,7 +512,7 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
             sip_port=port, rtp_port=media_port, device={"sip_transport": "udp"},
         )])
     scenarios = Path(__file__).parent / "fixtures/sipp"
-    peer_args = ["-i", "127.0.0.1", "-p", str(port), "-m", "1"]
+    peer_args = ["-i", "127.0.0.1", "-p", str(port)]
     remote = f"127.0.0.1:{lab.runtime.transport_config['sip_port']}"
     if origin == "caller" or represented:
         import subprocess
@@ -520,7 +520,8 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
         # SIPp 3.x has one Digest URI override per process. REGISTER signs the
         # registrar URI; INVITE signs the dialed user. Keep one UDP Contact.
         await asyncio.to_thread(subprocess.run, [executable, remote, "-sf", str(scenarios / "legacy-register.xml"),
-            *peer_args, "-trace_msg", "-message_file", str(tmp_path / "legacy-register.log")],
+            *peer_args, "-m", "1",
+            "-trace_msg", "-message_file", str(tmp_path / "legacy-register.log")],
             cwd=tmp_path, capture_output=True, timeout=5, check=True)
         binding, = registrar.registered_contacts("legacy")
         assert (binding.source_host, binding.source_port) == ("127.0.0.1", port)
@@ -528,7 +529,8 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
     trace = tmp_path / "legacy-sip.log"
     process = await asyncio.create_subprocess_exec(
         executable, *([remote, "-auth_uri", "transfer_b@" + remote] if origin == "caller" else []), "-sf", str(scenario),
-        *peer_args, "-mi", "127.0.0.1", "-min_rtp_port", str(media_port), "-rtp_echo",
+        *peer_args, "-m", "2" if origin == "callee" and represented else "1",
+        "-mi", "127.0.0.1", "-min_rtp_port", str(media_port), "-rtp_echo",
         "-trace_msg", "-message_file", str(trace), "-trace_err", "-error_file", str(tmp_path / "legacy-errors.log"),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=tmp_path,
     )
@@ -545,6 +547,14 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
         else:
             await wait_for(lambda: any(line.split()[1].endswith(f":{port:04X}")
                                       for line in Path("/proc/net/udp").read_text().splitlines()[1:]))
+            if represented:
+                from custom_components.voip_stack.ha.sip.capabilities import async_probe
+
+                if not binding.capabilities_fresh:
+                    await async_probe(lab.hass, "legacy", binding.capability_generation)
+                assert binding.capabilities_fresh
+                lab.roster[:] = roster_from_peers(lab.hass, [], registrar.registered_roster_entries())
+                lab.runtime.directory.replace(lab.roster)
             await asyncio.to_thread(operator.dial, "legacy")
         await asyncio.to_thread(operator.wait_for, "Call established", 5)
         if origin == "caller":
@@ -1598,29 +1608,25 @@ async def test_internal_transfer_anchors_peer_without_refer_and_preserves_its_bu
     from custom_components.voip_stack.ha.services.service_handlers import _handle_sip_transfer_service
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.ha.directory.device_resolver import get_resolver
-    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     lab = trunks
     caller, second, _target = registered_phones
-    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
-    from custom_components.voip_stack.ha.configuration.store import config_entry
-    update_phone_subentry(lab.hass, config_entry(lab.hass), "bedroom0", {"audio_codecs": ["L16"]})
     legacy = lab.phones[0]
     lab.runtime.endpoints.update("bedroom0", kind=EndpointKind.ESPHOME, availability="available")
     port = legacy.transport.get_extra_info("sockname")[1]
     endpoint = lab.runtime.endpoints.get("bedroom0")
+    declared = await legacy.static_entry(lab, "bedroom0", metadata={
+        "endpoint_id": "bedroom0", "endpoint_kind": "esphome"})
     # Discovery must see the same real legacy peer during registration refreshes.
     monkeypatch.setattr(get_resolver(lab.hass), "list_devices", AsyncMock(return_value=[{
         "device_id": endpoint.device_id, "endpoint_id": endpoint.endpoint_id,
         "name": endpoint.name, "host": "127.0.0.1", "sip_port": port,
         "sip_transport": "udp", "sip_uri_user": endpoint.username, "managed": False,
+        **declared.metadata,
     }]))
     legacy_index = next(index for index, row in enumerate(lab.roster)
                         if row.metadata.get("endpoint_id") == endpoint.endpoint_id)
-    lab.roster[legacy_index] = RosterEntry(
-        "bedroom0", sip_uri=f"sip:bedroom0@127.0.0.1:{port}",
-        metadata={"endpoint_id": "bedroom0", "endpoint_kind": "esphome"},
-    )
+    lab.roster[legacy_index] = declared
     original_dispatch = legacy.datagram_received
     refers = []
 

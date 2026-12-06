@@ -592,10 +592,12 @@ async def test_sip_phone_picks_up_local_browser_call(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("registered_phones", [{"l16": ("transfer_c",)}], indirect=True)
-@pytest.mark.parametrize("picker_codec,expected_route", [
-    ("PCMA", "direct"), ("L16", "ha_transcoding"),
-])
+@pytest.mark.parametrize("registered_phones,picker_codec,expected_route", [
+    ({"l16": ("transfer_c",), "audio_codecs": {"transfer_a": "PCMA/8000/1", "transfer_c": "PCMA/8000/1"}},
+     "PCMA", "direct"),
+    ({"l16": ("transfer_c",), "audio_codecs": {"transfer_a": "PCMA/8000/1", "transfer_c": "L16/16000/1"}},
+     "L16", "ha_transcoding"),
+], indirect=["registered_phones"], ids=["PCMA-direct-registered_phones0", "L16-ha_transcoding-registered_phones0"])
 async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
     trunks, registered_phones, monkeypatch, picker_codec, expected_route, live_documents
 ):
@@ -612,13 +614,11 @@ async def test_sip_pickup_uses_committed_relay_without_private_device_commands(
     runtime.hass.config_entries.async_update_entry(entry, data={
         **entry.data,
         "parking": {**entry.data["parking"], "enabled": True},
-        "audio_codecs": ["PCMA"],
-        "video_codecs": [],
     })
     picker_account = next(row for row in entry.subentries.values()
                           if row.subentry_type == "phone" and row.data.get("username") == "transfer_c")
     runtime.hass.config_entries.async_update_subentry(entry, picker_account, title="Picker",
-        data={**picker_account.data, "name": "Picker", "audio_codecs": [picker_codec]})
+        data={**picker_account.data, "name": "Picker"})
     runtime.runtime.endpoints.register(PhoneEndpoint(
         endpoint_id="browser-target", username="browser-target", name="browser-target", device_id="browser-device",
         kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}),
@@ -1621,9 +1621,6 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
     runtime = trunks
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
-    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
-    for index in range(2):
-        update_phone_subentry(runtime.hass, entry, f"bedroom{index}", {"audio_codecs": ["L16"]})
     caller, _, picker = registered_phones
     ordinary, alternate = runtime.phones
     ordinary.auto_answer = False
@@ -1632,9 +1629,9 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
         runtime.runtime.endpoints.update(name, availability="available")
         destination_index = next(position for position, row in enumerate(runtime.roster)
                                  if row.metadata.get("endpoint_id") == name)
-        runtime.roster[destination_index] = RosterEntry(name,
-            sip_uri=f"sip:{name}@127.0.0.1:{phone.transport.get_extra_info('sockname')[1]}",
-            metadata={"endpoint_id": name, "endpoint_kind": "sip_account", "registered": True})
+        registrar = _integration_services(runtime.hass).get("registrar")
+        runtime.roster[destination_index] = registrar.entry_for_bindings(
+            registrar.accounts[name], tuple(registrar.registered_contacts(name)))
     browser = PhoneEndpoint(endpoint_id="route-browser", username="route-browser", name="Route browser", device_id="route-browser-device",
                             kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}))
     runtime.runtime.endpoints.register(browser)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ....drivers.sip.listener_address import is_local_listener_uri
-
 from dataclasses import dataclass, replace
 import logging
 
@@ -130,9 +128,6 @@ class EndpointRouteResolver:
                                       inherited=(session.policy.outbound_trunk_id if session is not None else "") or self.trunk_id)
         return replace(self, source_endpoint_id=source_id, trunk_id=selection.identity)
 
-    def is_ha_target(self, value: str) -> bool:
-        return is_ha_target(self.hass, value)
-
     def route(
         self, target: str, entries, source_endpoint_id: str | None = None,
         trunk_id: str | None = None,
@@ -143,13 +138,3 @@ class EndpointRouteResolver:
             trunk_id=self.trunk_id if trunk_id is None else trunk_id,
             incoming_trunk=self.incoming_trunk,
         )
-
-    def is_local_listener_uri(self, uri) -> bool:
-        return is_local_listener_uri(
-            uri,
-            local_ip=self.local_ip,
-            sip_port=self.sip_port,
-        )
-
-    def logical_endpoint(self, member: str, peers: list[Peer], entries: list):
-        return logical_endpoint_for_member(self.hass, member, peers, entries)

@@ -31,8 +31,9 @@ DMSS. A contact profile does not change those device settings.
    then an ordinary **Contact**, not an Automation contact.
 2. Enter a unique name and the device's complete **SIP URI**. Include its real
    extension, host, port and transport.
-3. Select **SIP compatibility profile: Dahua**.
-4. Start with **Dahua audio compatibility: Standard SIP codecs**.
+3. Open the closed **Compatibility** section and select **SIP compatibility
+   profile: Dahua**.
+4. In the same section, start with **Dahua audio compatibility: Standard SIP codecs**.
 5. Enable SIP video in VoIP Stack and video capability for the calling browser
    phone. Leave **Send camera** off for receive-only video.
 

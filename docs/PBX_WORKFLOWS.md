@@ -41,18 +41,22 @@ before updating an existing installation.
 ![First step for adding a named SIP trunk](images/pbx-add-trunk-dark.png)
 
 The first line becomes the default automatically. The screenshot shows adding
-another line, which also offers **Use as the default outgoing trunk**.
+another line, which also offers **Default outgoing connection**.
+Press **Next** to enter the provider server, SIP credentials and incoming
+destination. Connection, incoming-number rules, caller identity, media and
+advanced settings have separate closed sections. A blank password when editing
+an existing trunk keeps the saved credential.
 A call can choose a line explicitly; otherwise the phone's preference applies,
 then the integration's default. **Use default** follows the current default,
 rather than permanently selecting the line that happened to be default before.
 Deleting the default does not silently move calls onto another provider.
 
-Incoming routing is independent. For example, set line A's fallback destination
+Incoming routing is independent. For example, set line A's incoming destination
 to Kitchen and line B's to Office. Calls whose called number already matches a
 phonebook destination use that match first. Choose the real phone name in the
 picker, including the phone named after your HA instance.
 
-A new trunk proposes the preferred HA account as its fallback destination.
+A new trunk proposes the preferred HA account as its incoming destination.
 Keeping it rings that account immediately after the normal routing decision.
 The selector offers VoIP Stack devices and their entities, and accepts manual
 names, extensions or SIP URIs. Existing configured targets are preserved.
@@ -64,8 +68,8 @@ native device or call-event entity. Add **Speak to the caller** or **Play audio
 to the caller**, then **Wait for keypad input**, and forward the result in the
 same execution. The [complete Welcome recipe](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
 collects `1`, `2` or a full extension, waits for a pause between digits and can
-optionally accept `#`. All actions act on that same call. Technical settings
-remain in the relevant form's collapsed **Advanced** sections.
+optionally accept `#`. All actions act on that same call. Manual call selectors
+remain under **Specific call**; a native VoIP trigger supplies them automatically.
 
 Each line also has its own permitted audio and video codecs. An empty video
 list makes that trunk audio-only. **Send Camera** only controls your camera:

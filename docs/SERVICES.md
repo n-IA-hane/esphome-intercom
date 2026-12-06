@@ -24,6 +24,15 @@ timeout. Use a [call automation](AUTOMATION_DIALPLAN.md) when the result depends
 on time, presence or keypad input. The reference below explains exact fields,
 call context and failure behavior for more complex sequences.
 
+Call-handling actions place **Specific call** at the bottom, closed by default.
+Use it only for manual testing or to control a different call. Native VoIP
+triggers already select their call, so leave that section empty. A phone that
+starts a call or receives a persistent setting remains a normal visible target.
+The action's own optional controls use separate sections, such as **Options**,
+**Speech options** or **Time limits**. Grouping does not nest the saved YAML:
+existing field names stay flat. Generation and dial-attempt guards remain
+accepted in YAML, but are not shown in the visual editor.
+
 ## Group membership, operators and paging
 
 | Action | Required fields | Behavior |
@@ -160,7 +169,7 @@ For phone settings and phone-originated calls, omitted phone selectors use the
 configured preferred phone or the sole compatible phone. Automation media and
 Hang up instead require their execution's call or an explicit phone/call selection.
 Ambiguous requests fail explicitly.
-Advanced explicit-call fields remain available for legacy automations.
+Explicit-call fields remain available for legacy YAML automations.
 
 ### `voip_stack.call`
 
@@ -212,12 +221,15 @@ destination attempt. Hanging up closes the same call and its pending offers.
 An unavailable account, missing registration or self-destination is rejected
 without manufacturing a new SIP peer.
 
-An ESPHome phone with the native `start_call_on_line` action continues to place
-its own call. A registered SIP account without that native action can use the
-callback path. An HA-only account continues to use its connected browser;
-explicit browser media sessions also retain their existing path. SIP
-registration alone does not provide a remote command to press the phone's
-Answer button.
+For a managed ESPHome phone with the native `start_call_on_line` action, HA
+sends the dial command over the existing ESPHome API. The ESP sends its own
+SIP INVITE on its HA line; HA does not first ring that ESP as a callback.
+An HA-only account uses its live browser client. A command from a card or
+Dashboard identifies that browser's media session and keeps that browser path,
+even when the account also has registered SIP clients. Without such a browser
+selection or native ESP command, an explicitly selected registered account uses
+the SIP callback described above. SIP registration alone does not provide a
+remote command to press the phone's Answer button.
 
 Optional:
 
@@ -418,8 +430,8 @@ the owning browser, subject to camera permission and the negotiated media.
 Incoming video is displayed automatically when the peer sends it.
 
 An idle phone saves the preference for its next call. When the phone has
-several calls, select the intended `call_id` under Advanced call selection.
-`expected_generation` guards against a replacement call and `media_client_id`
+several calls, select the intended `call_id` under **Specific call**.
+In saved YAML, `expected_generation` guards against a replacement call and `media_client_id`
 identifies the owning browser document. A document sent without a call ID
 changes only the default. An authenticated user can change a live camera
 only on a call they control.
@@ -910,9 +922,10 @@ By default, the caller enters a complete sequence and pauses for three seconds.
 No end key is required. `1` followed by a pause produces `"1"`; `111` followed
 by a pause produces `"111"`, rather than selecting on its first digit.
 
-**Input options** contains `max_digits` (default 32, range 1-32), the pause
-between digits (`inter_digit_timeout`, default 3 seconds, range 0.1-300), and
-an optional end key (`terminator`, empty by default). Set `max_digits: 1` for
+**Options** contains **Maximum digits** (`max_digits`, default 32, range 1-32),
+**Pause between digits** (`inter_digit_timeout`, default 3 seconds, range 0.1-300),
+and **Optional end key** (`terminator`, empty by default). The pause is a timer;
+the end key is a caller-selected `#` or `*`. Set `max_digits: 1` for
 an immediate single-key choice. An explicitly configured `#` or `*` ends input
 and is excluded from the result. Existing explicit values keep their meaning.
 
@@ -1101,22 +1114,24 @@ manual URL configuration and state meanings.
 
 `voip_stack.reload_card_associations` takes no fields and requires administrative
 access. It reloads saved dashboard declarations, including YAML dashboards, and
-recomputes account availability from those declarations and current SIP
-registrations. It does not reload the PBX or interrupt calls. Storage dashboard
+updates which accounts those cards select. Availability still requires a valid
+SIP registration or a live associated HA page; loading a saved declaration
+does not make a closed browser online. It does not reload the PBX or interrupt calls. Storage dashboard
 edits already trigger reconciliation through HA events; this action provides an
 explicit reload after changing a YAML file. See
 [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
 
 
-### Native external-call access switch
+### External-call access in the account editor
 
-Each account also exposes an **External calls** configuration switch. It calls
-the same administrative policy owner as `voip_stack.set_external_call_access`;
-changing either surface updates the other. The stored restriction follows the
-account identity across entity renames and applies to new outgoing trunk legs.
-Existing calls keep their transports. Administrators and internal automations
-can change this setting; ordinary control of another phone switch does not
-confer permission to grant trunk access.
+Open the SIP account's configuration, expand **Outgoing caller ID** and change
+**Can call external numbers**. It uses the same saved permission as
+`voip_stack.set_external_call_access`. The former **External calls** switch is
+retired; the action and its `device_id`/`allowed` payload remain available for
+automations. The restriction follows the account identity across renames and
+applies to new outgoing trunk legs. Existing, incoming and internal calls
+continue. Administrators and internal automations can change the permission;
+ordinary phone control does not grant permission to restore external access.
 
 See [Account media processing](MEDIA_PROCESSING.md) for the native diagnostic
 sensor and optional ESPHome presentation.

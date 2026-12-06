@@ -41,10 +41,6 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
-    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
-    from custom_components.voip_stack.ha.configuration.store import config_entry
-    for index in range(2):
-        update_phone_subentry(hass, config_entry(hass), f"bedroom{index}", {"audio_codecs": ["L16"]})
     registrar = _integration_services(hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(),
@@ -56,9 +52,6 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
             message = sip.parse_message(raw)
             if message.is_response and message.header("CSeq").endswith(" REGISTER"):
                 replies.put_nowait(message)
-            elif message.method == "OPTIONS":
-                headers = [(key, message.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
-                phone.transport.sendto(sip.build_response(200, "OK", headers), address)
             else:
                 previous(raw, address)
         monkeypatch.setattr(phone, "datagram_received", receive)
@@ -76,7 +69,14 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
         headers = [(key, "2 REGISTER" if key == "CSeq" else value.replace(";rport", "-auth;rport") if key == "Via" else value) for key, value in headers]
         phone.transport.sendto(sip.build_request("REGISTER", uri, [*headers, ("Authorization", authorization)]), listener)
         assert (await asyncio.wait_for(replies.get(), 3)).status_code == 200
+        async with asyncio.timeout(3):
+            while not registrar.registered_contacts(f"bedroom{index}")[0].capabilities_fresh:
+                await asyncio.sleep(.01)
         assert lab.runtime.endpoints.require(f"bedroom{index}").is_available
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    automation = [row for row in lab.roster if row.metadata.get("virtual_endpoint") == "automation"]
+    lab.roster[:] = [*compose_directory_entries(hass, [], registrar.registered_roster_entries()), *automation]
+    lab.runtime.directory.replace(lab.roster)
     config = normalized_trunk_config({"trunk_options_interval": 0, "trunk_enabled": True, "trunk_register": False,
         "trunk_allowed_ips": ["127.0.0.2/32"], "trunk_server": "127.0.0.2",
         "trunk_inbound_default_target": "bedroom0", "trunk_did_source": "to",

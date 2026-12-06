@@ -4,6 +4,7 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 
 
 import asyncio
+from dataclasses import replace
 import socket
 import struct
 import re
@@ -52,16 +53,13 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
     target = lab.phones[0]
     target.auto_answer = end in {"answer", "busy", "decline", "failure"}
     target.final_status = {"busy": 486, "decline": 603, "failure": 503}.get(end, 200)
-    port = target.transport.get_extra_info('sockname')[1]
     from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
     from custom_components.voip_stack.ha.configuration.store import config_entry
-    entry = config_entry(lab.hass)
-    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
+    contact = replace(await target.static_entry(lab, "External contact", user="external-contact",
+        metadata={"endpoint_kind": "contact"}), name="External contact", ha_bridge=True)
     replace_contacts(lab.hass, config_entry(lab.hass), [{"id": "External contact", "name": "External contact",
-        "sip_uri": f"sip:external-contact@127.0.0.1:{port}", "ha_bridge": True}])
-    lab.roster.append(RosterEntry('External contact', name='External contact',
-        sip_uri=f'sip:external-contact@127.0.0.1:{port}', ha_bridge=True,
-        metadata={'endpoint_kind': 'contact'}))
+        "sip_uri": contact.sip_uri, "ha_bridge": True, "metadata": contact.metadata}])
+    lab.roster.append(contact)
     lab.runtime.directory.replace(lab.roster)
     lab.hass.states.async_set('sensor.voip_phonebook', 'ready', {'roster_json': dump_roster_json(lab.roster)})
     destination = 'External contact'

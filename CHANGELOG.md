@@ -2,6 +2,27 @@
 
 ## 2026.12.0-dev
 
+- Simplify native account and trunk configuration with common fields first and
+  separate closed sections. Show physical-phone bindings by handset and line,
+  keep four incoming-call rules in one menu each, and distinguish account from
+  physical-phone editors. Blank trunk-password edits preserve the saved value.
+- Move the external-call permission into **Outgoing caller ID** in the account
+  editor. The existing administrative action changes the same saved permission;
+  the former External calls switch is retired.
+- Negotiate audio automatically from declared client capabilities without global
+  or account codec preference lists. Keep independent trunk format allowlists
+  and each leg's negotiated rates and packet times.
+- Separate action options from the closed **Specific call** footer across the
+  existing Home Assistant actions. Keep generation and dial-attempt guards
+  accepted in YAML while hiding them from the visual editor. Complete practical
+  labels and help in English, Italian, German, Czech and Brazilian Portuguese.
+- Collect up to 32 keypad digits by default and finish after a three-second
+  pause, without requiring `#`. Keep an optional end key separate from the pause
+  timer and retain existing explicit values. Native keypad conditions can match
+  the completed input without templates or response variables.
+- Select several paging groups without keyboard modifiers, save once or clear
+  all memberships, and show the confirmed selection using readable group names.
+
 - Start another call after cancelling a pending transfer. The original
   transfer action completes with its cancellation result and cannot leave
   the card's Call button disabled or interfere with a later transfer.

@@ -149,8 +149,9 @@ async def _exercise_factory(hass, monkeypatch, *, factory, outbound=False, advis
             "audio_rtcp_min_interval": 0}
         ports = reserve_rtp_ports(hass)
         reservations.append(ports)
-        route_resolver = SimpleNamespace(route=lambda *_: decision, is_ha_target=lambda _: False,
-            is_local_listener_uri=lambda _: False, logical_endpoint=lambda *_: None)
+        route_resolver = SimpleNamespace(hass=hass, local_ip="127.0.0.1", sip_port=listener_port,
+            route=lambda *_: decision)
+        monkeypatch.setattr(endpoint_dialing, "logical_endpoint_for_member", lambda *_: None)
         dialer = endpoint_dialing.EndpointDialer(hass, "127.0.0.1", config, route_resolver,
             sip_runtime.uri_transport, sip_runtime.enable_reused_signaling_flow)
         real_profile = endpoint_dialing.bridge_audio_profile

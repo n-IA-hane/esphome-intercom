@@ -38,6 +38,31 @@ names such as **Call state** use the system language under **Settings > System
 > General**. Different choices can produce a device page with English menus
 and Italian entity names. A custom entity name takes precedence.
 
+Open the configuration gear beside a **SIP account configuration** to edit the
+account name, extension, SIP credentials and associated physical phones.
+Each physical-phone row shows the phone's name and line, while retaining the
+same saved binding. **Incoming calls**, **Groups and queues**, **Outgoing caller
+ID** and **Account options** start closed. Each incoming-call rule has one menu
+for no rule, voicemail, ending the call or a directory destination.
+**Can call external numbers** belongs to **Outgoing caller ID** and applies to
+all clients sharing the account. Audio formats are negotiated automatically
+from each client's capabilities; the account has no codec preference list.
+
+The separate **Physical phone configuration** opens hardware properties,
+lines and keys. These translated editor types distinguish the two roles;
+changing a display name does not create another account or phone.
+
+<table>
+  <tr>
+    <td valign="top"><img src="images/sip-account-settings.png" width="340" alt="Native SIP account editor with common fields and four closed sections"/></td>
+    <td valign="top"><img src="images/sip-account-routing.png" width="340" alt="Four native incoming-call menus displaying No rule instead of internal identifiers"/></td>
+  </tr>
+</table>
+
+_Actual native Home Assistant LAB forms. The account draft uses demonstration
+credentials; its password was cleared without saving. The routing example
+shows the existing account with no incoming-call rules. No call was placed._
+
 ## Upgrade existing HA phones
 
 Existing HA/browser phone records are converted to SIP accounts in place.

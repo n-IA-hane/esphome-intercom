@@ -40,8 +40,7 @@ async def test_inbound_bridge_constructs_client_with_trunk_transport(
     monkeypatch.setattr(endpoint_dialing, "SipCallClient", client)
     lab = plan_runtime(hass)
     from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
-    resolver = SimpleNamespace(logical_endpoint=lambda *_: None,
-        is_local_listener_uri=lambda _: False,
+    resolver = SimpleNamespace(hass=hass, local_ip="192.0.2.10", sip_port=15060,
         route=lambda *_: RouteDecision(RouteAction.DIRECT, sip_uri="sip:12345@192.0.2.30"))
     dialer = endpoint_dialing.EndpointDialer(hass, "192.0.2.10",
         {**lab.runtime.transport_config, "sip_port": 15060, "audio_rtcp_min_interval": 0},

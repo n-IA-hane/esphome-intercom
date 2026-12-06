@@ -150,13 +150,16 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 default=bool(current.get(CONF_PHONE_VIDEO_ENABLED, True)),
             ): BooleanSelector(),
         }
+        self._route_choices = {}
         for field, slot in (("forward", "always"), ("busy", "busy"),
                             ("unavailable", "unavailable"), ("no_answer", "no_answer")):
             destination = getattr(policy, slot)
             selected_endpoint = runtime.endpoints.get(destination.target) if runtime is not None and destination is not None else None
-            fields[vol.Optional(field + "_route", default=phone_route_value(destination, own_targets))] = (
-                phone_route_selector(destinations, destination, own_targets, route_labels,
-                    selected_label=selected_endpoint.name if selected_endpoint is not None else None))
+            choices = self._route_choices[field + "_route"] = {}
+            selector = phone_route_selector(destinations, destination, own_targets, route_labels,
+                selected_label=selected_endpoint.name if selected_endpoint is not None else None, choices=choices)
+            fields[vol.Optional(field + "_route",
+                default=phone_route_value(destination, own_targets, choices=choices))] = selector
         fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
         fields[visible_required('ringing_timeout',
                 default=policy.ringing_timeout if policy.ringing_timeout is not None else entry.data.get('default_ringing_timeout', 0),
@@ -364,6 +367,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             runtime = getattr(self._get_entry(), 'runtime_data', None)
 
             from .form_fields import phone_route_destination, phone_route_value
+            from ...pbx.account.phone_policy import PhoneDestination
             user_input = dict(user_input)
             saved_policy = existing_policy
             for field, slot in (("forward", "always"), ("busy", "busy"),
@@ -371,10 +375,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 key = field + "_route"
                 if key not in user_input:
                     continue
-                if user_input[key] == phone_route_value(getattr(saved_policy, slot), (endpoint_id, username)):
-                    continue
                 try:
-                    selected = phone_route_destination(user_input[key], endpoint_id or username)
+                    value = user_input[key]
+                    choices = getattr(self, "_route_choices", {}).get(key)
+                    if choices is not None:
+                        value = choices.get(value, phone_route_value(PhoneDestination("contact", value)))
+                    if value == phone_route_value(getattr(saved_policy, slot), (endpoint_id, username)):
+                        continue
+                    selected = phone_route_destination(value, endpoint_id or username)
                 except (TypeError, ValueError, AttributeError):
                     errors[key] = "phone_policy_invalid"
                     continue

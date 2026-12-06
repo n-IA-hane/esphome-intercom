@@ -25,7 +25,7 @@ from .conference_ringing import ConferenceRingRuntime, ring_configured_conferenc
 from ..configuration.config import trunk_config, trunk_enabled
 from ...drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from ..runtime.entry import call_runtime_artifacts as call_registry
-from .routing.endpoint_routing import EndpointRouteResolver
+from .routing.endpoint_routing import EndpointRouteResolver, is_ha_target, logical_endpoint_for_member
 from ...pbx.call.phases import LegKind, LegPhase
 from ...pbx.call.termination import TerminationInitiator
 from ..sip.endpoint_termination import EndpointTerminationHandler
@@ -61,7 +61,7 @@ def inbound_route_decision(
     # current peer name before consulting the canonical dial plan.
     route_target = invite.routing_target if lookup_target is None else lookup_target
     target = (
-        home_phone_name(dialer.hass) if dialer.route_resolver.is_ha_target(route_target) else route_target
+        home_phone_name(dialer.hass) if is_ha_target(dialer.route_resolver.hass, route_target) else route_target
     )
     return EndpointRouteResolver(
         dialer.hass,
@@ -324,7 +324,7 @@ def compose_call_routing(
             local_ip=local_ip,
             browser_legs_for_member=dialer.browser_legs_for_member,
             prepare_outbound_leg=dialer.prepare_outbound_leg,
-            logical_endpoint_for_member=resolver.logical_endpoint,
+            logical_endpoint_for_member=partial(logical_endpoint_for_member, resolver.hass),
         ),
         build_peer_snapshot=async_build_peer_snapshot,
     )
@@ -370,7 +370,7 @@ def compose_call_routing(
         get_trunk_config=trunk_config,
         trunk_enabled=trunk_enabled,
         is_trunk_invite=ingress.is_trunk,
-        is_ha_target=resolver.is_ha_target,
+        is_ha_target=partial(is_ha_target, resolver.hass),
         ha_router_decision=resolver.route,
         inbound_route_decision=partial(inbound_route_decision, dialer),
         native_route_window=has_native_route_window,

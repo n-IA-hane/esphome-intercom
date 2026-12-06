@@ -79,8 +79,9 @@ class OutboundInputs:
         self.runtime.endpoints.upsert(target)
         entry = self.roster.RosterEntry("door", name="Door",
             metadata=dict(metadata or {}), sip_uri="sip:door@127.0.0.1:5068")
-        resolver = SimpleNamespace(is_local_listener_uri=lambda _uri: False,
-            logical_endpoint=lambda *_: target, route=lambda *_: None)
+        self.monkeypatch.setattr(self.module, "logical_endpoint_for_member", lambda *_: target)
+        resolver = SimpleNamespace(hass=self.hass, local_ip="127.0.0.1",
+            sip_port=int(config["sip_port"]), route=lambda *_: None)
         dialer = self.module.EndpointDialer(self.hass, "127.0.0.1", config, resolver,
             sip_uri_transport=lambda _uri: "UDP", enable_reused_tcp_connection=lambda *_a, **_kw: False)
         captured = {}

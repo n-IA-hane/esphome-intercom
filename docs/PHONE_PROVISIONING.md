@@ -51,6 +51,11 @@ device owns its model, managed line positions and programmable keys. Its lines
 refer to accounts; an account may also be used by another handset or an HA card.
 These clients share the account's call and busy state.
 
+The account editor's **Physical phones** list shows each handset and its line
+by name. That list and the physical phone's line editor change the same saved
+association. The native integration labels account and physical-phone
+configurations separately, even when their chosen names match.
+
 On the integration page, the upper row is labelled as configuration and its
 gear opens the corresponding editor. The device row underneath opens its state
 and controls. These are two views of the same configured item; custom names are

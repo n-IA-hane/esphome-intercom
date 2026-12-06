@@ -84,6 +84,12 @@ and select the existing local groups that should announce on that phone.
 The same memberships appear in the integration's paging group editor. Removing
 the last phone keeps the group's extension and settings for future use.
 
+Select several groups directly; no Ctrl or Command key is needed. Save once
+to apply the complete selection. Clear the selection and save to leave all
+paging groups. The card shows the saved result when the update is confirmed.
+Group labels use their display names while saved memberships keep their stable
+identities, so renaming a group does not create a second membership.
+
 When the paging service lives on another PBX, dial that PBX's paging extension
 through its trunk. An **Automation contact** used as the source of an outgoing
 announcement is a different dialplan destination. Calling that contact starts

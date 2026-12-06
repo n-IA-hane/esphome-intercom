@@ -384,6 +384,14 @@ For example, select `Reception` in **Calling phone** and enter `Kitchen` in
 **Destination**: Reception calls Kitchen. Selecting Kitchen as the calling
 phone would reverse their roles.
 
+The selected phone determines how the call starts. A managed ESP with the native
+dial action receives that command and sends its own SIP INVITE. For a registered
+SIP handset, HA first calls the selected account's registered clients. When one
+answers, HA calls the destination and joins the conversation. The callback adds
+no auto-answer request; the handset uses its own answer policy. An HA-only
+account uses its live browser client. See the [Call action](SERVICES.md#voip_stackcall)
+for the source-selection details.
+
 This is a Device selection, rather than an entity ID such as `sensor.*`.
 The picker presents the phone's readable name, just like other Home Assistant
 selectors.
@@ -400,7 +408,9 @@ received**, choose **Automation contact device** or **Automation contact call
 event**, or retain a manual **Destination** filter. Use one destination selector.
 Its speech, media, keypad and forwarding actions follow that execution's call.
 The [Welcome menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu) shows the full
-sequence. Less common settings remain under collapsed **Advanced** sections.
+sequence. Call-handling actions keep manual phone and call selection under
+**Specific call**. Leave it empty when a native VoIP trigger selects the call;
+the action's own optional controls appear in separate sections.
 
 <details>
 <summary>For advanced users: identifiers in saved YAML</summary>
@@ -552,7 +562,11 @@ are not placed in entity state.
 
 ## Configure groups
 
-Use phone Device entities or phone settings to assign comma-separated groups.
+Create a ring group or queue with **Add group** on the integration. The SIP
+account editor's **Groups and queues** fields also accept explicit new names.
+Device membership controls and the phone card select existing groups, with
+several choices allowed; clearing the selection removes those memberships.
+ESP firmware and explicit YAML declarations retain their comma-separated form.
 
 - A **ring group** rings all eligible members. The first answer wins.
 - A **conference group** joins participants to one HA audio mixer.
@@ -593,17 +607,22 @@ another PBX:
 1. Open **Settings > Devices & services > VoIP Stack**.
 2. Open the integration's three-dot menu and choose **Add SIP trunk**. The
    integration page also has an **Add SIP trunk** shortcut.
-3. Name the line and choose whether the peer requires REGISTER.
-4. Enter its server, transport and credentials, or the allowed incoming networks
-   for a static trunk. Set an outbound proxy only when required by the peer.
-5. Choose the allowed codecs and the receiving phone under **Fallback destination**.
-6. Enable digit collection only if callers should choose an internal extension.
+3. Name the line, choose whether the peer requires REGISTER and press **Next**.
+4. Enter **Provider server**, **SIP username** and **SIP password**, then choose
+   **Incoming call destination**. For a static trunk, open **Incoming calls**
+   and configure its trusted incoming addresses or SIP account binding.
+5. Keep the connection defaults unless the provider requires a change. Open
+   **Connection** for transport, port, domain or proxy, and **Media** to restrict
+   the allowed formats.
+6. For a greeting and extension menu, select an Automation contact such as
+   Welcome and configure its [keypad automation](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
+   Ordinary trunk calls do not collect digits automatically.
 
 ![Open the integration menu and choose Add SIP trunk](images/pbx-add-trunk-menu-dark.png)
 
 ![Name the line and choose whether it registers](images/pbx-add-trunk-dark.png)
 
-Leave **Register the trunk** enabled when the provider gives you a SIP account.
+Leave **Register with the provider** enabled when the provider gives you a SIP account.
 Disable it only for a peer configured to accept a static connection. A static
 trunk needs a precise incoming IP allowlist; its Ready indicator means it is
 configured for that mode, not that a REGISTER succeeded.

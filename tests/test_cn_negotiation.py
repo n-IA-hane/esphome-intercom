@@ -44,10 +44,32 @@ def test_cn_answer_retains_explicit_negotiated_receive_mapping():
     assert selected.receive_accept[-1].frame_ms == selected.receive.frame_ms
 
 
-@pytest.mark.parametrize("selected_policy", [enabled("PCMU"), policy.CodecPolicy()])
+@pytest.mark.parametrize("selected_policy", [enabled("PCMU"), policy.CodecPolicy.from_config({})])
 def test_cn_is_not_enabled_by_remote_offer_or_inherited_defaults(selected_policy):
     selected = answer(description(), selected_policy)
     assert all(fmt.encoding != "CN" for fmt in selected.receive_accept)
+
+
+def test_automatic_cn_remains_auxiliary_and_requires_an_offered_mapping():
+    automatic = policy.CodecPolicy()
+    selected = answer(description(), automatic)
+    assert selected.send.encoding == selected.receive.encoding == "PCMU"
+    assert [(fmt.payload_type, fmt.encoding) for fmt in selected.receive_accept] == [(0, "PCMU"), (13, "CN")]
+    without_cn = answer(description(cn=False), automatic)
+    assert [fmt.encoding for fmt in without_cn.receive_accept] == ["PCMU"]
+
+
+def test_automatic_g723_can_use_a_peer_offer_while_default_trunk_filter_excludes_it():
+    offer = description(primary="G723/8000", cn=False)
+    offer = offer.replace("RTP/AVP 96", "RTP/AVP 4").replace("a=rtpmap:96", "a=rtpmap:4")
+    offer = offer.replace("a=ptime:20", "a=ptime:30")
+    formats = [audio_format.AudioFormat(8000, "s16le", 1, 30)]
+    selected = negotiator.answer_offer(offer, formats, formats, codec_policy=policy.CodecPolicy())
+    assert not isinstance(selected, negotiator.Refusal)
+    assert selected.send.encoding == selected.receive.encoding == "G723"
+    assert [fmt.encoding for fmt in selected.receive_accept] == ["G723"]
+    filtered = negotiator.answer_offer(offer, formats, formats, codec_policy=policy.CodecPolicy.from_config({}))
+    assert isinstance(filtered, negotiator.Refusal)
 
 
 @pytest.mark.parametrize("primary", ["L16/16000", "L16/8000/2"])
@@ -56,9 +78,10 @@ def test_cn_does_not_attach_to_incompatible_primary_geometry(primary):
     assert all(fmt.encoding != "CN" for fmt in selected.receive_accept)
 
 
-def test_cn_alone_never_becomes_primary():
+@pytest.mark.parametrize("selected_policy", [enabled("PCMU", "CN"), policy.CodecPolicy(), policy.CodecPolicy.from_config({})])
+def test_cn_alone_never_becomes_primary(selected_policy):
     offer = description().replace(" 0 13", " 13").replace("a=rtpmap:0 PCMU/8000\r\n", "")
-    assert isinstance(answer(offer, enabled("PCMU", "CN")), negotiator.Refusal)
+    assert isinstance(answer(offer, selected_policy), negotiator.Refusal)
 
 
 def test_answer_cn_intersection_uses_actual_local_offer_payload_number():

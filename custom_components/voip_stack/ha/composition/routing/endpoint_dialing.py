@@ -14,7 +14,8 @@ from ...configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
 from ...runtime.tasks import create_runtime_task
 from ....drivers.sip.inbound_identity import inbound_from_uri
 from ...sip.caller_identity import outbound_identity
-from .endpoint_routing import EndpointRouteResolver
+from .endpoint_routing import EndpointRouteResolver, is_ha_target, logical_endpoint_for_member
+from ....drivers.sip.listener_address import is_local_listener_uri
 from ....pbx.plan.peer_media_profile import peer_video_codec
 from ....drivers.sip.peer_capabilities import bridge_audio_profile, sip_target_rtp_audio_profile
 from ....drivers.sip.contact_targets import explicit_udp_address_book_route
@@ -104,8 +105,8 @@ class EndpointDialer:
     def browser_legs_for_member(self, member, peers, entries) -> tuple[BrowserLeg, ...]:
         """Expand an account into its currently connected document offers."""
 
-        endpoint = self.route_resolver.logical_endpoint(member, peers, entries)
-        if endpoint is None and self.route_resolver.is_ha_target(member):
+        endpoint = logical_endpoint_for_member(self.route_resolver.hass, member, peers, entries)
+        if endpoint is None and is_ha_target(self.route_resolver.hass, member):
             endpoint = preferred_browser_phone(self.hass)
         return self.browser_legs_for_endpoint(endpoint, member)
 
@@ -171,14 +172,15 @@ class EndpointDialer:
                         auth_username=str(cfg.get("trunk_auth_username") or ""),
                         password=str(cfg.get("trunk_password") or ""),
                         outbound_proxy=str(cfg.get("trunk_outbound_proxy") or ""))
-        if uri is None or self.route_resolver.is_local_listener_uri(uri):
+        if uri is None or is_local_listener_uri(uri,
+                local_ip=self.route_resolver.local_ip, sip_port=self.route_resolver.sip_port):
             return None
         if (invite is not None and peer_target is not None and sip_endpoints_equal(
                 uri.host, uri.port, invite.source_host, invite.source_port,
                 default_port=int(self.config["sip_port"]))):
             raise PlanAdmissionError(TerminalReason.BUSY,
                 "A discovered peer cannot be called back on its incoming signaling socket")
-        target_endpoint = self.route_resolver.logical_endpoint(member, peers, roster_entries)
+        target_endpoint = logical_endpoint_for_member(self.route_resolver.hass, member, peers, roster_entries)
         codec_policy = (trunk_codec_policy(self.hass, trunk_id=policy.trunk_id or "")
                         if policy.use_trunk_flow else CodecPolicy())
         registration_only = (getattr(invite, "authenticated_username", "")

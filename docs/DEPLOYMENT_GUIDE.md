@@ -277,9 +277,11 @@ no second SIP listener or separate Assist satellite is deployed.
 
 Create or select a SIP account, then choose its account Device in the card
 editor. An HA card uses HA authentication and WebSocket media; it does not SIP
-REGISTER. Its saved association keeps the account available to backend routing
-when the browser closes. The account's native HA entities expose the same
-preferences and policies.
+REGISTER. Its saved association selects the account when that HA page is open;
+it does not keep a closed browser online. The account is online while a valid
+SIP registration or live associated HA page exists. Otherwise its unavailable
+rule applies. The account's native HA entities expose the same preferences and
+policies.
 
 <table>
   <tr>

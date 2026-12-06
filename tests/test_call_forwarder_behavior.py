@@ -38,6 +38,7 @@ def _runtime(registry: CallRegistry | None = None) -> call_forwarder.ForwardRunt
         sip=registry or CallRegistry(allow_dark_sessions=True),
     ))
     hass.config_entries = SimpleNamespace(async_entries=lambda _domain: [entry])
+    resolver.hass = hass
     return call_forwarder.ForwardRuntime(
         hass=hass,
         config=config,

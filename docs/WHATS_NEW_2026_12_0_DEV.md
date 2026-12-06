@@ -59,6 +59,19 @@ model, managed line positions and programmable keys. See
 [accounts and clients](ACCOUNTS_AND_CLIENTS.md) for migration, live document presence and
 unavailable/no-answer routing.
 
+The account editor keeps its name, extension, SIP credentials and physical-phone
+bindings together. Each binding shows the handset's name and line. **Incoming
+calls** has one destination menu for each of the four rules; **Groups and
+queues**, **Outgoing caller ID** and **Account options** stay closed until
+needed. **Can call external numbers** now lives in the account editor and uses
+the same permission as the existing automation action. Account and physical-phone
+configurations have distinct labels without renaming your saved phones.
+
+Audio negotiation selects compatible formats automatically from each client's
+declared capabilities. Global and account codec preference lists are no longer
+needed. Trunks retain independent audio/video allowlists, and each call leg
+keeps its own supported format, sample rate and packet time.
+
 Managed ESPHome phones now use ordinary SIP REGISTER too. With automatic
 registration enabled, HA provisions its named line through the existing native
 API. A manually configured ESP line can share a user-created account with a
@@ -83,9 +96,12 @@ without a qualified application method retain their manual path. See
 ## Group devices and queues
 
 Ring groups and queues are now configurable VoIP Stack service devices. Create
-one manually, or type a new name in a phone's group settings. Another phone
-declaring the same name joins the existing group. The central member selection
-and phone settings modify the same membership.
+one through **Add group**, or explicitly declare a new name in the SIP account
+configuration's **Groups and queues** fields. Another account declaring that
+name joins the existing group. Device membership controls and card pickers
+select existing groups; they do not create groups from typed text. Explicit
+YAML membership declarations retain their name-based behavior. These surfaces
+modify the same membership.
 
 Automatic groups disappear after their last configured membership is removed.
 Manual groups can remain empty. Renaming a group preserves its stable identity.
@@ -109,6 +125,13 @@ Existing explicit destinations are retained. DID matches and applicable routing
 automations keep their precedence. Ordinary incoming calls have no automatic
 keypad collector or spoken-menu delay.
 
+Trunk setup now puts the provider server, SIP credentials and incoming
+destination first. Connection, incoming-number rules, caller identity, media
+and advanced settings have their own closed sections. **Next** advances the
+first page for an enabled line; disabling a line saves it there. Saving the
+final page validates an enabled line. Leave the password blank
+when editing to retain the stored credential.
+
 For reception, create an Automation contact named `Welcome` and select it as
 the destination. That contact has its own HA device and call-event entity.
 Choose one in **VoIP call received**, play TTS or a recorded greeting, collect
@@ -116,6 +139,10 @@ the caller's input and forward the same call. The complete recipe supports
 `1` for Reception, `2` for Support or a full extension such as `667`. A pause
 between digits ends the input; `#` can be enabled as an optional confirmation.
 The menu compares the whole entry, so `111` is not mistaken for choice `1`.
+The input action starts with a maximum of 32 digits, a three-second pause and
+no end key. Its **Options** section separates **Pause between digits** from
+**Optional end key**. Use **Input collection completed** in the native keypad
+condition to match the complete selection without a template.
 See [the Welcome recipe](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu) and
 [trunk migration](BREAKING_CHANGES.md#retired-trunk-extension-menu).
 
@@ -165,6 +192,11 @@ one-way announcement.
 Your phones can be your announcement speakers. A separate smart speaker is
 optional. See [paging](PAGING.md) for setup and browser limitations.
 
+The phone card's **Paging groups** selection supports several named groups
+without keyboard modifiers. Save the complete selection once, or clear and save
+to leave them all. The confirmed result comes from the same saved memberships
+used by the native group editor.
+
 ## Incoming numbers belong to the call
 
 Named trunks can select the called number from Request-URI, To,
@@ -187,6 +219,14 @@ The callable Assist endpoint gains tools scoped to its current telephone call:
 inspect, transfer to permitted internal destinations, resume a pending transfer
 and hang up. A failed transfer retains the conversation. Tools cannot select an
 arbitrary Call-ID, external number or unrelated user's call.
+
+The 59 Home Assistant actions keep their existing field names and YAML payloads.
+Call-handling actions put manual phone and call selection in a closed
+**Specific call** footer, separate from the action's own options. Native VoIP
+triggers select their call automatically. Generation and dial-attempt guards
+remain available in YAML while staying out of the visual editor. The field
+names and practical help are translated into English, Italian, German, Czech
+and Brazilian Portuguese.
 
 The new [LDAP phone guide](LDAP_PHONES.md) covers the actual server settings,
 Bind identity, filters, returned attributes and TLS. It distinguishes protocol

@@ -25,6 +25,7 @@ from ...runtime.entry import call_runtime_artifacts as _call_registry
 from ...runtime.tasks import create_runtime_task
 from ...directory.directory_runtime import roster_from_peers as _roster_from_peers
 from .forward_operation import ForwardOperation, validate_resolved_pickup
+from .endpoint_routing import logical_endpoint_for_member
 from ....pbx.dial.forward_plan import ForwardAdmission, ForwardPlan, ForwardRequest
 from ..forward_runtime import ForwardRuntime, ForwardSource
 from ....pbx.call.route_receipt import ForwardAdmissionReceipt, TransferResult
@@ -563,7 +564,8 @@ class _ForwardAdmission:
             if endpoint_id:
                 target_browser_endpoint = endpoint_directory(hass).get(endpoint_id)
             else:
-                target_browser_endpoint = self.runtime.route_resolver.logical_endpoint(
+                target_browser_endpoint = logical_endpoint_for_member(
+                    self.runtime.route_resolver.hass,
                     decision.target or destination,
                     peers,
                     roster_entries,
