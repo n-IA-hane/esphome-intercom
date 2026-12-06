@@ -48,6 +48,11 @@ async def async_answer_browser_call(hass: HomeAssistant, call: ServiceCall,
         accepted = dial.offers.respond(RouteChoice(action="answer_ha", endpoint_id=endpoint_id,
             media_client_id=document_id, send_video=send_video, accept_video=accept_video))
     except RuntimeError as error:
+        if not dial.accepting:
+            raise service_error(
+                f"Call {call_id} is no longer ringing on this phone",
+                "call_not_ringing", call_id=call_id,
+            ) from error
         raise ServiceValidationError("The document's pending Dial candidate has ended") from error
     if not accepted:
         raise ServiceValidationError("This document has no pending answer offer")

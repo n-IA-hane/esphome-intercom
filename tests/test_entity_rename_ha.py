@@ -316,8 +316,9 @@ async def test_shared_entity_rename_keeps_subscriptions(
         await platform.async_reset()
 
 
-@pytest.mark.parametrize("domain, role", [("text", "voip_ring_groups"), ("text", "voip_conference_groups"), ("switch", "voip_ring_on_conference")])
-async def test_provisioner_tracks_renamed_esphome_roles(managed, monkeypatch, domain: str, role: str) -> None:
+@pytest.mark.parametrize("domain, role", [("text", "voip_ring_groups"), ("text", "voip_conference_groups"),
+    ("switch", "voip_ring_on_conference"), ("sensor", "voip_state")])
+async def test_provisioner_watches_only_retained_state_after_native_entity_rename(managed, monkeypatch, domain: str, role: str) -> None:
     lab = managed
     hass = lab.hass
     registry = er.async_get(hass)
@@ -330,13 +331,16 @@ async def test_provisioner_tracks_renamed_esphome_roles(managed, monkeypatch, do
         hass.states.async_set(entity.entity_id, "before")
         registry.async_update_entity(entity.entity_id, new_entity_id=f"{domain}.renamed_groups")
         await hass.async_block_till_done()
-        assert f"{domain}.renamed_groups" in lab.controller._state_entities
+        assert (f"{domain}.renamed_groups" in lab.controller._state_entities) is (role == "voip_state")
         assert entity.entity_id not in lab.controller._state_entities
         hass.states.async_set(f"{domain}.renamed_groups", "first")
         await hass.async_block_till_done()
         scheduled.reset_mock()
         hass.states.async_set(f"{domain}.renamed_groups", "second")
         await hass.async_block_till_done()
-        scheduled.assert_called_once_with()
+        if role == "voip_state":
+            scheduled.assert_called_once_with()
+        else:
+            scheduled.assert_not_called()
     finally:
         await lab.controller.async_close()

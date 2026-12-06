@@ -134,6 +134,7 @@ async def test_missing_native_state_defers_only_that_esp_then_existing_event_ret
     assert rows[box.device.id].data["extension"] == "101"
     assert rows[box.device.id].data["conference_group"] == "CG Casa"
     assert rows[box.device.id].data["call_policy"] == original_policy
+    assert entity.entity_id not in controller._state_entities
 
 
 async def test_incomplete_inventory_waits_for_existing_service_inventory_event(legacy_pair):
@@ -249,7 +250,7 @@ async def test_created_account_never_reimports_later_hardware_settings_or_name(l
     assert after == before
     assert group_records(lab.entry) == groups
     assert {data["username"] for action, data in lab.sent if action == "set_account"} == {"Box", "P4"}
-    assert delivered and all("New hardware ring" != item["value"] for item in delivered)
+    assert delivered == []
 
 
 async def test_native_hardware_automation_and_entity_ids_survive_settings_import(legacy_pair):

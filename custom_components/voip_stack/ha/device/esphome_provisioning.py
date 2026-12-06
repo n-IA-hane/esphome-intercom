@@ -187,6 +187,7 @@ class EspHomeProvisioner:
         async_sync_account_route_issue(self.hass, self.entry)
         async_sync_phone_identity_issue(self.hass, self.entry)
         self._refresh_accounts()
+        self._refresh_state_entities()
         from homeassistant.config_entries import ConfigEntryState
         if renamed and self.entry.state is ConfigEntryState.LOADED:
             self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
@@ -198,8 +199,14 @@ class EspHomeProvisioner:
         """Rebind HA's entity index only when registry membership changes."""
         if not self._owned():
             return
+        from ..configuration.sip_account_identity import legacy_esphome_references
+
+        pending_devices = {device.id for _origin, device, _old in legacy_esphome_references(self.hass, self.entry)}
+        legacy_roles = {"voip_extension", "voip_ring_groups", "voip_queues",
+                        "voip_conference_groups", "voip_conference_ring"}
         entities = frozenset(entity.entity_id for entity in er.async_get(self.hass).entities.values()
-                             if entity.platform == "esphome" and entity_role(entity) == "voip_state")
+                             if entity.platform == "esphome" and (entity_role(entity) == "voip_state"
+                                 or entity.device_id in pending_devices and entity_role(entity) in legacy_roles))
         if entities == self._state_entities:
             return
         if self._state_unsubscribe is not None:
@@ -234,7 +241,7 @@ class EspHomeProvisioner:
         if not self._owned():
             return
         entity = er.async_get(self.hass).async_get(str(event.data.get("entity_id") or ""))
-        if entity is not None and entity.platform == "esphome" and entity_role(entity) == "voip_state":
+        if entity is not None and entity.platform == "esphome" and entity.entity_id in self._state_entities:
             old, new = event.data.get("old_state"), event.data.get("new_state")
             if ((old is None or old.state in {"unknown", "unavailable"})
                     and new is not None and new.state not in {"unknown", "unavailable"}):
