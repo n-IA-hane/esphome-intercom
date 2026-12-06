@@ -216,6 +216,10 @@ def _offered_audio_mapping(parsed: dict, payload_type: int):
     payload_type = int(payload_type)
     explicit = parsed["rtpmap"].get(payload_type)
     static = _STATIC_RTPMAP.get(payload_type)
+    # RFC 3551 retired PT 2 because G.726 packing was ambiguous. Accept
+    # legacy peers only when they explicitly name the supported RTP format.
+    if payload_type == 2 and explicit == ("G726-32", 8000, 1):
+        return explicit
     if payload_type < 96:
         if static is None or (explicit is not None and explicit != static):
             return None

@@ -13,6 +13,10 @@ an exhaustive table of accepted rate/packet-time combinations. The normal HA
 preferences start with 48 kHz mono TX at 10 ms and 16 kHz mono RX at 20 ms.
 The advertised receive packet time follows the local receive policy for that
 mapping and the negotiated bounds; it is independent of the transmit preference.
+PCM processing quanta do not set compressed-codec packetization. New Opus
+calls default to 20 ms packets when the peer gives no receive preference; an
+explicit preference or maximum still applies. PCMA and PCMU have equal quality, so the peer's order
+breaks their tie without taking precedence over higher-quality common codecs.
 
 Discovery and OPTIONS can rank an outgoing proposal. They cannot add an
 unsupported local codec or invalidate a compatible authoritative INVITE or
@@ -54,6 +58,9 @@ RTP negotiation further applies the codec's actual rules and transport budgets:
 
 - L16 and L24 use their declared RTP sample clock and network byte order.
 - PCMA and PCMU use the G.711 8 kHz clock.
+- Legacy G.726-32 on payload 2 is accepted only with an explicit
+  `a=rtpmap:2 G726-32/8000` mapping. Payload 2 alone remains ambiguous and is
+  not inferred; new local G.726 offers use dynamic payload numbers.
 - G.722 uses 16 kHz decoded PCM with an 8 kHz RTP clock. Its HA encoder is not
   restricted to the 20 ms default.
 - Opus uses `opus/48000/2` in SDP and the existing HA mono PCM adapter. TX uses

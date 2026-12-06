@@ -124,6 +124,46 @@ node name when absent, including ESPHome's native MAC suffix when enabled. A
 user-configured account username remains authoritative. The SIP display label
 can differ from that username.
 
+### Direct ESP-to-ESP phones
+
+Manual contacts and LDAP contacts use the same local phonebook and scrolling
+LVGL contact list on maintained display profiles. A direct static contact
+needs the other phone's IP address; a name-only target still needs a resolver.
+Its icon follows its contact kind, and live status depends on the peer's SIP
+presence support, rather than on how the contact was added.
+
+VoIP-only recipes keep automatic HA enrollment enabled by default. To use two
+phones without HA or a registrar, explicitly opt into direct incoming calls
+and disable the HA API's no-client reboot timer. For a maintained display
+recipe such as Spotpear VoIP-only, omit the managed directory, BLF and MWI
+features when those PBX services are not used:
+
+```yaml
+substitutions:
+  firmware_features: [voip, display, status_led, diagnostics]
+
+api:
+  reboot_timeout: 0s
+
+voip_stack:
+  ha_integration:
+    auto_register: false
+  registration:
+    accept_direct_calls: true
+  static_contacts:
+    - name: Kitchen
+      route: kitchen-phone
+      ip: 192.0.2.42
+      kind: esphome
+      transport: udp
+```
+
+Use the other phone's node name as `route` and its actual LAN address as `ip`.
+Add the reciprocal contact on that phone. Merge these overrides into the
+maintained recipe; keep its audio, display, wiring and credentials. This
+standalone choice is separate from the commented second-PBX example in the
+VoIP-only YAMLs, which preserves automatic HA enrollment and adds another line.
+
 ## HA roster
 
 ![Shared phonebook and endpoint resolution](images/phonebook-endpoint.png)

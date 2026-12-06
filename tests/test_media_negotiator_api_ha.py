@@ -25,6 +25,89 @@ def description(lines):
 PCM16_20 = AudioFormat(16000, PcmFormat.S16LE, 1, 20)
 
 
+def peer_contract(role, remote):
+    options = dict(capabilities=HA_AUDIO_CAPABILITIES)
+    if role == "uas":
+        return negotiator.answer_offer(remote, HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS, **options)
+    offer = None
+    if role == "uac":
+        plan = negotiator.sip_offer_plan()
+        offer = negotiator.render_offer(plan, "192.0.2.1", "192.0.2.1", 40000,
+            audio_direction="sendrecv", audio_rtcp=False, video_port=0,
+            video_formats=(), video_direction="inactive", codec_policy=None)
+    return negotiator.apply_answer(offer, remote, HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS, **options)
+
+
+@pytest.mark.parametrize("payload", [2, 110])
+def test_explicit_g726_32_legacy_payload_is_negotiated_without_guessing(payload):
+    from custom_components.voip_stack.core import sdp
+
+    remote = description(f"m=audio 5000 RTP/AVP {payload}\na=rtpmap:{payload} G726-32/8000\na=ptime:20")
+    result = peer_contract("uas", remote)
+    assert isinstance(result, negotiator.LegContract), result
+    assert (result.send.encoding, result.send.payload_type) == ("G726-32", payload)
+    assert (result.receive.encoding, result.receive.payload_type) == ("G726-32", payload)
+    answer = sdp.build_answer_directional("192.0.2.1", "192.0.2.1", 40000,
+        result.send, result.receive, remote_sdp=remote)
+    assert sdp.offered_pcm_formats(answer)[0].encoding == "G726-32"
+
+
+@pytest.mark.parametrize("mapping", ["", "a=rtpmap:2 AAL2-G726-32/8000", "a=rtpmap:0 G726-32/8000"])
+def test_reserved_or_conflicting_payload_does_not_guess_g726_packing(mapping):
+    remote = description(f"m=audio 5000 RTP/AVP {0 if mapping.startswith('a=rtpmap:0') else 2}\n{mapping}")
+    assert isinstance(peer_contract("uas", remote), negotiator.Refusal)
+
+
+@pytest.mark.parametrize("role", ["uas", "uac", "answer_without_retained_offer"])
+@pytest.mark.parametrize("timing,expected", [("", 20), ("a=ptime:10", 10), ("a=maxptime:10", 10)])
+def test_opus_uses_codec_default_unless_peer_declares_another_packet_time(role, timing, expected):
+    remote = description(f"m=audio 5000 RTP/AVP 98\na=rtpmap:98 opus/48000/2\n{timing}")
+    result = peer_contract(role, remote)
+    assert isinstance(result, negotiator.LegContract), result
+    assert result.send.encoding == result.receive.encoding == "OPUS"
+    assert result.send.frame_ms == expected
+    # The compatibility API without a retained offer has no previously
+    # advertised receiver envelope to preserve when explicit timing arrives.
+    if role != "answer_without_retained_offer":
+        assert result.receive.frame_ms == 20
+
+
+@pytest.mark.parametrize("role", ["uas", "uac"])
+@pytest.mark.parametrize("payloads,codec", [("0 8", "PCMU"), ("8 0", "PCMA")])
+def test_equal_quality_g711_follows_peer_order_in_both_directions(role, payloads, codec):
+    result = peer_contract(role, description(f"m=audio 5000 RTP/AVP {payloads}"))
+    assert isinstance(result, negotiator.LegContract), result
+    assert result.send.encoding == result.receive.encoding == codec
+
+
+@pytest.mark.parametrize("encoding,payload", [("G726-32", 2), ("G726-32", 110), ("OPUS", 98)])
+def test_negotiated_packet_is_encoded_and_decoded_at_its_real_duration(encoding, payload):
+    import ctypes
+    from ctypes.util import find_library
+
+    from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
+
+    mapping = "opus/48000/2" if encoding == "OPUS" else "G726-32/8000"
+    agreed = peer_contract("uas", description(f"m=audio 5000 RTP/AVP {payload}\na=rtpmap:{payload} {mapping}"))
+    assert isinstance(agreed, negotiator.LegContract), agreed
+    encoder, receiver = RtpPayloadEncoder(agreed.send), RtpAudioReceiver(agreed.receive)
+    try:
+        packet = encoder.encode(bytes(agreed.send.audio_format.nominal_frame_bytes))
+        decoded = b"".join(receiver.decode(payload, packet))
+        assert len(decoded) == agreed.receive.audio_format.nominal_frame_bytes
+        if encoding == "OPUS":
+            opus = ctypes.CDLL(find_library("opus"))
+            samples = opus.opus_packet_get_nb_samples
+            samples.argtypes = [ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32]
+            samples.restype = ctypes.c_int
+            assert samples(packet, len(packet), 48000) == 960  # An actual 20 ms packet.
+        else:
+            assert len(packet) == 80  # 32 kbit/s for 20 ms, on either negotiated PT.
+    finally:
+        encoder.close()
+        receiver.close()
+
+
 def test_a_fixed_sender_never_invents_a_requested_packet_time():
     fixed = replace(PCM16_20, frame_ms=32)
     offer = description("m=audio 5000 RTP/AVP 96\na=rtpmap:96 L16/16000/1\na=ptime:20")

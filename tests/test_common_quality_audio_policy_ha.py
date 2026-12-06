@@ -63,7 +63,11 @@ def test_codec_permutations_choose_the_same_best_available_common_mapping(role, 
     indexed = {fmt.encoding: fmt for fmt in plan.formats}
     agreed = select(role, plan, description([indexed[codec] for codec in order]))
     assert isinstance(agreed, negotiator.LegContract)
-    assert agreed.send.encoding == agreed.receive.encoding == AVAILABLE[0]
+    # If only G.711 is installed, both laws have equal quality and the
+    # peer's first one wins. Wideband/fullband codecs still take precedence.
+    expected = next(codec for codec in order if codec in {"PCMA", "PCMU"}) if AVAILABLE[0] in {
+        "PCMA", "PCMU"} else AVAILABLE[0]
+    assert agreed.send.encoding == agreed.receive.encoding == expected
     assert (agreed.send.sample_rate, agreed.send.channels) == (
         agreed.receive.sample_rate, agreed.receive.channels)
     assert agreed.send.frame_ms == 10

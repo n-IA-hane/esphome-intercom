@@ -175,7 +175,9 @@ def _receivable_as_offered(fmt: RtpPcmFormat, policy: LegPolicy) -> bool:
 
 
 def _codec_rank(fmt: RtpPcmFormat) -> int:
-    return DEFAULT_AUDIO_CODECS.index(fmt.encoding) if fmt.encoding in DEFAULT_AUDIO_CODECS else len(DEFAULT_AUDIO_CODECS)
+    # G.711 laws have equal quality; stable sorting preserves the peer's order.
+    name = "PCMA" if fmt.encoding == "PCMU" else fmt.encoding
+    return DEFAULT_AUDIO_CODECS.index(name) if name in DEFAULT_AUDIO_CODECS else len(DEFAULT_AUDIO_CODECS)
 
 
 def _native_formats(policy: LegPolicy, *, receive: bool) -> tuple[AudioFormat, ...]:
@@ -235,6 +237,8 @@ def _local_packet_ms(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool) -> 
                     and preference is not None and preference.source == "receiver_policy"):
         return policy.receive_preferred[0].frame_ms if policy.receive_preferred else 0
     preferred = native or (policy.receive_preferred if receive else policy.send_preferred)
+    if not receive:
+        return _preferred_packet_ms(fmt, preferred)
     times = _fixed_times(fmt, preferred)
     return times.explicit[0] if times is not None and times.explicit else 0
 
@@ -494,6 +498,9 @@ def _mapping(fmt: RtpPcmFormat) -> tuple[str, int, int]:
 
 
 def _preferred_packet_ms(fmt: RtpPcmFormat, preferred) -> float:
+    # PCM adapter quanta do not override a compressed codec's RTP default.
+    if fmt.encoding not in {"L16", "L24", "PCM"}:
+        return 0
     times = _fixed_times(fmt, tuple(preferred))
     return times.explicit[0] if times is not None and times.explicit else 0
 
