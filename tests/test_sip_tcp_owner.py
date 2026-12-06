@@ -7,8 +7,9 @@ import json
 from pathlib import Path
 import sys
 import types
+import pytest
 
-from .voip_phase1_support import asyncio, audio_format, sip, sip_endpoint, sip_listener
+from .voip_phase1_support import asyncio, audio_format, sip, sip_endpoint, sip_listener, recorded_tcp_connections
 
 
 owner_module = importlib.import_module(sip_listener.__package__ + ".sip_tcp_server")
@@ -119,3 +120,91 @@ async def test_one_protocol_handles_fragmented_and_pipelined_requests_on_two_str
             writer.close()
         await asyncio.gather(first_writer.wait_closed(), second_writer.wait_closed())
         await server.stop()
+
+
+@pytest.mark.parametrize("stage", ["cached-route", "send-admission", "healthy-cached-route"])
+async def test_completed_notify_then_fin_is_fenced_before_another_send(monkeypatch, tmp_path, stage):
+    from custom_components.voip_stack.core.sip_transport import SipResponseMailbox
+    from custom_components.voip_stack.drivers.sip.sip_server_state import _SipRequestNotSent
+
+    server = owner_module.SipTcpServer(**configuration(), endpoint_factory=sip_listener.SipUdpEndpoint)
+    assert await server.start()
+    parked, release = asyncio.Event(), asyncio.Event()
+    sent, readers, facts = [], [], {}
+    real_read = owner_module._read_sip_stream_message
+    real_connect = owner_module.open_sip_tcp_connection
+    address = ("127.0.0.1", 5060)
+    with recorded_tcp_connections(sent) as writers:
+        reader, writer = await asyncio.open_connection(*address)
+        readers.append(reader)
+        reads = 0
+
+        async def hold_cleanup(current, **kwargs):
+            nonlocal reads
+            if current is reader:
+                reads += 1
+                if reads == 2:
+                    parked.set()
+                    await release.wait()
+            return await real_read(current, **kwargs)
+
+        async def connect(*args, **kwargs):
+            current, stream = await real_connect(*args, **kwargs)
+            readers.append(current)
+            return current, stream
+
+        monkeypatch.setattr(owner_module, "_read_sip_stream_message", hold_cleanup)
+        monkeypatch.setattr(owner_module, "open_sip_tcp_connection", connect)
+        first = sip.SipDialogIds("subscription", "ha", "watcher", 23, "z9hG4bK-first")
+        headers = [("Via", "SIP/2.0/TCP 127.0.0.1;branch=" + first.branch),
+                   ("From", "<sip:HA@127.0.0.1>;tag=ha"),
+                   ("To", "<sip:watcher@127.0.0.1>;tag=watcher"),
+                   ("Call-ID", first.call_id), ("CSeq", "23 NOTIFY")]
+        reader.feed_data(sip.build_response(200, "OK", headers))
+        endpoint = server.endpoint
+        mailbox = SipResponseMailbox(lambda message: sip.response_matches_dialog_transaction(
+            message, first, "NOTIFY"), flow=writer)
+        endpoint._client_transaction_responses[first.branch] = mailbox
+        ready = asyncio.get_running_loop().create_future()
+        flow_task = server._start_flow(reader, writer, ready)
+        assert flow_task is not None
+        try:
+            assert await ready == address
+            response, _ = await mailbox.receive(1)
+            assert response.status_code == 200
+            endpoint._client_transaction_responses.pop(first.branch)
+            await asyncio.wait_for(parked.wait(), 1)
+            eof = stage != "healthy-cached-route"
+            if eof:
+                reader.feed_eof()
+            facts = {"received_status": response.status_code, "reader_at_eof": reader.at_eof(),
+                     "writer_is_closing": writer.is_closing(), "reader_task_pending": not flow_task.done(),
+                     "writer_task_pending": not server._tcp_writers[address].task.done()}
+            assert reader.at_eof() is eof and not writer.is_closing() and not flow_task.done()
+            if stage == "send-admission":
+                second = sip.SipDialogIds("subscription", "ha", "watcher", 24, "z9hG4bK-second")
+                second_headers = [(key, "SIP/2.0/TCP 127.0.0.1;branch=" + second.branch if key == "Via"
+                                   else "24 NOTIFY" if key == "CSeq" else value) for key, value in headers]
+                raw = sip.build_request("NOTIFY", "sip:watcher@127.0.0.1", second_headers)
+                with pytest.raises(_SipRequestNotSent):
+                    await endpoint._run_client_transaction(raw=raw, addr=address, ids=second,
+                        method="NOTIFY", transport="TCP", timeout=1)
+                assert sent == []
+            else:
+                target = sip.parse_sip_uri("sip:watcher@127.0.0.1:5060;transport=tcp")
+                assert await server._request_route(target, address) == address
+                assert len(writers) == (2 if eof else 1)
+                if eof:
+                    replacement = server._writers[address]
+                    assert replacement is not writer
+                    release.set()
+                    await flow_task
+                    assert server._writers[address] is replacement
+        finally:
+            facts["opened_connections"] = len(writers)
+            facts["written_records"] = len(sent)
+            (tmp_path / "notify-fin-witness.json").write_text(json.dumps(facts, indent=2) + "\n")
+            release.set()
+            for current in readers:
+                current.feed_eof()
+            await server.stop()

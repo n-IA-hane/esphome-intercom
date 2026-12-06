@@ -93,15 +93,21 @@ async def read_sip_stream_message(
 class SipTcpWriter:
     """Single-owner async writer for a SIP/TCP connection."""
 
-    def __init__(self, writer: asyncio.StreamWriter, *, label: str, max_queue: int = 64) -> None:
+    def __init__(self, writer: asyncio.StreamWriter, *, label: str, max_queue: int = 64,
+                 reader: asyncio.StreamReader | None = None) -> None:
         self.writer = writer
+        self.reader = reader
         self.label = label
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=max(1, int(max_queue)))
         self._stop_task: asyncio.Task[None] | None = None
         self.task = create_deferred_task(self._run(), name=f"voip-sip-tcp-writer-{label}")
 
+    def is_writable(self) -> bool:
+        return (self._stop_task is None and not self.writer.is_closing() and not self.task.done()
+                and (self.reader is None or not self.reader.at_eof()))
+
     def send_nowait(self, data: bytes) -> bool:
-        if self._stop_task is not None or self.writer.is_closing() or self.task.done():
+        if not self.is_writable():
             return False
         try:
             self.queue.put_nowait(data)
@@ -111,7 +117,7 @@ class SipTcpWriter:
             return False
 
     async def send(self, data: bytes) -> bool:
-        if self._stop_task is not None or self.writer.is_closing() or self.task.done():
+        if not self.is_writable():
             return False
         put_task = create_deferred_task(self.queue.put(data), name=f"voip-sip-tcp-enqueue-{self.label}")
         try:

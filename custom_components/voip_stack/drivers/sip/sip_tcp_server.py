@@ -172,7 +172,7 @@ class SipTcpServer:
                     continue
                 address = (host, port)
                 tx = self._tcp_writers.get(address)
-                if tx is not None and not tx.writer.is_closing() and not tx.task.done():
+                if tx is not None and tx.is_writable():
                     return address
                 if len(self._client_tasks) >= self.max_connections:
                     raise ConnectionError("SIP TCP connection budget exhausted")
@@ -241,7 +241,7 @@ class SipTcpServer:
                 await writer.wait_closed()
             return
         self._writers[addr] = writer
-        tx = SipTcpWriter(writer, label=f"listener {addr[0]}:{addr[1]}")
+        tx = SipTcpWriter(writer, label=f"listener {addr[0]}:{addr[1]}", reader=reader)
         tx.task.add_done_callback(lambda _task: writer.close())
         self._tcp_writers[addr] = tx
         if ready is not None and not ready.done():
