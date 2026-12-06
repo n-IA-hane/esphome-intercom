@@ -136,6 +136,7 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
         generation = session.generation
         connection = runtime.calls.resource_for(call_id, 'relay')
         assert connection is not None and connection.connected
+        await until(lambda: connection.snapshot()['right']['rtp_tx'] >= 100)
         before = deepcopy(connection.snapshot())
         assert before['right']['rtp_tx'] >= 100
         report['occurrence'] = {'call_id': call_id, 'generation': generation}
