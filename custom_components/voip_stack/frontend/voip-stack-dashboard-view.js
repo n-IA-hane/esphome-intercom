@@ -55,7 +55,7 @@ const STYLES = `
   .identity-copy { min-width:0; }
   h2 { margin:0; font-size:clamp(20px,2vw,28px); font-weight:650; line-height:1.22; overflow-wrap:anywhere; }
   .owner-name { margin-top:5px; color:var(--dash-muted); font-size:14px; overflow-wrap:anywhere; }
-  .owner-call { flex:1 1 54%; min-width:0; display:flex; align-items:center; gap:14px; padding:12px 14px;
+  .owner-call { flex:1 1 54%; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px 14px;
     border:1px solid var(--dash-line); border-radius:12px; background:color-mix(in srgb,var(--dash-ink) 4%,transparent); }
   .owner-call.ringing { border-color:var(--dash-blue); background:color-mix(in srgb,var(--dash-blue) 19%,transparent); }
   .owner-call.busy { border-color:color-mix(in srgb,var(--dash-red) 65%,transparent); background:color-mix(in srgb,var(--dash-red) 12%,transparent); }
@@ -63,11 +63,11 @@ const STYLES = `
     border-radius:11px; background:color-mix(in srgb,var(--dash-ink) 12%,transparent); }
   .owner-call-icon ha-icon { --mdc-icon-size:29px; }
   .owner-call.ringing .owner-call-icon { background:color-mix(in srgb,var(--dash-blue) 50%,transparent); }
-  .call-copy { flex:1; min-width:0; }
+  .call-copy { flex:1 1 10rem; min-width:0; }
   .call-label { color:var(--dash-muted); font-size:12px; }
   .call-peer { font-size:19px; font-weight:650; line-height:1.25; overflow-wrap:anywhere; }
   .call-number { margin-top:3px; font-size:13px; color:var(--dash-muted); }
-  .call-actions { display:flex; gap:9px; flex:none; }
+  .call-actions { display:flex; flex-wrap:wrap; gap:9px; flex:none; max-width:100%; }
   button { font:inherit; color:inherit; cursor:pointer; }
   button:disabled { cursor:default; opacity:.52; }
   button:focus-visible,.scroller:focus-visible { outline:3px solid var(--primary-color,#3b9fff); outline-offset:3px; }
