@@ -186,6 +186,11 @@ per stream and SSRC, including when only one direction is transcoded. A transcod
 without a working dynamic keyframe control must not claim that control; periodic
 recovery remains distinct from a successfully executed request.
 
+A newly configured browser Annex B decoder waits for a self-contained key
+access unit containing SPS, PPS and IDR. It uses the existing keyframe feedback
+while waiting. Once primed, the decoder retains its normal GOP and backpressure
+behavior; complete chunks still undergo the decoder's bitstream validation.
+
 ## Verification
 
 Qualification identifies exact coordinated source revisions, actual call route,

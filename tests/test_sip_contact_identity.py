@@ -21,3 +21,25 @@ def test_contact_target_keeps_directory_identity_separate_from_phone_claim(kind,
     assert target.candidate_id == f"{identity}:contact:0"
     assert target.uri == entry.sip_uri
     assert target.roster_entry.reference == entry.reference
+
+
+@pytest.mark.parametrize('kind', ['contact', 'sip_account'])
+def test_source_exclusion_uses_stable_identity_for_contacts_and_accounts(kind):
+    identity = f'{kind}:stable-source'
+    source = RosterEntry('source-row', name='Source', sip_uri='sip:source@192.0.2.1:5090',
+        reference=DirectoryReference(endpoint_id=identity, endpoint_kind=kind))
+    other = RosterEntry('other-row', name='Other', sip_uri='sip:other@192.0.2.2:5090',
+        reference=DirectoryReference(endpoint_id='contact:other', endpoint_kind='contact'))
+    policy = RingPolicy()
+    unexcluded = build_sip_contact_targets(('Source', 'Other'), [source, other], policy=policy)
+    assert len(unexcluded) == 2
+    assert unexcluded[0].candidate_id == f'{identity}:contact:0'
+    assert unexcluded[0].endpoint_id == (identity if kind == 'sip_account' else '')
+    assert build_sip_contact_targets(('Source',), [source], policy=policy,
+        exclude_endpoint_id=identity) == ()
+    (selected,) = build_sip_contact_targets(('Source', 'Other'), [source, other],
+        policy=policy, exclude_endpoint_id=identity)
+    assert selected.candidate_id == 'contact:other:contact:0'
+    assert selected.endpoint_id == ''
+    assert selected.uri == other.sip_uri and selected.tier == 0
+    assert selected.roster_entry.reference == other.reference

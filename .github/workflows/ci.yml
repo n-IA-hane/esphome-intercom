@@ -104,6 +104,7 @@ jobs:
           sudo apt-get update
           # Measured video fixtures decode their actual captured codec bytes.
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wireshark-common tshark ffmpeg
+          command -v capinfos
       - name: Check Python code and test fixtures
         run: python -m ruff check custom_components/voip_stack scripts tests tools/esp_profile.py
       - name: Record the unsharded software selection
@@ -377,9 +378,10 @@ jobs:
       - name: Install browser and media fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth ffmpeg cmake libssl-dev libsndfile1-dev zlib1g-dev \
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth ffmpeg wireshark-common cmake libssl-dev libsndfile1-dev zlib1g-dev \
             libopus-dev libspandsp-dev libavcodec-dev libavfilter-dev libavformat-dev \
             libswscale-dev libavdevice-dev libavutil-dev
+          command -v capinfos
           python -m playwright install --with-deps chromium
           mkdir -p "$RUNNER_TEMP/browser-bin"
           python - <<'PY'

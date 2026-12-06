@@ -28,6 +28,7 @@ export class BrowserVideoReceiver {
     this._receiverHasFrame = false;
     this._canvas = null;
     this._decoder = null;
+    this._decoderNeedsAnnexBBootstrap = false;
     this._decoderWorker = null;
     this._decoderWorkerRequests = new Map();
     this._decoderWorkerRequestId = 0;
@@ -202,6 +203,7 @@ export class BrowserVideoReceiver {
       }
       // Lightweight proxy keeps the existing queue/backpressure contract.
       this._decoder = { state: "configured", decodeQueueSize: 0, worker };
+      this._decoderNeedsAnnexBBootstrap = this._receiveContract().encoding === "H264" && !decoderConfig.description;
       return;
     }
 
@@ -231,6 +233,7 @@ export class BrowserVideoReceiver {
     });
     decoder.configure(support.config || decoderConfig);
     this._decoder = decoder;
+    this._decoderNeedsAnnexBBootstrap = this._receiveContract().encoding === "H264" && !(support.config || decoderConfig).description;
   }
 
   async _setupJpegDecoder(generation) {
@@ -281,6 +284,24 @@ export class BrowserVideoReceiver {
       this._readStats().dropped_decode_backpressure++;
       this._requestKeyFrame();
       return;
+    }
+    if (this._decoderNeedsAnnexBBootstrap) {
+      // A fresh Annex B decoder needs a self-contained key chunk. Retain no
+      // parameter sets here; the current backend stream owns that cache.
+      const types = new Set();
+      for (let i = VIDEO_HEADER_BYTES; keyFrame && i + 3 < bytes.length; i++) {
+        if (bytes[i] || bytes[i + 1]) continue;
+        const offset = bytes[i + 2] === 1 ? 3 : bytes[i + 2] === 0 && bytes[i + 3] === 1 ? 4 : 0;
+        if (offset && i + offset < bytes.length) types.add(bytes[i + offset] & 31);
+      }
+      if (!keyFrame || ![7, 8, 5].every((type) => types.has(type))) {
+        if (!this._dropUntilKeyFrame) this._requestKeyFrame();
+        this._dropUntilKeyFrame = true;
+        this._readStats().dropped++;
+        this._readStats().dropped_decode_backpressure++;
+        return;
+      }
+      this._decoderNeedsAnnexBBootstrap = false;
     }
     if (keyFrame) this._dropUntilKeyFrame = false;
     const rtpTimestamp = new DataView(buffer).getUint32(2, false);
@@ -511,6 +532,7 @@ export class BrowserVideoReceiver {
       if (this._decoder.state !== "closed") this._decoder.close();
     }
     this._decoder = null;
+    this._decoderNeedsAnnexBBootstrap = false;
     if (this._pendingRenderedFrame) {
       this._pendingRenderedFrame.close();
       this._pendingRenderedFrame = null;

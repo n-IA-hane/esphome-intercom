@@ -47,6 +47,9 @@ documented in [`ha_voip_lab/README.md`](ha_voip_lab/README.md).
 rendered browser output. Use separate peer runs for codecs whose encoders
 cannot be switched reliably inside one process.
 
+Checks that inspect packet captures require `dumpcap` and `capinfos`. On Ubuntu
+both are provided by `wireshark-common`; install them before starting a capture.
+
 ## Device diagnostics
 
 Use [`qualify_esp_session.py`](qualify_esp_session.py) and

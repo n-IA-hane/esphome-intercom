@@ -60,6 +60,7 @@ class DialPlanTest(unittest.TestCase):
             sip_uri="sip:desk@192.0.2.10:5060",
             metadata={
                 "endpoint_id": "desk-account",
+                "endpoint_kind": "sip_account",
                 "sip_contacts": [
                     {"uri": "sip:desk@192.0.2.12:5060", "q": 0.5, "transport": "udp"},
                     {

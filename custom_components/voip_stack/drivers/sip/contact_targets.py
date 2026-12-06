@@ -75,7 +75,7 @@ def build_sip_contact_targets(
         # A contact reference identifies a directory destination, not a phone
         # account that can own an endpoint claim.
         endpoint_id = identity if entry.addressing.managed_account else ""
-        if excluded and endpoint_id == excluded:
+        if excluded and identity == excluded:
             continue
         contacts = _contact_rows(entry)
         q_tiers = {

@@ -176,8 +176,12 @@ const publishAudioIdentity = state => {
   engine._callId = state.call_id;
   engine._callGeneration = state.generation;
 };
+// Complete red160x120 Annex B bootstrap from the real FFmpeg decoder fixture.
+const payload = Uint8Array.from(Buffer.from("000000016742c01fd902847e5c0440000003004000000523c60c920000000168cb83cb200000000165888404bc4628000a8bc7000128d8e0002fad2727272727272727275d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d78", "hex"));
 const frame = timestamp => {
-  const bytes = new Uint8Array([1, 1, 0, 0, 0, 0, 0x65, 0x88, 0x84]);
+  const bytes = new Uint8Array(6 + payload.length);
+  bytes.set([1, 1]);
+  bytes.set(payload, 6);
   new DataView(bytes.buffer).setUint32(2, timestamp, false);
   return bytes.buffer;
 };
@@ -234,7 +238,7 @@ try {
   successorSocket.receive(frame(180000));
   assert.equal(video.stats.received, 2, "Successor input continues after old completion");
   assert.equal(successorDecoder.chunks.length, 2);
-  assert.deepEqual([...successorDecoder.chunks[1].data], [0x65, 0x88, 0x84]);
+  assert.deepEqual([...successorDecoder.chunks[1].data], [...payload]);
 
   await engine.close("witness_cleanup");
   assert.equal(successorSocket.closeCount, 1);

@@ -913,8 +913,11 @@ const decoderWorker = workerDecoder._receiver._decoderWorker;
 assert.equal(workerDecoder._receiver._decoder.worker, decoderWorker);
 assert.equal(decoderWorker.options.type, "module");
 workerDecoder._receiver._dropUntilKeyFrame = false;
-const workerFrame = new ArrayBuffer(8);
+// Complete red160x120 Annex B bootstrap from the real FFmpeg decoder fixture.
+const workerPayload = Uint8Array.from(Buffer.from("000000016742c01fd902847e5c0440000003004000000523c60c920000000168cb83cb200000000165888404bc4628000a8bc7000128d8e0002fad2727272727272727275d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d78", "hex"));
+const workerFrame = new ArrayBuffer(6 + workerPayload.length);
 new Uint8Array(workerFrame).set([1, 1]);
+new Uint8Array(workerFrame).set(workerPayload, 6);
 new DataView(workerFrame).setUint32(2, 9000, false);
 workerDecoder._receiver._decodeMessage(workerFrame);
 assert.equal(workerMessages.at(-1)[0].type, "decode");

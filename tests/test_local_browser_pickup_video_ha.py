@@ -53,9 +53,10 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data, 'parking': {**entry.data['parking'], 'enabled': True}})
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(('127.0.0.1', 0))
-        sip_port = probe.getsockname()[1]
+    from .test_udp_outbound_flow_ha import reserve_udp_tcp_sockets
+    udp_probe, tcp_probe = reserve_udp_tcp_sockets(host="0.0.0.0")
+    with udp_probe, tcp_probe:
+        sip_port = udp_probe.getsockname()[1]
     lab.runtime.transport_config.update(sip_port=sip_port, **{
         CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True, CONF_VIDEO_TRANSCODING: True})
     casa = PhoneEndpoint(endpoint_id='browser:casa-pickup', name='Casa pickup camera', device_id='casa-pickup-device',
