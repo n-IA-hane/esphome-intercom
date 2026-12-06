@@ -56,3 +56,19 @@ substitutions:
 
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/home-assistant-voice-pe-voip.yaml@dev
+
+# Register to another PBX
+# Keep the automatic Home Assistant endpoint and add a second SIP account in parallel.
+# Add pbx_sip_password to secrets.yaml. If voip_stack: is already present, merge
+# these settings into that block instead of adding a duplicate root key.
+# Home Assistant remains the default line. Choose pbx with the line selector,
+# when available, or use start_call_on_line with line: pbx.
+# voip_stack:
+#   registration:
+#     max_accounts: 2  # One managed HA account plus one PBX account.
+#     accounts:
+#       - account_id: pbx
+#         registrar: pbx.example.org
+#         username: '100'
+#         password: !secret pbx_sip_password
+#         transport: udp
