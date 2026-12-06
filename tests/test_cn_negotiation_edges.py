@@ -18,7 +18,7 @@ from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
 pytestmark = pytest.mark.ha
 
 
-def test_retained_opus_receive_mapping_rejects_preliminary_pcmu_cn_clock():
+def test_common_and_retained_opus_receive_mapping_rejects_unmatched_cn_clock():
     policy = CodecPolicy(audio=("PCMU", "OPUS", "CN"))
     original_offer = (
         "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\n"
@@ -51,7 +51,11 @@ def test_retained_opus_receive_mapping_rejects_preliminary_pcmu_cn_clock():
     established = invite_rtp_peer(invite)
     preliminary = negotiate(reoffer)
     assert preliminary is not None
-    assert [fmt.encoding for fmt in preliminary.recv_formats] == ["PCMU", "OPUS", "CN"]
+    # Automatic common quality already prefers Opus, so an 8 kHz CN
+    # mapping is incompatible with its primary 48 kHz receive clock.
+    assert preliminary.recv.encoding == "OPUS"
+    assert preliminary.recv.rtp_clock_rate == 48000
+    assert [fmt.encoding for fmt in preliminary.recv_formats] == ["OPUS", "PCMU"]
     negotiated = negotiate(reoffer, established=original)
     assert negotiated is not None
     updated = replace(
@@ -69,6 +73,10 @@ def test_retained_opus_receive_mapping_rejects_preliminary_pcmu_cn_clock():
     )
     assert sdp.parse_sdp(answer)["payload_order"] == [98, 0]
     assert all(fmt.encoding != "CN" for fmt in retained.inbound_rtp_formats)
+    # A stale auxiliary alias cannot silently inherit a different RTP clock.
+    wrong_clock = sdp.RtpPcmFormat(13, "CN", 8000, 1, 20)
+    with pytest.raises(ValueError, match="Comfort noise must use the primary audio RTP clock"):
+        RtpAudioReceiver(retained.inbound_rtp_format, (*retained.inbound_rtp_formats, wrong_clock))
     receiver = RtpAudioReceiver(retained.inbound_rtp_format, retained.inbound_rtp_formats)
     receiver.close()
 

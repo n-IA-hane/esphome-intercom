@@ -15,7 +15,7 @@ from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.media import leg, negotiator
-from tests.media_corpus_support import CORPUS, GOLDEN, POLICIES, _describe, _value, assert_declared_answer_bytes, declared_answer_bytes, load_steps, mismatches
+from tests.media_corpus_support import BYTE_DELTA_FIELDS, CORPUS, GOLDEN, POLICIES, _describe, _value, assert_declared_answer_bytes, declared_answer_bytes, load_steps, mismatches
 
 pytestmark = pytest.mark.ha
 
@@ -114,7 +114,7 @@ def test_every_decision_is_explained():
 def test_written_answer_is_byte_identical_where_nothing_was_declared(step):
     """Only declared serialization insertions may change frozen audio bytes."""
     changes = [row for row in LEDGER if row["step"] == step.name]
-    if any(row["field"] not in {"answer.rtcp_bandwidth", "answer.payloads"} for row in changes) or b"m=video" in step.sdp:
+    if any(row["field"] not in BYTE_DELTA_FIELDS for row in changes) or b"m=video" in step.sdp:
         return
     actual = negotiate(step)
     assert_declared_answer_bytes(step, actual["answer_bytes"],
@@ -157,3 +157,103 @@ def test_alias_declaration_cannot_change_the_primary_or_admit_unoffered_mapping(
         altered_step = replace(step, expect={**step.expect, "answer_payloads": intended})
         with pytest.raises(AssertionError):
             declared_answer_bytes(altered_step, LEGACY[step.name]["answer_bytes"], changed)
+
+
+MAXIMUM_STEPS = [step for step in STEPS if "answer_maxptime" in step.expect]
+
+
+@pytest.mark.parametrize("step", MAXIMUM_STEPS, ids=lambda step: step.name)
+@pytest.mark.parametrize("mutation", ["former limit", "different limit", "duplicate limit"])
+def test_declared_maxptime_omission_rejects_an_undeclared_limit(step, mutation):
+    rows = [row for row in LEDGER if row["step"] == step.name]
+    expected = declared_answer_bytes(step, LEGACY[step.name]["answer_bytes"], rows)
+    assert "a=maxptime:" not in expected
+    limit = "a=maxptime:1000\r\n" if mutation != "different limit" else "a=maxptime:999\r\n"
+    if mutation == "duplicate limit":
+        limit *= 2
+    altered = expected.replace("a=sendrecv\r\n", limit + "a=sendrecv\r\n", 1)
+    assert altered != expected
+    with pytest.raises(AssertionError):
+        assert_declared_answer_bytes(step, altered, LEGACY[step.name]["answer_bytes"], rows)
+
+
+@pytest.mark.parametrize("mutation", ["missing scalar", "wrong authority", "wrong prior", "wrong intended"])
+def test_common_g711_byte_delta_requires_complete_consistent_codec_authority(mutation):
+    step = next(step for step in ALIAS_STEPS if step.expect["send"]["payload"] == 8)
+    rows = copy.deepcopy([row for row in LEDGER if row["step"] == step.name])
+    row = next(row for row in rows if row["field"] == "send.codec")
+    if mutation == "missing scalar":
+        rows.remove(row)
+    elif mutation == "wrong authority":
+        row["cc"] = "LOCAL_CAPABILITIES"
+    elif mutation == "wrong prior":
+        row["prior"] = "PCMU/16000/1"
+    else:
+        row["intended"] = "PCMU/8000/1"
+    with pytest.raises(AssertionError):
+        declared_answer_bytes(step, LEGACY[step.name]["answer_bytes"], rows)
+
+# These approved byte guards must always enter the exact comparison above.
+# Historical reject->accept/audio reshaping cases retain their separate
+# contract checks rather than claiming byte identity with the old engine.
+REQUIRED_BYTE_STEPS = {
+    "door-station-hikvision-pcmu-issue-165#0",
+    "softphone-baresip-offers-g722-16000-1-20-430#0",
+    "softphone-baresip-offers-pcma-20-101#0",
+    "softphone-baresip-offers-pcma-20-430#0",
+    "softphone-baresip-offers-pcma-60-430#0",
+    "softphone-baresip-offers-pcmu-30-430#0",
+    "softphone-baresip-offers-video-inactive-430#0",
+    "trunk-fritzbox-g711-16khz-issue-94#0",
+    "softphone-baresip-offers-l16-48000-1-10-101#0",
+    "softphone-baresip-offers-l16-48000-1-10-430#0",
+}
+
+
+def test_all_required_audio_byte_guards_are_exercised():
+    for name in REQUIRED_BYTE_STEPS:
+        step = next(step for step in STEPS if step.name == name)
+        rows = [row for row in LEDGER if row["step"] == name]
+        assert step.op == "answer_offer" and b"m=video" not in step.sdp
+        assert all(row["field"] in BYTE_DELTA_FIELDS for row in rows)
+        actual = negotiate(step)
+        assert_declared_answer_bytes(step, actual["answer_bytes"], LEGACY[name]["answer_bytes"], rows)
+
+
+RTCP_ZERO_STEPS = [step for step in STEPS if step.name in {
+    "softphone-baresip-offers-l16-48000-1-10-101#0",
+    "softphone-baresip-offers-l16-48000-1-10-430#0",
+}]
+
+
+@pytest.mark.parametrize("step", RTCP_ZERO_STEPS, ids=lambda step: step.name)
+@pytest.mark.parametrize("mutation", ["nonzero RS", "nonzero RR", "duplicate RS", "duplicate RR",
+    "session scope", "video scope", "origin", "clock", "ptime", "DTMF", "line endings"])
+def test_zero_rtcp_bandwidth_byte_delta_rejects_all_unlisted_changes(step, mutation):
+    rows = [row for row in LEDGER if row["step"] == step.name]
+    expected = declared_answer_bytes(step, LEGACY[step.name]["answer_bytes"], rows)
+    block = "b=RS:0\r\nb=RR:0\r\n"
+    assert expected.count(block) == 1
+    if mutation.startswith("nonzero"):
+        key = mutation.split()[1]
+        altered = expected.replace(f"b={key}:0", f"b={key}:1", 1)
+    elif mutation.startswith("duplicate"):
+        key = mutation.split()[1]
+        altered = expected.replace(f"b={key}:0\r\n", f"b={key}:0\r\nb={key}:0\r\n", 1)
+    elif mutation == "session scope":
+        altered = expected.replace(block, "", 1).replace("t=0 0\r\n", "t=0 0\r\n" + block, 1)
+    elif mutation == "video scope":
+        altered = expected.replace(block, "", 1) + "m=video 0 RTP/AVP 120\r\n" + block
+    elif mutation == "origin":
+        altered = expected.replace("o=- 0 0", "o=- 0 1", 1)
+    elif mutation == "clock":
+        altered = expected.replace("L16/48000/1", "L16/16000/1", 1)
+    elif mutation == "ptime":
+        altered = expected.replace("a=ptime:10", "a=ptime:20", 1)
+    elif mutation == "DTMF":
+        altered = expected.replace("telephone-event/8000", "telephone-event/16000", 1)
+    else:
+        altered = expected.replace("\r\n", "\n")
+    assert altered != expected
+    with pytest.raises(AssertionError):
+        assert_declared_answer_bytes(step, altered, LEGACY[step.name]["answer_bytes"], rows)

@@ -22,24 +22,25 @@
     {
       "outcome": "accept",
       "send": {
-        "codec": "PCMU/8000/1",
+        "codec": "PCMA/8000/1",
         "ptime": 20,
-        "payload": 0
+        "payload": 8
       },
       "recv": {
-        "codec": "PCMU/8000/1",
+        "codec": "PCMA/8000/1",
         "ptime": 20,
-        "payload": 0
+        "payload": 8
       },
       "dtmf": {
         "clock": 8000,
         "payload": 101
       },
       "answer_payloads": [
-        0,
         8,
+        0,
         101
-      ]
+      ],
+      "answer_maxptime": null
     }
   ],
   "rules": [
@@ -47,5 +48,12 @@
     "T1",
     "R1",
     "R2"
-  ]
+  ],
+  "normative_decision": {
+    "contract": "Automatic common G.711 preference",
+    "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
+  },
+  "receive_envelope_decision": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
 }

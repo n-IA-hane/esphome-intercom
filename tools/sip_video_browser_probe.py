@@ -250,7 +250,7 @@ LIGHT_CARD_STATE = r"""
   };
   const surfaceRect = rect(surface);
   const canvasRect = rect(els.videoCanvas, surface);
-  const hangupRect = rect(els.hangupBtn, surface);
+  const hangupRect = els.hangupBtn && !els.hangupBtn.hidden ? rect(els.hangupBtn.parentElement, surface) : null;
   const headerRect = rect(els.header, surface);
   return {
     card_state: String(snapshot.state || ""),
@@ -328,7 +328,7 @@ CARD_SAMPLE = r"""
   };
   const surfaceRect = rect(surface);
   const canvasRect = rect(canvas, surface);
-  const hangupRect = rect(hangup, surface);
+  const hangupRect = hangup && !hangup.hidden ? rect(hangup.parentElement, surface) : null;
   const headerRect = rect(header, surface);
   const statsRect = rect(stats, surface);
   const overlaps = (left, right) => Boolean(
@@ -1455,7 +1455,7 @@ def main() -> int:
                         && !l.header_stats_overlap
                         && !l.stats_outside_hangup
                         && Math.abs(Number(c.width || 0) - sw) <= 2
-                        && Math.abs(Number(c.height || 0) - sh) <= 2
+                        && Math.abs(Number(c.height || 0) - (sh - Number(h.height || 0))) <= 2
                         && Math.abs(Number(h.bottom || 0) - sh) <= 2
                         && Math.abs(Number(h.width || 0) - sw) <= 2
                         && Number(h.height || 0) >= 48
@@ -1553,8 +1553,8 @@ def main() -> int:
                     raise RuntimeError(f"video diagnostics escape the hangup bar: {flowing}")
                 if abs(float(canvas_layout.get("width", 0)) - float(surface.get("width", 0))) > 2:
                     raise RuntimeError(f"video canvas does not fill card width: {flowing}")
-                if abs(float(canvas_layout.get("height", 0)) - float(surface.get("height", 0))) > 2:
-                    raise RuntimeError(f"video canvas does not fill card height: {flowing}")
+                if abs(float(canvas_layout.get("height", 0)) - (float(surface.get("height", 0)) - float(hangup_layout.get("height", 0)))) > 2:
+                    raise RuntimeError(f"video canvas does not fill the area above call controls: {flowing}")
                 if abs(float(hangup_layout.get("bottom", 0)) - float(surface.get("height", 0))) > 2:
                     raise RuntimeError(f"video hangup bar is not bottom-aligned: {flowing}")
                 if abs(float(hangup_layout.get("width", 0)) - float(surface.get("width", 0))) > 2:

@@ -17,6 +17,7 @@ from ...pbx.call.termination import TerminationInitiator, TerminationIntent
 from ...drivers.sip.termination import SipTerminalResponse
 from ..sip.signaling import prepare_sip_termination
 from ...pbx.call.causes import TerminalReason
+from ...pbx.call.phases import LegPhase
 from ..automation.route_decisions import set_pending_route_decision
 from .softphone_commands import BrowserCallCommand
 
@@ -77,10 +78,19 @@ async def async_hangup_browser_call(
     drivers = tuple(leg.driver for leg in session.legs.values()
         if leg.endpoint_id == endpoint_id and leg.driver is not None
         and leg.driver.current()) if session is not None else ()
+    dial = session.artifacts.dial_attempt if session is not None else None
+    preparing = bool(dial is not None and dial.acceptance_limit == 1 and dial.routing_current and any(
+        offer.choice is not None and offer.choice.action == "answer_ha"
+        and (participant := offer.current_participant(session)) is not None
+        and participant.phase is LegPhase.INVITING and participant.driver in drivers
+        for offer in dial.offers.pending.values()))
     if drivers and (session.participants.source_endpoint_id == endpoint_id
-            or any(driver.answered for driver in drivers)):
+            or any(driver.answered for driver in drivers) or preparing):
         # A committed participant outlives the routing mailbox. Answer may
-        # return while the old Dial is still draining its losing offers.
+        # return while the old Dial is still draining its losing offers. An
+        # admitted Answer also owns its exact document preparation; a later
+        # READY cannot commit it after this terminal barrier. Shared fanout
+        # sessions retain their own participant-scoped termination policy.
         await EndpointTerminationHandler(hass).terminate(call_id, terminal)
         return
 

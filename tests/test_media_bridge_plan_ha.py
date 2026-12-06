@@ -11,7 +11,7 @@ from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
-from custom_components.voip_stack.core.media.bridge import AudioOperation, plan_audio_flow, plan_caller_audio
+from custom_components.voip_stack.core.media.bridge import AudioOperation, plan_audio_flow, plan_caller_audio, payload_relay_compatible
 from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 
 pytestmark = pytest.mark.ha
@@ -175,3 +175,37 @@ def test_primary_no_op_retains_hard_bounds_without_hiding_a_new_cn_mapping(alrea
         assert plan.caller.recv_formats is caller.recv_formats
     else:
         assert any(item.payload_type == 13 and item.encoding == "CN" for item in plan.caller.recv_formats)
+
+
+@pytest.mark.parametrize('codec', ['PCMA', 'PCMU'])
+@pytest.mark.parametrize('size,expected', [(160, True), (80, False), (320, False), (1401, False)])
+def test_g711_uses_encoded_octets_for_the_actual_twenty_ms_packet(codec, size, expected):
+    source = sdp.RtpPcmFormat(8 if codec == 'PCMA' else 0, codec, 8000, 1, 20)
+    target = sdp.RtpPcmFormat(source.payload_type, codec, 8000, 1, 20)
+    assert payload_relay_compatible(source, target, payload_size=size) is expected
+
+
+@pytest.mark.parametrize('codec,rate,size', [('L16', 16000, 640), ('L24', 16000, 960), ('PCM', 16000, 640)])
+def test_linear_encoded_payloads_keep_the_existing_exact_packet_rule(codec, rate, size):
+    source = sdp.RtpPcmFormat(96, codec, rate, 1, 20)
+    target = sdp.RtpPcmFormat(110, codec, rate, 1, 20)
+    assert payload_relay_compatible(source, target, payload_size=size)
+    assert not payload_relay_compatible(source, target, payload_size=size+1)
+
+
+def test_packet_above_the_declared_source_duration_is_rejected():
+    source = sdp.RtpPcmFormat(8, 'PCMA', 8000, 1, 10, max_frame_ms=10)
+    target = sdp.RtpPcmFormat(8, 'PCMA', 8000, 1, 20)
+    assert not payload_relay_compatible(source, target, payload_size=160)
+
+
+def test_encoded_linear_packet_cannot_exceed_the_existing_rtp_mtu():
+    source = sdp.RtpPcmFormat(96, 'L16', 16000, 1, 50)
+    target = sdp.RtpPcmFormat(96, 'L16', 16000, 1, 50)
+    assert not payload_relay_compatible(source, target, payload_size=1600)
+
+
+def test_the_fallback_does_not_add_g722_to_its_codec_set():
+    source = sdp.RtpPcmFormat(9, 'G722', 16000, 1, 20)
+    target = sdp.RtpPcmFormat(9, 'G722', 16000, 1, 20)
+    assert not payload_relay_compatible(source, target, payload_size=160)

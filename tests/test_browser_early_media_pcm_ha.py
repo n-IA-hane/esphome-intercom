@@ -40,6 +40,12 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
     )
     document_id = "early-pcm-browser-owner"
     context = await register_documents(lab, (endpoint,), hass_admin_user, (document_id,))
+    from .test_automation_originate_ha import refresh_shared_phone
+    await refresh_shared_phone(lab, 0, capabilities=(
+        b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=PCMA phone\r\n"
+        b"c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 8\r\n"
+        b"a=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n"
+    ))
     phone = lab.phones[0]
     phone.auto_answer = False
     tasks = []
@@ -240,6 +246,7 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
     assert any(request.method == "CANCEL" for request in phone.requests) is (not final_answer)
     assert frame_audio.closed and document_lease.released.is_set()
     assert_call_resources_released(lab)
+
 
 
 async def test_browser_rtcp_rr_before_answer_sr_after_answer_and_bye(

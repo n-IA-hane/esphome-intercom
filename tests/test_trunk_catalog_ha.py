@@ -650,8 +650,9 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
     form=await hass.config_entries.subentries.async_init((catalog.entry_id,'trunk'),context={'source':'user'})
     form=await hass.config_entries.subentries.async_configure(form['flow_id'],{
         'name':'Limited codecs','trunk_enabled':True,'trunk_register':True,'make_default':False})
-    assert 'trunk_audio_codecs' in form['data_schema'].schema
-    assert 'trunk_video_codecs' in form['data_schema'].schema
+    media = next(value for key, value in form['data_schema'].schema.items() if key.schema == 'media')
+    assert media.options['collapsed'] is True
+    assert {'trunk_audio_codecs', 'trunk_video_codecs'} <= {key.schema for key in media.schema.schema}
     result=await hass.config_entries.subentries.async_configure(form['flow_id'],{
         'trunk_server':'127.0.0.1','trunk_port':port,'trunk_username':'ha','trunk_inbound_default_target':'Kitchen','trunk_password':'test-only',
         'trunk_audio_codecs':['PCMU'],'trunk_video_codecs':[],

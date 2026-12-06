@@ -377,7 +377,7 @@ jobs:
       - name: Install browser and media fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg cmake libssl-dev libsndfile1-dev zlib1g-dev \
+          sudo apt-get install -y xvfb xauth ffmpeg cmake libssl-dev libsndfile1-dev zlib1g-dev \
             libopus-dev libspandsp-dev libavcodec-dev libavfilter-dev libavformat-dev \
             libswscale-dev libavdevice-dev libavutil-dev
           python -m playwright install --with-deps chromium
@@ -400,13 +400,13 @@ jobs:
       - name: Check call controls and decoded video in Chromium
         env:
           PYTEST_ADDOPTS: --junitxml=test-results/browser.xml -ra -vv -o faulthandler_timeout=15
-        run: PYTHON=python scripts/test_suite.sh browser --keep-going
+        run: xvfb-run -a env PYTHON=python scripts/test_suite.sh browser --keep-going
       - name: Require executed browser tests
         run: python scripts/check_test_results.py test-results/browser.xml
       - name: Check shared-account calls with native HA and real Chromium
         env:
           PYTEST_ADDOPTS: --junitxml=test-results/browser-ha.xml -ra -vv -o faulthandler_timeout=15
-        run: PYTHON=python scripts/test_suite.sh browser-ha --keep-going
+        run: xvfb-run -a env PYTHON=python scripts/test_suite.sh browser-ha --keep-going
       - name: Require executed native HA browser tests
         run: python scripts/check_test_results.py test-results/browser-ha.xml
       - name: Preserve browser test results

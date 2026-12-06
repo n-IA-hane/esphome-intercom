@@ -3,7 +3,6 @@
 from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
-from dataclasses import replace
 import re
 import socket
 import struct
@@ -33,14 +32,8 @@ async def test_bridge_keeps_each_legs_own_negotiated_audio(
 ):
     lab = trunks
     target = lab.phones[0]
-    lab.roster[1] = replace(lab.roster[1], metadata={
-        "endpoint_id": "bedroom0", "endpoint_kind": "sip_account", "registered": True,
-        "sip_capabilities_known": True,
-        "sip_audio_tx_formats": ["L16/48000/1", "L16/16000/1"],
-        "sip_audio_rx_formats": ["L16/48000/1/10", "L16/16000/1/20", "L16/16000/1/10"],
-        "sip_audio_tx_geometry_complete": True, "sip_audio_rx_geometry_complete": True,
-        "sip_audio_receiver_ptime": 10, "sip_audio_receiver_maxptime": 10,
-    })
+    from .test_bridge_audio_common_wire_ha import discovered_linear_target
+    await discovered_linear_target(lab, 0, (48000, 16000), ptime=10, maxptime=10)
     lab.runtime.endpoints.update("bedroom0", availability="available")
     observed = {}
 

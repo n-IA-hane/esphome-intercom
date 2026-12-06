@@ -91,11 +91,15 @@ def _check_digest(request, header, nonce, qop, algorithm):
       for route in ("recvonly-video", "large-challenge")),
     (407, "auth", "automatic-audio"),
     (407, "auth", "configured-audio"),
+    (407, "auth", "configured-audio-permuted"),
 ])
 async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop, route, record_property, caplog):
     large_retry = route == "large-challenge"
-    audio_only = route in {"automatic-audio", "configured-audio"}
-    configured = ("G722", "PCMU", "PCMA") if route == "configured-audio" else None
+    configured = {
+        "configured-audio": ("G722", "PCMU", "PCMA"),
+        "configured-audio-permuted": ("PCMA", "PCMU", "G722"),
+    }.get(route)
+    audio_only = route == "automatic-audio" or configured is not None
     wire, failures = [], []
     header = "Authorization" if status == 401 else "Proxy-Authorization"
     challenge_name = "WWW-Authenticate" if status == 401 else "Proxy-Authenticate"
@@ -225,7 +229,20 @@ async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop
             for message, _, raw in invites:
                 assert len(raw) < 1300, f"{route} INVITE is {len(raw)} bytes"
                 assert b"m=video" not in message.body
-                assert [fmt.encoding for fmt in sdp.offered_pcm_formats(message.body)] == expected
+                offered = sdp.offered_pcm_formats(message.body)
+                assert len(offered) == len(expected)
+                assert {fmt.encoding for fmt in offered} == set(expected)
+                if configured is not None:
+                    assert offered[0].encoding == "G722"
+                    assert {fmt.encoding: (fmt.payload_type, fmt.rtp_clock_rate, fmt.sample_rate, fmt.channels, fmt.frame_ms)
+                            for fmt in offered} == {
+                        "G722": (9, 8000, 16000, 1, 20),
+                        "PCMA": (8, 8000, 8000, 1, 20),
+                        "PCMU": (0, 8000, 8000, 1, 20),
+                    }
+                    assert all(fmt.encoding not in {"L16", "L24"} for fmt in offered)
+                else:
+                    assert [fmt.encoding for fmt in offered] == expected
                 if "G722" in expected:
                     assert b"a=rtpmap:9 G722/8000" in message.body
             record_property("minimum_margin_to_1300", 1300 - max(len(raw) for _, _, raw in invites))
@@ -242,7 +259,7 @@ async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop
         assert sip.parse_cseq(final.header("CSeq")).number > sip.parse_cseq(first.header("CSeq")).number
         assert final.body == client._pending_invite_body == client._local_sdp_body.encode()
         assert final.header("Content-Length") == str(len(final.body))
-        if route == "configured-audio":
+        if configured is not None:
             established = client.dialog
             updated = await client.async_prepare_video_reinvite(
                 local_video_rtp_port=0, video_formats=(), expected_dialog=established,

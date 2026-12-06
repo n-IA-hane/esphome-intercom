@@ -3,7 +3,6 @@
 from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
-from dataclasses import replace
 import re
 import socket
 import struct
@@ -22,14 +21,54 @@ from tests.test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_acc
 from tests.support.sip_policy import local_transmit_model
 
 
+async def discovered_linear_target(lab, index, receive_rates, *, ptime=10, maxptime=20):
+    """Use a real new REGISTER/OPTIONS observation for this independent phone."""
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from tests.test_automation_originate_ha import register_shared_phone
+
+    target = lab.phones[index]
+    rates = tuple(dict.fromkeys(receive_rates))
+    assert 16000 in rates, "The fixed16k transmitter is also an advertised receive fallback"
+    payloads = {rate: 96 + offset for offset, rate in enumerate(rates)}
+    rows = ["v=0", "o=- 4 4 IN IP4 127.0.0.1", "s=Independent directional PCM phone",
+            "c=IN IP4 127.0.0.1", "t=0 0",
+            "m=audio 0 RTP/AVP " + " ".join(str(payloads[rate]) for rate in rates)]
+    rows += [f"a=rtpmap:{payloads[rate]} L16/{rate}/1" for rate in rates]
+    if ptime is not None:
+        rows.append(f"a=ptime:{ptime}")
+    rows += [f"a=maxptime:{maxptime}", "a=sendrecv", ""]
+    target.capabilities = "\r\n".join(rows).encode()
+    count_before = sum(message.method == "OPTIONS" for message in target.requests)
+    # A same-Contact refresh can retain a valid cache. Remove and register it
+    # again so this changed independent endpoint negotiates a new observation.
+    await register_shared_phone(lab, index, network=True, expires=0)
+    await register_shared_phone(lab, index, network=True)
+    count_after = sum(message.method == "OPTIONS" for message in target.requests)
+    assert count_after > count_before
+    registrar = sip_registrar(lab.hass)
+    username = f"bedroom{index}"
+    row = next(item for item in registrar.registered_roster_entries() if item.id == username)
+    assert row.sip_contacts.media.options is not None
+    assert row.sip_contacts.media.options.fresh()
+    assert row.sip_contacts.media.registered
+    expected = {f"L16/{rate}/1" for rate in rates}
+    bindings = registrar.registered_contacts(username)
+    assert bindings and all(binding.capabilities_fresh for binding in bindings)
+    assert expected <= {"/".join(token.split("/")[:3]) for token in bindings[0].capabilities["sip_audio_rx_formats"]}
+    target_index = next(position for position, item in enumerate(lab.roster) if item.id == username)
+    lab.roster[target_index] = row
+    lab.runtime.directory.replace(lab.roster)
+    return row
+
+
 pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("source_rate,receive_rates,source_receive_rates,known,asymmetric", [
-    pytest.param(16000, (48000, 16000), (48000, 16000), True, True, id="explicit-capabilities"),
-    pytest.param(16000, (48000, 16000), (48000, 16000), False, True, id="unknown-capabilities"),
-    pytest.param(16000, (48000,), (48000, 16000), False, True, id="receiver-requires-48k"),
+    pytest.param(16000, (48000, 16000), (48000, 16000), True, True, id="receiver-timing-10ms"),
+    pytest.param(16000, (48000, 16000), (48000, 16000), False, True, id="receiver-timing-unspecified"),
+    pytest.param(16000, (48000,), (48000, 16000), False, True, id="receiver-prefers-48k-with-16k-fallback"),
     pytest.param(48000, (48000, 16000), (48000, 16000), False, True, id="source-sends-48k"),
     pytest.param(48000, (48000, 16000), (48000,), False, True, id="browser-48k-both-directions"),
     pytest.param(16000, (48000, 16000), (16000,), False, False, id="ordinary-sip"),
@@ -39,21 +78,11 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
     caller_discovery=None,
 ):
     lab = trunks
-    # This independent fixture phone implements only the configured L16 codec.
-    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
-    from custom_components.voip_stack.ha.configuration.store import config_entry
-    update_phone_subentry(lab.hass, config_entry(lab.hass), "bedroom0", {"audio_codecs": ["L16"]})
+    # Every case has real OPTIONS geometry; known selects only whether
+    # that receiver also declares ptime10. None invents a fixed TX quantum.
     target = lab.phones[0]
-    metadata = {"endpoint_id": "bedroom0", "endpoint_kind": "sip_account", "registered": True}
-    if known:
-        metadata.update(sip_capabilities_known=True,
-            sip_audio_tx_formats=[f"L16/{rate}/1" for rate in (48000,16000)],
-            sip_audio_rx_formats=[f"L16/{rate}/1/10" for rate in receive_rates],
-            sip_audio_tx_geometry_complete=True, sip_audio_rx_geometry_complete=True,
-            sip_audio_receiver_ptime=10, sip_audio_receiver_maxptime=20)
-    target_row = next(index for index, row in enumerate(lab.roster) if row.id == "bedroom0")
-    lab.roster[target_row] = replace(lab.roster[target_row], metadata=metadata)
-    lab.runtime.directory.replace(lab.roster)
+    receive_priority = tuple(dict.fromkeys((*receive_rates, 16000)))
+    await discovered_linear_target(lab, 0, receive_priority, ptime=10 if known else None, maxptime=20)
     lab.runtime.endpoints.update("bedroom0", availability="available")
     observed = {}
 
@@ -61,9 +90,9 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
         request = target.last_request
         assert b"x-voip-stack" not in request.body
         offered = [fmt for fmt in sdp.offered_pcm_formats(request.body) if fmt.encoding == "L16"]
-        # Independent endpoint: receive the first compatible payload, transmit
-        # the fixed 16 kHz microphone stream. No production negotiation helper.
-        receive = next(fmt for fmt in offered if fmt.sample_rate in receive_rates)
+        # Independent endpoint: prefer its own native receive clock, including
+        # the16k fallback it advertises for sendrecv. The microphone stays16k.
+        receive = next(fmt for rate in receive_priority for fmt in offered if fmt.sample_rate == rate)
         send = next(fmt for fmt in offered if fmt.sample_rate == 16000)
         if not asymmetric:
             send = receive

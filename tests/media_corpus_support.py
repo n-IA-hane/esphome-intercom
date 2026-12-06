@@ -188,9 +188,10 @@ def mismatches(expect: dict, actual: dict, path: str = "") -> list[str]:
             continue
         where = f"{path}{key}"
         got = actual.get(key) if isinstance(actual, dict) else None
-        if key == "answer_payloads":
-            where = f"{path}answer.payloads"
-            got = _value(actual, "answer.payloads")
+        if key in {"answer_payloads", "answer_maxptime"}:
+            field = "answer.payloads" if key == "answer_payloads" else "answer.maxptime"
+            where = f"{path}{field}"
+            got = _value(actual, field)
         if isinstance(wanted, dict):
             found += mismatches(wanted, got or {}, where + ".")
         elif got != wanted:
@@ -222,6 +223,10 @@ CC_FIELDS = {
     "RFC3264_RECEIVER_PREFERENCE": ("send.codec", "send.ptime", "send.payload"),
     "RFC3264_ACCEPTED_G711_ALIASES": ("answer.payloads",),
     "LOCAL_CAPABILITIES": ("send.codec", "send.ptime", "send.payload", "recv.codec", "recv.payload"),
+    "AUTOMATIC_COMMON": ("send.codec", "send.payload", "send.ptime", "recv.codec", "recv.payload"),
+    "RECEIVER_PACKET_PREFERENCE": ("recv.ptime",),
+    "SDP_RECEIVE_ENVELOPE": ("answer.maxptime",),
+    "AUTOMATIC_COMMON_G711": ("answer.payloads",),
 }
 
 
@@ -247,11 +252,16 @@ def audio_wire_facts(description):
     return order, mappings
 
 
+
+COMMON_G711_FIELDS = {"send.codec", "send.payload", "recv.codec", "recv.payload"}
+BYTE_DELTA_FIELDS = {"answer.rtcp_bandwidth", "answer.payloads", "answer.maxptime", *COMMON_G711_FIELDS}
+
+
 def declared_answer_bytes(step, frozen, rows):
-    """Apply only declared audio bandwidth and accepted G.711 alias insertions."""
+    """Apply only the independently declared audio deltas to frozen bytes."""
     fields = [row["field"] for row in rows]
     assert len(fields) == len(set(fields)), "Duplicate byte delta"
-    assert set(fields) <= {"answer.rtcp_bandwidth", "answer.payloads"}
+    assert set(fields) <= BYTE_DELTA_FIELDS
     expected = frozen
     bandwidth = next((row for row in rows if row["field"] == "answer.rtcp_bandwidth"), None)
     if bandwidth is not None:
@@ -260,33 +270,64 @@ def declared_answer_bytes(step, frozen, rows):
         assert _value({"answer_bytes": frozen}, "answer.rtcp_bandwidth") is None
         media = next(line for line in expected.split("\r\n") if line.startswith("m=audio "))
         expected = expected.replace(media + "\r\n", media + "\r\nb=RS:0\r\nb=RR:0\r\n", 1)
+    maximum = next((row for row in rows if row["field"] == "answer.maxptime"), None)
+    if maximum is not None:
+        assert maximum["cc"] == "SDP_RECEIVE_ENVELOPE"
+        assert maximum["prior"] == 1000 and maximum["intended"] is None
+        assert "answer_maxptime" in step.expect and step.expect["answer_maxptime"] is None
+        assert _value({"answer_bytes": frozen}, "answer.maxptime") == 1000
+        assert expected.count("a=maxptime:1000\r\n") == 1
+        expected = expected.replace("a=maxptime:1000\r\n", "", 1)
     aliases = next((row for row in rows if row["field"] == "answer.payloads"), None)
+    scalar = {row["field"]:row for row in rows if row["field"] in COMMON_G711_FIELDS}
+    common = aliases is not None and aliases["cc"] == "AUTOMATIC_COMMON_G711"
+    if scalar or common:
+        assert common and set(scalar) == COMMON_G711_FIELDS
     if aliases is not None:
-        assert aliases["cc"] == "RFC3264_ACCEPTED_G711_ALIASES"
-        prior, _ = audio_wire_facts(frozen)
+        assert aliases["cc"] in {"RFC3264_ACCEPTED_G711_ALIASES", "AUTOMATIC_COMMON_G711"}
+        prior, old_maps = audio_wire_facts(frozen)
         intended = aliases["intended"]
-        assert aliases["prior"] == prior
-        assert intended == step.expect["answer_payloads"]
-        assert intended[0] == prior[0] and len(intended) == len(set(intended))
+        assert aliases["prior"] == prior and intended == step.expect["answer_payloads"]
+        assert len(intended) == len(set(intended))
         assert [number for number in intended if number in prior] == prior
+        static = {0: ("PCMU", 8000, 1), 8: ("PCMA", 8000, 1)}
+        if common:
+            assert intended[0] != prior[0] and intended[0] in static and prior[0] in static
+            selected = intended[0]
+            codec = "/".join(map(str,static[selected]))
+            old_codec = "/".join(map(str,old_maps[prior[0]]))
+            for field,row in scalar.items():
+                assert row["cc"] == "AUTOMATIC_COMMON"
+                assert row["prior"] == (old_codec if field.endswith("codec") else prior[0])
+                assert row["intended"] == (codec if field.endswith("codec") else selected)
+                assert _value(step.expect,field) == row["intended"]
+        else:
+            assert intended[0] == prior[0]
         added = [number for number in intended if number not in prior]
         assert added, "An alias declaration must add a payload"
         offered, mappings = audio_wire_facts(step.sdp)
-        static = {0: ("PCMU", 8000, 1), 8: ("PCMA", 8000, 1)}
         attributes = []
         for number in added:
             assert number in offered and number in static
             assert mappings[number] == static[number]
             encoding, rate, channels = mappings[number]
             attributes.append(f"a=rtpmap:{number} {encoding}/{rate}/{channels}")
+        if common:
+            assert old_maps[prior[0]] == mappings[prior[0]] == static[prior[0]]
+            assert mappings[intended[0]] == static[intended[0]]
         lines = expected.split("\r\n")
-        index = next(index for index, line in enumerate(lines) if line.startswith("m=audio "))
-        suffix = " ".join(map(str, prior))
+        index = next(index for index,line in enumerate(lines) if line.startswith("m=audio "))
+        suffix = " ".join(map(str,prior))
         assert lines[index].endswith(" " + suffix)
-        lines[index] = lines[index][:-len(suffix)] + " ".join(map(str, intended))
-        event = next(index for index, line in enumerate(lines)
+        lines[index] = lines[index][:-len(suffix)] + " ".join(map(str,intended))
+        event = next(index for index,line in enumerate(lines)
                      if line.startswith("a=rtpmap:") and " telephone-event/" in line)
         lines[event:event] = attributes
+        if common:
+            primary = next(line for line in attributes if line.startswith(f"a=rtpmap:{intended[0]} "))
+            lines.remove(primary)
+            first = next(index for index,line in enumerate(lines) if line.startswith("a=rtpmap:"))
+            lines.insert(first,primary)
         expected = "\r\n".join(lines)
     return expected
 
@@ -297,6 +338,8 @@ def assert_declared_answer_bytes(step, actual, frozen, rows):
     for row in rows:
         if row["field"] == "answer.rtcp_bandwidth":
             assert _value({"answer_bytes": actual}, row["field"]) == {"RS": 0, "RR": 0}
+        elif row["field"] == "answer.maxptime":
+            assert _value({"answer_bytes": actual}, row["field"]) is None
         elif row["field"] == "answer.payloads":
             written, written_maps = audio_wire_facts(actual)
             offered, source_maps = audio_wire_facts(step.sdp)
@@ -307,6 +350,17 @@ def assert_declared_answer_bytes(step, actual, frozen, rows):
 
 
 def _value(data, field: str):
+    if field == "answer.maxptime":
+        if not data.get("answer_bytes"):
+            return data.get("answer_maxptime")
+        values, inside = [], False
+        for line in data["answer_bytes"].split("\r\n"):
+            if line.startswith("m="):
+                inside = line.startswith("m=audio ")
+            elif inside and line.startswith("a=maxptime:"):
+                values.append(float(line.removeprefix("a=maxptime:")))
+        assert len(values) <= 1, "Duplicate audio maxptime"
+        return values[0] if values else None
     if field == "answer.payloads":
         if data.get("answer_bytes"):
             return audio_wire_facts(data["answer_bytes"])[0]

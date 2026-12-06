@@ -55,8 +55,6 @@ async def register_phone(pbx):
         message = sip.parse_message(raw)
         if message.is_response and message.header("Call-ID") == call_id:
             responses.put_nowait(message)
-        elif message.method == "OPTIONS":
-            pbx.phone.respond(message, address, 200)
         else:
             previous(raw, address)
 
@@ -89,6 +87,11 @@ async def register_phone(pbx):
                      'algorithm=MD5, qop=auth, nc=00000001, cnonce="phone"')
     assert (await exchange(2, authorization)).status_code == 200
     assert _integration_services(pbx.hass).get("registrar").registered_contacts(pbx.username)
+    registrar = _integration_services(pbx.hass).get("registrar")
+    async with asyncio.timeout(3):
+        while not all(contact.capabilities_fresh for contact in registrar.registered_contacts(pbx.username)):
+            await asyncio.sleep(.01)
+
 
 
 async def make_pbx(hass, *, username, inbound_account, port, remote_port, transport, register=False):
@@ -113,8 +116,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
             subentry_type="phone", title=name, unique_id="phone:" + name,
             data={"kind": "sip_account", "name": name, "username": name,
-                  "password": PASSWORD, "username_source": "user",
-                  **({"audio_codecs": ["L16"]} if name in (username, second_username) else {})},
+                  "password": PASSWORD, "username_source": "user"},
         ))
     remote_account = "from_" + username
     trunk = normalized_trunk_config({"trunk_options_interval": 30,
@@ -185,6 +187,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
     pbx.extra = phones[1]
     pbx.close = close
     return pbx
+
 
 
 async def attach_range_route(pbx, first, last):

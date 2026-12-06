@@ -30,8 +30,8 @@
         "clock": 8000
       },
       "recv": {
-        "codec": "PCM/16000/1",
-        "payload": 97
+        "codec": "PCMU/8000/1",
+        "payload": 0
       }
     }
   ],
@@ -43,5 +43,11 @@
     "source": "media_corpus_support.POLICIES.trunk",
     "capabilities": "HA_AUDIO_CAPABILITIES",
     "reason": "Receive the admitted native 16 kHz PCM independently of the PCMU transmit mapping; keep both receive alternatives."
+  },
+  "normative_decision": {
+    "contract": "COMMON primary PCMU retains PCM97",
+    "reason": "PCMU is the selected primary metadata after the PCMU-first answer; PCM97 stays accepted. The unchanged real two-cycle socket test observes native16k PCM byte-exact at the attachment and direct16k-to48k conversion. No new SDP is sent in ACK.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
   }
 }

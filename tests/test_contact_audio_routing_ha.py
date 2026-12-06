@@ -54,7 +54,11 @@ class ContactPeer(RegisteredPeer):
     def finish(self):
         request, address = self.offers[0]
         payload = re.search(rb"a=rtpmap:(\d+) L16/16000/1", request.body)
-        assert payload is not None, request.body
+        if payload is None:
+            # This independent peer supports only L16, even when OPTIONS is
+            # unavailable. Reject a disjoint baseline offer on the wire.
+            self.answer(request, address, 488)
+            return 488
         self.payload_type = int(payload[1])
         body = ("v=0\r\no=- 9 9 IN IP4 127.0.0.1\r\ns=Final Contact answer\r\n"
             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
@@ -62,13 +66,14 @@ class ContactPeer(RegisteredPeer):
             f"a=rtpmap:{payload[1].decode()} L16/16000/1\r\n"
             "a=ptime:20\r\na=sendrecv\r\n").encode()
         self.answer(request, address, body=body)
+        return 200
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("route", ["group", "forward"])
 @pytest.mark.parametrize("unknown_outcome", [405, "timeout"])
-@pytest.mark.parametrize("winner", [0, 1])
-async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact(trunks, tmp_path, monkeypatch, route, unknown_outcome, winner):
+@pytest.mark.parametrize("first_answer", [0, 1], ids=["known-first", "unknown-refuses-known-wins"])
+async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact(trunks, tmp_path, monkeypatch, route, unknown_outcome, first_answer):
     runtime = trunks
     registrar = _integration_services(runtime.hass).get("registrar")
     registrar.enabled = True
@@ -151,7 +156,17 @@ async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact
             }, indent=2))
         assert b"x-voip-stack" not in peers[0].offers[0][0].body
         assert b"x-voip-stack" not in peers[1].offers[0][0].body
-        peers[winner].finish()
+        status = peers[first_answer].finish()
+        if first_answer == 1:
+            assert status == 488
+            assert peers[1].outcome == unknown_outcome
+            assert b" L16/" not in peers[1].offers[0][0].body
+            assert bindings[1].capabilities is None
+            winner = 0
+            assert peers[winner].finish() == 200
+        else:
+            assert status == 200
+            winner = first_answer
         assert await caller.wait_for_final(timeout=2) == "in_call"
         assert caller.dialog.send_format.sample_rate == 16000
         owner = next(endpoint for endpoint in sip_endpoint_manager(runtime.hass)._dialog_endpoints()

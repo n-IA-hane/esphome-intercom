@@ -234,6 +234,27 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
                 await asyncio.sleep(.01)
 
 
+async def refresh_shared_phone(lab, index, *, capabilities=None):
+    """Refresh this peer's real Contact and keep its authoritative OPTIONS row."""
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+
+    phone = lab.phones[index]
+    if capabilities is not None:
+        phone.capabilities = capabilities
+    await register_shared_phone(lab, index, network=True, expires=0)
+    await register_shared_phone(lab, index, network=True)
+    registrar = sip_registrar(lab.hass)
+    username = f"bedroom{index}"
+    row = next(item for item in registrar.registered_roster_entries() if item.id == username)
+    assert row.sip_contacts.media.options is not None
+    assert row.sip_contacts.media.options.fresh()
+    assert row.sip_contacts.media.registered
+    position = next(position for position, item in enumerate(lab.roster) if item.id == username)
+    lab.roster[position] = row
+    lab.runtime.directory.replace(lab.roster)
+    return row
+
+
 @pytest.fixture
 async def lab(hass, monkeypatch, socket_enabled):
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack

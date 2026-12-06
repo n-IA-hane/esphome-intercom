@@ -338,7 +338,7 @@ async def test_outgoing_automation_shares_audio_owner_and_receives_reply_after_r
     assert [digit for packet in events if (digit := decoder.decode(rtp.build_packet(packet)))] == ["5", "#"]
 
     waiting = asyncio.create_task(lab.hass.services.async_call("voip_stack", "wait_for_dtmf", {
-        "timeout": 1}, blocking=True, return_response=True, context=context))
+        "timeout": 1, "max_digits": 1}, blocking=True, return_response=True, context=context))
     async with asyncio.timeout(1):
         while not app.lock.locked():
             await asyncio.sleep(0)
@@ -349,6 +349,7 @@ async def test_outgoing_automation_shares_audio_owner_and_receives_reply_after_r
     await lab.hass.loop.sock_sendto(phone.rtp_socket, raw, ("127.0.0.1", media.local_rtp_port))
     assert await waiting == {"status": "received", "digits": "8"}
     assert media.transport is transport and len(stream.calls) == 1
+
 
 
 async def test_outgoing_info_uses_retargeted_dialog_not_the_canonical_call_id(lab):
@@ -617,7 +618,7 @@ async def test_outgoing_automation_wait_receives_the_actual_peer_without_a_secon
     app = lab.calls.resource_for(token["call_id"], "automation")
     transport = app.media.transport
     waiting = asyncio.create_task(lab.hass.services.async_call("voip_stack", "wait_for_dtmf", {
-        "timeout": .2}, blocking=True, return_response=True, context=context))
+        "timeout": .2, "max_digits": 1}, blocking=True, return_response=True, context=context))
     async with asyncio.timeout(1):
         while not app.lock.locked():
             await asyncio.sleep(0)
@@ -637,6 +638,7 @@ async def test_outgoing_automation_wait_receives_the_actual_peer_without_a_secon
             ("Content-Type", "application/dtmf-relay")], b"Signal=8\r\nDuration=100\r\n"), phone.remote)
     assert await waiting == {"status": "received", "digits": "8"}
     assert app.media.transport is transport
+
 
 
 async def test_failed_automation_info_is_not_reported_as_success_and_stops_following_digits(lab):

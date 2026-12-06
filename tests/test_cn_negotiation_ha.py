@@ -23,20 +23,23 @@ pytestmark = pytest.mark.ha
 
 
 
-@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("trunks", [{"audio_codecs": ["PCMU"]}], indirect=True)
 @pytest.mark.parametrize("cn_enabled", [False, True])
 async def test_authenticated_invite_cn_sid_speech_cleanup_and_second_call(trunks, monkeypatch, cn_enabled):
     lab = trunks
-    entry = lab.hass.config_entries.async_entries("voip_stack")[0]
-    lab.hass.config_entries.async_update_entry(entry, data={
-        **entry.data, "audio_codecs": ["PCMU", *(["CN"] if cn_enabled else [])], "video_codecs": [],
-    })
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="source", name="Source", username="source",
                                                kind=EndpointKind.SIP_ACCOUNT, availability="available"))
     lab.roster.append(RosterEntry("source", address="127.0.0.2", metadata={"endpoint_id": "source"}))
     lab.runtime.directory.replace(lab.roster)
     account = sip_test_account(lab, "source")
     destination = lab.phones[0]
+    # The provider uses PCMU without CN. The independent caller below chooses
+    # whether to offer CN; incoming account negotiation is automatic.
+    destination.capabilities = (
+        b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=PCMU provider\r\n"
+        b"c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n"
+        b"a=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\n"
+    )
 
     def answer_pcmu():
         request = destination.last_request
@@ -54,7 +57,7 @@ async def test_authenticated_invite_cn_sid_speech_cleanup_and_second_call(trunks
         for call_number in range(2):
             client = SipCallClient(local_ip="127.0.0.2", local_name="Source", local_uri_user="source",
                 local_sip_port=0, local_rtp_port=source.getsockname()[1], username=account.username,
-                password=account.password, include_common_codecs=True, codec_policy=CodecPolicy(audio=("PCMU", "CN")))
+                password=account.password, include_common_codecs=True, codec_policy=CodecPolicy(audio=("PCMU", *(["CN"] if cn_enabled else []))))
             client.transport, client.protocol = await lab.hass.loop.create_datagram_endpoint(
                 lambda: SipDatagramQueueProtocol(client.queue), local_addr=("127.0.0.2", 0))
             client.local_sip_port = client.transport.get_extra_info("sockname")[1]
@@ -78,7 +81,7 @@ async def test_authenticated_invite_cn_sid_speech_cleanup_and_second_call(trunks
                 assert relay is not None
                 actual_cn = [pt for pt, mapping in sdp.parse_sdp(client._local_sdp_body)["rtpmap"].items()
                              if mapping[0] == "CN"]
-                assert len(actual_cn) == 1
+                assert len(actual_cn) == int(cn_enabled)
                 assert len(answers) == 1
                 assert (13 in sdp.parse_sdp(answers[0])["payload_order"]) is cn_enabled
                 assert any(fmt.encoding == "CN" for fmt in dialog.recv_formats) is cn_enabled

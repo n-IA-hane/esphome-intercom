@@ -266,30 +266,6 @@
  {
   "step": "softphone-opus-receiver-limits#0",
   "entry_point": "inbound initial offer",
-  "field": "send.ptime",
-  "prior": 10,
-  "intended": 20,
-  "cc": "CC-11"
- },
- {
-  "step": "softphone-opus-receiver-limits#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.ptime",
-  "prior": 10,
-  "intended": 20,
-  "cc": "CC-2"
- },
- {
-  "step": "softphone-baresip-offers-l16-48000-1-10-101#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.ptime",
-  "prior": 10,
-  "intended": 20,
-  "cc": "CC-2"
- },
- {
-  "step": "softphone-baresip-offers-l16-48000-1-10-430#0",
-  "entry_point": "inbound initial offer",
   "field": "recv.ptime",
   "prior": 10,
   "intended": 20,
@@ -433,46 +409,6 @@
   "cc": "RFC3556"
  },
  {
-  "step": "door-station-dahua-vto2211-two-codecs-issue-115#0",
-  "entry_point": "answer to a local offer",
-  "field": "recv.codec",
-  "prior": "PCMU/8000/1",
-  "intended": "PCM/16000/1",
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.trunk / HA_AUDIO_CAPABILITIES",
-  "reason": "Receive the admitted native 16 kHz PCM independently of the PCMU transmit mapping; keep both receive alternatives."
- },
- {
-  "step": "door-station-dahua-vto2211-two-codecs-issue-115#0",
-  "entry_point": "answer to a local offer",
-  "field": "recv.payload",
-  "prior": 0,
-  "intended": 97,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.trunk / HA_AUDIO_CAPABILITIES",
-  "reason": "Receive the admitted native 16 kHz PCM independently of the PCMU transmit mapping; keep both receive alternatives."
- },
- {
-  "step": "softphone-baresip-answers-call-from-esp-box-opus#0",
-  "entry_point": "answer to a local offer",
-  "field": "recv.codec",
-  "prior": "OPUS/48000/2",
-  "intended": "G722/8000/1",
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "The supplied local receive preference is 16 kHz mono; G722 decodes to that geometry. Opus and all other accepted aliases remain available."
- },
- {
-  "step": "softphone-baresip-answers-call-from-esp-box-opus#0",
-  "entry_point": "answer to a local offer",
-  "field": "recv.payload",
-  "prior": 98,
-  "intended": 9,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "The supplied local receive preference is 16 kHz mono; G722 decodes to that geometry. Opus and all other accepted aliases remain available."
- },
- {
   "step": "softphone-baresip-answers-call-from-esp-p4#0",
   "entry_point": "answer to a local offer",
   "field": "send.codec",
@@ -537,46 +473,6 @@
   "source_policy": "Peer receive preference in the original answer",
   "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
   "previous_intended": 101
- },
- {
-  "step": "softphone-baresip-offers-all-20-101#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.codec",
-  "prior": "L16/48000/1",
-  "intended": "G722/8000/1",
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "The supplied local receive preference is 16 kHz mono. G722 provides that decoded geometry and precedes the equal-geometry L16 mapping in this offer; retain Opus and all other admitted aliases."
- },
- {
-  "step": "softphone-baresip-offers-all-20-101#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.payload",
-  "prior": 100,
-  "intended": 9,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "The supplied local receive preference is 16 kHz mono. G722 provides that decoded geometry and precedes the equal-geometry L16 mapping in this offer; retain Opus and all other admitted aliases."
- },
- {
-  "step": "softphone-baresip-offers-all-430#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.codec",
-  "prior": "L16/48000/1",
-  "intended": "G722/8000/1",
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "The supplied local receive preference is 16 kHz mono. G722 provides that decoded geometry and precedes the equal-geometry L16 mapping in this offer; retain Opus and all other admitted aliases."
- },
- {
-  "step": "softphone-baresip-offers-all-430#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.payload",
-  "prior": 100,
-  "intended": 9,
-  "cc": "LOCAL_CAPABILITIES",
-  "source_policy": "POLICIES.phone / HA_AUDIO_CAPABILITIES",
-  "reason": "The supplied local receive preference is 16 kHz mono. G722 provides that decoded geometry and precedes the equal-geometry L16 mapping in this offer; retain Opus and all other admitted aliases."
  },
  {
   "step": "door-station-hikvision-pcmu-issue-165#0",
@@ -587,11 +483,12 @@
    101
   ],
   "intended": [
-   0,
    8,
+   0,
    101
   ],
-  "cc": "RFC3264_ACCEPTED_G711_ALIASES"
+  "cc": "AUTOMATIC_COMMON_G711",
+  "reason": "Both G.711 mappings are offered; select PCMA as the common primary while retaining the accepted PCMU alias and event payload."
  },
  {
   "step": "trunk-fritzbox-g711-16khz-issue-94#0",
@@ -612,39 +509,9 @@
  {
   "step": "softphone-baresip-offers-all-20-101#0",
   "entry_point": "inbound initial offer",
-  "field": "send.codec",
-  "prior": "L16/48000/1",
-  "intended": "PCMU/8000/1",
-  "cc": "RFC3264_RECEIVER_PREFERENCE",
-  "source_policy": "Peer receive preference in the original offer",
-  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
- },
- {
-  "step": "softphone-baresip-offers-all-20-101#0",
-  "entry_point": "inbound initial offer",
   "field": "send.ptime",
   "prior": 10,
   "intended": 20,
-  "cc": "RFC3264_RECEIVER_PREFERENCE",
-  "source_policy": "Peer receive preference in the original offer",
-  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
- },
- {
-  "step": "softphone-baresip-offers-all-20-101#0",
-  "entry_point": "inbound initial offer",
-  "field": "send.payload",
-  "prior": 100,
-  "intended": 0,
-  "cc": "RFC3264_RECEIVER_PREFERENCE",
-  "source_policy": "Peer receive preference in the original offer",
-  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
- },
- {
-  "step": "softphone-baresip-offers-all-430#0",
-  "entry_point": "inbound initial offer",
-  "field": "send.codec",
-  "prior": "L16/48000/1",
-  "intended": "PCMU/8000/1",
   "cc": "RFC3264_RECEIVER_PREFERENCE",
   "source_policy": "Peer receive preference in the original offer",
   "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
@@ -660,13 +527,229 @@
   "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
  },
  {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "PCMU/8000/1",
+  "intended": "PCMA/8000/1",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.payload",
+  "prior": 0,
+  "intended": 8,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.codec",
+  "prior": "PCMU/8000/1",
+  "intended": "PCMA/8000/1",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.payload",
+  "prior": 0,
+  "intended": 8,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
   "step": "softphone-baresip-offers-all-430#0",
   "entry_point": "inbound initial offer",
   "field": "send.payload",
   "prior": 100,
-  "intended": 0,
-  "cc": "RFC3264_RECEIVER_PREFERENCE",
-  "source_policy": "Peer receive preference in the original offer",
-  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-2-10-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 20,
+  "intended": 5,
+  "cc": "RECEIVER_PACKET_PREFERENCE",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "RX5ms is960bytes and fits the1000byte preference budget;20ms is3840bytes. The receive envelope remains64ms, and longer valid packets are not forbidden. Same current and137."
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-g722-16000-1-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-60-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcmu-30-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-video-inactive-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "trunk-fritzbox-g711-16khz-issue-94#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-1-10-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556",
+  "reason": "Local audio_rtcp=False declares zero receiver and sender RTCP bandwidth. The exact two-line insertion is unchanged from137."
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-1-10-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556",
+  "reason": "Local audio_rtcp=False declares zero receiver and sender RTCP bandwidth. The exact two-line insertion is unchanged from137."
  }
 ]

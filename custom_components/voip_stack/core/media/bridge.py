@@ -11,6 +11,7 @@ from ..codec_policy import CodecPolicy
 from ..sdp_types import RtpPcmDirection, RtpPcmFormat
 from . import leg, negotiator
 from ..rtp_codecs import CODECS
+from ..packet_time import payload_octets
 from ..rtp_capabilities import PeerEvidence
 from .capability import MediaCompatibility
 
@@ -80,7 +81,7 @@ def payload_relay_compatible(
         payload_size is not None
         and source.encoding in {"L16", "L24", "PCM", "PCMA", "PCMU"}
         and payload_size
-        == target.rtp_timestamp_step * target.channels * target.bits // 8
+        == payload_octets(CODECS[target.encoding], target.rtp_clock_rate, target.channels, target.frame_ms)
         and payload_size
         <= min(
             rtp.audio_payload_size_limit(source),

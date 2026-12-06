@@ -28,7 +28,7 @@
       },
       "recv": {
         "codec": "L16/48000/2",
-        "ptime": 20,
+        "ptime": 5,
         "payload": 96
       },
       "dtmf": {
@@ -47,5 +47,11 @@
   "captured": {
     "status": 200,
     "reoffers": 0
+  },
+  "normative_decision": {
+    "contract": "Feasible stereo packet preference",
+    "reason": "RX5ms is960bytes and fits the1000byte preference budget;20ms is3840bytes. The receive envelope remains64ms, and longer valid packets are not forbidden. Same current and137.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
   }
 }

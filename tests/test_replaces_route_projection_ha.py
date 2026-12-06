@@ -34,6 +34,12 @@ async def replacement_route(lab, monkeypatch):
     source_peer, source_audio = await _source(lab)
     source_peer.supported_send_rtp_formats = (fmt, alternate)
     source_peer.supported_recv_rtp_formats = (fmt, alternate)
+    from .test_automation_originate_ha import refresh_shared_phone
+    await refresh_shared_phone(lab, 1, capabilities=(
+        b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=PCMA phone\r\n"
+        b"c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 8\r\n"
+        b"a=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n"
+    ))
     destination = lab.phones[1]
     observer = None
     retained_identity = None
@@ -110,7 +116,8 @@ async def replacement_route(lab, monkeypatch):
             watcher=watcher, source_audio=source_audio, retained_identity=retained_identity,
             source_leg=source_leg, destination_leg=destination_leg, source_token=old.token,
             retained_wire_id=destination_id, server=server, inbound_key=inbound_key,
-            sequence=0, hass=hass)
+            sequence=0, hass=hass, destination_audio=destination.rtp_socket,
+            destination_phone=destination)
     finally:
         for session in tuple(calls.sessions.values()):
             await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "test_done"))
@@ -146,6 +153,23 @@ async def assert_route_from_rtp(lab, relay, fmt):
     async with asyncio.timeout(2):
         while relay.left_rx_packets == before:
             await asyncio.sleep(0)
+    # The route describes both directions. Observe a real reverse packet
+    # before claiming that both independently negotiated legs relay bytes.
+    reverse_payload = bytes(range(160))
+    reverse = rtp.build_packet(rtp.RtpPacket(payload_type=lab.fmt.payload_type,
+        sequence=sequence, timestamp=160 * sequence, ssrc=4321, payload=reverse_payload))
+    reverse_before = relay.right_rx_packets
+    await lab.hass.loop.sock_sendto(lab.destination_audio, reverse, ("127.0.0.1", relay.right_port))
+    async with asyncio.timeout(2):
+        while relay.right_rx_packets == reverse_before:
+            await asyncio.sleep(0)
+    if fmt is lab.fmt:
+        async with asyncio.timeout(2):
+            while rtp.parse_packet(await lab.hass.loop.sock_recv(lab.source_audio, 4096)).payload != reverse_payload:
+                await asyncio.sleep(0)
+            while rtp.parse_packet((await lab.destination_phone.audio.get())[0]).payload != payload:
+                await asyncio.sleep(0)
+        assert relay.left_to_right_passthrough and relay.right_to_left_passthrough
     await queued_route_callbacks(lab.hass)
     assert relay.media_route == ("ha_transcoding" if fmt is lab.alternate else "direct")
     assert lab.old.metadata["committed_media_route"] == relay.media_route

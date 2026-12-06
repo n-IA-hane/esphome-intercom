@@ -1,13 +1,18 @@
 """Production leg API: fixed capabilities, directions and exact offer bounds."""
 
 from dataclasses import replace
+from itertools import permutations
+import struct
 
 import pytest
 
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
-from custom_components.voip_stack.core.audio_format import AudioFormat, PcmFormat
+from custom_components.voip_stack.core.audio_format import (
+    AudioFormat, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS, PcmFormat,
+)
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media import leg, negotiator
+from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 
 pytestmark = pytest.mark.ha
 
@@ -45,11 +50,12 @@ def test_a_receive_only_leg_uses_its_receive_budget_not_its_transmit_budget():
     assert (projected.recv.sample_rate, projected.recv.channels) == (44100, 2)
 
 
-def test_trunk_codec_filter_does_not_override_automatic_native_quality():
+@pytest.mark.parametrize("allowed", list(permutations(("PCMA", "L16"))))
+def test_trunk_codec_filter_does_not_override_automatic_native_quality(allowed):
     """A filter excludes encodings without assigning an order of preference."""
     offer = description("m=audio 5000 RTP/AVP 96 8\na=rtpmap:96 L16/48000/1\na=ptime:10")
-    result = negotiator.answer_offer(offer, [PCM16_20], [PCM16_20],
-        capabilities=HA_AUDIO_CAPABILITIES, codec_policy=CodecPolicy(audio=("PCMA", "L16")))
+    result = negotiator.answer_offer(offer, HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        capabilities=HA_AUDIO_CAPABILITIES, codec_policy=CodecPolicy(audio=allowed))
     assert result.send.encoding == "L16"
     assert result.send.sample_rate == 48000
 
@@ -57,11 +63,28 @@ def test_trunk_codec_filter_does_not_override_automatic_native_quality():
 def test_standard_multiformat_peer_has_independent_receiver_packet_time():
     offer = description("m=audio 5000 RTP/AVP 96 97\na=rtpmap:96 L16/48000/1\n"
         "a=rtpmap:97 L16/16000/1\na=ptime:10\na=maxptime:20")
-    result = leg.answer_offer(offer, leg.PHONE_POLICY)
+    result = negotiator.answer_offer(offer, HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        capabilities=HA_AUDIO_CAPABILITIES)
     assert isinstance(result, leg.LegContract)
     assert (result.send.sample_rate, result.receive.sample_rate) == (48000, 16000)
     assert (result.send.frame_ms, result.receive.frame_ms) == (10, 20)
     assert {fmt.sample_rate for fmt in result.receive_accept} == {16000, 48000}
+
+
+def test_a_sendrecv_mapping_list_alone_does_not_declare_a_narrow_microphone():
+    offer = description("m=audio 5000 RTP/AVP 96 97\na=rtpmap:96 L16/48000/1\n"
+        "a=rtpmap:97 L16/16000/1\na=ptime:10\na=maxptime:20")
+    result = leg.answer_offer(offer, leg.PHONE_POLICY)
+    assert isinstance(result, leg.LegContract)
+    assert (result.send.sample_rate, result.receive.sample_rate) == (48000, 48000)
+    assert {fmt.sample_rate for fmt in result.receive_accept} == {16000, 48000}
+    # RTP selects an accepted mapping independently of the primary metadata.
+    values = tuple(range(-160, 160))
+    receiver = RtpAudioReceiver(result.receive, result.receive_accept, output_pcm=PCM16_20)
+    try:
+        assert receiver.decode(97, struct.pack("!320h", *values)) == [struct.pack("<320h", *values)]
+    finally:
+        receiver.close()
 
 
 def test_an_answer_cannot_replace_the_bounds_advertised_in_the_offer():

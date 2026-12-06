@@ -21,6 +21,8 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
+from custom_components.voip_stack.pbx.call.causes import TerminalReason
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
@@ -56,12 +58,15 @@ class GenericRegisteredPeer(asyncio.DatagramProtocol):
         self.bye = asyncio.Event()
         self.offers = []
         self.answers = []
+        self.final_statuses = []
         self.options_body = narrowband_sdp(110, 0) if discovery_known else b""
 
     def connection_made(self, transport):
         self.transport = transport
 
     def answer(self, request, address, status=200, body=b""):
+        if request.method == "INVITE" and status >= 200:
+            self.final_statuses.append(status)
         headers = [
             (key, request.header(key)) for key in ("Via", "From", "Call-ID", "CSeq")
         ]
@@ -157,7 +162,7 @@ async def register_generic_peer(lab, peer):
 @pytest.mark.parametrize(
     "discovery_known", [False, True], ids=["options-405", "options-known"]
 )
-async def test_public_browser_call_accepts_generic_8000_32ms_peer(
+async def test_public_browser_call_requires_declared_narrowband_capabilities(
     trunks,
     monkeypatch,
     discovery_known,
@@ -216,6 +221,38 @@ async def test_public_browser_call_accepts_generic_8000_32ms_peer(
             lab, browser, 'caps', document_id, context, tasks
         )
         await command
+        if not discovery_known:
+            # OPTIONS405 does not declare this L16-only peer's capabilities.
+            # The normal baseline offer is disjoint and the peer returns488.
+            await asyncio.wait_for(session.terminated.wait(), 2)
+            await wait_until(lambda: not lab.calls.sessions)
+            await asyncio.wait_for(peer.acked.wait(), 2)
+            assert len(peer.offers) == 1 and not peer.answers
+            assert peer.final_statuses == [488]
+            assert b" L16/" not in peer.offers[0]
+            assert session.terminal_reason is TerminalReason.MEDIA_INCOMPATIBLE
+            assert not session.answer_committed
+            state = _ha_softphone_state(lab.hass, browser.endpoint_id)
+            assert state["state"] == "idle"
+            assert state["terminal_reason"] == "media_incompatible"
+            assert state["sip_status_code"] == 488
+            assert state["can_attach_media"] is False
+            assert not lab.runtime.endpoints.require(browser.endpoint_id).active_call_id
+            assert not lab.calls.endpoint_claims_snapshot()
+            assert not lab.calls.relays_snapshot()
+            assert not sip_calls.sip_clients_snapshot(lab.calls)
+            assert not lab.calls.client_watchers_snapshot()
+            assert not lab.calls.leg_index
+            assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+            assert not any(lab.runtime.media.active_sessions.values())
+            assert not any(lab.runtime.media.owners.values())
+            assert not peer.bye.is_set()
+            record_property("wire_options_status", 405)
+            record_property("wire_options_sdp", peer.options_body.decode())
+            record_property("wire_offer", peer.offers[0].decode())
+            record_property("wire_invite_final_status", peer.final_statuses[0])
+            record_property("public_terminal_reason", state["terminal_reason"])
+            return
         await wait_until(
             lambda: (
                 (active := current_client()) is not None and active.dialog is not None

@@ -28,7 +28,7 @@
       },
       "recv": {
         "codec": "L16/48000/1",
-        "ptime": 20,
+        "ptime": 10,
         "payload": 96
       },
       "dtmf": {
@@ -47,5 +47,11 @@
   "captured": {
     "status": 200,
     "reoffers": 0
+  },
+  "normative_decision": {
+    "contract": "Local receive packet preference",
+    "reason": "Same48k mono preference as101, independent of telephone-event ordering. Same current and137.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
   }
 }

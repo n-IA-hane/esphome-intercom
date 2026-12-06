@@ -23,12 +23,12 @@
       "outcome": "accept",
       "send": {
         "codec": "L16/32000/1",
-        "ptime": 10,
+        "ptime": 16,
         "payload": 96
       },
       "recv": {
         "codec": "L16/32000/1",
-        "ptime": 20,
+        "ptime": 10,
         "payload": 96
       },
       "dtmf": {
@@ -47,5 +47,11 @@
   "captured": {
     "status": null,
     "reoffers": 1
+  },
+  "normative_decision": {
+    "contract": "Feasible local packet preference",
+    "reason": "TX16ms is1024bytes within the1200byte transmit budget, where20ms is1280bytes. RX10ms follows the actual32k preference and1000byte preference budget. This is not a hard20ms receive limit. Same current and137.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
   }
 }

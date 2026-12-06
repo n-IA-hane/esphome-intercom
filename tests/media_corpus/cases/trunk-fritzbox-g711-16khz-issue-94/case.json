@@ -36,7 +36,8 @@
         8,
         0,
         101
-      ]
+      ],
+      "answer_maxptime": null
     }
   ],
   "rules": [
@@ -44,5 +45,6 @@
     "S2",
     "T2",
     "R1"
-  ]
+  ],
+  "receive_envelope_decision": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
 }

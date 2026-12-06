@@ -107,8 +107,10 @@ async def test_late_camera_work_cannot_cross_real_call_generation(
     successor = None
     unsubscribe = None
 
-    def observe_request(hass, session, endpoint_id, enabled):
-        authorization = original_request(hass, session, endpoint_id, enabled)
+    def observe_request(hass, session, endpoint_id, enabled, *, owns_target=None):
+        authorization = original_request(
+            hass, session, endpoint_id, enabled, owns_target=owns_target
+        )
         if session is previous and held_lock:
             entered.set()
         return authorization

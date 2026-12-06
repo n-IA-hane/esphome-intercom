@@ -7,12 +7,22 @@ from unittest.mock import Mock
 import pytest
 from custom_components.voip_stack.config_flow import VoipStackConfigFlow
 from homeassistant.config_entries import ConfigSubentry
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path, phone_lab as phone_lab
 
 pytestmark = pytest.mark.ha
+
+
+def native_form_fields(schema):
+    """Inspect native sections while preserving the original field markers."""
+    fields = dict(schema.schema)
+    for value in tuple(fields.values()):
+        if isinstance(value, section):
+            fields.update(value.schema.schema)
+    return fields
 
 
 def add_phone(hass, entry, data):
@@ -226,7 +236,7 @@ async def test_native_account_editor_has_one_kind_and_preserves_browser_preferen
     result = await lab.hass.config_entries.subentries.async_init(
         (lab.entry.entry_id, "phone"), context={"source": SOURCE_USER})
     assert result["type"] == "form" and result["step_id"] == "sip_account"
-    fields = {key.schema for key in result["data_schema"].schema}
+    fields = {key.schema for key in native_form_fields(result["data_schema"])}
     assert {"username", "password", "auto_answer", "send_video", "physical_bindings"} <= fields
     assert "kind" not in fields
     created = await lab.hass.config_entries.subentries.async_configure(result["flow_id"], {
@@ -420,13 +430,13 @@ async def test_conditional_account_fields_preserve_omitted_preferences_and_targe
     before_id = sub.subentry_id
     form = await lab.hass.config_entries.subentries.async_init((lab.entry.entry_id, "phone"),
         context={"source": SOURCE_RECONFIGURE, "subentry_id": sub.subentry_id})
-    markers = {marker.schema: marker for marker in form["data_schema"].schema}
+    markers = {marker.schema: marker for marker in native_form_fields(form["data_schema"])}
     assert markers["send_video"].visible == {"field": "video_enabled", "value": True}
     assert "offline_forward_target" not in markers and "offline_policy" not in markers
-    assert "unavailable_to" in markers
+    assert "unavailable_route" in markers
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], {
         "name": "Desk renamed", "username": "desk", "password": data["password"],
-        "unavailable_action": "forward", "unavailable_to": "backup", "video_enabled": False})
+        "unavailable_route": markers["unavailable_route"].default(), "video_enabled": False})
     assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
     assert sub.subentry_id == before_id and sub.data["conference_ring"] and sub.data["send_video"]
     assert sub.data["call_policy"]["unavailable"]["target"] == "backup"

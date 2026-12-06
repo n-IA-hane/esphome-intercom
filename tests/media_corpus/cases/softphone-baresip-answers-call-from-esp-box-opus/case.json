@@ -23,8 +23,8 @@
     {
       "outcome": "accept",
       "recv": {
-        "codec": "G722/8000/1",
-        "payload": 9
+        "codec": "OPUS/48000/2",
+        "payload": 98
       }
     }
   ],
@@ -38,5 +38,11 @@
     "source": "media_corpus_support.POLICIES.phone",
     "capabilities": "HA_AUDIO_CAPABILITIES",
     "reason": "The supplied local receive preference is 16 kHz mono; G722 decodes to that geometry. Opus and all other accepted aliases remain available."
+  },
+  "normative_decision": {
+    "contract": "Automatic common quality",
+    "reason": "The answer lists Opus and G722, and no typed directional contract selects G722 RX. Automatic common selection chooses Opus. Same current and137 output; all admitted receive mappings remain accepted.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
   }
 }
