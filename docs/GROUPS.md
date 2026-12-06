@@ -92,7 +92,7 @@ The component exposes `text.voip_ring_groups`, `text.voip_conference_groups` and
 membership without reflashing. `voip_stack:` by itself can still run standalone,
 with `ha_integration: false`; its HA interface is otherwise created automatically when API is configured.
 
-For an HA phone, select it in **VoIP Stack: Configure Home Assistant phone** and
+For a SIP account, select it in **VoIP Stack: Configure account settings** and
 edit its group fields. The picker supplies `device_id`. If omitted in YAML,
 settings apply only to the configured preferred or sole compatible phone;
 choose explicitly when several room phones exist.

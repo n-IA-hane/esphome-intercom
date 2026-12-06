@@ -285,7 +285,8 @@ of bypassing an intervening proxy.
 SDP offer/answer negotiates RTP. RTP media is always UDP, even when SIP
 signaling uses TCP.
 
-ESP firmware selects PCM or Opus at compile time. FULL and P4 profiles use
+ESP firmware compiles the PCM, G.722 or profile-supported Opus codecs declared
+in its configuration. FULL and P4 profiles use
 linear PCM with network byte order on RTP; maintained ESP32-S3 VoIP-only
 profiles can use Opus. Unsupported media receives `488 Not Acceptable Here`
 or the equivalent terminal reason. See the [ESP media profile](voip_profile.md#sdp-and-rtp).
@@ -295,8 +296,10 @@ converter for the selected codec. Optional codecs are capability-gated and are
 not advertised when the runtime cannot encode and decode them. The goal is
 best-quality-per-leg:
 
-- a browser, phone or trunk leg can negotiate Opus, G.722, G.711 or high-rate
-  PCM as its own capability permits;
+- a SIP phone or trunk leg can negotiate Opus, G.722, G.711 or high-rate PCM
+  as its own capability permits;
+- the HA browser leg uses 48 kHz, 16-bit mono PCM over WebSocket, with 10 ms
+  capture frames and 20 ms playback frames; the PBX converts for the SIP leg;
 - G.722 uses the RFC 3551 8 kHz RTP timestamp clock while decoding to 16 kHz
   mono PCM inside HA;
 - an ESP speaker leg should receive 48 kHz PCM when its speaker path supports

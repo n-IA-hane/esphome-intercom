@@ -140,13 +140,14 @@ adaptations; an old `audio_http` entry no longer selects a local copy. The
 official pins remain until the minimum supported builder includes their fixes.
 
 The preview uses one media negotiation engine. Remove the retired
-`VOIP_STACK_MEDIA_ENGINE` override from service environments. Ordinary outgoing
-offers include all enabled codecs supported by the installed backend; narrowing
-requires complete evidence for that exact peer binding. The dynamic HA receiver
-requests 20 ms packets independently of the peer's receive preference. Fixed
-device capabilities and the older shared packet-time profile retain their own
-constraints. These deliberate SDP changes preserve saved codec choices and the
-seven-codec default; optional codecs remain opt-in. See the
+`VOIP_STACK_MEDIA_ENGINE` override from service environments. Default initial
+offers use the available Opus, G.722, PCMA and PCMU codecs. Fresh evidence for
+the selected Contact or a supported compatibility profile can add or narrow
+formats. Phones negotiate automatically, without global or per-account codec
+preference lists or inheritance switches. A trunk's saved allowed-codec
+selection remains a filter, never a preference order. Packet duration follows
+the selected mapping's receive preference and actual limits, independently in
+each direction. Fixed device capabilities retain their own constraints. See the
 [media contract](MEDIA_NEGOTIATION_CONTRACT.md) for the packet-time rules.
 
 ## 2026.11.1-dev: optional browser call popups
