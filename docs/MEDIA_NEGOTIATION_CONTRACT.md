@@ -92,6 +92,13 @@ frames and receives the same PCM format in 20 ms frames. The PBX converts
 and reframes the media for the independently negotiated phone leg. A voice
 application can receive 16 kHz while a browser or telephone uses 48 kHz.
 
+Frame duration describes the number of samples in a message, independently of
+packet arrival spacing. The existing connection clock forwards complete document
+frames cooperatively, without filling an empty unpaced output with silence. The
+browser's playback worklet owns its adaptive jitter buffer. Paced RTP outputs
+retain their negotiated clock and existing playout policy; codec conversion and
+reframing remain in the PBX.
+
 ## Payload mappings and renegotiation
 
 Answers use the offer's payload mappings where required by offer/answer. Sending

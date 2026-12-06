@@ -127,6 +127,9 @@ class ClockAsyncio:
 async def run_connection(monkeypatch, *, jitter_ms=0, stall_ms=0):
     clock = CaptureTime(jitter_ms=jitter_ms, stall_ms=stall_ms)
     ports = (ClockPort(clock, browser=True), ClockPort(clock, browser=False))
+    # This fixture qualifies two independently paced output grids.
+    for port in ports:
+        port.paced_output = True
     registry = runtime.CallRegistry(allow_dark_sessions=True)
     session = registry.upsert('clock-contract', state='in_call')
     for name, port in zip(('capture', 'packet'), ports, strict=True):

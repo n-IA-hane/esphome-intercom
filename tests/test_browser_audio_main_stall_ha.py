@@ -63,13 +63,14 @@ def peer_window(path, pcap, contract, first_packet, stop_packet, packet_count):
         rate = audio.getframerate()
         values = np.frombuffer(audio.readframes(audio.getnframes()), dtype='<i2').astype(float)
     quantum = rate // 50
-    trace = subprocess.run(['tshark', '-r', str(pcap), '-Y',
+    trace = subprocess.run(['tshark', '-r', '-', '-Y',
         f"udp.srcport == {contract['local_port']} && udp.dstport == {contract['remote_port']} && rtp",
         '-T', 'fields', '-e', 'rtp.p_type', '-e', 'rtp.payload'],
-        capture_output=True, text=True)
-    Path(pcap).with_name('tshark-peer-window.stderr').write_text(trace.stderr)
-    assert trace.returncode == 0, trace.stderr
-    packets = [row.split('\t') for row in trace.stdout.splitlines()]
+        input=Path(pcap).read_bytes(), capture_output=True)
+    stderr = trace.stderr.decode(errors='replace')
+    Path(pcap).with_name('tshark-peer-window.stderr').write_text(stderr)
+    assert trace.returncode == 0, stderr
+    packets = [row.split('\t') for row in trace.stdout.decode().splitlines()]
     assert len(packets) == packet_count
     assert {int(row[0]) for row in packets} == {contract['payload_type']}
     assert contract['encoding'] in {'PCMU', 'PCMA'} and rate == 8000

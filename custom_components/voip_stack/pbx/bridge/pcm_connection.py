@@ -1,6 +1,6 @@
 """Duplex PCM bridge backend for any two permanent audio ports.
 
-Input formats and the two output clocks are independent. There is no artificial
+Input formats and paced output clocks are independent. There is no artificial
 network hop when one or both participants use document frame media.
 """
 
@@ -275,11 +275,22 @@ class PcmDuplexConnection:
             if not self.connected:
                 continue
             for index, port in enumerate(ports):
+                if not self.connected:
+                    break
                 if now < deadlines[index]:
                     continue
                 port.tick_pcm()
                 format = port.output_format
-                if (playout := self._playout.get(port)) is not None:
+                if not port.paced_output:
+                    # Forward only real complete quanta. Let the document
+                    # writer consume between frames without adding a clock.
+                    available = port.queued_pcm_frames
+                    for frame_index in range(available):
+                        if port.closed or not self.connected or not port.send_queued_pcm():
+                            break
+                        if frame_index + 1 < available:
+                            await asyncio.sleep(0)
+                elif (playout := self._playout.get(port)) is not None:
                     # Keep microphone samples at their capture rate until the
                     # current RTP encoder needs its next negotiated quantum.
                     # Early receive-only media stays an RTCP receiver. An
@@ -290,7 +301,8 @@ class PcmDuplexConnection:
                             port.queue_pcm(playout.next_frame(playout.audio_format.sample_rate), playout.audio_format)
                 elif not port.queued_pcm_frames:
                     port.queue_pcm(bytes(format.nominal_frame_bytes), format)
-                port.send_queued_pcm()
+                if port.paced_output:
+                    port.send_queued_pcm()
                 interval = format.frame_ms / 1000
                 # Keep each port on its nominal grid through ordinary jitter.
                 # Skip elapsed ticks after a stall instead of creating either
