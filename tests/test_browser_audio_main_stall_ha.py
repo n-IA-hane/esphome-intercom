@@ -215,6 +215,12 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
             rate, frames = peer_window(decoded, tmp_path / 'wire.pcap', report['peer_rtp_contract'],
                 *report['emitted_packet_range'], first_packets)
             report['independent_peer_wav'] = str(decoded)
+            # Keep the actual failing quanta in the report, without changing
+            # the signal gate or admitting a lower-amplitude fixture.
+            report['independent_peer_frame_rms'] = [float(np.sqrt(np.mean(frame * frame))) for frame in frames]
+            report['independent_peer_frame_rms_min'] = min(report['independent_peer_frame_rms'], default=0)
+            report['independent_peer_frame_below_500'] = [index for index, rms in
+                enumerate(report['independent_peer_frame_rms']) if rms <= 500]
             assert all(float(np.sqrt(np.mean(frame * frame))) > 500 for frame in frames)
             report['independent_decoded_rate'] = rate
             report['passed'] = True

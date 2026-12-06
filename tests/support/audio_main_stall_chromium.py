@@ -6,6 +6,9 @@ so it also works when the media WebSocket belongs to a DedicatedWorker target.
 """
 
 import base64
+from array import array
+import math
+import time
 import json
 import os
 from pathlib import Path
@@ -50,6 +53,15 @@ with sync_playwright() as runner:
     document_media = set()
     closed_media = set()
     calls = {}
+    passive_pcm_frames = []
+    passive_settings = []
+    passive_phase = 'before_stall'
+    passive_started = time.monotonic()
+    def write_passive():
+        (output / 'PCM-RMS-OBSERVATION.json').write_text(json.dumps({
+            'browser_version': browser.version, 'frames': passive_pcm_frames,
+            'settings': passive_settings, 'frame_limit': 2000,
+            'phase_definition': 'Driver command boundary; original CDP timestamp retained independently.'}, indent=2) + '\n')
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on(
         "console",
@@ -61,6 +73,15 @@ with sync_playwright() as runner:
             else None
         ),
     )
+    passive_assets = []
+    def observe_asset(response):
+        asset = Path(urlsplit(response.url).path).name
+        if not (asset.startswith('voip-stack-') and asset.endswith('.js')):
+            return
+        raw = response.body()
+        passive_assets.append({'asset':asset,'sha256':__import__('hashlib').sha256(raw).hexdigest(),'bytes':len(raw)})
+        (output / 'SERVED-ASSETS.json').write_text(json.dumps(passive_assets,indent=2)+'\n')
+    page.on('response', observe_asset)
     cdp = context.new_cdp_session(page)
     observer = None
     def created(event):
@@ -87,6 +108,15 @@ with sync_playwright() as runner:
             value = base64.b64decode(data["payloadData"])
             assert value[0] == 1
             audio.setdefault((request, direction), bytearray()).extend(value[1:])
+            if len(passive_pcm_frames) < 2000:
+                pcm = array('h', value[1:])
+                if sys.byteorder != 'little':
+                    pcm.byteswap()
+                passive_pcm_frames.append({'direction': direction, 'frame_index': len(passive_pcm_frames),
+                    'phase_at_handler': passive_phase, 'cdp_timestamp': event.get('timestamp'),
+                    'handler_monotonic': time.monotonic(), 'handler_elapsed_s': time.monotonic() - passive_started,
+                    'samples': len(pcm), 'rms': math.sqrt(sum(x*x for x in pcm)/len(pcm)) if pcm else 0,
+                    'abs_peak': max(map(abs, pcm), default=0), 'zero_samples': sum(x==0 for x in pcm)})
 
     try:
         observer = observe_websockets(cdp, created=created,
@@ -213,12 +243,14 @@ with sync_playwright() as runner:
                     }""")
                 elif action == "block-main":
                     assert command["milliseconds"] in (160, 200)
+                    passive_phase = 'during_stall'
                     result = page.evaluate("""milliseconds => {
                       const start=performance.now(),audioStart=outputTap.context.currentTime;
                       while(performance.now()-start<milliseconds){}
                       return {requestedMs:milliseconds,elapsedMs:performance.now()-start,
                         audioStart,audioEnd:outputTap.context.currentTime};
                     }""", command["milliseconds"])
+                    passive_phase = 'after_stall'
                 elif action == "tap-stats":
                     if command.get("through") is not None:
                         page.wait_for_function("time=>outputTap.frames.some(frame=>frame.end>=time)",
@@ -300,6 +332,17 @@ with sync_playwright() as runner:
                       control_events: controlEvents.filter(message=>message.type==='event'||message.success===false),
                       card: {state:card._softphoneSnapshot?.state,mediaHandoff:card._softphoneSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive,videoCallId:engine._video?.callId,videoEndpointId:engine._video?.endpointId}
                     })""")
+                    settings = page.evaluate("""() => {
+                      const s=engine._audioSession, t=s.mediaStream?.getAudioTracks?.()[0], g=t?.getSettings?.()||{};
+                      return {sampleRate:g.sampleRate,channelCount:g.channelCount,echoCancellation:g.echoCancellation,
+                        noiseSuppression:g.noiseSuppression,autoGainControl:g.autoGainControl,
+                        latency:g.latency,trackEnabled:t?.enabled,trackMuted:t?.muted,
+                        contextRate:s.audioContext?.sampleRate,contextTime:s.audioContext?.currentTime,
+                        contextState:s.audioContext?.state};
+                    }""")
+                    if len(passive_settings) < 256:
+                        passive_settings.append({'elapsed_s':time.monotonic()-passive_started,'phase':passive_phase,**settings})
+                    write_passive()
                     observer.check()
                     files = []
                     for (identity, direction), data in audio.items():
@@ -346,4 +389,5 @@ with sync_playwright() as runner:
                 (output / "worker-websocket-observer.json").write_text(
                     json.dumps(observer.snapshot(), indent=2) + "\n")
         finally:
+            write_passive()
             browser.close()

@@ -23,7 +23,7 @@ import pytest
 
 from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
 from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame
-from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
+from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor, browser_media_playback
 from custom_components.voip_stack.core.audio_format import parse_audio_format_token
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
@@ -240,8 +240,25 @@ async def test_direct_uas_refer_routes_and_authorizes_owned_dialog(
             command=command, call_id=call_id, ready=False))
         workers.append(document.worker)
         await until(lambda: document.socket.contracts)
-        assert not command.done(), 'Answer cannot finish before required audio READY'
+        # Initial Answer commits its selected document before media READY.
+        # Observe the actual document readiness barrier independently of how
+        # quickly that legitimate control-admission command finishes.
+        playback = browser_media_playback(state.calls, call_id, identity,
+            document_id=document_id)
+        assert playback is not None
+        ready_entered = asyncio.Event()
+
+        async def wait_document_ready():
+            ready_entered.set()
+            await playback.wait_ready(fail_on_detach=True)
+
+        readiness = asyncio.create_task(wait_document_ready())
+        tasks.append(readiness)
+        await ready_entered.wait()
+        assert not readiness.done(), 'Document audio must remain unready before audio READY'
         document.socket.ready()
+        await until(readiness.done)
+        await readiness
         await command
         await until(lambda: state.runtime.softphones[identity]['state'] == 'in_call')
         session = state.calls.get_session(call_id)

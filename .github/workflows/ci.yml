@@ -378,10 +378,11 @@ jobs:
       - name: Install browser and media fixtures
         run: |
           sudo apt-get update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth ffmpeg wireshark-common cmake libssl-dev libsndfile1-dev zlib1g-dev \
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth ffmpeg wireshark-common sip-tester cmake libssl-dev libsndfile1-dev zlib1g-dev \
             libopus-dev libspandsp-dev libavcodec-dev libavfilter-dev libavformat-dev \
             libswscale-dev libavdevice-dev libavutil-dev
           command -v capinfos
+          command -v sipp
           python -m playwright install --with-deps chromium
           mkdir -p "$RUNNER_TEMP/browser-bin"
           python - <<'PY'
@@ -407,7 +408,7 @@ jobs:
         run: python scripts/check_test_results.py test-results/browser.xml
       - name: Check shared-account calls with native HA and real Chromium
         env:
-          PYTEST_ADDOPTS: --junitxml=test-results/browser-ha.xml -ra -vv -o faulthandler_timeout=15
+          PYTEST_ADDOPTS: --junitxml=test-results/browser-ha.xml -ra -vv -o faulthandler_timeout=15 --basetemp=${{ runner.temp }}/bha
         run: xvfb-run -a env PYTHON=python scripts/test_suite.sh browser-ha --keep-going
       - name: Require executed native HA browser tests
         run: python scripts/check_test_results.py test-results/browser-ha.xml
@@ -419,6 +420,14 @@ jobs:
           path: |
             test-results/browser.xml
             test-results/browser-ha.xml
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/MAIN-STALL.json
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/wire.pcap
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/tcpdump.log
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/transfer_a/*-dec.wav
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/chromium/*.pcm
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/chromium/PCM-RMS-OBSERVATION.json
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/chromium/SERVED-ASSETS.json
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/chromium/worker-websocket-observer.json
           if-no-files-found: error
 
   assist-media-host:
