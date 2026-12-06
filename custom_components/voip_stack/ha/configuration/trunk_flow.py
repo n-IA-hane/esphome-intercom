@@ -105,7 +105,9 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             configs[self._identity] = cfg
             validate_static_trunk_sources(configs)
             old = sip_trunk(self.hass, self._identity)
-            if old is not None and old.config == trunk_client_config(cfg) and old.ready:
+            if old is not None and old.config == trunk_client_config(cfg):
+                # Saving unchanged signaling settings keeps the current client.
+                # Its registration or OPTIONS owner reports health independently.
                 return self._store_entry(data)
             if old is not None and trunk_has_calls(self.hass, self._identity, old):
                 raise ValueError("trunk_in_use")

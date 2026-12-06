@@ -22,6 +22,11 @@
   the completed input without templates or response variables.
 - Select several paging groups without keyboard modifiers, save once or clear
   all memberships, and show the confirmed selection using readable group names.
+- Explain firmware and account Repairs with readable phone names, maintained
+  YAML links and steps in all five languages. Saving unchanged trunk connection
+  settings keeps its existing client even while the peer is unreachable.
+- Update ordinary SIP accounts' call-state sensors from the same committed
+  phone state used by call conditions and availability.
 
 - Start another call after cancelling a pending transfer. The original
   transfer action completes with its cancellation result and cannot leave

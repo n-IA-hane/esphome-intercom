@@ -252,17 +252,21 @@ Dashboard's transfer form remains accessible during audio and video calls.
 
 ## Upgrade and preview limits
 
-Update both the HA integration and ESP VoIP component for the new firmware
-features. Existing ring-group declarations are retained. Queue declarations and
-their optional native text control are additive. Changing memberships does not
-require a transport reload or another REGISTER.
+Update the HA integration and the maintained ESP YAML packages together, then
+rebuild and install the ESP firmware. Manage ring groups, queues, conferences
+and paging in Home Assistant and select existing memberships in the account
+editor or card. Existing saved memberships are imported once. Remove retired
+firmware membership settings as described in [Breaking changes](BREAKING_CHANGES.md).
+Changing memberships does not require a transport reload or another REGISTER.
 
 Migration corrections handle empty legacy parent settings. Pending retired-menu
 notices survive an interrupted Repair save. Existing account records retain
-their HA subentry, device and entity IDs, SIP credentials, extensions, mailbox references, cards and popup
-associations remain on their original identities. Completed retry Repairs are
+their HA subentry, device and entity IDs, SIP credentials, extensions and mailbox
+references. Cards and popup associations keep their original identities. Completed retry Repairs are
 cleared; actionable Repair guidance excludes credential values and raw exception
-text. A remaining conflict still needs correction and an explicit retry.
+text. Firmware warnings link to maintained YAML examples and explain what to
+preserve, update and install. A remaining conflict still needs correction and an
+explicit retry.
 
 Legacy provider migration preserves the line's enabled state, credentials and
 routing, without overwriting a distinct configured provider. An explicit default
