@@ -107,8 +107,9 @@ subsequent changes. These surfaces modify the same membership.
 
 Automatic groups disappear after their last configured membership is removed.
 Manual groups can remain empty. Renaming a group preserves its stable identity.
-Offline ESP changes are persisted and synchronized without registering the SIP
-account again; reconnect snapshots cannot undo a pending HA edit.
+Membership changes are saved in Home Assistant even while a phone is offline.
+They take effect when the phone is available, without updating its firmware or
+registering the SIP account again.
 
 Queues keep callers in FIFO order and select operators with ring-all,
 round-robin, ordered or longest-idle strategies. Waiting time, answer windows,

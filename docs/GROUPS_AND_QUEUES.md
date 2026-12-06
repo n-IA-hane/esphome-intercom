@@ -23,8 +23,8 @@ Existing firmware and YAML memberships are imported during the upgrade. New
 memberships belong to the PBX account; the ESP firmware does not declare them.
 HA action fields continue to accept comma-separated names. Queue names are limited to 32
 UTF-8 bytes and their declaration list to 240 bytes. Existing HA ring-group
-declarations retain their 255-byte text limit. ESP firmware retains its native
-group limits of 32 bytes per name and 240 bytes per list.
+declarations retain their 255-byte text limit. These limits apply to HA's saved
+memberships; group membership is no longer declared by ESP firmware.
 
 The central group editor and the fields on individual phones edit the same phone
 declarations. In a queue, **Queue members** is one vertical list: add a phone,

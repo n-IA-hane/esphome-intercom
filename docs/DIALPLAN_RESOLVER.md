@@ -130,14 +130,16 @@ Rules:
 - Contact `number` can route through the trunk.
 - Raw public numbers can route through the selected trunk when it is available.
 - A registered trunk needs a usable registration. A static trunk does not
-  REGISTER; readiness means its route is configured, not that the peer has been
-  probed. An unavailable selected line means `trunk_unavailable`.
+  REGISTER. If its optional OPTIONS check is enabled, availability requires a
+  successful check; with that check disabled, its configured route is ready.
+  An unavailable selected line means `trunk_unavailable`.
 - Unresolved text names are not sent to the trunk.
 
 ## Groups
 
-Ring groups and conference groups are roster entries. They are declared by
-endpoints or manual contacts; HA materializes them dynamically.
+Ring groups and conference groups have native HA configuration and ordered
+members. Their group records populate the callable roster; phone memberships
+select these existing groups instead of creating them.
 
 Ring group:
 

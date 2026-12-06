@@ -38,7 +38,7 @@ accepted in YAML, but are not shown in the visual editor.
 | Action | Required fields | Behavior |
 | --- | --- | --- |
 | `voip_stack.set_phone_memberships` | `phone`, `field`, `value` | Set `ring_group`, `queues`, `paging_groups` or `conference_group` on the selected phone. `value` accepts existing group names/IDs as CSV text or a list; empty removes memberships. Create new groups with the integration's group editor first. |
-| `voip_stack.set_phone_queues` | `phone`, `queues` | Queue-specific form of the same membership operation. New valid names create automatic queue devices. |
+| `voip_stack.set_phone_queues` | `phone`, `queues` | Queue-specific form of the same membership operation. Select existing queues; create a new queue with **Add group** first. |
 | `voip_stack.set_queue_agent_state` | `queue`, `phone`, `state` | Use `available`, `paused` or `logged_out` without changing membership; optional `reason` records the pause reason until the next state change. |
 | `voip_stack.get_queue_state` | `queue` | Return policy, waiting count and member availability; optional `phone` filters the members. |
 | `voip_stack.get_queue_activity` | `queue` | Read Recorder events with optional `since`, `until`, `limit` and `cursor`. |
@@ -50,8 +50,8 @@ accepted in YAML, but are not shown in the visual editor.
 Phone selectors accept a VoIP endpoint identity, device ID or unambiguous name.
 Queue selectors accept a stable group ID, name or extension. Policy and full
 queue inspection require administrative access; phone operations respect its
-existing control permissions. Offline ESP membership changes remain pending
-until the native text control can confirm them.
+existing control permissions. HA stores membership changes even while an ESP
+phone is offline; firmware controls are not required to confirm them.
 
 `strategy` accepts `ring_all` (default), `round_robin`, `longest_idle` or
 `ordered`. `agent_order` lists stable phone identities in preferred ringing
