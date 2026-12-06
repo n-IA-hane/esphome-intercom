@@ -124,8 +124,8 @@ substitutions:
   mic_gain_min: "-20"
   mic_gain_max: "30"
 
-  # Home Assistant weather entity used by the P4 dashboard page.
-  weather_entity_id: weather.casa
+  # Replace this example with your Home Assistant weather entity.
+  weather_entity_id: weather.home
 
   voice_assist_idle_phase_id: "1"
   voice_assist_listening_phase_id: "2"

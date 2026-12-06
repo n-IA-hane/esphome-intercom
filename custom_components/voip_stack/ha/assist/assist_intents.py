@@ -192,22 +192,10 @@ async def _origin_device(intent_obj: Intent) -> dict[str, Any] | None:
 
 
 async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
-    from homeassistant.helpers import area_registry as ar
-    from homeassistant.helpers import device_registry as dr
-
     from ...pbx.plan.roster import parse_roster_json
 
     devices = await _voip_devices(hass)
-    area_registry = ar.async_get(hass)
-    device_registry = dr.async_get(hass)
     contacts: list[ContactCandidate] = []
-
-    def area_name_for_device(device_id: str) -> str:
-        registry_device = device_registry.async_get(device_id)
-        if registry_device is None or not registry_device.area_id:
-            return ""
-        area = area_registry.async_get_area(registry_device.area_id)
-        return "" if area is None else str(area.name or "")
 
     for device in devices:
         name = str(device.get("name") or "").strip()
@@ -217,7 +205,6 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
             name,
             str(device.get("route_id") or ""),
             str(device.get("esphome_id") or ""),
-            area_name_for_device(str(device.get("device_id") or "")),
         ]
         contacts.append(ContactCandidate(canonical=name, tokens=tuple(tokens), source="device"))
 
