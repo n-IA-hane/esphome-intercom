@@ -326,7 +326,7 @@ export class VoipStackPopup extends HTMLElement {
     const incoming = activeCall(state) && state.available !== false && phoneCallPresentation(state).incoming;
     engine.setRingtoneRequest("voip-stack-global-popup", incoming, true);
     const occurrence = JSON.stringify([state.endpoint_id, state.call_id, state.generation, state.dial_id]);
-    if (!activeCall(state)) {
+    if (!activeCall(state) || phoneCallPresentation(state).outgoing) {
       this.dialog?.closeDialog(false);
       this.minimized = false;
       this._announcedCall = "";

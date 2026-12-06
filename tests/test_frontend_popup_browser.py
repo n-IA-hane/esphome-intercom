@@ -449,6 +449,12 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
     assert page.evaluate("__voipStackEngine._ringtoneRequests.size") == 0
     assert page.evaluate("!!__voipStackPopup.dialog?._dialog.open") is False
     assert page.evaluate("card._deepLinkAnswerConsumed") is False
+    # Connecting the caller to an application must not manufacture a
+    # minimized incoming popup beside its already-visible calling card.
+    page.evaluate("push({state:'in_call',connected_at:Date.now()/1000})")
+    page.wait_for_function("card._softphoneSnapshot.state==='in_call'")
+    expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_hidden()
+    assert page.evaluate("!!__voipStackPopup.dialog?._dialog.open") is False
     page.get_by_role("button", name="Options", exact=True).click()
     page.get_by_role("button", name="Hang up call", exact=True).click()
     page.wait_for_function("services.some(s=>s.service==='hangup')")
