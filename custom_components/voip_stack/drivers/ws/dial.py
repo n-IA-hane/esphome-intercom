@@ -68,6 +68,7 @@ class BrowserOffer:
         self.outcome = None
         self._prepare_slot = None
         self.closed = False
+        self.started = False
 
     def current_participant(self, session: CallSession) -> CallLeg | None:
         leg = self.participant
@@ -103,6 +104,7 @@ class BrowserOffer:
             raise
 
     async def _dial(self):
+        self.started = True
         if not self.documents.current(self.leg):
             return DialOutcome(DialDisposition.UNAVAILABLE, reason="document_disconnected")
         choice = await asyncio.shield(self.response)
@@ -162,9 +164,10 @@ class BrowserOffer:
 class DocumentOffers(DialOffers[BrowserOffer]):
     """Receive terminal responses and manage the exact frame preparations of a Dial."""
 
-    def __init__(self, current, prepare=None, legs=None) -> None:
+    def __init__(self, current, prepare=None, legs=None, *, late_answers=False) -> None:
         super().__init__()
         self.current = current
+        self.late_answers = late_answers
         self.prepare = prepare
         self.legs = legs if legs is not None else []
         self.prepare_slots: dict[str, asyncio.Lock] = {}
@@ -295,6 +298,46 @@ class DocumentOffers(DialOffers[BrowserOffer]):
             reason = offer.outcome.reason if offer.outcome is not None else "answered_elsewhere"
             raise RuntimeError(reason or "The document offer was not adopted")
         return receipt
+
+    def admit_document(self, record, user_id, endpoint):
+        """Join an actively offered account through its existing Dial arbiter."""
+        self.dial.require_accepting()
+        if (not self.late_answers or self.dial.acceptance_limit != 1 or endpoint is None
+                or not user_id or record.user_id != user_id
+                or record.endpoint_id != endpoint.endpoint_id):
+            raise RuntimeError("The document has no active account offer")
+        key = f"browser:{record.endpoint_id}:{record.document_id}"
+        if key in self.pending:
+            return self.require_user(record.endpoint_id, record.document_id, user_id)
+        session = self.dial.session
+        template = next((offer.leg for offer in self.pending.values()
+            if offer.leg.endpoint_id == record.endpoint_id and offer.started and not offer.closed
+            and (participant := offer.current_participant(session)) is not None
+            and participant.phase is LegPhase.RINGING), None)
+        if template is not None:
+            leg = replace(template, media_client_id=record.document_id,
+                presence_token=record.token, presence_record=record)
+        else:
+            # Unlaunched tiers have no current ringing SIP participant. A
+            # source/caller leg is never one of this Dial's outbound attempts.
+            native = next((attempt for attempt in self.dial.attempts
+                if attempt.endpoint_id == record.endpoint_id
+                and (participant := attempt.retirement.participant) is not None
+                and session.legs.get(participant.leg_id) is participant
+                and participant.phase is LegPhase.RINGING and participant.role == "callee"), None)
+            if native is None:
+                raise RuntimeError("The account has no actively ringing recipient")
+            leg = BrowserLeg(native.member, record.endpoint_id, endpoint.name, endpoint.device_id,
+                selection=native.retirement.participant.selection,
+                media_client_id=record.document_id, presence_token=record.token,
+                presence_record=record, tier=native.tier, order=native.order)
+        if not self.current(leg):
+            raise RuntimeError("The document connection changed before admission")
+        candidate = self.candidate(leg)
+        self.legs.append(leg)
+        self.dial.operation.spawn(self.dial.offer(candidate, leg),
+            name=f"late-document:{leg.candidate_id}")
+        return self.pending[key]
 
     def require_user(self, endpoint_id, document_id, user_id):
         """The command principal may speak only for its own live HA document."""

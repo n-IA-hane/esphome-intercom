@@ -126,7 +126,7 @@ def build_ring_group_fork(
     ringing_published = False
 
     from ....pbx.dial.dial_attempt import DialAttempt
-    attempt_owner = DialAttempt(session, offers=DocumentOffers(current=document_current, prepare=prepare_browser, legs=browser_legs),
+    attempt_owner = DialAttempt(session, offers=DocumentOffers(current=document_current, prepare=prepare_browser, legs=browser_legs, late_answers=True),
         on_adopt=on_adopt, route_future=route_future, claims=claims,
         attempts=attempts, invite=None, on_leg_state=on_leg_state,
         source_capabilities=source_capabilities)
