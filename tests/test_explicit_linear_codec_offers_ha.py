@@ -3,6 +3,7 @@
 from tests import media_negotiation_inputs as media_inputs
 
 import hashlib
+import re
 
 import pytest
 
@@ -41,7 +42,34 @@ def assert_frozen_audio_wire(wire, expected):
     position = audio[0] + 1
     assert lines[position:position + 2] == ["b=RS:0\r\n", "b=RR:0\r\n"], wire
     assert sum(line.startswith(("b=RS:", "b=RR:")) for line in lines) == 2, wire
-    preserved = "".join(lines[:position] + lines[position + 2:])
+    preserved_lines = lines[:position] + lines[position + 2:]
+    # Keep every historical byte except the approved automatic mapping order.
+    # The exact PT/clock/channel/fmtp/ptime/maxptime still reaches the old hash.
+    ordering = {
+        "35d909a935c5fe78a946b644f92a7ad50aefb53aa908b59390e4f9848f288ab5": (
+            (98, 9, 8, 0, 96, 97, 99, 100, 101, 102, 103, 104),
+            (96, 97, 99, 100, 98, 9, 8, 0, 101, 102, 103, 104)),
+        "be4852304b6864e798f99f975dd27b2559234ef661ab41a9282bf87865001b37": (
+            (98, 9, 8, 0, 96, 97, 99, 100, 102, 101, 103, 104, 105),
+            (96, 97, 99, 100, 102, 98, 9, 8, 0, 101, 103, 104, 105)),
+    }
+    if expected in ordering:
+        current, historical = ordering[expected]
+        media = audio[0]
+        fields = preserved_lines[media].strip().split()
+        assert tuple(map(int, fields[3:])) == current, wire
+        preserved_lines[media] = " ".join((*fields[:3], *map(str, historical))) + "\r\n"
+        mappings = {payload: [] for payload in current}
+        remainder = []
+        for line in preserved_lines[media + 1:]:
+            mapping = re.match(r"a=(?:rtpmap|fmtp):(\d+) ", line)
+            if mapping:
+                mappings[int(mapping[1])].append(line)
+            else:
+                remainder.append(line)
+        preserved_lines = [*preserved_lines[:media + 1],
+            *(line for payload in historical for line in mappings[payload]), *remainder]
+    preserved = "".join(preserved_lines)
     assert hashlib.sha256(preserved.encode()).hexdigest() == expected, wire
 
 
@@ -287,7 +315,37 @@ def test_dynamic_default_offer_keeps_independent_baseline_wire_bytes(
     ):
         pytest.skip("The frozen baseline requires actual G722/Opus backends")
     policy = CodecPolicy.from_config({}) if configured_absent else None
-    assert_frozen_audio_wire(
-        body(policy, common=common, local_capabilities=HA_AUDIO_CAPABILITIES),
-        expected,
-    )
+    wire = body(policy, common=common, local_capabilities=HA_AUDIO_CAPABILITIES)
+    if configured_absent:
+        # A real default trunk filter permits L24 through the dynamic backend;
+        # this is a distinct capability contract from automatic CodecPolicy().
+        assert_default_trunk_filter_wire(wire, common=common)
+    else:
+        assert_frozen_audio_wire(wire, expected)
+
+
+def assert_default_trunk_filter_wire(wire, *, common):
+    geometries = ((48000, 1), (48000, 2), (32000, 1), (16000, 1), (8000, 1))
+    linear16 = (96, 97, 99, 100, 102) if common else (96, 97, 98, 99, 100)
+    linear24 = (103, 104, 105, 106, 107) if common else (102, 103, 104, 105, 106)
+    expected = [(payload, codec, rate, channels)
+        for codec, payloads in (("L16", linear16), ("L24", linear24))
+        for payload, (rate, channels) in zip(payloads, geometries, strict=True)]
+    if common:
+        expected[:0] = [(98, "OPUS", 48000, 2), (9, "G722", 8000, 1),
+                        (8, "PCMA", 8000, 1), (0, "PCMU", 8000, 1)]
+    actual = sdp.offered_pcm_formats(wire)
+    assert [(fmt.payload_type, fmt.encoding, fmt.rtp_clock_rate, fmt.channels) for fmt in actual] == expected
+    assert all(fmt.frame_ms == 20 for fmt in actual)
+    assert all(fmt.fmtp == ("stereo=0;sprop-stereo=0;maxaveragebitrate=28000" if fmt.encoding == "OPUS" else "")
+               for fmt in actual)
+    parsed = sdp.parse_sdp(wire)
+    assert parsed["ptime"] == 20 and parsed["maxptime"] == 42
+    # L24 stereo48k is the largest mapping.42ms fits;43ms exceeds RX12288bytes.
+    assert 48000 * 2 * 3 * parsed["maxptime"] / 1000 <= 12288
+    assert 48000 * 2 * 3 * (parsed["maxptime"] + 1) / 1000 > 12288
+    events = sdp.offered_dtmf_formats(wire)
+    payloads = (101, 108, 109, 110) if common else (101, 107, 108, 109)
+    assert [(fmt.payload_type, fmt.sample_rate) for fmt in events] == list(zip(payloads, (8000, 48000, 32000, 16000), strict=True))
+    assert wire.count("b=RS:0\r\n") == wire.count("b=RR:0\r\n") == 1
+    assert "m=video" not in wire

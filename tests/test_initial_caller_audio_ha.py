@@ -12,7 +12,6 @@ from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat, HA_TRUNK_AUDIO_FORMATS
 from custom_components.voip_stack.ha.composition.driver_composition import compose_leg_drivers
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
-from custom_components.voip_stack.drivers.sip import bridge_contract, sip_server_invite
 from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
 from custom_components.voip_stack.pbx.bridge.connection import prepare_participant_connection
 from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
@@ -23,7 +22,7 @@ from custom_components.voip_stack.drivers.sip.sip_listener import SipInviteResul
 
 from .permanent_media_support import attach_runtime, make_audio_leg
 from .sip_peer_sockets import bind_media_pair
-from .support.sip_policy import local_answer_order
+from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
 from . import test_sip_protocol as protocol
 
 
@@ -31,17 +30,15 @@ pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
 
 @asynccontextmanager
-async def caller_offer(*, pcm=False, reliable=False):
-    # These fault witnesses require an actual LOCAL bridge ranking. Supply the
-    # existing typed policy at both SIP adapters without changing negotiation.
-    with pytest.MonkeyPatch.context() as patch:
-        local_answer_order(patch, bridge_contract, sip_server_invite)
-        async with _caller_offer(pcm=pcm, reliable=reliable) as call:
-            yield call
+async def caller_offer(*, pcm=True, reliable=False):
+    # Fault witnesses use a real native PCM contract that can change from8k
+    # to48k before its description is sent. No codec preference is inferred.
+    async with _caller_offer(pcm=pcm, reliable=reliable, local_order=True) as call:
+        yield call
 
 
 @asynccontextmanager
-async def _caller_offer(*, pcm=False, reliable=False):
+async def _caller_offer(*, pcm=False, reliable=False, local_order=False, pcma_only=False):
     calls = CallRegistry(allow_dark_sessions=True)
     hass = SimpleNamespace(data={}, loop=asyncio.get_running_loop(),
         bus=SimpleNamespace(async_fire=lambda *_args, **_kwargs: None),
@@ -64,6 +61,9 @@ async def _caller_offer(*, pcm=False, reliable=False):
 
     settings = dict(local_ip="127.0.0.1", local_rtp_port=41000,
         supported_formats=list(HA_TRUNK_AUDIO_FORMATS), on_invite=incoming)
+    if local_order:
+        settings["invite_authorizer"] = lambda _request, initial, _address, _transport: replace(
+            initial, audio_compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL))
     if pcm:
         settings.update(supported_send_formats=[AudioFormat(8000, frame_ms=20),
             AudioFormat(8000, frame_ms=10), AudioFormat(48000, frame_ms=10)],
@@ -85,6 +85,9 @@ async def _caller_offer(*, pcm=False, reliable=False):
             "c=IN IP4 127.0.0.2\r\nt=0 0\r\nm=audio 45000 RTP/AVP 96 97 98\r\n"
             "a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\na=rtpmap:98 L16/8000/1\r\n"
             "a=ptime:10\r\na=maxptime:10\r\na=sendrecv\r\n")
+    if pcma_only:
+        body = body.replace("RTP/AVP 9 8 0", "RTP/AVP 8")
+        body = body.replace("a=rtpmap:9 G722/8000\r\n", "").replace("a=rtpmap:0 PCMU/8000\r\n", "")
     body = body.replace("127.0.0.2", "127.0.0.1").replace("45000", str(caller_pair[0].getsockname()[1]))
     request = sip.build_request("INVITE", "sip:destination@127.0.0.1", [
         ("Via", "SIP/2.0/UDP 127.0.0.2:5060;branch=z9hG4bK-ranking"),
@@ -97,7 +100,9 @@ async def _caller_offer(*, pcm=False, reliable=False):
     assert session is not None and endpoint.pending_invites[session.call_id].status == 180
     source_driver = session.legs[session.call_id].driver
     source = await source_driver.acquire_source()
-    assert source.invite.send_format.encoding == source.invite.recv_format.encoding == ("L16" if pcm else "G722")
+    if local_order:
+        assert source.invite.audio_compatibility.answer_order is AnswerOrder.LOCAL
+    assert source.invite.send_format.encoding == source.invite.recv_format.encoding == ("L16" if pcm else "PCMA" if pcma_only else "G722")
     client, dialog, _packets, _format = protocol.SipProtocolBugFixAsyncTest._confirmed_audio_client()
     target_format = (sdp.RtpPcmFormat(110, "L16", 48000, 1, 10) if pcm
         else sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20))
@@ -135,7 +140,7 @@ async def test_common_connector_preserves_peer_transmit_preference_and_independe
         try:
             selected = prepared.backend.invite
             expected_send = ("L16", 48000, 10) if pcm else ("G722", 8000, 20)
-            expected_receive = ("L16", 8000, 20) if pcm else ("PCMA", 8000, 20)
+            expected_receive = ("L16", 8000, 20) if pcm else ("G722", 8000, 20)
             assert (selected.send_format.encoding, selected.send_format.sample_rate,
                 selected.send_format.frame_ms) == expected_send
             assert (selected.recv_format.encoding, selected.recv_format.sample_rate,
@@ -166,8 +171,10 @@ async def test_common_connector_ranks_only_a_caller_without_transmitted_sdp(desc
         prepared = await prepare_participant_connection(call.session,
             call.source_driver, call.target_driver)
         try:
-            expected = "G722" if described else "PCMA"
+            expected = "L16"
+            expected_rate = 8000 if described else 48000
             assert prepared.backend.invite.send_format.encoding == expected
+            assert prepared.backend.invite.send_format.sample_rate == expected_rate
             assert prepared.backend.invite.recv_format.encoding == expected
             assert audio.contract is previous, "Preparation cannot publish its proposed codecs"
             prepared.commit(connected_party="Destination")
@@ -179,6 +186,7 @@ async def test_common_connector_ranks_only_a_caller_without_transmitted_sdp(desc
             assert prepared.receipt.current
         finally:
             await prepared.rollback()
+
 
 
 @pytest.mark.parametrize("failure", ["owner", "flush", "outer"])
@@ -220,7 +228,8 @@ async def test_untransmitted_ranking_restores_exact_permanent_media_after_failed
                 fail()
             monkeypatch.setattr(prepared.backend.connection, "flush", failing_flush)
         try:
-            assert prepared.backend.invite.send_format.encoding == "PCMA"
+            assert prepared.backend.invite.send_format.encoding == "L16"
+            assert prepared.backend.invite.send_format.sample_rate == 48000
             with pytest.raises(RuntimeError, match="initial audio publication failed"):
                 with SessionHandoff(call.calls, call.session):
                     prepared.commit(connected_party="Destination", publish=fail if failure == "owner" else None)
@@ -252,10 +261,11 @@ async def test_untransmitted_ranking_restores_exact_permanent_media_after_failed
         if reliable:
             await prack(call, next(item for item in call.sent if item.status_code == 180), 2)
             progress = next(item for item in call.sent if item.status_code == 183)
-            assert sdp.offered_pcm_formats(progress.body)[0].encoding == "PCMA"
+            assert sdp.offered_pcm_formats(progress.body)[0].encoding == "L16"
             await prack(call, progress, 3)
-        assert retry.receipt.current and audio.contract.send_format.encoding == "PCMA"
+        assert retry.receipt.current and audio.contract.send_format.encoding == "L16"
         assert len(observed) == 1
+
 
 
 async def test_transmitted_description_revokes_a_prepared_ranking():
@@ -264,7 +274,8 @@ async def test_transmitted_description_revokes_a_prepared_ranking():
         previous = audio.contract
         prepared = await prepare_participant_connection(call.session,
             call.source_driver, call.target_driver)
-        assert prepared.backend.invite.send_format.encoding == "PCMA"
+        assert prepared.backend.invite.send_format.encoding == "L16"
+        assert prepared.backend.invite.send_format.sample_rate == 48000
         try:
             assert call.endpoint.send_final_response(call.session.call_id, 183, "Session Progress",
                 answer_sdp=call.source_driver.source_answer_sdp(), media_contract=call.source.invite)
@@ -276,9 +287,11 @@ async def test_transmitted_description_revokes_a_prepared_ranking():
         retained = await prepare_participant_connection(call.session,
             call.source_driver, call.target_driver)
         try:
-            assert retained.backend.invite.send_format.encoding == "G722"
+            assert retained.backend.invite.send_format.encoding == "L16"
+            assert retained.backend.invite.send_format.sample_rate == 8000
         finally:
             await retained.rollback()
+
 
 
 async def test_common_connector_ranks_the_free_caller_rate_without_retiming_its_receiver():
@@ -309,7 +322,7 @@ async def test_common_connector_ranks_the_free_caller_rate_without_retiming_its_
 
 
 async def test_ranked_permanent_source_forwards_actual_pcma_in_both_directions():
-    async with caller_offer() as call:
+    async with _caller_offer(pcma_only=True) as call:
         audio = call.source.audio_leg
         await audio.start()
         identity = audio, audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno(), audio.sender
@@ -346,13 +359,15 @@ async def test_failed_sdp_transmission_does_not_freeze_the_caller(monkeypatch):
         prepared = await prepare_participant_connection(call.session,
             call.source_driver, call.target_driver)
         try:
-            assert prepared.backend.invite.send_format.encoding == "PCMA"
+            assert prepared.backend.invite.send_format.encoding == "L16"
+            assert prepared.backend.invite.send_format.sample_rate == 48000
             prepared.commit(connected_party="Destination")
             await prepared.complete()
             final = next(item for item in reversed(call.sent) if item.status_code == 200)
-            assert sdp.offered_pcm_formats(final.body)[0].encoding == "PCMA"
+            assert sdp.offered_pcm_formats(final.body)[0].encoding == "L16"
         finally:
             await prepared.rollback()
+
 
 
 async def prack(call, provisional, sequence):
@@ -375,15 +390,16 @@ async def test_queued_reliable_sdp_follows_committed_ranking_before_it_reaches_t
         prepared = await prepare_participant_connection(call.session,
             call.source_driver, call.target_driver)
         try:
-            assert prepared.backend.invite.send_format.encoding == "PCMA"
+            assert prepared.backend.invite.send_format.encoding == "L16"
+            assert prepared.backend.invite.send_format.sample_rate == 48000
             prepared.commit(connected_party="Destination")
             await prack(call, ringing, 2)
             progress = next(item for item in reversed(call.sent) if item.status_code == 183)
-            assert sdp.offered_pcm_formats(progress.body)[0].encoding == "PCMA"
+            assert sdp.offered_pcm_formats(progress.body)[0].encoding == "L16"
             await prepared.complete()
             await prack(call, progress, 3)
             final = next(item for item in reversed(call.sent) if item.status_code == 200 and item.header("CSeq") == "1 INVITE")
             assert sdp.offered_pcm_formats(final.body) == sdp.offered_pcm_formats(progress.body)
-            assert call.endpoint.active_dialogs[call.session.call_id].invite.send_format.encoding == "PCMA"
+            assert call.endpoint.active_dialogs[call.session.call_id].invite.send_format.encoding == "L16"
         finally:
             await prepared.rollback()

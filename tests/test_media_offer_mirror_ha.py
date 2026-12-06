@@ -9,6 +9,8 @@ import sys
 import pytest
 
 from custom_components.voip_stack.core.media.negotiator import render_offer
+from custom_components.voip_stack.core import sdp
+import re
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.sip_invite_exchange import InviteExchange
 from tests.media_corpus_support import CORPUS
@@ -55,13 +57,38 @@ def firmware_negotiator(tmp_path_factory):
 
 @pytest.mark.parametrize("device", sorted(EXPECTED))
 def test_firmware_accepts_the_reduced_offer_with_the_formats_it_uses(firmware_negotiator, device, tmp_path):
-    offer = written_offer(device)
-    path = tmp_path / "offer.sdp"
-    path.write_bytes(offer.encode())
-    ran = subprocess.run([str(firmware_negotiator), str(path), device], capture_output=True, text=True, timeout=30)
-    selected = json.loads(ran.stdout.strip().splitlines()[-1])
-    assert selected["outcome"] == "accept", selected
-    assert {key: selected[key] for key in EXPECTED[device]} == EXPECTED[device], selected
+    original = written_offer(device)
+    for permuted in (False, True):
+        # A payload number belongs to this offered mapping, not to the device.
+        # The independent firmware must accept the same geometry after a remap.
+        offer = original
+        if permuted:
+            def payload(value):
+                number = int(value)
+                return str(number + 16 if 96 <= number <= 111 else number)
+            lines = []
+            for line in offer.splitlines(keepends=True):
+                if line.startswith("m=audio "):
+                    parts = line.strip().split()
+                    line = " ".join((*parts[:3], *(payload(value) for value in parts[3:]))) + "\r\n"
+                else:
+                    line = re.sub(r"^(a=(?:rtpmap|fmtp|rtcp-fb):)(\d+)",
+                        lambda match: match[1] + payload(match[2]), line)
+                lines.append(line)
+            offer = "".join(lines)
+        offered = {(fmt.encoding, fmt.sample_rate, fmt.channels): fmt.payload_type
+                   for fmt in sdp.offered_pcm_formats(offer)}
+        expected = {key: value for key, value in EXPECTED[device].items() if not key.endswith("_pt")}
+        tx, rx = (("L16", 16000, 1), ("L16", 48000, 1)) if device == "esp-p4" else (
+            ("OPUS", 48000, 2), ("OPUS", 48000, 2))
+        expected.update(tx_pt=offered[tx], rx_pt=offered[rx])
+        path = tmp_path / ("permuted.sdp" if permuted else "offer.sdp")
+        path.write_bytes(offer.encode())
+        ran = subprocess.run([str(firmware_negotiator), str(path), device], capture_output=True, text=True, timeout=30)
+        selected = json.loads(ran.stdout.strip().splitlines()[-1])
+        assert selected["outcome"] == "accept", selected
+        assert {key: selected[key] for key in expected} == expected, selected
+
 
 
 @pytest.mark.parametrize("device", sorted(EXPECTED))

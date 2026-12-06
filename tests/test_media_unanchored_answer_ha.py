@@ -10,6 +10,7 @@ from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.media import leg, negotiator
+from custom_components.voip_stack.core.media.capability import AnswerOrder, DirectionalAudioPreference, MediaCompatibility
 
 pytestmark = pytest.mark.ha
 
@@ -41,7 +42,11 @@ def test_unanchored_answer_preserves_answer_order_and_one_common_mapping():
         "a=ptime:10\na=sendrecv")
     preferred = [AudioFormat(16000, frame_ms=20), AudioFormat(8000, frame_ms=20)]
     selected = media_inputs.negotiate_answer_directional(answer, preferred, preferred,
-        local_offer_sdp=None, local_capabilities=HA_AUDIO_CAPABILITIES)
+        local_offer_sdp=None, local_capabilities=HA_AUDIO_CAPABILITIES,
+        compatibility=MediaCompatibility(answer_order=AnswerOrder.PEER,
+            audio_preference=DirectionalAudioPreference(
+                send_formats=(AudioFormat(8000, frame_ms=10),),
+                receive_formats=tuple(preferred))))
     assert selected is not None
     # TX follows the peer; RX retains its independent local preference.
     # Without a local offer, the compatibility API has no accepted alias history.
@@ -87,7 +92,8 @@ def test_unanchored_receive_preference_distinguishes_pcm_width():
     answer = description("m=audio 5000 RTP/AVP 96 97\na=rtpmap:96 L16/16000/1\n"
         "a=rtpmap:97 L24/16000/1\na=ptime:20\na=sendonly")
     selected = media_inputs.negotiate_answer_directional(answer, [],
-        [AudioFormat(16000, "s24le", 1, 20), AudioFormat(16000, "s16le", 1, 20)])
+        [AudioFormat(16000, "s24le", 1, 20), AudioFormat(16000, "s16le", 1, 20)],
+        compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL))
     assert selected is not None
     assert (selected.recv.payload_type, selected.recv.encoding, selected.recv.frame_ms) == (97, "L24", 20)
 
@@ -143,3 +149,14 @@ def test_public_leg_api_accepts_a_missing_offer_without_creating_offer_payloads(
             result.receive.frame_ms) == (0, 10, 0, 20)
     assert result.receive_accept == (result.receive,)
     assert result.send_accept == ()
+
+
+def test_unanchored_default_common_keeps_best_codec_without_a_local_priority_profile():
+    answer = description("m=audio 5000 RTP/AVP 0 96\na=rtpmap:96 L16/16000/1\n"
+        "a=ptime:10\na=sendrecv")
+    preferred = [AudioFormat(16000, frame_ms=20), AudioFormat(8000, frame_ms=20)]
+    selected = media_inputs.negotiate_answer_directional(answer, preferred, preferred,
+        local_offer_sdp=None, local_capabilities=HA_AUDIO_CAPABILITIES)
+    assert selected is not None
+    assert (selected.send.payload_type, selected.send.encoding) == (0, "PCMU")
+    assert (selected.recv.payload_type, selected.recv.encoding) == (0, "PCMU")

@@ -369,10 +369,28 @@ async def test_rejected_redirect_leaves_other_original_contacts_concurrent(trunk
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_redirect_follows_external_uri_through_normal_dialplan(trunks, monkeypatch):
+@pytest.mark.parametrize("redirect_via_alias", [False, True], ids=["external-uri", "local-alias"])
+async def test_redirect_follows_external_uri_through_normal_dialplan(trunks, monkeypatch, redirect_via_alias):
     lab = trunks
-    peer_port = lab.phones[1].transport.get_extra_info("sockname")[1]
-    _redirect_phone(monkeypatch, lab.phones[0], [f"<sip:external-peer@127.0.0.1:{peer_port}>"])
+    # This positive static destination declares L16 through an actual OPTIONS exchange.
+    external = await lab.phones[1].static_entry(lab, "external-peer")
+    # The normal dial launch recomposes its directory from native contacts.
+    # Persist this same observed identity instead of only editing a view.
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    entry = config_entry(lab.hass)
+    existing = contact_dicts(entry)
+    replace_contacts(lab.hass, entry, [*existing, {
+        "id": external.id, "name": external.id, "sip_uri": external.sip_uri,
+        "metadata": external.metadata,
+    }])
+    assert contact_dicts(entry)[:len(existing)] == existing
+    lab.roster.append(external)
+    lab.runtime.directory.replace(lab.roster)
+    redirect_uri = (f"sip:{external.id}@127.0.0.1:{lab.runtime.transport_config['sip_port']}"
+        if redirect_via_alias else external.sip_uri)
+    _redirect_phone(monkeypatch, lab.phones[0], [f"<{redirect_uri}>"])
     caller, audio = await _source(lab)
     try:
         result = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
@@ -464,8 +482,6 @@ async def test_redirected_account_uses_real_registered_contact_priority_and_fall
         message = sip.parse_message(raw)
         if message.is_response and message.header("CSeq").endswith(" REGISTER"):
             responses.put_nowait(message)
-        elif message.method == "OPTIONS":
-            third.respond(message, address, 200)
         else:
             original(raw, address)
     third.datagram_received = receive
@@ -497,6 +513,9 @@ async def test_redirected_account_uses_real_registered_contact_priority_and_fall
         assert (await register(2, authorization)).status_code == 200
         contacts = _integration_services(lab.hass).get("registrar").registered_contacts("bedroom1")
         assert sorted(contact.q for contact in contacts) == [.5, 1.0]
+        async with asyncio.timeout(3):
+            while not all(contact.capabilities_fresh for contact in contacts):
+                await asyncio.sleep(.01)
         lab.roster[:] = compose_directory_entries(lab.hass, [], _integration_services(lab.hass).get("registrar").registered_roster_entries())
         lab.runtime.directory.replace(lab.roster)
         _redirect_phone(monkeypatch, lab.phones[0], [f"<sip:bedroom1@127.0.0.1:{port}>"])

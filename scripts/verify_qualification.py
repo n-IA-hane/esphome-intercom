@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from scripts.candidate_lock import DEFAULT_SOURCES, configured_repositories
 from scripts.candidate_lock import candidate_id as compute_candidate_id
 from scripts.qualification_plan import plan_id as compute_plan_id
 from qualification.evidence import CLAIMS, EvidenceError, derive_scenario_evidence, hil_artifact_paths
@@ -15,11 +16,7 @@ from qualification.registry import EXECUTOR_JOBS, regression_ledger
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_REPOSITORIES = frozenset(
-    json.loads((ROOT / "qualification/sources.json").read_text(encoding="utf-8"))[
-        "repositories"
-    ]
-)
+
 
 
 def _sha256(path: Path) -> str:
@@ -36,6 +33,7 @@ def verify(
     results: dict[str, object],
     *,
     artifact_root: Path,
+    source_config: dict | None = None,
 ) -> tuple[list[str], dict[str, object]]:
     errors: list[str] = []
     if plan.get("schema_version") != 1:
@@ -57,10 +55,12 @@ def verify(
         errors.append("qualification results do not match candidate")
     if results.get("head") != head:
         errors.append("qualification results do not match head")
+    config = source_config if source_config is not None else json.loads(DEFAULT_SOURCES.read_text(encoding="utf-8"))
+    expected_repositories = frozenset(configured_repositories(config))
     repositories = candidate.get("repositories")
     if (
         not isinstance(repositories, dict)
-        or frozenset(repositories) != EXPECTED_REPOSITORIES
+        or frozenset(repositories) != expected_repositories
     ):
         errors.append("candidate repository set is invalid")
     intercom = (
@@ -254,6 +254,7 @@ def verify(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sources", type=Path, default=DEFAULT_SOURCES)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
@@ -268,6 +269,7 @@ def main() -> int:
         json.loads(args.candidate.read_text(encoding="utf-8")),
         json.loads(args.results.read_text(encoding="utf-8")),
         artifact_root=args.artifact_root,
+        source_config=json.loads(args.sources.read_text(encoding="utf-8")),
     )
     args.output.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"

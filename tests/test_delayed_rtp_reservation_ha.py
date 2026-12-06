@@ -442,13 +442,12 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.drivers.sip import media_stream
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
+    from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
 
     lab = trunks
     phone = lab.phones[0]
-    phone_index = next(index for index, row in enumerate(lab.roster) if row.id == "bedroom0")
-    lab.roster[phone_index] = replace(lab.roster[phone_index], metadata={
-        "endpoint_id": "bedroom0", "endpoint_kind": "sip_account", "registered": True,
-    })
+    from .test_automation_originate_ha import refresh_shared_phone
+    await refresh_shared_phone(lab, 0)
     lab.runtime.endpoints.update("bedroom0", availability="available")
     target = "bedroom0"
     if route_kind == "group":
@@ -458,12 +457,13 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media.bind(("127.0.0.2", 0))
     media.setblocking(False)
-    account = sip_test_account(lab, "bedroom1", audio_codecs=("L16",))
+    account = sip_test_account(lab, "bedroom1")
     caller = SipCallClient(local_ip="127.0.0.2", local_name="Delayed reservation caller",
         local_uri_user=account.username, username=account.username, password=account.password,
         local_sip_port=0, local_rtp_port=media.getsockname()[1],
-        supported_send_formats=[AudioFormat(16000, frame_ms=20)],
+        supported_send_formats=[AudioFormat(48000, frame_ms=10), AudioFormat(16000, frame_ms=20)],
         supported_recv_formats=[AudioFormat(16000, frame_ms=20)],
+        audio_compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL),
         codec_policy=CodecPolicy(audio=("L16",)))
     protocol = SipDatagramQueueProtocol(caller.queue)
     source_pcm = struct.pack("!320h", *([2345] * 320))
@@ -510,6 +510,13 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     monkeypatch.setattr(media_stream._MediaProtocol, "datagram_received", received_packet)
     caller.transport, caller.protocol = await lab.hass.loop.create_datagram_endpoint(lambda: protocol, local_addr=("127.0.0.2", 0))
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
+    from .test_automation_originate_ha import register_client_capabilities
+    await register_client_capabilities(lab, 1, caller, (
+        b"v=0\r\no=- 1 1 IN IP4 127.0.0.2\r\ns=Dynamic PCM caller\r\n"
+        b"c=IN IP4 127.0.0.2\r\nt=0 0\r\nm=audio 0 RTP/AVP 96 97\r\n"
+        b"a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\n"
+        b"a=ptime:20\r\na=maxptime:20\r\na=sendrecv\r\n"
+    ))
     native_send = caller.transport.sendto
 
     def capture_answer(raw, address=None):
@@ -524,10 +531,12 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
         result = await caller.invite(target=target, remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], delayed_offer=True, timeout=3)
         assert result == "in_call"
         assert caller.dialog.send_format.encoding == caller.dialog.recv_format.encoding == "L16"
-        # The late offer prefers 48 kHz. Its 20 ms preference would exceed the
+        # The late offer includes48k beside the PBX receiver native16k. Its
+        #20ms preference at48k would exceed the
         # sender's 1200 byte budget, so TX uses 10 ms/960 bytes. Our 16 kHz receiver
         # still asks for 20 ms; the two directions have independent contracts.
-        preferred = sdp.offered_pcm_formats(observed["source_offer"])[0]
+        preferred = next(fmt for fmt in sdp.offered_pcm_formats(observed["source_offer"])
+            if fmt.encoding == "L16" and fmt.sample_rate == 48000)
         assert (preferred.encoding, preferred.sample_rate, preferred.channels,
             preferred.frame_ms) == ("L16", 48000, 1, 20)
         assert observed["source_offer_ptime"] == 20
@@ -581,6 +590,18 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
             to_destination = await receive_l16_samples(receive_destination, len(source_pcm), destination_pt)
             to_source = await receive_source_frame()
         assert to_destination == source_pcm and to_source
+        # Also transmit the declared native48k microphone mapping on wire.
+        # Keep the original queued16k alternative above as its own witness.
+        native_payload = struct.pack("!480h", *([2345] * 480))
+        native_packets = [rtp.build_packet(rtp.RtpPacket(
+            caller.dialog.send_format.payload_type, 719 + index, 5760 + index * 480,
+            901, native_payload)) for index in range(2)]
+        for packet in native_packets:
+            await lab.hass.loop.sock_sendto(media, packet,
+                (caller.dialog.remote_rtp_host, caller.dialog.remote_rtp_port))
+        native_received = await asyncio.wait_for(receive_l16_samples(
+            receive_destination, len(source_pcm), destination_pt), 3)
+        assert all(abs(value - 2345) <= 3 for value in struct.unpack("!320h", native_received)[64:])
         relay = lab.calls.resource_for(caller.dialog_ids.call_id, "relay")
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         source_leg = session.legs[caller.dialog_ids.call_id]

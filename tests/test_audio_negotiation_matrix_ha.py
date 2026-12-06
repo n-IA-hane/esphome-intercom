@@ -171,16 +171,22 @@ def test_every_offer_is_answered_within_the_wire_rules(profile):
 
 @pytest.mark.parametrize("name", ["L16/8000", "L16/16000", "L16/48000", "PCMU", "PCMA", "G722"])
 def test_packet_time_defaults_follow_the_sample_rate(name):
-    """TX respects its wire budget; R1 keeps the independent default RX20 policy."""
+    """TX keeps its wire budget; RX requests a bounded native quantum independently."""
     invite = parse_offer(offer_sdp((name,), None, None), "phone")
     assert invite is not None
     decoded_rate = invite.send_format.audio_format.sample_rate
     assert invite.send_format.frame_ms == DEFAULT_PACKET_MS[decoded_rate], describe(invite.send_format)
-    assert invite.recv_format.frame_ms == 20, describe(invite.recv_format)
+    receive_ms = 10 if invite.recv_format.sample_rate == 48000 else 20
+    assert invite.recv_format.frame_ms == receive_ms, describe(invite.recv_format)
     answer = sdp.build_answer_directional('127.0.0.1', '127.0.0.1', 40000,
         invite.send_format, invite.recv_format, remote_sdp=invite.remote_sdp)
-    assert 'a=ptime:20\r\n' in answer
-    assert invite.recv_format.max_frame_ms == HA_AUDIO_CAPABILITIES.max_receive_packet_ms(invite.recv_format)
+    assert f"a=ptime:{receive_ms}\r\n" in answer
+    if invite.recv_format.encoding in {"PCMA", "PCMU", "G722"}:
+        assert invite.recv_format.max_frame_ms == 0
+        assert "a=maxptime:" not in answer
+        assert HA_AUDIO_CAPABILITIES.max_receive_packet_ms(invite.recv_format) == 1000
+    else:
+        assert invite.recv_format.max_frame_ms == HA_AUDIO_CAPABILITIES.max_receive_packet_ms(invite.recv_format)
 
 
 DESTINATIONS = {

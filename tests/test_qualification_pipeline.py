@@ -19,7 +19,7 @@ from qualification.evidence import (
     hil_artifact_paths,
     validate_claim_contracts,
 )
-from scripts.candidate_lock import build_lock, candidate_id
+from scripts.candidate_lock import DEFAULT_SOURCES, build_lock, candidate_id, configured_repositories
 from scripts.install_ha_qualification_package import install
 from scripts.qualification_plan import build_plan
 from scripts.merge_qualification_results import merge_results
@@ -58,6 +58,9 @@ def _candidate(head: str) -> dict[str, object]:
         },
         "toolchain": {},
     }
+    configured = configured_repositories(json.loads(DEFAULT_SOURCES.read_text(encoding="utf-8")))
+    for name in configured:
+        payload["repositories"].setdefault(name, {"commit": name, "dirty": False})
     payload["candidate_id"] = candidate_id(payload)
     return payload
 
@@ -1311,3 +1314,60 @@ def test_development_esphome_version_cannot_substitute_for_its_source_revision(m
     import pytest
     with pytest.raises(RuntimeError, match="complete official ESPHome revision"):
         build_lock(config, allow_dirty=False)
+
+
+@pytest.mark.parametrize("include_catalog", [False, True])
+def test_lock_and_verifier_share_the_exact_configured_source_set(monkeypatch, tmp_path, include_catalog):
+    from scripts.verify_release_candidate import verify_ci_sources
+
+    declared = json.loads(DEFAULT_SOURCES.read_text(encoding="utf-8"))
+    config = {"repositories": declared["repositories"]}
+    if include_catalog:
+        config["phone_profiles"] = declared["phone_profiles"]
+    monkeypatch.setattr("scripts.candidate_lock._repository",
+        lambda path: {"commit": "sha-" + path.name, "dirty": False})
+    monkeypatch.setattr("scripts.candidate_lock._run", lambda *args, **kwargs: "test-environment")
+    monkeypatch.setattr("scripts.candidate_lock._esphome_source", lambda: {})
+    candidate = build_lock(config, allow_dirty=False)
+    assert set(candidate["repositories"]) == set(configured_repositories(config))
+    head = candidate["repositories"]["esphome-intercom"]["commit"]
+    plan = build_plan(["README.md"], base="base", head=head, full=False, event="manual")
+    artifact = tmp_path / "static.json"
+    artifact.write_text('{"passed": true}\n')
+    results = build_result("static", "success", [artifact], tmp_path,
+        plan_id=plan["plan_id"], candidate_id=candidate["candidate_id"], head=head)
+    errors, verified = verify(plan, candidate, results, artifact_root=tmp_path, source_config=config)
+    assert not errors and verified["qualified"] is True
+    graph = {"version": 1, "backend_sha": head, "components": {
+        name: {"repository": item["repository"], "sha": candidate["repositories"][name]["commit"]}
+        for name, item in config["repositories"].items() if name != "esphome-intercom"}}
+    if include_catalog:
+        catalog = config["phone_profiles"]
+        graph["phone_profiles"] = {"repository": catalog["repository"],
+            "sha": candidate["repositories"][catalog["repository"].rsplit("/", 1)[1]]["commit"]}
+    assert verify_ci_sources(candidate, graph) == []
+    for mutation in ("missing", "extra", "SHA"):
+        altered = json.loads(json.dumps(graph))
+        name = next(iter(altered["components"]))
+        if mutation == "missing":
+            del altered["components"][name]
+        elif mutation == "extra":
+            altered["components"]["unconfigured-source"] = {"sha": "other"}
+        else:
+            altered["components"][name]["sha"] = "other"
+        assert verify_ci_sources(candidate, altered)
+    if include_catalog:
+        altered = json.loads(json.dumps(graph))
+        altered["phone_profiles"]["sha"] = "different-catalog"
+        assert verify_ci_sources(candidate, altered)
+    for mutation in ("missing", "extra"):
+        altered = json.loads(json.dumps(candidate))
+        if mutation == "missing":
+            del altered["repositories"][next(name for name in altered["repositories"] if name != "esphome-intercom")]
+        else:
+            altered["repositories"]["unconfigured-source"] = {"commit": "other", "dirty": False}
+        altered["candidate_id"] = candidate_id(altered)
+        changed_results = {**results, "candidate_id": altered["candidate_id"]}
+        errors, verified = verify(plan, altered, changed_results, artifact_root=tmp_path, source_config=config)
+        assert "candidate repository set is invalid" in errors
+        assert verified["qualified"] is False

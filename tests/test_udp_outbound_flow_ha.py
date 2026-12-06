@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from homeassistant.core import Context
+from homeassistant.exceptions import ServiceValidationError
 import pytest
 
 from custom_components.voip_stack.core import sdp, sip
@@ -69,6 +70,7 @@ class WirePhone(asyncio.DatagramProtocol):
         self.messages = asyncio.Queue()
         self.requests = []
         self.contact = None
+        self.audio_codecs = ("L16", "PCMA", "PCMU")
 
     def connection_made(self, transport):
         self.transport = transport
@@ -92,8 +94,15 @@ class WirePhone(asyncio.DatagramProtocol):
             return
         self.requests.append(message)
         if message.method == "INVITE":
-            fmt = next(item for item in sdp.offered_pcm_formats(message.body)
-                       if item.encoding == "L16" and item.sample_rate == 16000)
+            fmt = next((item for codec in self.audio_codecs
+                for item in sdp.offered_pcm_formats(message.body)
+                if item.encoding == codec and item.sample_rate == (16000 if codec == "L16" else 8000)), None)
+            if fmt is None:
+                self.last_invite = message
+                self.last_invite_response = sip.build_uas_response(
+                    message, 488, "Not Acceptable Here", to_tag="wire-phone")
+                self.transport.sendto(self.last_invite_response, address)
+                return
             answer = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", 35000,
                 fmt, fmt, remote_sdp=message.body).encode()
             self.last_invite = message
@@ -101,9 +110,13 @@ class WirePhone(asyncio.DatagramProtocol):
             self.last_invite_response = self.respond(message, address, body=answer,
                 headers=(("Contact", f"<{sip.SipUri('wire', *self.contact.address)}>"),))
         elif message.method == "OPTIONS":
+            mappings = {"L16": (96, "L16/16000/1"), "PCMA": (8, "PCMA/8000"), "PCMU": (0, "PCMU/8000")}
+            rows = [mappings[codec] for codec in self.audio_codecs]
             body = ("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Wire capabilities\r\n"
-                "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\n"
-                "a=rtpmap:96 L16/16000/1\r\na=ptime:20\r\na=sendrecv\r\n").encode()
+                "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP "
+                + " ".join(str(payload) for payload, _mapping in rows) + "\r\n"
+                + "".join(f"a=rtpmap:{payload} {mapping}\r\n" for payload, mapping in rows)
+                + "a=ptime:20\r\na=sendrecv\r\n").encode()
             self.respond(message, address, body=body)
         elif message.method in {"BYE", "INFO"}:
             self.respond(message, address)
@@ -123,12 +136,6 @@ async def wire_lab(trunks, request):
     from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager, sip_registrar
 
     lab = trunks
-    # This wire fixture implements only L16, including an immediate call
-    # before OPTIONS. Declare that test policy on its native parent entry.
-    from custom_components.voip_stack.ha.configuration.store import config_entry
-    entry = config_entry(lab.hass)
-    if entry is not None and entry.data.get("audio_codecs") != ["L16"]:
-        lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
     registrar = sip_registrar(lab.hass)
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("outbound-phone", "Wire phone", PASSWORD)])
@@ -1168,3 +1175,32 @@ async def test_retired_dialog_callback_cannot_close_or_send_on_a_replacement_lea
     finally:
         await client.close()
     assert not listener._dialog_queues and not listener._reused_dialog_keys
+
+
+async def test_unknown_pcm_only_contact_refuses_the_initial_baseline_and_releases_media(wire_lab, monkeypatch):
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    wire = wire_lab
+    wire.lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id='unknown-pcm-peer',
+        username='outbound-phone', name='Unknown PCM-only peer', kind=EndpointKind.SIP_ACCOUNT))
+    wire.a.audio_codecs = ('L16',)
+    monkeypatch.setattr('custom_components.voip_stack.ha.sip.capabilities.schedule_capability_probe', lambda *_args: None)
+    binding = await register_phone(wire, outbound=False, discover=False)
+    assert binding.capabilities is None
+    with pytest.raises(ServiceValidationError) as rejected:
+        await dial(wire.lab, Context(), destination='Unknown PCM-only peer', answer_timeout=2)
+    assert any(request.method == 'INVITE' for request in wire.a.requests), str(rejected.value)
+    invite, _address = await wire.a.receive('INVITE')
+    assert {fmt.encoding for fmt in sdp.offered_pcm_formats(invite.body)} == {'OPUS', 'G722', 'PCMA', 'PCMU'}
+    assert sip.parse_message(wire.a.last_invite_response).status_code == 488
+    await wire.a.receive('ACK')
+    async with asyncio.timeout(2):
+        while wire.lab.calls.sessions:
+            await asyncio.sleep(0)
+    assert not wire.lab.calls.endpoint_claims_snapshot()
+    assert not sip_calls.sip_clients_snapshot(wire.lab.calls)
+    assert not wire.lab.calls.relays_snapshot()
+    assert not any(wire.lab.runtime.media.owners.values())
+    assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
+    assert not wire.manager.udp_server.endpoint._dialog_queues
+    assert not wire.manager.udp_server.endpoint._reused_dialog_keys

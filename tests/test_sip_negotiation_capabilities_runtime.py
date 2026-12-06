@@ -150,7 +150,7 @@ def test_peer_maxptime_limits_tx_without_narrowing_local_rx(preference, maximum)
     _assert_receiver_matches_advertised_bounds(offer, selected)
 
 
-def test_native_default_sends_48k_10ms_and_receives_16k_20ms():
+def test_bare_common_default_uses_native_48k_geometry_in_both_directions():
     offer = (
         "v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=Independent native peer\r\n"
         "c=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 35000 RTP/AVP 111 110\r\n"
@@ -160,7 +160,7 @@ def test_native_default_sends_48k_10ms_and_receives_16k_20ms():
     selected = _negotiate(offer)
     assert selected is not None
     assert (selected.send.sample_rate, selected.send.frame_ms) == (48000, 10)
-    assert (selected.recv.sample_rate, selected.recv.frame_ms) == (16000, 20)
+    assert (selected.recv.sample_rate, selected.recv.frame_ms) == (48000, 10)
 
 
 @pytest.mark.parametrize(
@@ -430,13 +430,29 @@ def test_offer_maxptime_is_safe_for_every_receivable_mapping():
     hint = sdp.RtpPcmFormat(111, "L16", 192000, 2, 10)
     receive = local_rtp_audio_candidates(preferred, hints=(hint,), receive=True)
     assert any((fmt.sample_rate, fmt.channels) == (192000, 2) for fmt in receive)
+    # The complete explicit catalogue includes a fixed30ms G723 mapping.
+    # It cannot share a <=16ms media maximum with192k stereo PCM.
+    with pytest.raises(sdp.SdpError, match="no common receivable packet time"):
+        offer = media_inputs.build_offer_directional(
+            "192.0.2.1",
+            "192.0.2.1",
+            40000,
+            [],
+            [fmt.audio_format for fmt in receive],
+            recv_rtp_formats=receive,
+            audio_direction="recvonly",
+            local_capabilities=HA_AUDIO_CAPABILITIES,
+        )
+    # This separate positive advertises a continuous linear backend only.
+    continuous = tuple(fmt for fmt in receive if fmt.encoding in {"L16", "L24"})
+    assert any((fmt.sample_rate, fmt.channels) == (192000, 2) for fmt in continuous)
     offer = media_inputs.build_offer_directional(
         "192.0.2.1",
         "192.0.2.1",
         40000,
         [],
-        [fmt.audio_format for fmt in receive],
-        recv_rtp_formats=receive,
+        [fmt.audio_format for fmt in continuous],
+        recv_rtp_formats=continuous,
         audio_direction="recvonly",
         local_capabilities=HA_AUDIO_CAPABILITIES,
     )

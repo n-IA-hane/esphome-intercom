@@ -251,6 +251,8 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
     lab.runtime.trunk_configs = {}
     lab.runtime.trunk_config = {}
     lab.runtime.default_trunk_id = ""
+    from .test_automation_originate_ha import refresh_shared_phone
+    await refresh_shared_phone(lab, 0)
     ordinary_phone(lab)
     lab.phones[0].auto_answer = False
     sockets = observe_reserved_sockets(monkeypatch)
@@ -361,6 +363,8 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
         # Observe the real response before ACK on either registered UDP or
         # an RFC size-selected TCP flow. The RTP arrival window is unchanged.
         monkeypatch.setattr(picker, "_handle_invite_success", picker_signal)
+        from .test_automation_originate_ha import PHONE_CAPABILITIES, register_client_capabilities
+        await register_client_capabilities(lab, 1, caller, PHONE_CAPABILITIES)
         result = await caller.invite(target="bedroom0", remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], delayed_offer=True, timeout=3)
         assert result == "in_call"
         await asyncio.wait_for(lab.phones[0].invited.wait(), 3)

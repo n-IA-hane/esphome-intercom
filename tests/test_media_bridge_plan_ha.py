@@ -17,12 +17,12 @@ from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioR
 pytestmark = pytest.mark.ha
 
 
-def fmt(rate, *, pt=96, codec="L16", ms=20):
-    return sdp.RtpPcmFormat(pt, codec, rate, 2 if codec == "OPUS" else 1, ms)
+def fmt(rate, *, pt=96, codec="L16", ms=20, max_ms=0):
+    return sdp.RtpPcmFormat(pt, codec, rate, 2 if codec == "OPUS" else 1, ms, max_frame_ms=max_ms)
 
 
 @pytest.mark.parametrize("source,target,operations", [
-    (fmt(16000), fmt(16000, pt=110), (AudioOperation.PASSTHROUGH,)),
+    (fmt(16000, max_ms=20), fmt(16000, pt=110, max_ms=20), (AudioOperation.PASSTHROUGH,)),
     (fmt(16000), fmt(16000, ms=10), (AudioOperation.REPACKETIZE,)),
     (fmt(16000, ms=10), fmt(48000, ms=10), (AudioOperation.RESAMPLE,)),
     (fmt(8000, codec="PCMA"), fmt(8000, codec="PCMU"), (AudioOperation.TRANSCODE,)),
@@ -113,7 +113,7 @@ def test_bridge_keeps_the_admitting_backend_receive_envelope_instead_of_preset_t
                              receive_capabilities=preferences, capabilities=backend)
     assert plan.caller is caller
     assert plan.caller.recv.max_frame_ms == receive_bytes // 96
-    assert plan.caller.recv.frame_ms == 20 and plan.caller.send.frame_ms == 10
+    assert plan.caller.recv.frame_ms == 10 and plan.caller.send.frame_ms == 10
 
 
 @pytest.mark.parametrize("receive_bytes", [1920, 12288])
@@ -149,7 +149,7 @@ def test_retained_receive_mapping_cannot_restore_bounds_above_the_actual_backend
     assert caller.recv.max_frame_ms == 128
     plan = plan_caller_audio(body, caller, caller, send_capabilities=preferences,
         receive_capabilities=preferences, capabilities=AudioCapabilities(receive_payload_bytes=1920))
-    assert plan.caller.recv.frame_ms == 20 and plan.caller.recv.max_frame_ms == 20
+    assert plan.caller.recv.frame_ms == 10 and plan.caller.recv.max_frame_ms == 20
 
 
 @pytest.mark.parametrize("already_accepted", [True, False])
@@ -209,3 +209,9 @@ def test_the_fallback_does_not_add_g722_to_its_codec_set():
     source = sdp.RtpPcmFormat(9, 'G722', 16000, 1, 20)
     target = sdp.RtpPcmFormat(9, 'G722', 16000, 1, 20)
     assert not payload_relay_compatible(source, target, payload_size=160)
+
+
+def test_unbounded_pcm_receiver_does_not_claim_whole_envelope_passthrough():
+    source, target = fmt(16000), fmt(16000, pt=110)
+    assert source.max_frame_ms == target.max_frame_ms == 0
+    assert not plan_audio_flow(source, target).payload_relay

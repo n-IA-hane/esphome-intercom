@@ -89,6 +89,8 @@ async def _failure_on_caller_wire(
     *, group=False,
 ):
     targets = lab.phones if group else lab.phones[:1]
+    redirect_uri = "sip:other@192.0.2.42"
+    redirect_transport = redirect_peer = redirect_socket = None
     if group:
         lab.roster.append(RosterEntry("Reception", metadata={
             "group_type": "ring", "members": ["bedroom0", "bedroom1"],
@@ -101,7 +103,7 @@ async def _failure_on_caller_wire(
         headers = [(key, request.header(key)) for key in ("Via", "From", "Call-ID", "CSeq")]
         headers.append(("To", request.header("To") + ";tag=bedroom"))
         if 300 <= remote_status < 400:
-            headers.append(("Contact", "<sip:other@192.0.2.42>"))
+            headers.append(("Contact", f"<{redirect_uri}>"))
         elif remote_status in {401, 407}:
             header = "WWW-Authenticate" if remote_status == 401 else "Proxy-Authenticate"
             headers.append((header, 'Digest realm="destination", nonce="fixture-only", algorithm=MD5'))
@@ -148,6 +150,27 @@ async def _failure_on_caller_wire(
         supported_formats=[AudioFormat(16000, frame_ms=20)],
     )
     try:
+        if group and remote_status == 302:
+            class RedirectFailure(asyncio.DatagramProtocol):
+                def __init__(self):
+                    self.invites, self.acks = set(), set()
+
+                def connection_made(self, transport):
+                    self.transport = transport
+
+                def datagram_received(self, raw, address):
+                    request = sip.parse_message(raw)
+                    if request.method == "INVITE":
+                        self.invites.add(request.header("Call-ID"))
+                        self.transport.sendto(sip.build_uas_response(
+                            request, 480, "Temporarily Unavailable", to_tag="redirect-failure"), address)
+                    elif request.method == "ACK":
+                        self.acks.add(request.header("Call-ID"))
+
+            redirect_transport, redirect_peer = await lab.hass.loop.create_datagram_endpoint(
+                RedirectFailure, local_addr=("127.0.0.1", 0))
+            redirect_socket = redirect_transport.get_extra_info("socket")
+            redirect_uri = str(sip.SipUri("other", *redirect_transport.get_extra_info("sockname")[:2]))
         client.transport, client.protocol = await lab.hass.loop.create_datagram_endpoint(
             lambda: ObservedCallerProtocol(client.queue), local_addr=("127.0.0.42", 0)
         )
@@ -187,8 +210,18 @@ async def _failure_on_caller_wire(
                 await asyncio.sleep(0)
             while lab.calls.sessions:
                 await asyncio.sleep(0)
+        if redirect_peer is not None:
+            assert redirect_peer.invites
+            async with asyncio.timeout(2):
+                while redirect_peer.invites != redirect_peer.acks:
+                    await asyncio.sleep(0)
+            assert all(redirect_uri not in message.header("Contact") for message in finals)
         assert resources(lab)["call_scoped_quiescent"]
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
     finally:
         await client.close()
         media.close()
+        if redirect_transport is not None:
+            redirect_transport.close()
+            await asyncio.sleep(0)
+            assert redirect_socket.fileno() < 0

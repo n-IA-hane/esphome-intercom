@@ -175,7 +175,7 @@ PHONE_CAPABILITIES = (
 )
 
 
-async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120):
+async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120, contact_uri=""):
     """Authenticate the existing peer Contact through the production registrar."""
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     registrar = _integration_services(lab.hass).get('registrar')
@@ -185,7 +185,7 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
     username = f'bedroom{index}'
     uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
     identity = f'shared-bedroom-registration-{secrets.token_hex(8)}'
-    contact = f'sip:{contact_user or username}@{address[0]}:{address[1]}'
+    contact = contact_uri or f'sip:{contact_user or username}@{address[0]}:{address[1]}'
     responses = asyncio.Queue()
     if network:
         previous = peer.datagram_received
@@ -253,6 +253,25 @@ async def refresh_shared_phone(lab, index, *, capabilities=None):
     lab.roster[position] = row
     lab.runtime.directory.replace(lab.roster)
     return row
+
+
+async def register_client_capabilities(lab, index, client, capabilities):
+    """Publish the offerless client's capabilities on its authenticated UDP flow."""
+    previous = client.protocol.datagram_received
+
+    def receive(raw, address):
+        request = sip.parse_message(raw)
+        if request.method != "OPTIONS":
+            previous(raw, address)
+            return
+        headers = [(key, request.header(key)) for key in ("Via", "From", "Call-ID", "CSeq")]
+        headers += [("To", request.header("To") + ";tag=capabilities"),
+                    ("Content-Type", "application/sdp")]
+        client.transport.sendto(sip.build_response(200, "OK", headers, capabilities), address)
+
+    client.protocol.datagram_received = receive
+    await register_shared_phone(lab, index, network=True, peer=client.protocol,
+        contact_uri=client._initial_contact_uri())
 
 
 @pytest.fixture

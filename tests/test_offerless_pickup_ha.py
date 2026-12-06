@@ -41,7 +41,9 @@ async def test_offerless_udp_pickup_keeps_admitted_leg_and_advertised_socket(
         **entry.data,
         "parking": {**entry.data["parking"], "enabled": True},
     })
-    account = sip_test_account(runtime, "bedroom0", audio_codecs=("L16",))
+    from .test_automation_originate_ha import refresh_shared_phone
+    await refresh_shared_phone(runtime, 0)
+    account = sip_test_account(runtime, "bedroom0")
     peer = runtime.phones[0]
     picker = SipCallClient(
         local_ip="127.0.0.1",
@@ -88,6 +90,8 @@ async def test_offerless_udp_pickup_keeps_admitted_leg_and_advertised_socket(
     picker.transport, picker.protocol = await runtime.hass.loop.create_datagram_endpoint(
         lambda: protocol, local_addr=("127.0.0.1", 0))
     picker.local_sip_port = picker.transport.get_extra_info("sockname")[1]
+    from .test_automation_originate_ha import PHONE_CAPABILITIES, register_client_capabilities
+    await register_client_capabilities(runtime, 0, picker, PHONE_CAPABILITIES)
     send = picker.transport.sendto
 
     def send_signal(raw, address=None):

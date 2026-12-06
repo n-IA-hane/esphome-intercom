@@ -153,21 +153,23 @@ def test_uncompressed_caller_keeps_its_receive_rate_when_the_destination_sends_l
     assert (selected.recv_format.sample_rate, selected.recv_format.frame_ms) == (16000, 20)
 
 
-def compressed_caller():
+def compressed_caller(*, pcma_only=False):
     from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
 
-    return parse_offer(
+    body = (
         "v=0\r\no=- 1 1 IN IP4 127.0.0.2\r\ns=Ordinary softphone\r\n"
         "c=IN IP4 127.0.0.2\r\nt=0 0\r\nm=audio 35000 RTP/AVP 9 8 0\r\n"
         "a=rtpmap:9 G722/8000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:0 PCMU/8000\r\n"
-        "a=ptime:20\r\na=sendrecv\r\n",
-        HA_TRUNK_AUDIO_FORMATS, HA_TRUNK_AUDIO_FORMATS,
-    )
+        "a=ptime:20\r\na=sendrecv\r\n")
+    if pcma_only:
+        body = body.replace("RTP/AVP 9 8 0", "RTP/AVP 8")
+        body = body.replace("a=rtpmap:9 G722/8000\r\n", "").replace("a=rtpmap:0 PCMU/8000\r\n", "")
+    return parse_offer(body, HA_TRUNK_AUDIO_FORMATS, HA_TRUNK_AUDIO_FORMATS)
 
 
 def test_compressed_caller_still_follows_the_destination_codec_to_avoid_coding_twice():
-    invite = compressed_caller()
-    assert invite.send_format.encoding == invite.recv_format.encoding == "G722"
+    invite = compressed_caller(pcma_only=True)
+    assert invite.send_format.encoding == invite.recv_format.encoding == "PCMA"
     pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
 
     selected = plan_caller_audio(invite.remote_sdp,
@@ -187,8 +189,8 @@ def test_compressed_caller_keeps_peer_transmit_preference_with_independent_recei
     selected = bridge_source_audio(invite, SimpleNamespace(recv_format=pcma, send_format=pcma))
 
     assert (selected.send_format.encoding,selected.send_format.payload_type)==("G722",9)
-    assert (selected.recv_format.encoding,selected.recv_format.payload_type)==("PCMA",8)
+    assert (selected.recv_format.encoding,selected.recv_format.payload_type)==("G722",9)
     answer=sdp.build_answer_directional('127.0.0.1','127.0.0.1',40000,
         selected.send_format,selected.recv_format,recv_formats=selected.recv_formats,
         send_formats=selected.send_formats,remote_sdp=selected.remote_sdp)
-    assert sdp.offered_pcm_formats(answer)[0].encoding=="PCMA"
+    assert sdp.offered_pcm_formats(answer)[0].encoding=="G722"

@@ -234,7 +234,7 @@ async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop
                 assert {fmt.encoding for fmt in offered} == set(expected)
                 if configured is not None:
                     assert offered[0].encoding == "G722"
-                    assert {fmt.encoding: (fmt.payload_type, fmt.rtp_clock_rate, fmt.sample_rate, fmt.channels, fmt.frame_ms)
+                    assert {fmt.encoding: (fmt.payload_type, fmt.rtp_clock_rate, fmt.audio_format.sample_rate, fmt.channels, fmt.frame_ms)
                             for fmt in offered} == {
                         "G722": (9, 8000, 16000, 1, 20),
                         "PCMA": (8, 8000, 8000, 1, 20),

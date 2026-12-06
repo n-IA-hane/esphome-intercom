@@ -144,6 +144,14 @@ def _input_hashes() -> dict[str, str]:
     }
 
 
+def configured_repositories(config: dict) -> dict:
+    """Use one authoritative source set for locking and final verification."""
+    sources = dict(config["repositories"])
+    if catalog := config.get("phone_profiles"):
+        sources[catalog["repository"].rsplit("/", 1)[1]] = catalog
+    return sources
+
+
 def build_lock(
     config: dict[str, dict[str, dict[str, str]]],
     *,
@@ -158,10 +166,7 @@ def build_lock(
             "Install the complete official ESPHome revision from "
             "requirements-firmware-test.txt before qualifying this candidate"
         )
-    sources = dict(config["repositories"])
-    if catalog := config.get("phone_profiles"):
-        sources[catalog["repository"].rsplit("/", 1)[1]] = catalog
-    for name, source in sources.items():
+    for name, source in configured_repositories(config).items():
         path = (ROOT / source["path"]).resolve()
         resolved = _repository(path)
         if resolved["dirty"] and not allow_dirty:

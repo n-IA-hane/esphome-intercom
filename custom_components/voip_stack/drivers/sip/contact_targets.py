@@ -71,7 +71,10 @@ def build_sip_contact_targets(
         entry = find_entry(entries, str(member), include_number=False, include_internal_ids=True)
         if entry is None or not entry.enabled:
             continue
-        endpoint_id = (entry.reference.endpoint_id or entry.id).strip()
+        identity = (entry.reference.endpoint_id or entry.id).strip()
+        # A contact reference identifies a directory destination, not a phone
+        # account that can own an endpoint claim.
+        endpoint_id = identity if entry.addressing.managed_account else ""
         if excluded and endpoint_id == excluded:
             continue
         contacts = _contact_rows(entry)
@@ -82,7 +85,7 @@ def build_sip_contact_targets(
         for contact_order, contact in enumerate(contacts):
             targets.append(
                 SipContactTarget(
-                    candidate_id=f"{endpoint_id}:contact:{contact_order}",
+                    candidate_id=f"{identity}:contact:{contact_order}",
                     endpoint_id=endpoint_id,
                     member=str(member),
                     contact=contact, tier=base_tier + q_tiers[contact.q],
