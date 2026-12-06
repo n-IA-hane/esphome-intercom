@@ -7,6 +7,7 @@ so it also works when the media WebSocket belongs to a DedicatedWorker target.
 
 import base64
 from array import array
+from hashlib import sha256
 import math
 import time
 import json
@@ -79,7 +80,7 @@ with sync_playwright() as runner:
         if not (asset.startswith('voip-stack-') and asset.endswith('.js')):
             return
         raw = response.body()
-        passive_assets.append({'asset':asset,'sha256':__import__('hashlib').sha256(raw).hexdigest(),'bytes':len(raw)})
+        passive_assets.append({'asset':asset,'sha256':sha256(raw).hexdigest(),'bytes':len(raw)})
         (output / 'SERVED-ASSETS.json').write_text(json.dumps(passive_assets,indent=2)+'\n')
     page.on('response', observe_asset)
     cdp = context.new_cdp_session(page)
@@ -347,7 +348,7 @@ with sync_playwright() as runner:
                     files = []
                     for (identity, direction), data in audio.items():
                         path = output / (
-                            identity.replace(".", "_") + "-" + direction + ".pcm"
+                            sha256(identity.encode()).hexdigest() + "-" + direction + ".pcm"
                         )
                         path.write_bytes(data)
                         files.append(

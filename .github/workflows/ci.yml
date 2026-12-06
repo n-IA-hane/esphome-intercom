@@ -423,6 +423,7 @@ jobs:
             ${{ runner.temp }}/bha/test_real_duplex_media_survive*/MAIN-STALL.json
             ${{ runner.temp }}/bha/test_real_duplex_media_survive*/wire.pcap
             ${{ runner.temp }}/bha/test_real_duplex_media_survive*/tcpdump.log
+            ${{ runner.temp }}/bha/test_real_duplex_media_survive*/tshark-peer-window.stderr
             ${{ runner.temp }}/bha/test_real_duplex_media_survive*/transfer_a/*-dec.wav
             ${{ runner.temp }}/bha/test_real_duplex_media_survive*/chromium/*.pcm
             ${{ runner.temp }}/bha/test_real_duplex_media_survive*/chromium/PCM-RMS-OBSERVATION.json
