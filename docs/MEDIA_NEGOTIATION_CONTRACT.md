@@ -79,7 +79,11 @@ set. Incomplete evidence is not promoted into a complete declaration.
 The initial offer to a registered Contact can be narrowed using a fresh
 OPTIONS response from its signaling flow. The observation expires within five
 minutes or at the end of the registration lease, whichever comes first.
-Replacing the Contact or its credentials invalidates the observation. On a
+Replacing the Contact or its credentials invalidates the observation. If discovery
+finishes while a source is being prepared, the admitted cold Contact can use those
+fresh media facts when its offer is built. Its identity, URI, priority, lease and
+routing policy remain those of the admitted target; a different binding supplies
+no replacement facts. On a
 488 to this narrowed offer, the caller can retry once with the normal baseline
 offer. The retry still honors any trunk allowlist and supported compatibility
 mapping. A phone without usable OPTIONS can reject that baseline with 488 if

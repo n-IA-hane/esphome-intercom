@@ -155,6 +155,31 @@ class EndpointDialer:
         )
         member_entry = roster_entry_override or member_entry
         uri = parse_sip_uri(uri_override) if uri_override else resolved_uri
+        # Admission can suspend while an already pending OPTIONS completes.
+        # Keep the selected route and Contact lease; refresh only its cold media.
+        if (roster_entry_override is not None and uri is not None and not policy.use_trunk_flow
+                and roster_entry_override.sip_contacts.registered):
+            selected = next((contact for contact in roster_entry_override.sip_contacts.contacts()
+                if str(contact.uri) == str(uri) and contact.lease is not None and not contact.media.known), None)
+            if selected is not None and selected.lease is not None:
+                from ...runtime.entry import sip_registrar
+
+                registrar = sip_registrar(self.hass)
+                lease = selected.lease
+                binding = next((binding for binding in registrar.registered_contacts(lease.account_username)
+                    if binding.contact_uri == lease.uri and binding.capability_generation == lease.generation
+                    and binding.user_agent == selected.media.user_agent
+                    and binding.transport.lower() == selected.transport
+                    and binding.capabilities_fresh), None) if registrar is not None else None
+                if binding is not None:
+                    fields = binding.capability_fields()
+                    metadata = {**roster_entry_override.metadata, **fields}
+                    if roster_entry_override.sip_contacts.declared is not None:
+                        metadata["sip_contacts"] = [
+                            {**contact.roster_fields(), **fields} if contact.lease == lease
+                            and str(contact.uri) == str(uri) else contact.roster_fields()
+                            for contact in roster_entry_override.sip_contacts.declared]
+                    member_entry = replace(roster_entry_override, metadata=metadata)
         if uri is None:
             from ....pbx.plan.routing import RouteAction
             from ...sip.trunk_selection import select_call_trunk
