@@ -203,6 +203,9 @@ async def test_replaces_retains_original_identity_media_and_stale_control_is_har
     assert set(lab.calls.sessions) == {original.call_id}
     assert not lab.runtime.endpoints.require("bedroom0").active_call_id
     assert lab.calls.control_session(consultation.call_id) is None
+    # Session termination does not join the HA event observer's Executor job.
+    await until(lambda: any(event.get("call_id") == consultation.call_id and event.get("reason") == "forwarded"
+                           and event.get("absorbed_into_call_id") == original.call_id for event in state.events))
     assert any(event.get("call_id") == consultation.call_id and event.get("reason") == "forwarded"
                and event.get("absorbed_into_call_id") == original.call_id for event in state.events)
     assert not any(event.get("call_id") == original.call_id

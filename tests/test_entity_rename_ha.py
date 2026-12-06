@@ -81,6 +81,17 @@ async def test_phone_entity_rename_preserves_identity(
     entity = factory(hass, endpoint, registry)
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+
+    calls = CallRegistry(allow_dark_sessions=True)
+    calls.activate()
+    entry.runtime_data = VoipStackRuntime(
+        transport_config={}, assist_config={}, trunk_config={},
+        endpoints=registry, phones=None, sip=calls,
+    )
+    compose_call_runtime(hass, entry.runtime_data)
     platform = EntityPlatform(
         hass=hass,
         logger=logging.getLogger(__name__),
@@ -140,6 +151,7 @@ async def test_phone_entity_rename_preserves_identity(
     finally:
         unsubscribe()
         await platform.async_reset()
+        await entry.runtime_data.services.shutdown(calls)
 
 
 async def test_shared_entity_permissions_follow_registry_not_name(

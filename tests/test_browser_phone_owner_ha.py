@@ -125,13 +125,33 @@ async def test_media_http_request_rejects_bad_document_and_conflicting_account(h
 ])
 async def test_native_phone_sensor_clears_its_call_for_every_terminal_state(hass, phones, reason):
     from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+    from tests.test_native_phone_primitives_ha import platform_for
+    from tests.terminal_test_inputs import legacy_intent_for
 
+    entry = hass.config_entries.async_entries("voip_stack")[0]
+    platform = platform_for(SimpleNamespace(hass=hass, entry=entry), "sensor")
     sensor = PhoneEndpointCallStateSensor(hass, phones.endpoints.require("kitchen"), phones.endpoints)
-    assert sensor._apply_call_payload({"state": "in_call", "call_id": "current"})
-    assert not sensor._apply_call_payload({"state": reason, "call_id": "previous"})
-    assert sensor.native_value == "in_call"
-    assert sensor._apply_call_payload({"state": reason, "call_id": "current"})
-    assert sensor.native_value == "idle"
+    try:
+        await platform.async_add_entities([sensor])
+        with phones.calls.state_operation():
+            session = phones.calls.upsert("current", state="in_call", owner="router",
+                source_endpoint_id="kitchen")
+            phones.calls.observe_leg(session.call_id, "current-sip", kind=LegKind.SIP,
+                role="caller", state="in_call", endpoint_id="kitchen")
+            phones.calls.claim_endpoint(session.call_id, "kitchen", role="source")
+        await hass.async_block_till_done()
+        assert hass.states.get(sensor.entity_id).state == "in_call"
+        phones.calls.observe_external_state("previous", reason, endpoint_id="kitchen")
+        await hass.async_block_till_done()
+        assert phones.calls.get_session(session.call_id) is session and session.live
+        assert hass.states.get(sensor.entity_id).state == "in_call"
+        await phones.calls.terminate_call_wait(session.call_id,
+            intent=legacy_intent_for(phones.calls.terminate_call_wait, reason))
+        await hass.async_block_till_done()
+        assert hass.states.get(sensor.entity_id).state == "idle"
+    finally:
+        await platform.async_reset()
 
 
 async def test_phone_view_reports_own_media_counters_and_keeps_foreign_calls_private(hass, phones):

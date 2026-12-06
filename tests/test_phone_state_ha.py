@@ -145,6 +145,140 @@ async def test_sip_only_account_sensors_follow_committed_dialogs_and_teardown(ha
         await platform.async_reset()
 
 
+@pytest.mark.parametrize("kind", ["browser", "esphome"])
+async def test_legacy_phone_sensors_follow_canonical_owner(hass, phones, monkeypatch, kind):
+    from unittest.mock import AsyncMock
+    from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
+    from custom_components.voip_stack.ha.presentation import esphome_state_bridge
+    from tests.test_native_phone_primitives_ha import platform_for
+    from tests.terminal_test_inputs import legacy_intent_for
+
+    endpoint = PhoneEndpoint("legacy", "Legacy phone", kind, username="legacy",
+                             device_id="legacy-device", availability="available")
+    phones.endpoints.register(endpoint)
+    entry = hass.config_entries.async_entries("voip_stack")[0]
+    platform = platform_for(SimpleNamespace(hass=hass, entry=entry), "sensor")
+    sensor = PhoneEndpointCallStateSensor(hass, endpoint, phones.endpoints)
+    try:
+        await platform.async_add_entities([sensor])
+        if kind == "browser":
+            with phones.calls.state_operation():
+                session = phones.calls.upsert("legacy-browser", state="in_call", owner="router",
+                    source_endpoint_id=endpoint.endpoint_id)
+                phones.calls.observe_leg(session.call_id, "browser:legacy", kind=LegKind.BROWSER,
+                    role="ha_softphone", projects_account=True, state="in_call", endpoint_id=endpoint.endpoint_id)
+                phones.calls.claim_endpoint(session.call_id, endpoint.endpoint_id, role="source")
+        else:
+            monkeypatch.setattr(esphome_state_bridge, "_get_voip_devices", AsyncMock(return_value=[{
+                "device_id": endpoint.device_id, "name": endpoint.name,
+                "entities": {"voip_state": "sensor.legacy_native"},
+            }]))
+            await esphome_state_bridge.async_emit_state_event(hass, "sensor.legacy_native", "in_call", "calling",
+                expected_endpoint_id=endpoint.endpoint_id, expected_call_id="physical:legacy")
+        await hass.async_block_till_done()
+        assert phone_states(hass)[endpoint.endpoint_id]["state"] == "in_call"
+        assert hass.states.get(sensor.entity_id).state == "in_call"
+        if kind == "browser":
+            await phones.calls.terminate_call_wait(session.call_id,
+                intent=legacy_intent_for(phones.calls.terminate_call_wait, "test_done"))
+        else:
+            await esphome_state_bridge.async_emit_state_event(hass, "sensor.legacy_native", "idle", "in_call",
+                expected_endpoint_id=endpoint.endpoint_id, expected_call_id="physical:legacy")
+        await hass.async_block_till_done()
+        assert phone_states(hass)[endpoint.endpoint_id]["state"] == "idle"
+        assert hass.states.get(sensor.entity_id).state == "idle"
+    finally:
+        await platform.async_reset()
+
+
+@pytest.mark.parametrize("kind", ["sip_account", "browser"])
+async def test_phone_sensor_preserves_documented_call_attributes(hass, phones, tmp_path, kind):
+    import json
+    from copy import deepcopy
+    from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
+    from tests.test_native_phone_primitives_ha import platform_for
+    from tests.terminal_test_inputs import legacy_intent_for
+
+    endpoint = PhoneEndpoint("subject", "Subject", kind, username="subject",
+                             device_id="subject-device", availability="available")
+    phones.endpoints.register(endpoint)
+    entry = hass.config_entries.async_entries("voip_stack")[0]
+    platform = platform_for(SimpleNamespace(hass=hass, entry=entry), "sensor")
+    sensor = PhoneEndpointCallStateSensor(hass, endpoint, phones.endpoints)
+    updates, observed = [], {}
+    detach = phone_state_observer(hass).subscribe(lambda update, _context: updates.append(deepcopy(update)))
+
+    async def start(identity, *, incoming=False, ingress="extension"):
+        source, destination = (("office", endpoint.endpoint_id) if incoming else (endpoint.endpoint_id, "office"))
+        with phones.calls.state_operation():
+            call = phones.calls.upsert(identity, state="in_call", owner="router",
+                caller="Office" if incoming else "Subject", callee="Subject" if incoming else "Office",
+                source_endpoint_id=source, dest_endpoint_id=destination, ingress=ingress)
+            phones.calls.observe_leg(call.call_id, identity + "-leg",
+                kind=LegKind.BROWSER if kind == "browser" else LegKind.SIP,
+                role="ha_softphone" if kind == "browser" else "callee" if incoming else "caller",
+                projects_account=kind == "browser", state="in_call", endpoint_id=endpoint.endpoint_id)
+            phones.calls.claim_endpoint(call.call_id, endpoint.endpoint_id,
+                role="destination" if incoming else "source")
+        await hass.async_block_till_done()
+        return call
+
+    def capture(stage):
+        state = hass.states.get(sensor.entity_id)
+        observed[stage] = {"state": state.state, "attributes": dict(state.attributes)}
+
+    try:
+        await platform.async_add_entities([sensor])
+        first = await start("first", incoming=True, ingress="trunk")
+        capture("first")
+        phones.calls.release_endpoint_claim(first.call_id, endpoint.endpoint_id)
+        second = await start("second")
+        visible = {call["call_id"] for call in phone_states(hass)[endpoint.endpoint_id]["calls"]}
+        if kind == "browser":
+            # CallRegistry.release_endpoint_claim cancels its projected browser
+            # participant; an independent SIP leg retains its own lifetime.
+            assert first.legs["first-leg"].state == "cancelled"
+            assert visible == {second.call_id}
+        else:
+            assert visible == {first.call_id, second.call_id}
+            capture("two_active")
+            assert not ({"call_id", "direction", "ingress", "peer_name", "terminal_reason"}
+                        & observed["two_active"]["attributes"].keys())
+        await phones.calls.terminate_call_wait(first.call_id,
+            intent=legacy_intent_for(phones.calls.terminate_call_wait, "busy"))
+        await hass.async_block_till_done()
+        capture("second_after_old_terminal")
+        await phones.calls.terminate_call_wait(second.call_id,
+            intent=legacy_intent_for(phones.calls.terminate_call_wait, "remote_hangup"))
+        await hass.async_block_till_done()
+        capture("terminal")
+        phones.endpoints.update(endpoint.endpoint_id, extension="500")
+        await hass.async_block_till_done()
+        capture("terminal_after_metadata_update")
+        await start("third")
+        capture("third")
+        (tmp_path / "sensor-attributes-witness.json").write_text(json.dumps(
+            {"observed": observed, "owner_updates": updates}, indent=2, default=str))
+        expected = {
+            "first": {"call_id": "first", "direction": "incoming", "ingress": "trunk", "peer_name": "Office"},
+            "second_after_old_terminal": {"call_id": "second", "direction": "outgoing", "ingress": "extension", "peer_name": "Office"},
+            "terminal": {"call_id": "second", "direction": "outgoing", "ingress": "extension", "peer_name": "Office", "terminal_reason": "remote_hangup"},
+            "terminal_after_metadata_update": {"call_id": "second", "direction": "outgoing", "ingress": "extension", "peer_name": "Office", "terminal_reason": "remote_hangup"},
+            "third": {"call_id": "third", "direction": "outgoing", "ingress": "extension", "peer_name": "Office"},
+        }
+        for stage, attributes in expected.items():
+            assert observed[stage]["state"] == ("idle" if stage.startswith("terminal") else "in_call")
+            assert {key: observed[stage]["attributes"].get(key) for key in attributes} == attributes
+            if not stage.startswith("terminal"):
+                assert not observed[stage]["attributes"].get("terminal_reason")
+    finally:
+        detach()
+        for call in tuple(phones.calls.sessions.values()):
+            await phones.calls.terminate_call_wait(call.call_id,
+                intent=legacy_intent_for(phones.calls.terminate_call_wait, "test_done"))
+        await platform.async_reset()
+
+
 async def test_recipient_reservation_is_invisible_until_delivery_owns_a_leg(hass, phones):
     from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 

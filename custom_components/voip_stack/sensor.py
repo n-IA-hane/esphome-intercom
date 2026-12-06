@@ -6,7 +6,7 @@ from .ha.runtime.entry import integration_services as _integration_services
 import time
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -18,7 +18,6 @@ from .ha.entities.endpoint_device import (
 )
 from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
-    event_projects_endpoint_state,
     register_endpoint_entity_manager,
 )
 from .ha.runtime.phonebook import PHONEBOOK_UPDATED
@@ -26,8 +25,7 @@ from .ha.runtime.ports import PhonebookRuntimePort
 from .ha.diagnostics.pbx_media_diagnostics import PROCESSING_STATES
 from .ha.entities.pbx_device import pbx_subentry_id
 from .ha.entities.phone_entity import PhoneEndpointEntity
-from .ha.runtime.entry import require_runtime_data, runtime_data
-from .pbx.account.phone_endpoint import EndpointKind
+from .ha.runtime.entry import require_runtime_data
 from .ha.entities.service_entity import NativeServiceEntity, async_setup_native_service_entities
 
 PARALLEL_UPDATES = 0
@@ -42,17 +40,6 @@ PHONE_CALL_STATES = [
     "held",
     "terminating",
 ]
-TERMINAL_CALL_STATES = {
-    "idle",
-    "busy",
-    "declined",
-    "cancelled",
-    "media_incompatible",
-    "transport_unreachable",
-    "auth_required_unsupported",
-    "protocol_error",
-    "error",
-}
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -205,46 +192,47 @@ class PhoneEndpointCallStateSensor(PhoneEndpointEntity, SensorEntity):
         super().__init__(endpoint, registry, key="call_state")
         self._attr_native_value = self._idle_state(endpoint)
         self._attr_extra_state_attributes = endpoint_public_attributes(endpoint)
-        self._active_call_id = ""
-        self._revision = -1
 
     async def async_added_to_hass(self) -> None:
-        from .ha.configuration.const import CALL_EVENT
-        from .ha.presentation.browser_phone_projection import _ha_softphone_state
+        from .ha.presentation.phone_state import phone_state_observer
 
         await super().async_added_to_hass()
-        if self.endpoint.account_device_id or self.endpoint.kind is EndpointKind.SIP_ACCOUNT:
-            from .ha.presentation.phone_state import phone_state_observer
-
-            observer = phone_state_observer(self.hass)
-            self.async_on_remove(observer.subscribe(self._on_managed_phone_state))
-            if phone := observer.previous.get(self.endpoint.endpoint_id):
-                self._apply_managed_phone_state(phone)
-            return
-        runtime = runtime_data(self.hass)
-        if (self.endpoint.supports_ha_client and runtime is not None
-                and runtime.endpoints is self.registry):
-            self._apply_call_payload(
-                _ha_softphone_state(self.hass, self.endpoint.endpoint_id)
-            )
-        self.async_on_remove(
-            self.hass.bus.async_listen(CALL_EVENT, self._on_call_event)
-        )
+        observer = phone_state_observer(self.hass)
+        self.async_on_remove(observer.subscribe(self._on_phone_state))
+        if phone := observer.previous.get(self.endpoint.endpoint_id):
+            self._apply_phone_state(phone)
 
     @callback
-    def _on_managed_phone_state(self, update, context):
+    def _on_phone_state(self, update, context):
         if update["endpoint_id"] == self.endpoint.endpoint_id and (phone := update["phone"]):
-            self._apply_managed_phone_state(phone)
+            self._apply_phone_state(phone, previous=update.get("previous"), occurrence=update.get("call"))
             if context is not None:
                 self.async_set_context(context)
             self.async_write_ha_state()
 
-    def _apply_managed_phone_state(self, phone):
+    def _apply_phone_state(self, phone, *, previous=None, occurrence=None):
         """Show the same PBX call state used for the line's BLF and monitor."""
         self._attr_native_value = "offline" if phone["state"] == "unavailable" else phone["state"]
         calls = phone["calls"]
+        identity = (occurrence.get("call_id"), occurrence.get("generation")) if occurrence else None
+        active = calls[0] if len(calls) == 1 else None
+        if active is not None:
+            from .ha.presentation import call_occurrence
+
+            envelope = occurrence or call_occurrence.event_fields(
+                require_runtime_data(self.hass).sip, active["call_id"], phone["state"])
+            payload = {**envelope, **active}
+            payload.pop("terminal_reason", None)
+        elif not calls:
+            prior = next((call for call in (previous or {}).get("calls", ())
+                          if identity == (call["call_id"], call["generation"])), {})
+            payload = {**self._attr_extra_state_attributes, **prior, **(occurrence or {})}
+        else:
+            payload = {}
+        if payload.get("direction") in {"initiator", "recipient"}:
+            payload["direction"] = "outgoing" if payload["direction"] == "initiator" else "incoming"
         self._attr_extra_state_attributes = endpoint_call_state_attributes(
-            self.endpoint, calls[0] if len(calls) == 1 else {})
+            self.endpoint, payload)
 
     @staticmethod
     def _idle_state(endpoint) -> str:
@@ -254,74 +242,6 @@ class PhoneEndpointCallStateSensor(PhoneEndpointEntity, SensorEntity):
             if availability in {"online", "available", "registered", "connected"}
             else "offline"
         )
-
-    @callback
-    def apply_endpoint(self, endpoint) -> None:
-        super().apply_endpoint(endpoint)
-        if endpoint.account_device_id or endpoint.kind is EndpointKind.SIP_ACCOUNT:
-            return
-        if not endpoint.active_call_id or self._attr_native_value in {
-            "idle",
-            "offline",
-        }:
-            self._attr_native_value = self._idle_state(endpoint)
-        self._attr_extra_state_attributes = endpoint_public_attributes(endpoint)
-        if self.hass is not None:
-            self.async_write_ha_state()
-
-    @callback
-    def _on_call_event(self, event: Event) -> None:
-        payload = dict(event.data)
-        if not event_projects_endpoint_state(
-            payload,
-            self.endpoint,
-            self.registry,
-        ):
-            return
-        if not self._apply_call_payload(payload):
-            return
-        self.async_set_context(event.context)
-        self.async_write_ha_state()
-
-    @callback
-    def _apply_call_payload(self, payload: dict[str, object]) -> bool:
-        state = str(payload.get("state") or "idle").strip().lower()
-        call_id = str(payload.get("call_id") or "").strip()
-        revision = int(payload.get("revision") or payload.get("sequence") or 0)
-        terminal_reason = str(
-            payload.get("terminal_reason") or payload.get("reason") or ""
-        )
-        terminal = state in TERMINAL_CALL_STATES
-        if (
-            call_id
-            and self._active_call_id
-            and call_id != self._active_call_id
-            and self._attr_native_value not in {"idle", "offline"}
-        ):
-            return False
-        if (
-            not terminal
-            and call_id == self._active_call_id
-            and revision < self._revision
-        ):
-            return False
-        if terminal:
-            state = self._idle_state(self.endpoint)
-        elif state not in PHONE_CALL_STATES:
-            state = self._attr_native_value
-        if call_id:
-            self._active_call_id = call_id
-            self._revision = revision
-        if terminal and terminal_reason != "forwarded":
-            self._active_call_id = ""
-            self._revision = -1
-        self._attr_native_value = state
-        self._attr_extra_state_attributes = endpoint_call_state_attributes(
-            self.endpoint,
-            payload,
-        )
-        return True
-
 
 class VoipPhonebookSensor(SensorEntity):
     """Expose the latest committed phonebook projection to cards and automations."""

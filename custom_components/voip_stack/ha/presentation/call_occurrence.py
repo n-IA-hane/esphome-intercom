@@ -70,9 +70,12 @@ def capture_event_facts(registry, session):
 
 def capture_terminal_presentation(session) -> dict[str, Any]:
     """Retain only public presentation, never a source of Call authority."""
-    return {key: session.metadata[key] for key in _PRESENTATION_KEYS
+    fields = {key: session.metadata[key] for key in _PRESENTATION_KEYS
             if key in session.metadata
             and (key in _INBOUND_PRESENTATION_KEYS or session.metadata[key] not in (None, ""))}
+    if (intent := session.termination_intent) is not None and intent.reason:
+        fields["terminal_reason"] = intent.reason.value
+    return fields
 
 
 def identity_fields(session=None, *, context=None) -> dict[str, Any]:
