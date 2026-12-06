@@ -124,7 +124,7 @@ node name when absent, including ESPHome's native MAC suffix when enabled. A
 user-configured account username remains authoritative. The SIP display label
 can differ from that username.
 
-### Direct ESP-to-ESP phones
+### Direct calls between phones
 
 Manual contacts and LDAP contacts use the same local phonebook and scrolling
 LVGL contact list on maintained display profiles. A direct static contact
