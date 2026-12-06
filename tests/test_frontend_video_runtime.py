@@ -144,7 +144,13 @@ def test_real_chromium_worker_recovers_after_h264_decode_error():
                 video._receiver._decodeMessage(bytes.buffer);
               };
             }""")
-            page.evaluate("data=>submit(data,0)", list(b"\x00\x00\x00\x01" + idr))
+            # Exercise native codec failure after the consumer's bootstrap gate.
+            # Missing parameter sets are now withheld, while malformed ones
+            # must still report an error and permit a later valid IDR.
+            invalid = (b"\x00\x00\x00\x01\x67\xff\xff\xff"
+                       b"\x00\x00\x00\x01\x68\xff\xff\xff"
+                       b"\x00\x00\x00\x01" + idr)
+            page.evaluate("data=>submit(data,0)", list(invalid))
             page.wait_for_function("video.stats.decode_errors===1", timeout=5000)
             assert page.evaluate("video.stats.rendered") == 0
             assert page.evaluate("codecErrors.length") == 1
