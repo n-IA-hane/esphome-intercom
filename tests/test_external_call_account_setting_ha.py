@@ -41,7 +41,7 @@ async def test_editor_writer_works_before_runtime_and_does_not_rewrite_unchanged
 
 
 async def test_retirement_only_removes_owned_dev_switch_registry_rows(hass, phones):
-    from custom_components.voip_stack.ha.entities.phone_entity import async_remove_retired_external_call_switches
+    from custom_components.voip_stack.ha.entities.phone_entity import async_remove_retired_account_entities
 
     entry, endpoints = phones
     hass.config_entries.async_update_entry(entry, data={**entry.data, BLOCKED: ["phone-sip_account"]})
@@ -58,19 +58,19 @@ async def test_retirement_only_removes_owned_dev_switch_registry_rows(hass, phon
     other = entities.async_get_or_create("switch", "other", unique, config_entry=foreign)
     endpoint = endpoints.require("phone-sip_account")
     endpoints.update(endpoint.endpoint_id, entity_ids=endpoint.entity_ids | {retired.entity_id, kept.entity_id})
-    async_remove_retired_external_call_switches(hass, entry)
+    async_remove_retired_account_entities(hass, entry)
     assert entities.async_get(retired.entity_id) is None
     assert all(entities.async_get(row.entity_id) is row for row in (kept, sensor, other))
     assert retired.entity_id not in endpoints.require(endpoint.endpoint_id).entity_ids
     assert kept.entity_id in endpoints.require(endpoint.endpoint_id).entity_ids
     assert entry.data == before
-    async_remove_retired_external_call_switches(hass, entry)
+    async_remove_retired_account_entities(hass, entry)
     assert entry.data == before
 
 
 async def test_retirement_removes_loaded_dev_entity_state_without_changing_permission(hass, phones):
     from custom_components.voip_stack.ha.entities.phone_entity import (
-        PhoneEndpointEntity, async_remove_retired_external_call_switches,
+        PhoneEndpointEntity, async_remove_retired_account_entities,
     )
 
     class PreviousDevSwitch(PhoneEndpointEntity, SwitchEntity):
@@ -89,7 +89,7 @@ async def test_retirement_removes_loaded_dev_entity_state_without_changing_permi
     before = deepcopy(dict(entry.data))
     try:
         assert hass.states.get(identity).state == "on"
-        async_remove_retired_external_call_switches(hass, entry)
+        async_remove_retired_account_entities(hass, entry)
         await hass.async_block_till_done()
         assert er.async_get(hass).async_get(identity) is None
         assert hass.states.get(identity) is None

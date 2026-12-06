@@ -41,6 +41,14 @@ rules, voicemail, transfers, parking, pickup, ring groups and audio conferences.
 Connect a provider trunk when you want an outside line. Add native HA automations
 when calls should follow presence, office hours, doorbell events or keypad input.
 
+**Home Assistant automations are the dialplan.** Ordinary incoming calls already
+work through the destination configured at setup. Add rules when you want time
+conditions, a Schedule helper, Calendar events, presence or a called number/DID
+to override that routing. Use the normal
+[automation editor](docs/AUTOMATION_DIALPLAN.md#start-in-the-home-assistant-editor)
+and [native conditions](docs/AUTOMATION_DIALPLAN.md#choose-conditions-without-writing-templates)
+to choose when and how the call proceeds.
+
 Set a shared ringing duration in Reconfigure, then let accounts and groups
 inherit it or choose explicit overrides. The [ringing policy guide](docs/RINGING_POLICY.md)
 explains the initial 120-second setting, unlimited ringing and no-answer routes.
@@ -403,6 +411,62 @@ Route a call by presence, office hours or caller. Play a greeting, ask for a
 keypad choice, ring a group, forward an unanswered call or send it to voicemail.
 Build these steps with native HA triggers, conditions and actions in the normal
 automation editor. Select phones and contacts by name.
+
+For a small IVR, create an **Automation contact** named `Welcome`, then select it
+as the incoming destination for the line or DID that should use the menu. Create
+a callable destination named `Reception`, or replace that destination below.
+Choose your own TTS entity and hallway light in the editor: `tts.piper` and
+`light.hallway` are example entity IDs to replace before enabling the automation.
+
+```yaml
+alias: VoIP - Welcome menu
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination: Welcome
+actions:
+  - action: voip_stack.tts_say
+    data:
+      tts_entity_id: tts.piper
+      message: "Welcome. Enter one for Reception or one one one for the hallway light, then pause for three seconds."
+  - action: voip_stack.wait_for_dtmf
+    data:
+      timeout: 30
+      max_digits: 32
+      inter_digit_timeout: 3
+      terminator: ""
+  - choose:
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "1"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Reception
+              on_failure: terminate
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "111"
+          - condition: voip_stack.is_call_state
+            options:
+              state: in_call
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: light.hallway
+```
+
+The greeting answers the Automation contact and finishes before collecting
+digits. The native defaults allow up to 32 digits and complete a selection
+after a three-second pause, with no end key required. `1` and `111` are compared
+only after that completion. The light branch also checks that the call is still
+active. Build the same steps visually with the
+[Welcome menu walkthrough](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
 
 Make an HA Assist pipeline callable as an extension. The caller can speak to
 that pipeline, or an unanswered doorbell can be forwarded there. Its personality

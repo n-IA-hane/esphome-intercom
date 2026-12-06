@@ -495,6 +495,7 @@ Fields:
 
 - `extension`: internal extension published in the central roster.
 - `ring_group`: comma-separated ring group memberships.
+- `queues`: existing queue memberships, as CSV or a list.
 - `conference_group`: comma-separated conference group memberships.
 - `conference_ring`: whether HA rings when another participant starts one of
   its conference groups.
@@ -507,10 +508,11 @@ Changing these settings updates the persisted account configuration. The
 entry-owned directory and its coordinator rebuild and deliver the contact
 projection; no sensor is required for internal delivery. The phonebook sensor
 shows that projection for diagnostics. The same values are editable from the
-account Device through native Extension, Ring groups, Conference groups and Ring
-for conference calls entities, plus Auto answer and Send video switches. The
-Device entities, this action and the card all use the same persisted phone
-configuration.
+account editor and the card's account options. The account's DND, Auto answer
+and Send video switches remain available. These controls and this action use
+the same persisted account configuration; separate administrative Text entities
+and the conference-ringing switch are retired. For saved automations that used
+those entity IDs, see [the migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
 
 ## Phonebook services
 

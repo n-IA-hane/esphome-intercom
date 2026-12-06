@@ -31,6 +31,47 @@ async def read_record(reader):
     return head + await reader.readexactly(length)
 
 
+async def test_notify_transport_failure_logs_reason_and_subscription_identity(lab, caplog):
+    from .test_dialog_info_ha import subscribe
+
+    private_password = "diagnostic-password-must-not-be-logged"
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True,
+        accounts=[SipAccount("watcher", "Watcher", private_password)], local_ip="127.0.0.1", local_sip_port=5060)
+    registrar.registrations["watcher"] = SipRegistration(username="watcher",
+        contact_uri="sip:watcher@127.0.0.3:5060", source_host="127.0.0.3", source_port=5060,
+        transport="UDP", expires_at=time.time() + 300)
+    lab.calls.bind_endpoint_registry(lab.runtime.endpoints)
+    lab.runtime.endpoints.update("bedroom0", extension="101")
+    methods = compose_sip_application(lab.hass, registrar)
+    reason = "SIP TCP flow closed while a transaction was pending"
+
+    async def send(_request, _address, result):
+        assert result.follow_up.method == "NOTIFY"
+        assert result.follow_up_credentials.password == private_password
+        raise ConnectionError(reason)
+
+    try:
+        result = await methods.handle(subscribe(call_id="diagnostic-subscription"),
+            ("127.0.0.3", 5060), "UDP", send)
+        assert result.status == 200
+        subscription, = methods.subscriptions.values()
+        result.follow_up_scheduler()
+        await subscription.notify_task
+        records = [record for record in caplog.records if record.name.endswith("drivers.sip.event_methods")
+                   and record.getMessage().startswith("SIP subscription ended after transport failure")]
+        assert len(records) == 1
+        message = records[0].getMessage()
+        assert "transport failure (ConnectionError)" in message
+        assert reason in message
+        for field in ("subscriber=watcher", "subscription_call_id=diagnostic-subscription", "event=dialog", "target=101"):
+            assert field in message
+        assert private_password not in message
+        assert not any(field in message for field in ("Authorization", "Digest", "SUBSCRIBE sip:", "Via:", "Contact:"))
+        assert not methods.subscriptions and not methods.notifiers and not methods.subscription_timers
+    finally:
+        await methods.stop()
+
+
 @pytest.mark.parametrize("challenge,close_before_200,outbound", [
     pytest.param(401, False, False, id="401"), pytest.param(407, False, False, id="407"),
     pytest.param(401, True, False, id="401-close-before-200"),

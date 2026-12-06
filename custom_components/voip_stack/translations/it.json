@@ -2201,9 +2201,6 @@
       "phone_endpoint_dnd": {
         "name": "Non disturbare"
       },
-      "phone_endpoint_conference_ring": {
-        "name": "Squilla per le conferenze"
-      },
       "phone_endpoint_auto_answer": {
         "name": "Risposta automatica"
       },
@@ -2212,20 +2209,6 @@
       },
       "service_enabled": {
         "name": "Enabled"
-      }
-    },
-    "text": {
-      "phone_endpoint_extension": {
-        "name": "Interno"
-      },
-      "phone_endpoint_ring_group": {
-        "name": "Gruppi di squillo"
-      },
-      "phone_endpoint_conference_group": {
-        "name": "Gruppi conferenza"
-      },
-      "phone_endpoint_queues": {
-        "name": "Code"
       }
     },
     "binary_sensor": {

@@ -97,7 +97,7 @@ without a qualified application method retain their manual path. See
 
 Ring groups, queues and conference groups are configurable VoIP Stack service
 devices. Create one through **Add group**, then choose its members. Account
-forms, device membership controls, card pickers and membership actions select
+forms, card pickers and membership actions select
 existing groups without creating names as a side effect. The card uses the same
 checkbox lists for ring, queue, paging and conference groups. Existing
 conference names and memberships are preserved as they gain a native editor.

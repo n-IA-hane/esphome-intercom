@@ -2201,9 +2201,6 @@
       "phone_endpoint_dnd": {
         "name": "Nerušit"
       },
-      "phone_endpoint_conference_ring": {
-        "name": "Vyzvánět při konferenčních hovorech"
-      },
       "phone_endpoint_auto_answer": {
         "name": "Automatický příjem"
       },
@@ -2212,20 +2209,6 @@
       },
       "service_enabled": {
         "name": "Enabled"
-      }
-    },
-    "text": {
-      "phone_endpoint_extension": {
-        "name": "Klapka"
-      },
-      "phone_endpoint_ring_group": {
-        "name": "Vyzváněcí skupiny"
-      },
-      "phone_endpoint_conference_group": {
-        "name": "Konferenční skupiny"
-      },
-      "phone_endpoint_queues": {
-        "name": "Fronty"
       }
     },
     "binary_sensor": {

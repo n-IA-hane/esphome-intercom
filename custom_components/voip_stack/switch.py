@@ -38,19 +38,6 @@ async def async_setup_entry(
     register_endpoint_entity_manager(
         entry, "endpoint_dnd_entity_manager", manager
     )
-    conference_manager = EndpointEntityManager(
-        hass,
-        entry,
-        async_add_entities,
-        PhoneEndpointConferenceRingSwitch,
-        predicate=lambda endpoint: endpoint.supports_ha_client,
-    )
-    conference_manager.async_setup()
-    register_endpoint_entity_manager(
-        entry,
-        "endpoint_conference_ring_entity_manager",
-        conference_manager,
-    )
     for key, entity_class in (
         ("endpoint_auto_answer_entity_manager", PhoneEndpointAutoAnswerSwitch),
         ("endpoint_send_video_entity_manager", PhoneEndpointSendVideoSwitch),
@@ -142,11 +129,6 @@ class PhoneEndpointDndSwitch(PhoneEndpointSettingSwitch):
 
     async def _async_set(self, enabled: bool) -> None:
         await async_set_endpoint_dnd(self.hass, self.endpoint.endpoint_id, enabled)
-
-
-class PhoneEndpointConferenceRingSwitch(PhoneEndpointSettingSwitch):
-    entity_description = SwitchEntityDescription(key="conference_ring", translation_key="phone_endpoint_conference_ring",
-                                                 icon="mdi:phone-in-talk")
 
 
 class PhoneEndpointAutoAnswerSwitch(PhoneEndpointSettingSwitch):

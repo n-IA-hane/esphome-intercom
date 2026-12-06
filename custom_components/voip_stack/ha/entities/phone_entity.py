@@ -10,27 +10,37 @@ from ..configuration.const import DOMAIN
 from .endpoint_device import async_link_endpoint_entity, endpoint_device_info
 
 
+_RETIRED_ACCOUNT_ENTITY_KEYS = {
+    "text": ("extension", "ring_group", "queues", "conference_group"),
+    "switch": ("conference_ring", "external_call_access"),
+}
+
+
 @callback
-def async_remove_retired_external_call_switches(hass, entry) -> None:
-    """Retire only this entry's dev permission switches and their runtime links."""
+def async_remove_retired_account_entities(hass, entry) -> None:
+    """Remove only this entry's retired account controls and their entity links.
+
+    Configuration imports must finish first. ESPHome hardware entities have a
+    different platform and remain available to the legacy firmware migration.
+    """
     entities = er.async_get(hass)
     removed = set()
     for row in er.async_entries_for_config_entry(entities, entry.entry_id):
-        if (row.platform == DOMAIN and row.domain == "switch"
+        if (row.platform == DOMAIN
                 and row.unique_id.startswith("phone_endpoint_")
-                and row.unique_id.endswith("_external_call_access")):
+                and any(row.unique_id.endswith("_" + key)
+                        and len(row.unique_id) > len("phone_endpoint__" + key)
+                        for key in _RETIRED_ACCOUNT_ENTITY_KEYS.get(row.domain, ()))):
             removed.add(row.entity_id)
             entities.async_remove(row.entity_id)
     if not removed:
         return
-    from ..runtime.entry import runtime_data
-
-    runtime = runtime_data(hass)
-    if runtime is not None:
-        for endpoint in runtime.endpoints.endpoints:
+    registry = getattr(getattr(entry, "runtime_data", None), "endpoints", None)
+    if registry is not None:
+        for endpoint in registry.endpoints:
             retained = endpoint.entity_ids - removed
             if retained != endpoint.entity_ids:
-                runtime.endpoints.update(endpoint.endpoint_id, entity_ids=retained)
+                registry.update(endpoint.endpoint_id, entity_ids=retained)
 
 
 class PhoneEndpointEntity(Entity):

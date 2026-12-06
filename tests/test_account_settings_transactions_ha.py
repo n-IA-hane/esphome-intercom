@@ -128,10 +128,10 @@ def capture_applied_signatures(lab):
 
 
 @pytest.mark.parametrize("field", ["extension", "ring_group", "conference_group"])
-async def test_rejected_text_edit_keeps_saved_runtime_and_client_state(phone_lab, field):
+async def test_rejected_account_setting_keeps_saved_runtime_and_client_state(phone_lab, field):
     from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = phone_lab
     first = await account(lab, "201", "201", "201")
@@ -139,11 +139,8 @@ async def test_rejected_text_edit_keeps_saved_runtime_and_client_state(phone_lab
     before = deepcopy(dict(first.data))
     projection = deepcopy(lab.runtime.softphones["201"])
     endpoint = lab.runtime.endpoints.require("201")
-    entity = PhoneEndpointSettingText(lab.hass, endpoint, lab.runtime.endpoints,
-                                      setting=next(item for item in _SETTINGS if item.key == field))
-    entity.hass = lab.hass
     with pytest.raises(ValueError):
-        await entity.async_set_value("202")
+        await async_set_account_settings(lab.hass, endpoint_id=endpoint.endpoint_id, **{field: "202"})
     assert dict(first.data) == before
     assert lab.runtime.endpoints.require("201") == endpoint
     assert lab.runtime.softphones["201"] == projection
@@ -378,12 +375,12 @@ async def test_native_delete_reserves_aliases_before_parent_listener_reconciles(
     assert len(lab.entry.subentries) == 1
 
 
-@pytest.mark.parametrize("writer", ["text", "native_flow"])
+@pytest.mark.parametrize("writer", ["settings", "native_flow"])
 async def test_alias_handover_waits_for_native_edit_to_reconcile_before_save(phone_lab, monkeypatch, writer):
     from homeassistant.config_entries import SOURCE_RECONFIGURE
     from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
     from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
-    from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
     from .support.ha_frontend import prepare_frontend_dependency
 
     lab = phone_lab
@@ -400,9 +397,6 @@ async def test_alias_handover_waits_for_native_edit_to_reconcile_before_save(pho
         entered.set()
         await async_config_entry_updated(hass, entry)
 
-    entity = PhoneEndpointSettingText(lab.hass, lab.runtime.endpoints.require("first-account"), lab.runtime.endpoints,
-        setting=next(item for item in _SETTINGS if item.key == "extension"))
-    entity.hass = lab.hass
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
     prepare_frontend_dependency(lab.hass)
     form = await lab.hass.config_entries.subentries.async_init((lab.entry.entry_id, "phone"),
@@ -417,9 +411,9 @@ async def test_alias_handover_waits_for_native_edit_to_reconcile_before_save(pho
         await asyncio.wait_for(entered.wait(), 1)
         assert not listeners[0].done()
         assert lab.runtime.endpoints.require("second-account").extension == "202"
-        if writer == "text":
+        if writer == "settings":
             with pytest.raises(ValueError):
-                await entity.async_set_value("202")
+                await async_set_account_settings(lab.hass, endpoint_id="first-account", extension="202")
         else:
             rejected = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], values)
             assert rejected["type"] == "form" and rejected["errors"]
@@ -430,14 +424,14 @@ async def test_alias_handover_waits_for_native_edit_to_reconcile_before_save(pho
         await asyncio.gather(*listeners)
         unsubscribe()
     assert lab.runtime.endpoints.require("second-account").extension == "203"
-    if writer == "text":
-        await entity.async_set_value("202")
+    if writer == "settings":
+        await async_set_account_settings(lab.hass, endpoint_id="first-account", extension="202")
     else:
         accepted = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], values)
         assert accepted["type"] == "abort"
     assert first.data["extension"] == "202"
     # The candidate's own live identity remains excluded for ordinary edits.
-    await entity.async_set_value("204")
+    await async_set_account_settings(lab.hass, endpoint_id="first-account", extension="204")
     assert first.data["extension"] == "204"
     assert first.data["password"] == "fixture-account-password"
 

@@ -1148,32 +1148,25 @@ async def test_sip_capture_rejects_non_admin_control(hass, hass_client_no_auth, 
 
 
 @pytest.mark.parametrize('extension', ['1000000003', '001000000003', '1' * 255])
-async def test_long_extension_can_be_published_as_ha_text(hass, extension):
-    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
+async def test_long_extension_remains_in_account_state(phone_lab, extension):
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services as _async_register_services
+    from .test_account_settings_transactions_ha import account
 
-    endpoint = PhoneEndpoint(endpoint_id='long-extension', name='Test phone',
-                             kind=EndpointKind.BROWSER, extension=extension)
-    registry = EndpointRegistry()
-    registry.register(endpoint)
-    setting = next(item for item in _SETTINGS if item.key == 'extension')
-    entity = PhoneEndpointSettingText(hass, endpoint, registry, setting=setting)
-    import logging
-    from datetime import timedelta
-    from homeassistant.helpers.entity_platform import EntityPlatform
-    entry = MockConfigEntry(domain=DOMAIN, data={})
-    entry.add_to_hass(hass)
-    component = EntityPlatform(hass=hass, logger=logging.getLogger(__name__),
-                               domain='text', platform_name=DOMAIN, platform=None,
-                               scan_interval=timedelta(seconds=30), entity_namespace=None)
-    component.config_entry = entry
-    entity.entity_id = 'text.test_phone_extension'
-    await component.async_add_entities([entity])
-    assert hass.states.get(entity.entity_id).state == extension
-    updated = registry.update(endpoint.endpoint_id, extension='1000000004')
-    entity.apply_endpoint(updated)
-    assert hass.states.get(entity.entity_id).state == '1000000004'
+    lab = phone_lab
+    row = await account(lab, "long-extension", "long-extension", extension)
+    device = async_ensure_endpoint_device(lab.hass, lab.entry,
+        lab.runtime.endpoints.require("long-extension"), lab.runtime.endpoints)
+    await _async_register_services(lab.hass)
+    state = await lab.hass.services.async_call(DOMAIN, "get_phone_state", {"device_id": device.id},
+        blocking=True, return_response=True)
+    assert state["extension"] == extension
+    await lab.hass.services.async_call(DOMAIN, "set_account_settings",
+        {"device_id": device.id, "extension": "1000000004"}, blocking=True)
+    assert row.data["extension"] == "1000000004"
+    state = await lab.hass.services.async_call(DOMAIN, "get_phone_state", {"device_id": device.id},
+        blocking=True, return_response=True)
+    assert state["extension"] == "1000000004"
 
 
 async def test_retired_native_phones_migrate_without_removing_supported_phones(hass):

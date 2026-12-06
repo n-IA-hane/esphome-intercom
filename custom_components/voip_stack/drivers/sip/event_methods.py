@@ -919,7 +919,12 @@ class SipApplicationMethods:
                 self._end_subscription(subscription, notify=False)
                 subscription.pending_notification = None
                 subscription.notify_terminated = True
-                _LOGGER.warning("SIP subscription ended after transport failure (%s)", type(error).__name__)
+                _LOGGER.warning(
+                    "SIP subscription ended after transport failure (%s): %s; "
+                    "subscriber=%s subscription_call_id=%s event=%s target=%s",
+                    type(error).__name__, error, subscription.subscriber, subscription.dialog.key.call_id,
+                    subscription.event, subscription.target,
+                )
             except Exception:
                 self._end_subscription(subscription, notify=False)
                 subscription.pending_notification = None

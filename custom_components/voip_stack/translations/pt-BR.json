@@ -2201,9 +2201,6 @@
       "phone_endpoint_dnd": {
         "name": "Não perturbe"
       },
-      "phone_endpoint_conference_ring": {
-        "name": "Tocar para chamadas de conferência"
-      },
       "phone_endpoint_auto_answer": {
         "name": "Atendimento automático"
       },
@@ -2212,20 +2209,6 @@
       },
       "service_enabled": {
         "name": "Enabled"
-      }
-    },
-    "text": {
-      "phone_endpoint_extension": {
-        "name": "Extensão"
-      },
-      "phone_endpoint_ring_group": {
-        "name": "Grupos de toque"
-      },
-      "phone_endpoint_conference_group": {
-        "name": "Grupos de conferência"
-      },
-      "phone_endpoint_queues": {
-        "name": "Filas"
       }
     },
     "binary_sensor": {

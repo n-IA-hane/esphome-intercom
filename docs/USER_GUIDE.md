@@ -564,8 +564,8 @@ are not placed in entity state.
 ## Configure groups
 
 Create a ring group, queue or conference group with **Add group** on the
-integration. Each has its own configuration and device. Account editors,
-device membership controls and the phone card select existing groups without
+integration. Each has its own configuration and device. Account editors and
+the phone card select existing groups without
 creating a group from a typed name. The card uses checkbox lists for ring,
 queue, paging and conference membership: select several, reopen the list to add
 another, or clear the selection to leave them.

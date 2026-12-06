@@ -1,9 +1,34 @@
 # Breaking changes
 
+## Administrative account settings use the account editor
+
+VoIP Stack no longer creates the account Text entities **Extension**, **Ring
+groups**, **Queues** and **Conference groups**, or the **Ring for conference
+calls** switch. Their saved values and existing groups are kept. Edit them in
+the SIP account settings or the card's account options instead.
+
+The account's **Do not disturb**, **Auto answer** and **Send video** switches
+keep their existing identities. Queue agent state controls, sensors and phone
+provisioning remain available.
+
+Update automations, scripts and dashboards that reference the retired entity
+IDs. For writes, use **Set account settings** (`voip_stack.set_account_settings`)
+for the extension or conference-ringing preference, and **Set phone memberships**
+(`voip_stack.set_phone_memberships`) for existing groups. Choose the same saved
+account in the action's picker. **Get phone state** provides current account
+values for automations that previously read the Text entities.
+`set_phone_settings`, `set_phone_memberships` and all other public actions keep
+their existing payloads.
+
+The upgrade removes only the retired VoIP Stack account entities after stored
+configuration has been imported. It does not delete ESPHome hardware entities
+needed to import older firmware settings. Do not remove the account or hardware
+device to clear old references.
+
 ## Group membership selects existing groups
 
 Create ring groups, queues and conference groups through **Add group** on the
-VoIP Stack integration. Account forms, card pickers, device membership controls
+VoIP Stack integration. Account forms, card pickers
 and membership actions no longer create groups from new names. Create the group
 first, then select its members. Existing groups and conference memberships are
 preserved; conference groups gain a native configuration and device.

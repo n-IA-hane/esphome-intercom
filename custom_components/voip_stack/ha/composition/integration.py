@@ -33,7 +33,6 @@ PLATFORMS: list[Platform] = [
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
-    Platform.TEXT,
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -136,8 +135,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         raise ConfigEntryError("Correct the saved duration policy through Repairs")
     from ..configuration.codec_settings import async_remove_retired_codec_preferences
     async_remove_retired_codec_preferences(hass, entry)
-    from ..entities.phone_entity import async_remove_retired_external_call_switches
-    async_remove_retired_external_call_switches(hass, entry)
     from ..entities.pbx_device import async_ensure_pbx_device
     async_ensure_pbx_device(hass, entry)
     from ..configuration.trunk_config import async_complete_trunk_menu_notices
@@ -301,6 +298,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     from ..configuration.trunk_config import sync_trunk_devices
     sync_trunk_devices(hass, entry)
     await coordinator.async_start()
+    from ..entities.phone_entity import async_remove_retired_account_entities
+
+    async_remove_retired_account_entities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     from ...logbook import async_setup_account_activity
     async_setup_account_activity(hass, entry)

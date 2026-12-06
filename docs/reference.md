@@ -258,9 +258,11 @@ association is offline and follows its unavailable-call policy. Each account
 owns at most one call; concurrent
 calls receive `486 Busy Here`.
 
-SIP-account Devices expose extension and group membership as native text
-entities plus DND and conference-ringing switches. These entities, the card
-and the settings action share the same config-subentry-backed values.
+SIP-account Devices retain DND, Auto answer and Send video switches. Edit the
+extension, memberships and conference-ringing preference in the account editor
+or card options; the settings actions use the same config-subentry-backed
+values. Their former administrative Text entities and conference-ringing switch
+are retired; see [the migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
 
 One SIP account may be displayed by several cards. The first browser that answers
 atomically owns its audio/video media; later answers cannot steal it. Create a

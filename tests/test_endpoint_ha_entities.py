@@ -29,13 +29,6 @@ def _install_ha_fakes() -> None:
     )
     switch_component.SwitchEntity = type("SwitchEntity", (), {})
     switch_component.SwitchEntityDescription = lambda **kwargs: types.SimpleNamespace(**kwargs)
-    text_component = sys.modules.setdefault(
-        "homeassistant.components.text",
-        types.ModuleType("homeassistant.components.text"),
-    )
-    text_component.TextEntity = type("TextEntity", (), {})
-    text_component.TextEntityDescription = lambda **kwargs: types.SimpleNamespace(**kwargs)
-    text_component.TextMode = types.SimpleNamespace(TEXT="text")
     helpers = sys.modules.setdefault(
         "homeassistant.helpers", types.ModuleType("homeassistant.helpers")
     )
@@ -109,7 +102,6 @@ endpoint_registry = _load("pbx.account.endpoint_registry")
 endpoint_device = _load("ha.entities.endpoint_device")
 entity_manager = _load("ha.entities.endpoint_entity_manager")
 endpoint_switch = _load("switch")
-endpoint_text = _load("text")
 
 
 def _endpoint(**changes):
@@ -479,7 +471,7 @@ def test_entity_manager_predicate_excludes_unsupported_phone_kind(monkeypatch) -
     assert [entity.endpoint.endpoint_id for entity in added] == ["browser"]
 
 
-def test_browser_phone_setting_entities_share_the_service_settings_writer(
+def test_browser_phone_preference_switches_share_the_service_settings_writer(
     monkeypatch,
 ) -> None:
     registry = endpoint_registry.EndpointRegistry()
@@ -499,37 +491,21 @@ def test_browser_phone_setting_entities_share_the_service_settings_writer(
     account_policy.async_set_account_settings = async_set_account_settings
     monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.services.account_policy", account_policy)
 
-    setting = next(item for item in endpoint_text._SETTINGS if item.key == "ring_group")
-    text_entity = endpoint_text.PhoneEndpointSettingText(
-        None, endpoint, registry, setting=setting
-    )
-    text_entity.hass = types.SimpleNamespace(
-        config_entries=types.SimpleNamespace(async_entries=lambda _domain: ())
-    )
-    asyncio.run(text_entity.async_set_value("Home, Upstairs"))
-
-    conference_switch = endpoint_switch.PhoneEndpointConferenceRingSwitch(
-        None, endpoint, registry
-    )
-    conference_switch.hass = text_entity.hass
-    asyncio.run(conference_switch.async_turn_on())
-
     auto_answer_switch = endpoint_switch.PhoneEndpointAutoAnswerSwitch(
         None, endpoint, registry
     )
-    auto_answer_switch.hass = text_entity.hass
+    auto_answer_switch.hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_entries=lambda _domain: ()))
     asyncio.run(auto_answer_switch.async_turn_on())
 
     send_video_switch = endpoint_switch.PhoneEndpointSendVideoSwitch(
         None, endpoint, registry
     )
-    send_video_switch.hass = text_entity.hass
+    send_video_switch.hass = auto_answer_switch.hass
     send_video_switch._context = object()
     asyncio.run(send_video_switch.async_turn_on())
 
     assert calls == [
-        {"endpoint_id": "kitchen", "ring_group": "Home, Upstairs"},
-        {"endpoint_id": "kitchen", "conference_ring": True, "context": None},
         {"endpoint_id": "kitchen", "auto_answer": True, "context": None},
         {"endpoint_id": "kitchen", "send_video": True, "context": send_video_switch._context},
     ]

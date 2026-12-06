@@ -34,7 +34,7 @@ def _enable_custom_integrations(enable_custom_integrations) -> Iterator[None]:
 
 @pytest.mark.parametrize(
     "kind",
-    ["connectivity", "state", "event", "dnd", "conference", "answer", "video", "text"],
+    ["connectivity", "state", "event", "dnd", "answer", "video"],
 )
 async def test_phone_entity_rename_preserves_identity(
     hass: HomeAssistant, kind: str
@@ -46,11 +46,9 @@ async def test_phone_entity_rename_preserves_identity(
     from custom_components.voip_stack.event import PhoneEndpointCallEvent
     from custom_components.voip_stack.switch import (
         PhoneEndpointDndSwitch,
-        PhoneEndpointConferenceRingSwitch,
         PhoneEndpointAutoAnswerSwitch,
         PhoneEndpointSendVideoSwitch,
     )
-    from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
     from custom_components.voip_stack.ha.web.authorization import _require_endpoint_permission
@@ -69,13 +67,8 @@ async def test_phone_entity_rename_preserves_identity(
         "state": ("sensor", PhoneEndpointCallStateSensor),
         "event": ("event", PhoneEndpointCallEvent),
         "dnd": ("switch", PhoneEndpointDndSwitch),
-        "conference": ("switch", PhoneEndpointConferenceRingSwitch),
         "answer": ("switch", PhoneEndpointAutoAnswerSwitch),
         "video": ("switch", PhoneEndpointSendVideoSwitch),
-        "text": (
-            "text",
-            lambda *args: PhoneEndpointSettingText(*args, setting=_SETTINGS[0]),
-        ),
     }
     domain, factory = factories[kind]
     entity = factory(hass, endpoint, registry)
