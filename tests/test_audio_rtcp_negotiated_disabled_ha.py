@@ -229,9 +229,9 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
                 delivered.append(frame)
                 samples = struct.unpack("<" + "h" * (len(frame) // 2), frame)
                 levels.update(value for value in (1000, 2000) if value in samples)
-                if levels == {1000, 2000} and not any(frame):
+                if levels == {1000, 2000}:
                     break
-        assert len(delivered) >= 2 and levels == {1000, 2000}
+        assert len(delivered) == 2 and levels == {1000, 2000}
         await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(11, 2000, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
         await wait_for(lambda: media.counters["drop_sequence"] == 1)
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
@@ -240,8 +240,7 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
                 while True:
                     message = await ws.receive()
                     assert message.type not in {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR}, message
-                    if message.type == WSMsgType.BINARY:
-                        assert not any(decode_audio_frame(message.data))
+                    assert message.type != WSMsgType.BINARY, "Duplicate RTP produced a third PCM frame"
         assert media.rtcp is not None and not media.rtcp.reporting_allowed
         assert client.audio_media.stream.rtcp_socket is prebound and prebound.fileno() == prebound_fd
         # Browser microphone still reaches the SIP peer while reports are off.

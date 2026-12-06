@@ -422,7 +422,8 @@ jobs:
 
           base = Path(os.environ['RUNNER_TEMP']) / 'bha'
           patterns = ('MAIN-STALL.json', 'wire.pcap', 'tcpdump.log', 'tshark-peer-window.stderr',
-                      'transfer_a/*-dec.wav', 'chromium/*.pcm', 'chromium/PCM-RMS-OBSERVATION.json',
+                      'transfer_a/*-dec.wav', 'chromium/microphone-*.wav', 'chromium/*.pcm',
+                      'chromium/PCM-RMS-OBSERVATION.json',
                       'chromium/SERVED-ASSETS.json', 'chromium/worker-websocket-observer.json')
           output = Path('test-results/browser-media-witnesses.tar.gz')
           output.parent.mkdir(exist_ok=True)

@@ -10,6 +10,7 @@ from array import array
 from hashlib import sha256
 import math
 import time
+import wave
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,12 @@ session_identity = {"userId": user_id, "accessToken": native_access_token,
                     "isAdmin": os.environ.get("VOIP_TEST_NATIVE_HA_IS_ADMIN", "1") == "1"}
 assert urlsplit(base).hostname in {"127.0.0.1", "localhost"}
 output = Path(output)
+# The continuity fixture owns a controlled fake-file source, not microphone DSP quality.
+with wave.open(wav, 'rb') as stimulus:
+    stimulus_identity = {'basename': Path(wav).name, 'sha256': sha256(Path(wav).read_bytes()).hexdigest(),
+        'header': {'rate': stimulus.getframerate(), 'channels': stimulus.getnchannels(),
+            'sample_bytes': stimulus.getsampwidth(), 'frames': stimulus.getnframes(),
+            'compression': stimulus.getcomptype()}}
 with sync_playwright() as runner:
     browser = runner.chromium.launch(
         executable_path=shutil.which("chromium"),
@@ -46,6 +53,46 @@ with sync_playwright() as runner:
     )
     page = context.new_page()
     page.add_init_script("window.__voipTestDeviceId=" + json.dumps(device_id))
+    # Bind the real browser primitive before production code acquires this fake-file microphone.
+    page.add_init_script("""(() => {
+      const nativeGetUserMedia=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      const keys=['echoCancellation','noiseSuppression','autoGainControl'];
+      const project=value=>JSON.parse(JSON.stringify(value,(key,item)=>
+        key==='deviceId'||key==='groupId'?'[redacted]':item));
+      const select=value=>Object.fromEntries(keys.map(key=>[key,value[key]]));
+      const observation=globalThis.__voipMainStallInput={
+        scope:'unprocessed controlled tone; default production DSP is outside this fixture scope',
+        method:'initial native getUserMedia constraints',requests:[]};
+      navigator.mediaDevices.getUserMedia=async constraints=>{
+        if(!constraints?.audio)return nativeGetUserMedia(constraints);
+        const audio=constraints.audio===true?{}:constraints.audio;
+        const effective={...constraints,audio:{...audio,
+          ...Object.fromEntries(keys.map(key=>[key,{exact:false}]))}};
+        const entry={requested:project(constraints),effective:project(effective),
+          other_top_level_constraints_preserved:Object.keys(constraints).filter(key=>key!=='audio')
+            .every(key=>constraints[key]===effective[key]),
+          other_audio_constraints_preserved:Object.keys(audio).filter(key=>!keys.includes(key))
+            .every(key=>audio[key]===effective.audio[key]),
+          supported:select(navigator.mediaDevices.getSupportedConstraints()),status:'requested'};
+        observation.requests.push(entry);
+        let stream;
+        try {
+          stream=await nativeGetUserMedia(effective);
+          entry.native_stream=stream instanceof MediaStream;
+          entry.initial_tracks=stream.getAudioTracks().map(track=>({readyState:track.readyState,
+            settings:select(track.getSettings()),capabilities:select(track.getCapabilities())}));
+          if(!entry.native_stream || !entry.initial_tracks.length ||
+            !entry.initial_tracks.every(track=>track.readyState==='live' && keys.every(key=>track.settings[key]===false)))
+            throw Error('Initial native fake microphone processing constraints were not applied');
+          entry.status='acquired';
+          return stream;
+        } catch(error) {
+          entry.status='rejected';entry.error={name:error.name,constraint:error.constraint||null};
+          stream?.getTracks().forEach(track=>track.stop());
+          throw error;
+        }
+      };
+    })()""")
     errors = []
     messages = []
     formats = {}
@@ -61,6 +108,8 @@ with sync_playwright() as runner:
     def write_passive():
         (output / 'PCM-RMS-OBSERVATION.json').write_text(json.dumps({
             'browser_version': browser.version, 'frames': passive_pcm_frames,
+            'stimulus_identity': stimulus_identity,
+            'fixture_input': page.evaluate('() => globalThis.__voipMainStallInput || null'),
             'settings': passive_settings, 'frame_limit': 2000,
             'phase_definition': 'Driver command boundary; original CDP timestamp retained independently.'}, indent=2) + '\n')
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -341,6 +390,9 @@ with sync_playwright() as runner:
                         contextRate:s.audioContext?.sampleRate,contextTime:s.audioContext?.currentTime,
                         contextState:s.audioContext?.state};
                     }""")
+                    if settings.get('trackEnabled') is not None:
+                        assert all(settings.get(key) is False for key in
+                            ('echoCancellation', 'noiseSuppression', 'autoGainControl')), settings
                     if len(passive_settings) < 256:
                         passive_settings.append({'elapsed_s':time.monotonic()-passive_started,'phase':passive_phase,**settings})
                     write_passive()
@@ -390,5 +442,7 @@ with sync_playwright() as runner:
                 (output / "worker-websocket-observer.json").write_text(
                     json.dumps(observer.snapshot(), indent=2) + "\n")
         finally:
-            write_passive()
-            browser.close()
+            try:
+                write_passive()
+            finally:
+                browser.close()

@@ -1915,15 +1915,23 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNot(owner.encoder, old_codecs[1])
             self.assertIs(graph.media.frame_audio, document_audio_port(graph.source.leg))
             second_pcm = bytes((i * 3) % 251 for i in range(l16.audio_format.nominal_frame_bytes))
-            # A real SSRC transition requires consecutive fresh packets before audio delivery.
-            for seq, timestamp in ((2, 321), (3, 481)):
+            # The first fresh SSRC packet establishes probation. Two accepted
+            # 10-ms packets are needed for one actual 20-ms browser quantum.
+            for seq, timestamp in ((2, 321), (3, 481), (4, 641)):
                 await loop.sock_sendto(remote, rtp.build_packet(rtp.RtpPacket(payload_type=96, sequence=seq,
                     timestamp=timestamp, ssrc=8, payload=sip_client.RtpPayloadEncoder(l16).encode(second_pcm))), addr)
             async with asyncio.timeout(1):
                 while (item := await native.get())[0] != "right":
                     pass
             self.assertEqual(item, ("right", second_pcm, l16.audio_format))
-            self.assertEqual(len(wire.decode_audio_frame(await asyncio.wait_for(ws.audio.get(), 1))), edge.nominal_frame_bytes)
+            async with asyncio.timeout(1):
+                while (second_item := await native.get())[0] != "right":
+                    pass
+            self.assertEqual(second_item, ("right", second_pcm, l16.audio_format))
+            played = wire.decode_audio_frame(await asyncio.wait_for(ws.audio.get(), 1))
+            self.assertEqual(len(played), edge.nominal_frame_bytes)
+            converter = _load_intercom_module("core.audio_pcm").PcmFrameConverter(l16.audio_format, edge)
+            self.assertEqual([played], converter.convert(second_pcm + second_pcm, variable_input=True))
             capture = audio_format.parse_audio_format_token(ws.json[0]["tx_format"])
             microphone = (1234).to_bytes(2, "little", signed=True) * capture.nominal_frame_samples
             transport = owner.stream.rtp_transport

@@ -183,23 +183,22 @@ async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
                 delivered.append(frame)
                 samples = struct.unpack("<" + "h" * (len(frame) // 2), frame)
                 levels.update(value for value in (1000, 2000) if value in samples)
-                if levels == {1000, 2000} and not any(frame):
+                if levels == {1000, 2000}:
                     break
-        assert len(delivered) >= 2 and levels == {1000, 2000}
+        assert len(delivered) == 2 and levels == {1000, 2000}
         await lab.hass.loop.sock_sendto(phone.rtp_socket,
             packet(11, 2000, client.dialog.recv_format.payload_type),
             ("127.0.0.1", client.local_rtp_port))
         await wait_for(lambda: media.counters["drop_sequence"] == 1)
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
-        # Native rendering keeps its own clock. A duplicate may not create
-        # another signal quantum; clock-generated zero PCM remains legitimate.
+        # Unpaced output contains only received signal quanta. A duplicate
+        # must not create a third binary frame, including an artificial zero.
         with suppress(asyncio.TimeoutError):
             async with asyncio.timeout(.05):
                 while True:
                     message = await ws.receive()
                     assert message.type not in {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR}, message
-                    if message.type == WSMsgType.BINARY:
-                        assert not any(decode_audio_frame(message.data))
+                    assert message.type != WSMsgType.BINARY, "Duplicate RTP produced a third PCM frame"
         owner = media.rtcp
         owner.send_report()
         raw, _address = await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), 2)
