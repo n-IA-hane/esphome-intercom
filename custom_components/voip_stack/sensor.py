@@ -27,6 +27,7 @@ from .ha.diagnostics.pbx_media_diagnostics import PROCESSING_STATES
 from .ha.entities.pbx_device import pbx_subentry_id
 from .ha.entities.phone_entity import PhoneEndpointEntity
 from .ha.runtime.entry import require_runtime_data, runtime_data
+from .pbx.account.phone_endpoint import EndpointKind
 from .ha.entities.service_entity import NativeServiceEntity, async_setup_native_service_entities
 
 PARALLEL_UPDATES = 0
@@ -212,7 +213,7 @@ class PhoneEndpointCallStateSensor(PhoneEndpointEntity, SensorEntity):
         from .ha.presentation.browser_phone_projection import _ha_softphone_state
 
         await super().async_added_to_hass()
-        if self.endpoint.account_device_id:
+        if self.endpoint.account_device_id or self.endpoint.kind is EndpointKind.SIP_ACCOUNT:
             from .ha.presentation.phone_state import phone_state_observer
 
             observer = phone_state_observer(self.hass)
@@ -257,7 +258,7 @@ class PhoneEndpointCallStateSensor(PhoneEndpointEntity, SensorEntity):
     @callback
     def apply_endpoint(self, endpoint) -> None:
         super().apply_endpoint(endpoint)
-        if endpoint.account_device_id:
+        if endpoint.account_device_id or endpoint.kind is EndpointKind.SIP_ACCOUNT:
             return
         if not endpoint.active_call_id or self._attr_native_value in {
             "idle",

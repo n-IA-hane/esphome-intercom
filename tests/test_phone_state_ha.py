@@ -105,6 +105,46 @@ async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones
     assert phone_states(hass)["kitchen"]["calls"]
 
 
+async def test_sip_only_account_sensors_follow_committed_dialogs_and_teardown(hass, phones):
+    from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
+    from tests.test_native_phone_primitives_ha import platform_for
+    from tests.terminal_test_inputs import legacy_intent_for
+
+    entry = hass.config_entries.async_entries("voip_stack")[0]
+    platform = platform_for(SimpleNamespace(hass=hass, entry=entry), "sensor")
+    sensors = [PhoneEndpointCallStateSensor(hass, endpoint, phones.endpoints)
+               for endpoint in phones.endpoints.endpoints]
+    assert all(not sensor.endpoint.account_device_id for sensor in sensors)
+    changes = []
+    detach = phone_state_observer(hass).subscribe(lambda update, _context: changes.append(update))
+    try:
+        await platform.async_add_entities(sensors)
+        await hass.async_block_till_done()
+        assert all(hass.states.get(sensor.entity_id).state == "idle" for sensor in sensors)
+        with phones.calls.state_operation():
+            session = phones.calls.upsert("sip-only", state="in_call", owner="router",
+                caller="Office", callee="Kitchen", source_endpoint_id="office", dest_endpoint_id="kitchen")
+            for identity, role in (("office", "caller"), ("kitchen", "callee")):
+                phones.calls.observe_leg(session.call_id, "sip-" + identity, kind=LegKind.SIP,
+                    role=role, state="in_call", endpoint_id=identity)
+                phones.calls.claim_endpoint(session.call_id, identity,
+                    role="source" if identity == "office" else "destination")
+        await hass.async_block_till_done()
+        assert len(session.legs) == 2 and all(leg.kind is LegKind.SIP for leg in session.legs.values())
+        assert all(phone["state"] == "in_call" for phone in phone_states(hass).values())
+        assert {update["endpoint_id"] for update in changes if update["phone"]["state"] == "in_call"} == {
+            "office", "kitchen"}
+        assert all(hass.states.get(sensor.entity_id).state == "in_call" for sensor in sensors)
+        await phones.calls.terminate_call_wait(session.call_id,
+            intent=legacy_intent_for(phones.calls.terminate_call_wait, "test_done"))
+        await hass.async_block_till_done()
+        assert all(hass.states.get(sensor.entity_id).state == "idle" for sensor in sensors)
+        assert not phones.calls.sessions
+    finally:
+        detach()
+        await platform.async_reset()
+
+
 async def test_recipient_reservation_is_invisible_until_delivery_owns_a_leg(hass, phones):
     from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 
