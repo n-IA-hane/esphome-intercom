@@ -488,12 +488,7 @@
    101
   ],
   "cc": "RFC3264_ACCEPTED_G711_ALIASES",
-  "reason": "Preserve the offered PCMU-first order for equal-rank G.711, retaining accepted PCMA and DTMF. The former forced PCMA preference is retired; frozen primary PCMU bytes remain unchanged.",
-  "previous_intended": [
-   8,
-   0,
-   101
-  ]
+  "reason": "Preserve the offered PCMU-first order for equal-rank G.711, retaining accepted PCMA and DTMF. The former forced PCMA preference is retired; frozen primary PCMU bytes remain unchanged."
  },
  {
   "step": "trunk-fritzbox-g711-16khz-issue-94#0",
