@@ -312,6 +312,68 @@ def incoming(page, call_id="incoming-A"):
     page.wait_for_function("!!__voipStackPopup.dialog?._phone?._softphoneSnapshot?.call_id")
 
 
+@pytest.mark.parametrize("saved", [False, True])
+def test_popup_phone_choices_do_not_mutate_on_unrelated_hass_updates(popup_page, saved):
+    """Native account choices stay stable while HA publishes other states."""
+    page = popup_page
+    if saved:
+        enable(page)
+    else:
+        page.evaluate("""() => {
+          window.settings=document.createElement('voip-stack-popup-settings');
+          document.body.append(settings);settings.hass=hass;
+        }""")
+    select = page.locator("voip-stack-popup-settings select")
+    page.wait_for_function("settings.shadowRoot.querySelector('select').options.length===2")
+    pending = "" if saved else "desk-device"
+    select.select_option(pending)
+    checkbox = page.locator("voip-stack-popup-settings input[type=checkbox]")
+    checkbox.set_checked(not saved)
+    select.focus()
+    before = page.evaluate("""() => {
+      const select=settings.shadowRoot.querySelector('select');
+      window.popupOptionNodes=Array.from(select.options);
+      window.popupOptionChanges=[];
+      window.popupOptionObserver=new MutationObserver(records=>{
+        popupOptionChanges.push(...records.map(record=>({type:record.type,target:record.target.nodeName})));
+      });
+      popupOptionObserver.observe(select,{childList:true,characterData:true,attributes:true,subtree:true});
+      return localStorage.getItem('voip_stack_popup_phone');
+    }""")
+    page.evaluate("""async () => {
+      for(let index=0;index<8;index++)settings.hass={...hass,
+        states:{...hass.states,'sensor.unrelated':{state:String(index),attributes:{}}}};
+      await Promise.resolve();
+    }""")
+    assert page.evaluate("popupOptionChanges") == []
+    assert select.input_value() == pending
+    assert checkbox.is_checked() is (not saved)
+    assert page.evaluate("localStorage.getItem('voip_stack_popup_phone')") == before
+    assert select.evaluate("el=>Array.from(el.options).every((option,index)=>option===popupOptionNodes[index])")
+
+    # A real locale change updates only the placeholder, keeping the draft.
+    page.evaluate("""async () => {
+      settings.hass={...hass,language:'it'};
+      await Promise.resolve();
+    }""")
+    assert select.locator("option").first.text_content() == "-- Seleziona telefono --"
+    assert select.input_value() == pending
+    assert checkbox.is_checked() is (not saved)
+    assert page.evaluate("popupOptionChanges") == [{"type": "childList", "target": "OPTION"}]
+    assert select.evaluate("el=>Array.from(el.options).every((option,index)=>option===popupOptionNodes[index])")
+    page.evaluate("""async () => {
+      popupOptionChanges.length=0;
+      for(let index=0;index<8;index++)settings.hass={...hass,language:'it',
+        states:{...hass.states,'sensor.unrelated':{state:String(index),attributes:{}}}};
+      await Promise.resolve();
+    }""")
+    assert page.evaluate("popupOptionChanges") == []
+    assert select.input_value() == pending
+    assert checkbox.is_checked() is (not saved)
+    assert page.evaluate("localStorage.getItem('voip_stack_popup_phone')") == before
+    page.evaluate("popupOptionObserver.disconnect()")
+
+
 @pytest.mark.parametrize("return_from_modal", [False, True])
 def test_popup_subscription_survives_ha_loading_render(popup_page, return_from_modal):
     """Issue #153: HA replaces its loading view after initial updateComplete."""

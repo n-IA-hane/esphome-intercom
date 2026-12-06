@@ -454,7 +454,8 @@ export class VoipStackPopupSettings extends HTMLElement {
     this._enabledText.textContent = ` ${translate(value, "Receive call popups on this device")}`;
     this._notice.textContent = translate(value, "Associates this browser with an existing SIP account. The association is saved in Home Assistant. X, Esc and Back minimize an active call. Audio still requires browser permission.");
     this._save.textContent = translate(value, "Save");
-    if (this._select.options[0]) this._select.options[0].textContent = translate(value, "-- Select phone --");
+    const prompt = translate(value, "-- Select phone --");
+    if (this._select.options[0] && this._select.options[0].textContent !== prompt) this._select.options[0].textContent = prompt;
     if (this._connection === value?.connection) return;
     this._connection = value?.connection;
     if (this._connection) void this.load();
