@@ -167,7 +167,7 @@ async def test_sip_target_leg_uses_contact_capabilities_instead_of_retired_accou
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"l16": ("transfer_b",),
-    "audio_codecs": {"transfer_b": "L16/16000/1"}}], indirect=True)
+    "audio_codecs": {"transfer_a": "PCMA/8000/1", "transfer_b": "L16/16000/1"}}], indirect=True)
 async def test_registered_pcma_source_reaches_l16_destination_without_policy_intersection(trunks, registered_phones, tmp_path):
     import wave
     import numpy as np

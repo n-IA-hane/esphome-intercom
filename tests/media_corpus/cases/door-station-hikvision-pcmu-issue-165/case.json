@@ -22,22 +22,22 @@
     {
       "outcome": "accept",
       "send": {
-        "codec": "PCMA/8000/1",
+        "codec": "PCMU/8000/1",
         "ptime": 20,
-        "payload": 8
+        "payload": 0
       },
       "recv": {
-        "codec": "PCMA/8000/1",
+        "codec": "PCMU/8000/1",
         "ptime": 20,
-        "payload": 8
+        "payload": 0
       },
       "dtmf": {
         "clock": 8000,
         "payload": 101
       },
       "answer_payloads": [
-        8,
         0,
+        8,
         101
       ],
       "answer_maxptime": null
@@ -50,9 +50,9 @@
     "R2"
   ],
   "normative_decision": {
-    "contract": "Automatic common G.711 preference",
-    "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green.",
-    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "contract": "Offered order breaks equal-rank G.711 ties",
+    "reason": "Both G.711 mappings have equal local rank. Preserve the offered PCMU-first order in both directions and retain PCMA as an accepted alias. The original SDP and frozen historical output remain unchanged.",
+    "source": "User-approved offer-order tie contract and independent PCMU-first/PCMA-first G.711 regressions",
     "historical_sdp_unchanged": true
   },
   "receive_envelope_decision": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."

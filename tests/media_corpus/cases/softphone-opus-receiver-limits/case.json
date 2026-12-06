@@ -23,7 +23,7 @@
       "outcome": "accept",
       "send": {
         "codec": "OPUS/48000/2",
-        "ptime": 10
+        "ptime": 20
       },
       "recv": {
         "codec": "OPUS/48000/2",
@@ -48,9 +48,9 @@
     "P6"
   ],
   "normative_decision": {
-    "contract": "Local encoder packet preference",
-    "reason": "There is no SDP a=ptime. The public HA TX preference selects10ms Opus while local RX requests20ms. The fmtp minptime token is not an RFC7587 maximum or a fixed peer-transmit declaration. Same current and137.",
-    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "contract": "Opus default packet duration without a wire ptime",
+    "reason": "There is no SDP a=ptime. Use the Opus20ms default, independently confirmed by the real960-sample packet-duration regression at48kHz. Local RX requests20ms independently. The fmtp minptime token is not a fixed peer-transmit declaration.",
+    "source": "RFC7587 section6.1 and actual Opus packet-duration regression",
     "historical_sdp_unchanged": true
   }
 }

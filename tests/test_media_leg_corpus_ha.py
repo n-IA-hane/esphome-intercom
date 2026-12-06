@@ -177,21 +177,22 @@ def test_declared_maxptime_omission_rejects_an_undeclared_limit(step, mutation):
         assert_declared_answer_bytes(step, altered, LEGACY[step.name]["answer_bytes"], rows)
 
 
-@pytest.mark.parametrize("mutation", ["missing scalar", "wrong authority", "wrong prior", "wrong intended"])
-def test_common_g711_byte_delta_requires_complete_consistent_codec_authority(mutation):
-    step = next(step for step in ALIAS_STEPS if step.expect["send"]["payload"] == 8)
+@pytest.mark.parametrize("mutation", ["missing declaration", "wrong authority", "wrong prior", "wrong intended"])
+def test_g711_alias_byte_delta_requires_complete_consistent_authority(mutation):
+    step = next(step for step in ALIAS_STEPS if step.expect.get("send", {}).get("payload") == 0)
     rows = copy.deepcopy([row for row in LEDGER if row["step"] == step.name])
-    row = next(row for row in rows if row["field"] == "send.codec")
-    if mutation == "missing scalar":
+    row = next(row for row in rows if row["field"] == "answer.payloads")
+    if mutation == "missing declaration":
         rows.remove(row)
     elif mutation == "wrong authority":
         row["cc"] = "LOCAL_CAPABILITIES"
     elif mutation == "wrong prior":
-        row["prior"] = "PCMU/16000/1"
+        row["prior"] = [8, 101]
     else:
-        row["intended"] = "PCMU/8000/1"
+        row["intended"] = [8, 0, 101]
+        step = replace(step, expect={**step.expect, "answer_payloads": row["intended"]})
     with pytest.raises(AssertionError):
-        declared_answer_bytes(step, LEGACY[step.name]["answer_bytes"], rows)
+        assert_declared_answer_bytes(step, negotiate(step)["answer_bytes"], LEGACY[step.name]["answer_bytes"], rows)
 
 # These approved byte guards must always enter the exact comparison above.
 # Historical reject->accept/audio reshaping cases retain their separate

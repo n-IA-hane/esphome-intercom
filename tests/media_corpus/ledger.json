@@ -483,12 +483,17 @@
    101
   ],
   "intended": [
+   0,
+   8,
+   101
+  ],
+  "cc": "RFC3264_ACCEPTED_G711_ALIASES",
+  "reason": "Preserve the offered PCMU-first order for equal-rank G.711, retaining accepted PCMA and DTMF. The former forced PCMA preference is retired; frozen primary PCMU bytes remain unchanged.",
+  "previous_intended": [
    8,
    0,
    101
-  ],
-  "cc": "AUTOMATIC_COMMON_G711",
-  "reason": "Both G.711 mappings are offered; select PCMA as the common primary while retaining the accepted PCMU alias and event payload."
+  ]
  },
  {
   "step": "trunk-fritzbox-g711-16khz-issue-94#0",
@@ -525,46 +530,6 @@
   "cc": "RFC3264_RECEIVER_PREFERENCE",
   "source_policy": "Peer receive preference in the original offer",
   "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
- },
- {
-  "step": "door-station-hikvision-pcmu-issue-165#0",
-  "entry_point": "inbound initial offer",
-  "field": "send.codec",
-  "prior": "PCMU/8000/1",
-  "intended": "PCMA/8000/1",
-  "cc": "AUTOMATIC_COMMON",
-  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
-  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
- },
- {
-  "step": "door-station-hikvision-pcmu-issue-165#0",
-  "entry_point": "inbound initial offer",
-  "field": "send.payload",
-  "prior": 0,
-  "intended": 8,
-  "cc": "AUTOMATIC_COMMON",
-  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
-  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
- },
- {
-  "step": "door-station-hikvision-pcmu-issue-165#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.codec",
-  "prior": "PCMU/8000/1",
-  "intended": "PCMA/8000/1",
-  "cc": "AUTOMATIC_COMMON",
-  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
-  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
- },
- {
-  "step": "door-station-hikvision-pcmu-issue-165#0",
-  "entry_point": "inbound initial offer",
-  "field": "recv.payload",
-  "prior": 0,
-  "intended": 8,
-  "cc": "AUTOMATIC_COMMON",
-  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
-  "reason": "This reconstructed body offers both PCMU and PCMA. Current and137 choose PCMA in both directions, preserve PCMU as an accepted alias, and retain DTMF. The real independent #165 incoming witness uses PCMU-only and is separately green."
  },
  {
   "step": "softphone-baresip-offers-all-20-101#0",
@@ -751,5 +716,15 @@
   },
   "cc": "RFC3556",
   "reason": "Local audio_rtcp=False declares zero receiver and sender RTCP bandwidth. The exact two-line insertion is unchanged from137."
+ },
+ {
+  "step": "softphone-opus-receiver-limits#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "RFC7587 default Opus packet duration without a wire ptime",
+  "reason": "No a=ptime is offered. Use20ms, independently verified by the real960-sample Opus packet regression at48kHz; receive packet preference stays independent."
  }
 ]
