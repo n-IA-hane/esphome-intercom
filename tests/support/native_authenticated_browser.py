@@ -50,7 +50,7 @@ class NativeCard(Card):
     """Reuse the browser command transport with native HA token authentication."""
 
     async def start_native(self, client, directory, identity, access_token, *,
-                           device_id="browser-casa", microphone_hz=650):
+                           device_id="browser-casa", microphone_hz=650, unprocessed_microphone=False):
         browser_python = os.environ.get("VOIP_BROWSER_PYTHON")
         if not browser_python:
             raise RuntimeError("Set VOIP_BROWSER_PYTHON to the Playwright interpreter")
@@ -66,9 +66,12 @@ class NativeCard(Card):
         # a process argument, browser trace, screenshot or evidence report.
         environment = {**os.environ, "VOIP_TEST_NATIVE_HA_ACCESS_TOKEN": access_token,
                        "VOIP_TEST_NATIVE_HA_IS_ADMIN": "1" if identity.is_admin else "0"}
+        driver = Path(__file__).with_name(
+            "audio_main_stall_chromium.py" if unprocessed_microphone else "shared_codec_chromium.py"
+        )
         self.process = await asyncio.create_subprocess_exec(
             browser_python,
-            str(Path(__file__).with_name("shared_codec_chromium.py")),
+            str(driver),
             str(client.make_url("/native-browser-test/")),
             str(wav), str(directory), identity.id, device_id,
             env=environment,

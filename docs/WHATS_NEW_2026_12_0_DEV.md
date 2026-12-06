@@ -95,13 +95,15 @@ without a qualified application method retain their manual path. See
 
 ## Group devices and queues
 
-Ring groups and queues are now configurable VoIP Stack service devices. Create
-one through **Add group**, or explicitly declare a new name in the SIP account
-configuration's **Groups and queues** fields. Another account declaring that
-name joins the existing group. Device membership controls and card pickers
-select existing groups; they do not create groups from typed text. Explicit
-YAML membership declarations retain their name-based behavior. These surfaces
-modify the same membership.
+Ring groups, queues and conference groups are configurable VoIP Stack service
+devices. Create one through **Add group**, then choose its members. Account
+forms, device membership controls, card pickers and membership actions select
+existing groups without creating names as a side effect. The card uses the same
+checkbox lists for ring, queue, paging and conference groups. Existing
+conference names and memberships are preserved as they gain a native editor.
+ESP firmware group declarations and their native text/switch controls are
+retired. HA imports existing memberships once, then its account controls own
+subsequent changes. These surfaces modify the same membership.
 
 Automatic groups disappear after their last configured membership is removed.
 Manual groups can remain empty. Renaming a group preserves its stable identity.

@@ -127,7 +127,6 @@ def test_settings_match_compiled_capabilities(scene, variant):
     owners = {
         "ui_auto_answer_sw": (has_voip, "auto_answer_switch"),
         "ui_dnd_sw": (has_voip, "dnd_switch"),
-        "ui_conference_ring_sw": (has_voip, "phone"),
         "ui_playback_vol_slider": (has_player, "speaker_media_player"),
         "ui_wake_word_sw": (has_wake, "wake_word_switch"),
         "ui_ns_sw": ("ns_switch" in ids, "ns_switch"),
@@ -145,6 +144,7 @@ def test_settings_match_compiled_capabilities(scene, variant):
         if enabled:
             assert owner in ids
             assert owner in text(controls[widget])
+    assert "ui_conference_ring_sw" not in controls
     has_sendspin = "sendspin" in config
     for widget in ("ui_sendspin_pairing_label", "ui_sendspin_confirm_btn", "ui_sendspin_cancel_btn"):
         assert (widget in controls) is has_sendspin

@@ -145,7 +145,7 @@ async def test_three_chromium_conference_documents_mix_n_minus_one_and_reload_sa
             and state["card"]["stats"].get("sent", 0) >= 60)
     try:
         await asyncio.gather(*(card.start_native(client, tmp_path / name, hass_admin_user,
-            hass_access_token, device_id=account.ha_device_id, microphone_hz=tone)
+            hass_access_token, device_id=account.ha_device_id, microphone_hz=tone, unprocessed_microphone=True)
             for card, name, account, tone in zip(cards, names, accounts, tones, strict=True)))
         await cards[0].command("dial", destination=room_name)
         await asyncio.gather(*(card.command("wait-answer") for card in cards[1:]))
@@ -197,13 +197,17 @@ async def test_three_chromium_conference_documents_mix_n_minus_one_and_reload_sa
             for account, call_id, generation in zip(accounts, call_ids, generations, strict=True)
         ]
         states, offsets = await capture_mix_windows(cards, call_ids)
+        evidence["mix_windows"] = {
+            name: {"receive_offset_bytes": offset, "formats": state["formats"], "streams": state["streams"]}
+            for name, state, offset in zip(names, states, offsets, strict=True)
+        }
+        evidence["microphones"] = {name: measure_browser(state, call_id, "tx", own)
+            for name, state, call_id, own in zip(names, states, call_ids, tones, strict=True)}
         evidence["mixes"] = {
             name: measure_mix(state, call_id, tuple(hz for hz in tones if hz != own), own,
                               port.output_format.wire_token(), offset)
             for name, state, call_id, own, port, offset in zip(names, states, call_ids, tones, ports, offsets, strict=True)
         }
-        evidence["microphones"] = {name: measure_browser(state, call_id, "tx", own)
-            for name, state, call_id, own in zip(names, states, call_ids, tones, strict=True)}
         first_document = ports[0].document
         reloaded = await cards[0].command("reload")
         assert reloaded["before"] == reloaded["after"] and reloaded["navigation"] == "reload"
@@ -224,6 +228,8 @@ async def test_three_chromium_conference_documents_mix_n_minus_one_and_reload_sa
             assert room.legs[call_id] is membership
         assert source_participant.driver is source_driver
         (after,), (reload_offset,) = await capture_mix_windows(cards[:1], call_ids[:1])
+        evidence["reload_window"] = {"receive_offset_bytes": reload_offset,
+            "formats": after["formats"], "streams": after["streams"]}
         evidence["reload"] = {**reloaded, "same_port": True, "same_membership": True,
             "same_mixer": True, "mix": measure_mix(after, call_ids[0], tones[1:], tones[0],
                 ports[0].output_format.wire_token(), reload_offset)}

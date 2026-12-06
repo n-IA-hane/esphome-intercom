@@ -1179,6 +1179,7 @@ export function buildMainCardSkeleton(cardVersion) {
 
     const membershipControls = {
       ring_group: buildMembershipControls("ha-softphone-ring-group", "Ring Group", translate),
+      conference_group: buildMembershipControls("ha-softphone-conference-group", "Conference Group", translate),
       queues: buildMembershipControls("phone-queues", "Queues", translate),
       paging_groups: buildMembershipControls("phone-paging-groups", "Paging groups", translate),
     };
@@ -1195,22 +1196,7 @@ export function buildMainCardSkeleton(cardVersion) {
     pagingGroupRow.appendChild(pagingGroupHint);
     softphoneGroupsPanel.appendChild(pagingGroupRow);
 
-    const conferenceGroupRow = document.createElement("div");
-    conferenceGroupRow.className = "softphone-group-row";
-    const conferenceGroupLabel = document.createElement("label");
-    conferenceGroupLabel.htmlFor = "ha-softphone-conference-group";
-    conferenceGroupLabel.textContent = translate("Conference Group");
-    const conferenceGroupInput = document.createElement("input");
-    conferenceGroupInput.type = "text";
-    conferenceGroupInput.id = "ha-softphone-conference-group";
-    conferenceGroupInput.setAttribute("list", "ha-softphone-conference-group-options");
-    conferenceGroupInput.autocomplete = "off";
-    const conferenceGroupOptions = document.createElement("datalist");
-    conferenceGroupOptions.id = "ha-softphone-conference-group-options";
-    conferenceGroupRow.appendChild(conferenceGroupLabel);
-    conferenceGroupRow.appendChild(conferenceGroupInput);
-    conferenceGroupRow.appendChild(conferenceGroupOptions);
-    softphoneGroupsPanel.appendChild(conferenceGroupRow);
+    softphoneGroupsPanel.appendChild(membershipControls.conference_group.row);
 
     const conferenceRingRow = document.createElement("div");
     conferenceRingRow.className = "auto-answer-row";
@@ -1333,7 +1319,7 @@ export function buildMainCardSkeleton(cardVersion) {
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
       softphoneGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates,
-      conferenceGroupInput, conferenceGroupOptions, conferenceRingRow, conferenceRingCheckbox,
+      conferenceRingRow, conferenceRingCheckbox,
       stats, err,
     };
 

@@ -8,8 +8,8 @@ from ...pbx.plan.roster import RosterEntry
 from ...pbx.account.identity import normalize_roster_key
 
 from .group_memberships import iter_phone_memberships, legacy_phone_memberships, sync_group_membership_projection
-from .group_records import GROUP_SUBENTRY_TYPE, group_records, group_subentries
-GROUP_KINDS = frozenset({"queue", "ring"})
+from .group_records import CONFERENCE_MEMBERSHIP_VERSION, GROUP_SUBENTRY_TYPE, group_records, group_subentries
+GROUP_KINDS = frozenset({"queue", "ring", "conference"})
 INITIAL_RING_STEP_TIMEOUT = 15.0
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,9 +37,9 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
     name = str(data.get("name") or "").strip()
     extension = str(data.get("extension") or "").strip()
     kind = data.get("kind")
-    limit = 255 if kind == "ring" else 32
+    limit = 32 if kind == "queue" else 255
     if kind not in GROUP_KINDS or not name or len(name.encode()) > limit or not normalize_roster_key(name):
-        raise ValueError(f"Choose a queue or ring group with a name of at most {limit} bytes")
+        raise ValueError(f"Choose a configured group kind and a name of at most {limit} bytes")
     if any(ord(char) < 32 or ord(char) == 127 or char in ",;|" for char in name):
         raise ValueError("Group names cannot contain control characters or delimiters")
     if extension and (not extension.isascii() or not extension.isdigit() or len(extension) > 32):
@@ -60,7 +60,7 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
         policy = asdict(QueuePolicy.from_data({**policy, 'enabled': enabled, "agent_order": members}))
         policy.pop("agent_order", None)
         policy.pop('enabled', None)
-    else:
+    elif kind == "ring":
         from ...pbx.plan.dial_plan import RingPolicy
         from dataclasses import asdict
         policy = materialize_ring_step(policy, legacy=legacy_policy)
@@ -72,6 +72,8 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
         # Persist configuration, not the fork's infinity representation or a
         # snapshot of the global value. Existing explicit values stay explicit.
         policy["overall_timeout"] = None if inherited else configured
+    else:
+        policy = {}
     fallback = str(data.get("fallback") or "").strip()
     if len(fallback.encode()) > 2048 or any(ord(char) < 32 or ord(char) == 127 for char in fallback):
         raise ValueError("Group fallback exceeds the supported limits")
@@ -108,16 +110,23 @@ def prepare_contact_group_commands(hass, entry, commands, *, contacts):
     from ...pbx.account.membership import membership_names
     from .const import CONF_PHONEBOOK_CONTACTS
 
-    records = group_records(entry, 'ring')
+    records = {identity: data for identity, data in group_records(entry).items()
+               if data["kind"] in {"ring", "conference"}}
     future = {identity: {**data, 'members': list(group_members(hass, entry, data))} for identity, data in records.items()}
     prospective = SimpleNamespace(data={**entry.data, CONF_PHONEBOOK_CONTACTS: contacts},
         options=entry.options, subentries=entry.subentries, runtime_data=getattr(entry, 'runtime_data', None))
-    for target, names in commands:
+    for command in commands:
+        kind, target, names = ("ring", *command) if len(command) == 2 else command
+        if kind not in {"ring", "conference"}:
+            raise ValueError("Contact declarations support ring and conference groups")
         if not target:
             raise ValueError('A group contact needs a public number, SIP address or name')
-        wanted = {normalize_roster_key(name): name for name in membership_names('ring_group', names)}
-        occupied = {normalize_roster_key(data['name']) for data in future.values()}
+        field = "conference_group" if kind == "conference" else "ring_group"
+        wanted = {normalize_roster_key(name): name for name in membership_names(field, names)}
+        occupied = {normalize_roster_key(data['name']): data["kind"] for data in future.values()}
         for identity, data in tuple(future.items()):
+            if data["kind"] != kind:
+                continue
             members = list(data.get('members', ()))
             if normalize_roster_key(data['name']) in wanted:
                 if target not in members:
@@ -127,11 +136,14 @@ def prepare_contact_group_commands(hass, entry, commands, *, contacts):
             future[identity] = normalize_group_data({**data, 'members': members}, identity=identity)
         for key, name in wanted.items():
             if key in occupied:
+                if occupied[key] != kind:
+                    raise ValueError("The name already belongs to another group type")
                 continue
-            data = normalize_group_data({'kind': 'ring', 'name': name, 'origin': 'auto', 'members': [target]})
+            data = normalize_group_data({'kind': kind, 'name': name,
+                'origin': 'manual' if kind == 'conference' else 'auto', 'members': [target]})
             validate_group_namespace(hass, prospective, data)
             future[data['group_id']] = data
-    rows = {row.data['group_id']: row for row in group_subentries(entry) if row.data.get('kind') == 'ring'}
+    rows = {row.data['group_id']: row for row in group_subentries(entry) if row.data.get('kind') in {'ring', 'conference'}}
     updates, creations = [], []
     for identity, data in future.items():
         if identity in rows:
@@ -174,7 +186,7 @@ def validate_group_namespace(hass, entry, data, *, exclude=""):
         if wanted & mapping_route_aliases(item):
             raise ValueError("The name or extension already belongs to another destination")
         conference = str(item.get("conference_group") or (item.get("metadata") or {}).get("conference_group") or "")
-        if wanted & normalized_aliases(conference.split(",")):
+        if data["kind"] != "conference" and wanted & normalized_aliases(conference.split(",")):
             raise ValueError("The group conflicts with an existing conference")
 
 
@@ -184,9 +196,11 @@ def reconcile_group_records(hass, entry, *, replaced=()):
     from ...pbx.account.membership import GROUP_MEMBERSHIP_VERSION
 
     migrating = entry.data.get(GROUP_MEMBERSHIP_VERSION) != 1
-    memberships = legacy_phone_memberships if migrating else iter_phone_memberships
+    conference_migrating = entry.data.get(CONFERENCE_MEMBERSHIP_VERSION) != 1
     declared = {}
-    for kind in ("queue", "ring"):
+    for kind in ("queue", "ring", "conference"):
+        memberships = (legacy_phone_memberships if (conference_migrating if kind == "conference" else migrating)
+                       else iter_phone_memberships)
         for endpoint_id, names in memberships(hass, entry, kind):
             for name in names:
                 if (kind, normalize_roster_key(name)) in replaced:
@@ -194,26 +208,28 @@ def reconcile_group_records(hass, entry, *, replaced=()):
                 group = declared.setdefault((kind, normalize_roster_key(name)), [name, []])
                 if endpoint_id not in group[1]:
                     group[1].append(endpoint_id)
-    if migrating:
+    if migrating or conference_migrating:
         from .contact_config import contact_dicts
         from ...pbx.account.membership import membership_names
         for contact in contact_dicts(entry):
             metadata = contact.get('metadata') or {}
-            target = contact_group_destination(contact)
-            if not target:
-                continue
-            for name in membership_names('ring_group', metadata.get('ring_group')):
-                key = ('ring', normalize_roster_key(name))
-                if key in replaced:
+            for kind, field, target in (("ring", "ring_group", contact_group_destination(contact)),
+                                       ("conference", "conference_group", str(contact.get("id") or contact.get("name") or ""))):
+                if not target or not (conference_migrating if kind == "conference" else migrating):
                     continue
-                group = declared.setdefault(key, [name, []])
-                if target not in group[1]:
-                    group[1].append(target)
+                for name in membership_names(field, metadata.get(field)):
+                    key = (kind, normalize_roster_key(name))
+                    if key in replaced:
+                        continue
+                    group = declared.setdefault(key, [name, []])
+                    if target not in group[1]:
+                        group[1].append(target)
     records = group_records(entry)
     conflicts = []
     for item in tuple(group_subentries(entry)):
         if "members" in item.data:
-            extra = declared.get((item.data['kind'], normalize_roster_key(item.data['name'])), ('', []))[1] if migrating else ()
+            upgrading = conference_migrating if item.data["kind"] == "conference" else migrating
+            extra = declared.get((item.data['kind'], normalize_roster_key(item.data['name'])), ('', []))[1] if upgrading else ()
             members = list(dict.fromkeys((*item.data['members'], *extra)))
             if members != item.data['members']:
                 hass.config_entries.async_update_subentry(entry, item, data={**item.data, 'members': members})
@@ -230,7 +246,7 @@ def reconcile_group_records(hass, entry, *, replaced=()):
         if not key or (kind, key) in occupied:
             continue
         try:
-            data = normalize_group_data({"kind": kind, "name": name, "origin": "auto", "members": members,
+            data = normalize_group_data({"kind": kind, "name": name, "origin": "manual" if kind == "conference" else "auto", "members": members,
                                          "extension": name if name.isascii() and name.isdigit() else ""})
             validate_group_namespace(hass, entry, data)
         except ValueError as error:
@@ -260,6 +276,8 @@ def reconcile_group_records(hass, entry, *, replaced=()):
                 (contact.get('metadata') or {}).items() if key != 'ring_group'}}
                 if isinstance(contact, dict) else contact for contact in data[CONF_PHONEBOOK_CONTACTS]]
         hass.config_entries.async_update_entry(entry, data=data)
+    if conference_migrating and not conflicts:
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONFERENCE_MEMBERSHIP_VERSION: 1})
     from homeassistant.helpers import issue_registry as ir
     from .const import DOMAIN
     if conflicts:
@@ -281,18 +299,30 @@ def sync_group_devices(hass, entry):
     for item in group_subentries(entry):
         devices.async_get_or_create(config_entry_id=entry.entry_id, config_subentry_id=item.subentry_id,
             identifiers={(DOMAIN, f"group:{item.data['group_id']}")}, name=item.title,
-            manufacturer="VoIP Stack", model="Call queue" if item.data["kind"] == "queue" else "Ring group",
+            manufacturer="VoIP Stack", model={"queue": "Call queue", "ring": "Ring group", "conference": "Conference group"}[item.data["kind"]],
             entry_type=dr.DeviceEntryType.SERVICE)
 
 
 def group_roster_entries(hass, entry):
-    for identity, data in group_records(entry, "ring").items():
+    from .account_records import phone_subentries, phone_endpoint_id
+    from .contact_config import contact_dicts
+
+    ringing = {phone_endpoint_id(row) for row in phone_subentries(entry) if row.data.get("conference_ring")}
+    ringing.update(str(row.get("id") or row.get("name") or "") for row in contact_dicts(entry)
+                   if (row.get("metadata") or {}).get("conference_ring"))
+    for identity, data in group_records(entry).items():
+        if data["kind"] not in {"ring", "conference"}:
+            continue
+        kind = GroupKind(data["kind"])
+        members = tuple(group_members(hass, entry, data))
         yield RosterEntry(id=data["name"], name=data["name"], extension=data.get("extension", ""),
             ha_bridge=True, enabled=bool(data.get("enabled", True)),
-            group=GroupDestination(GroupKind.RING, tuple(group_members(hass, entry, data)), identity=identity),
-            metadata={"endpoint_id": f"group:ring:{identity}", "endpoint_kind": "group",
-                      "ring_policy": dict(data.get("policy", {})),
-                      "fallback_destination": str(data.get("fallback") or ""), "auto": data.get("origin") == "auto"})
+            group=GroupDestination(kind, members, tuple(member for member in members if member in ringing)
+                                   if kind is GroupKind.CONFERENCE else (), identity=identity),
+            metadata={"endpoint_id": f"group:{kind.value}:{data['name'] if kind is GroupKind.CONFERENCE else identity}", "endpoint_kind": "group",
+                      **({"ring_policy": dict(data.get("policy", {})),
+                          "fallback_destination": str(data.get("fallback") or "")} if kind is GroupKind.RING else {}),
+                      "auto": data.get("origin") == "auto"})
 
 
 async def async_apply_group_updates(hass, entry, previous=None):
@@ -310,5 +340,25 @@ async def async_apply_group_updates(hass, entry, previous=None):
         data = normalize_group_data(data, identity=data.get("group_id", item.subentry_id),
                                     legacy_policy=entry.version < 7 or entry.minor_version < 7)
         hass.config_entries.async_update_subentry(entry, item, data=data)
+    rewrite_conference_references(hass, entry, previous or {})
     reconcile_group_records(hass, entry, replaced=replaced)
     sync_group_membership_projection(hass, entry)
+
+
+def rewrite_conference_references(hass, entry, previous):
+    """Keep compatible account/contact CSV references attached to a renamed group."""
+    from ...pbx.account.membership import membership_names
+    from .group_memberships import update_conference_csv
+
+    current = group_records(entry, "conference")
+    changed = {normalize_roster_key(record["name"]): current[identity]["name"] if identity in current else ""
+               for identity, record in previous.items() if record["kind"] == "conference"
+               and (identity not in current or current[identity]["name"] != record["name"])}
+    if not changed:
+        return
+    def renamed(_identity, previous):
+        names = membership_names("conference_group", previous)
+        rewritten = tuple(dict.fromkeys(value for name in names
+                          if (value := changed.get(normalize_roster_key(name), name))))
+        return previous if rewritten == names else ", ".join(rewritten)
+    update_conference_csv(hass, entry, renamed)

@@ -62,9 +62,6 @@ substitutions:
       buffers_in_psram: true
       id: phone
       extension: '101'
-      conference_groups: CG Casa
-      conference_ring: false
-      ring_groups: RG Casa
       audio:
         codecs:
           - codec: pcm

@@ -121,7 +121,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             self._kind = user_input["kind"]
             return await self.async_step_group()
         return self.async_show_form(step_id="user", data_schema=vol.Schema({
-            vol.Required("kind", default="ring"): SelectSelector({"options": ["ring", "queue"], "translation_key": "group_kind"})}))
+            vol.Required("kind", default="ring"): SelectSelector({"options": ["ring", "queue", "conference"], "translation_key": "group_kind"})}))
 
     async def async_step_group(self, user_input=None):
         entry = self._get_entry()
@@ -140,14 +140,14 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             values.update(user_input)
             try:
                 selected = selected_members(self.hass, entry, user_input.get("members", member_rows(members, device_refs)),
-                    device_refs, allow_destinations=self._kind == "ring", previous=members)
+                    device_refs, allow_destinations=self._kind != "queue", previous=members)
                 policy_fields = (("max_waiting", "max_wait", "ring_timeout", "no_agent_wait", "retry_delay", "wrap_up",
                     "fallback", "strategy", "auto_pause_after", "fallback_full", "fallback_timeout", "fallback_no_agents",
                     "fallback_disabled", "fallback_removed") if self._kind == "queue" else
-                    ("strategy", "overall_timeout", "step_timeout"))
+                    ("strategy", "overall_timeout", "step_timeout") if self._kind == "ring" else ())
                 policy = {**previous.get("policy", {}), **{key: values[key] for key in policy_fields if key in values}}
                 timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"
-                if user_input.get("inherit_ringing_timeout") is True:
+                if self._kind != "conference" and user_input.get("inherit_ringing_timeout") is True:
                     policy[timeout_key] = None
                 if self._kind == "queue":
                     for integer in ("max_waiting", "auto_pause_after"):
@@ -177,16 +177,17 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             vol.Optional("extension", default=values.get("extension", "")): TextSelector(),
             vol.Required("members", default=values.get("members") if user_input is not None and "members" in user_input
                          else member_rows(members, device_refs)): ordered_members_selector(self.hass, device_refs, options,
-                             allow_destinations=self._kind == "ring", previous=members),
+                             allow_destinations=self._kind != "queue", previous=members),
             vol.Required("enabled", default=values.get("enabled", True)): BooleanSelector(),
             vol.Required("keep_empty", default=values.get("origin") != "auto"): BooleanSelector(),
         }
         timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"
-        fields[vol.Required("inherit_ringing_timeout", default=values.get("inherit_ringing_timeout", values.get(timeout_key) is None))] = BooleanSelector()
-        fields[visible_required(timeout_key,
-                default=values.get(timeout_key) if values.get(timeout_key) is not None else entry.data.get("default_ringing_timeout", 0),
-                visible={"field": "inherit_ringing_timeout", "value": False})] = NumberSelector({
-                    "min": 0, "max": 3600, "step": 0.1, "unit_of_measurement": "s", "mode": "box"})
+        if self._kind != "conference":
+            fields[vol.Required("inherit_ringing_timeout", default=values.get("inherit_ringing_timeout", values.get(timeout_key) is None))] = BooleanSelector()
+            fields[visible_required(timeout_key,
+                    default=values.get(timeout_key) if values.get(timeout_key) is not None else entry.data.get("default_ringing_timeout", 0),
+                    visible={"field": "inherit_ringing_timeout", "value": False})] = NumberSelector({
+                        "min": 0, "max": 3600, "step": 0.1, "unit_of_measurement": "s", "mode": "box"})
         if self._kind == "ring":
             fields[vol.Required("strategy", default=values.get("strategy", "parallel"))] = SelectSelector({
                 "options": ["parallel", "sequential"], "translation_key": "ring_strategy"})
@@ -195,7 +196,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                     "min": 0.1, "max": maximum, "step": 0.1, "unit_of_measurement": "s", "mode": "box"})
             fields[vol.Optional("fallback", default=values.get("fallback", ""))] = SelectSelector({
                 "options": options, "custom_value": True, "mode": "dropdown"})
-        else:
+        elif self._kind == "queue":
             for key, default, minimum, maximum in (
                 ("max_waiting", 10, 1, 64), ("max_wait", 60, *QUEUE_DURATION_LIMITS["max_wait"]),
                 ("no_agent_wait", 1, 0, 120), ("retry_delay", 1, 0.1, 120), ("wrap_up", 0, 0, 3600)):

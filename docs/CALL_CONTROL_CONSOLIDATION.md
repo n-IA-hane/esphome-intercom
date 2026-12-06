@@ -7,7 +7,7 @@ executed on it, including independent-peer and browser cases that could not run.
 
 ## Authority is an object belonging to the existing session
 
-`EndpointCallSession` remains the conversation owner. Its `control` is a revocable
+`CallSession` in [`pbx/call/session.py`](../custom_components/voip_stack/pbx/call/session.py) remains the conversation owner. Its `control` is a revocable
 operation authority, not a second call registry or lifecycle. A concrete local
 application binds to that authority. Handoffs save and restore the exact control
 object along with the participant graph, media attachments, claims and state.
@@ -17,10 +17,9 @@ identity afterwards. Two applications of the same kind do not share authority.
 Restoring a previous application after failed publication restores its original
 authority; changing a descriptive label cannot substitute for that restoration.
 
-`owner` remains a compatibility/diagnostic description. The registry still accepts
-legacy label preconditions at its compatibility boundary. Production operations
-use `expected_control` or `CallPrecondition.capture`; feature code must not
-select behavior by comparing owner labels. The global architecture test rejects
+`owner` remains a compatibility/diagnostic description. Production operations
+use `expected_control` or `CallPrecondition.capture` from `pbx/call/snapshots.py`;
+feature code must not select behavior by comparing owner labels. The global architecture test rejects
 new such comparisons, including in newly added modules.
 
 A session observation can update an admitted browser leg. It cannot create a
@@ -33,14 +32,14 @@ attachment retains control of that participant's media state.
 
 | Responsibility | Authoritative operation | Boundary-specific work |
 | --- | --- | --- |
-| Park a conversation | `parking.park_call` and `ApplicationHandoff` | Participant drivers prepare the retained SIP or browser source and retire only the leaving participant. |
-| Receive a ringing or parked call through a service | `call_pickup.run_pickup` | The receiving phone driver supplies an ordinary route offer or an offer into the existing fork. A parking slot contributes its reservation. |
-| Receive an incoming SIP pickup offer | `incoming_pickup.prepare_incoming_pickup` | One SIP answer adapter prepares the existing media connection for either a directed target or a reserved slot. |
+| Park a conversation | `pbx/park.py::park_call` and `ha/composition/participant_control.py::ApplicationHandoff` | Participant drivers prepare the retained SIP or browser source and retire only the leaving participant. |
+| Receive a ringing or parked call through a service | `pbx/pickup.py::run_pickup` | The receiving phone driver supplies an ordinary route offer or an offer into the existing fork. A parking slot contributes its reservation. |
+| Receive an incoming SIP pickup offer | `ha/sip/pickup.py::prepare_incoming_pickup` | One SIP answer adapter prepares the existing media connection for either a directed target or a reserved slot. |
 | Admit and settle pickup ownership | `PickupClaim.install`, `require_current`, `complete`, `release` | Shared by service offers and incoming SIP offers; a slot lease is a reservation, not another call authority. |
-| Transfer an established participant locally | `RetainedTransfer.run` | Retained-source drivers stage and restore their own membership; the forward operation owns destination routing. |
-| Delegate a SIP transfer | `SipTransferPeer` and `SipLegControl` | Exact live leg, wire identity, dialog direction, URI and REFER transport stay inside the signaling boundary. |
-| Record current audio | `CallControl.recording_observer` | The participant driver attaches a tap to the committed connection; it does not allocate another receiver. |
-| Forward through a public phone service | `async_forward_phone_call` | Existing phone adapters translate the selected phone's authorization and active-call selection. |
+| Transfer an established participant locally | `pbx/transfer.py::blind_transfer` and `attended_transfer` | Retained-source drivers stage and restore their own membership; the forward operation owns destination routing. |
+| Delegate a SIP transfer | `drivers/sip/transfer.py` and `drivers/sip/sip_leg_control.py::SipLegControl` | Exact live leg, wire identity, dialog direction, URI and REFER transport stay inside the signaling boundary. |
+| Record current audio | `pbx/bridge/recording.py::recording_connection` | The participant driver attaches a tap to the committed connection; it does not allocate another receiver. |
+| Forward through a public phone service | `ha/services/softphone_forward.py::async_forward_phone_call` | Existing phone adapters translate the selected phone's authorization and active-call selection. |
 | Compose destination offers | Existing account/fork and endpoint dialer | Actual HA bindings and SIP Contacts supply offers; group policy does not inspect a configured phone kind. |
 
 ## Parking is one topology operation
@@ -50,7 +49,7 @@ The three former topology implementations, `park_local_browser_call`,
 command selects the leaving participant and slot. The common operation prepares
 replacement media, commits one `SessionHandoff`, attaches `ParkingCall`, and then
 drains the retired transport. SIP caller/callee differences remain in participant
-and signaling drivers. `parking.py` does not choose client/server, reconstruct
+and signaling drivers. `pbx/park.py` does not choose client/server, reconstruct
 role-dependent dialog addresses, or manage independent media sequences.
 
 The retained participant is not redialled. Its existing leg, signaling identity,
@@ -108,11 +107,12 @@ the public Home Assistant call service for both local and SIP destinations.
 
 ## Transfer and permanent legs
 
-`browser_transfer.py`, `call_transfer.py` and `parking.py` cannot read a driver's
-client/server/dialog/URI internals. `SipTransferPeer` captures the actual retained
-leg and authority and provides operations for target resolution, admission,
-retained-source preparation and REFER. `SipLegControl` owns the native signaling
-and retirement differences. Both use the same REFER sender.
+`pbx/transfer.py` and `pbx/park.py` operate on permanent participants and their
+prepared connection contracts. `drivers/sip/transfer.py` resolves REFER and
+Replaces against the actual SIP participants; `SipLegControl` owns their native
+signaling and retirement. Retained media negotiation belongs to
+`drivers/sip/retained_offer.py`, and HA composition supplies routing ports without
+creating another conversation owner.
 
 The temporary command adapter does not store call state or register another
 call. Its validity is the existing session token, current control, permanent leg

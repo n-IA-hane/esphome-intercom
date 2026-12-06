@@ -227,8 +227,10 @@ and TLS trunks keep their configured transport. [Transport diagnostics](troubles
 ### Route incoming calls to a particular phone
 
 Select the receiving phone under **Incoming call destination**, for example
-`Bedroom`. The selector includes native VoIP Stack devices and their entities,
-as well as configured phone and contact names. You can also enter a group,
+`Bedroom`. The selector lists callable accounts, contacts and groups once,
+using their names. Phone settings such as DND switches are not destinations.
+An Automation contact such as `Welcome` is a callable destination too.
+You can also enter a group,
 extension, account name or SIP URI manually. Select the actual Home Assistant
 account by its displayed name, rather than entering the legacy `HA` alias. A
 new trunk proposes the preferred HA account when one is configured. Keep that

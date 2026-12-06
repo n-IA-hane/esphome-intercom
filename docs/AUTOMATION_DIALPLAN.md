@@ -60,6 +60,8 @@ alone does not take ownership or disable the phone's normal fallback.
 | Allow or block trunk calls for one phone | [External call access](#control-external-calls-per-phone) |
 | Act on a key during a conversation | [In-call DTMF](#dtmf-during-a-connected-call) |
 | Answer or decline from a phone notification | [Actionable notification](#actionable-doorbell-notification) |
+| Read a new voicemail as text | [Native transcription and notification](#turn-a-saved-voicemail-into-a-notification) |
+| Observe a phone, mailbox or completed pickup | [Phone and mailbox observations](#phone-and-mailbox-observations) |
 | Understand failures, time limits and multiple callers | [Call behavior](#what-happens-to-the-call) and [troubleshooting](#test-and-troubleshoot-your-automation) |
 
 ## Contacts and phones have different jobs
@@ -70,9 +72,10 @@ alone does not take ownership or disable the phone's normal fallback.
 | Ordinary contact | A saved destination, such as an external number or SIP address | Mobile number, reception desk |
 | Automation contact | A named service whose call is handled by an HA automation | Welcome, Opening hours, Visitor menu |
 
-Use **Add phone** for a phone. Use **Add contact > Automation** for a greeting
-or menu. An Automation contact does not create a pretend phone device or phone
-entities in HA. It appears in the central phonebook so it can be called.
+Use **Add SIP account** for a phone identity. Use **Add contact > Automation**
+for a greeting or menu. An Automation contact has its own HA device and Call
+event entity and appears in the central phonebook as a callable service. It
+supplies no physical microphone or speaker.
 
 Creating the contact does not create an automation. The contact makes the
 service callable; the automation defines what that service does. A numeric
@@ -366,6 +369,10 @@ use a direct script action for a greeting-and-forward sequence.
 | `voip_stack.call_connected` | The call becomes connected | Caller, destination, origin |
 | `voip_stack.call_ended` | The call ends | Destination, outcome and optional reason |
 | `voip_stack.dtmf_received` | A caller or called party presses a key | Caller, destination, key and source side |
+| `voip_stack.call_picked_up` | A pickup has committed to its receiving participant | Caller, destination and account filters |
+| `voip_stack.phone_state_changed` | The selected phone's committed state changes | Phone, optional From and To |
+| `voip_stack.mailbox_changed` | The selected phone's mailbox counts or settings change | Phone |
+| `voip_stack.voicemail_received` | A saved voicemail recording is ready | Optional Mailbox |
 
 The initial routing trigger is for a quick decision. A matching native trigger
 activates the existing decision window automatically; new automations do not
@@ -387,6 +394,9 @@ also offers conditions for the triggering call:
 | Call is from | Choose a branch for local calls or calls from a trunk |
 | Phone is available | Check a named phone's availability, DND setting and whether it already has a call |
 | Caller keypad input matches | Choose a menu branch after Wait for keypad input |
+| Phone is in state | Read the selected phone's current state |
+| Phone has a ringing call | Check whether a call is available for pickup |
+| Phone has voicemail | Check for unread messages, or all messages when Unread only is off |
 
 Caller, Destination and Call origin can usually be set directly in the trigger.
 Use a condition when you need to choose between actions inside an execution.
@@ -429,16 +439,81 @@ checks the collected number independently of its completion status, so both
 status. Existing conditions that omit Result still default to Digits received.
 
 Phone availability is different from browser media readiness and a no-answer
-timer. In the preview, an enabled browser phone remains logically available
-while its frontend is closed. The availability condition does not prove that
-its browser can play or capture audio. Use a no-answer trigger to allow time
-for a receiving client to answer before forwarding; see
+timer. An enabled account needs a valid SIP registration or a live associated
+HA document. A saved card selection alone does not keep a closed browser
+available. Availability does not prove that the receiving browser can play or
+capture audio. A present client that does not answer reaches the no-answer
+policy; an account with no receiving client follows its unavailable policy. See
 [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
 For a keypad menu, select the input result and the key to match. This condition
 matches key `1` received by the preceding input-wait action:
 
 ![Keypad condition matching a received digit one](images/automation-keypad-condition.png)
+
+## Phone and mailbox observations
+
+Use **Phone state changed** for a selected phone's transitions between `idle`,
+`unavailable`, `calling`, `ringing`, `in_call` and `held`. **From** and **To** are
+optional filters. The native trigger is `voip_stack.phone_state_changed` with
+`options.phone`, plus optional `options.from` and `options.to`.
+
+**Phone mailbox changed**, `voip_stack.mailbox_changed`, also selects
+`options.phone`. It observes the mailbox projection, including messages read or
+deleted; it does not mean that a new recording arrived. Both triggers expose
+`trigger.phone` and `trigger.previous`. A phone-state transition can also carry
+`trigger.call` for that occurrence. Availability changes can have no call, and a
+mailbox observation does not take control of an unrelated active conversation.
+
+**Call picked up**, `voip_stack.call_picked_up`, describes a successful committed
+pickup. It exposes the ordinary call-trigger fields under `trigger.call` and
+uses their caller/destination/account filters. A pickup request or a recovering
+phone merely ringing has not completed that occurrence.
+
+The native conditions `voip_stack.is_phone_state` and
+`voip_stack.has_ringing_call` take `options.phone`; the first also requires
+`options.state`. `voip_stack.has_voicemail` takes `options.phone` and an optional
+`options.unread_only`, which defaults to `true`. These conditions read existing
+state and allocate no call or media. Use **Phone is available** when availability,
+DND and busy policy are the question, rather than testing only a state label.
+
+For a complete editor walkthrough that picks up the triggering ringing call,
+see [recover a ringing call](USER_GUIDE.md#recover-a-ringing-call-from-an-automation).
+For a newly saved recording use **Voicemail received** and the recipe below.
+
+## Turn a saved voicemail into a notification
+
+Enable the receiving phone's mailbox and its desired no-answer rule first.
+Configure an HA speech-to-text provider and choose a supported language. The
+provider must accept the integration's 16 kHz, mono, 16-bit PCM transcription
+stream; a configured TTS voice alone is not an STT provider.
+
+In the ordinary automation editor:
+
+1. Choose **Voicemail received**. Leave **Mailbox** empty for all mailboxes or
+   select the intended SIP account.
+2. Add **Transcribe voicemail**, select the installed **Speech-to-text entity**
+   and its **Language**, and set the action's response variable to `transcript`.
+   Leave Mailbox and Message ID unset: the trigger already selects that saved
+   message for this execution.
+3. Add **Persistent notification: Create**. Use `{{ transcript.text }}` as the
+   message and, optionally, `Voicemail from {{ transcript.caller }}` as its title.
+4. Use **Parallel** mode when separate messages may be processed together.
+   Test by leaving a voicemail; **Run actions** has no received-message context.
+
+**Voicemail received** runs after the archive writer has finalized the recording.
+`trigger.voicemail` contains `mailbox_id`, `message_id`, `caller`, `duration`,
+`partial`, `file_path` and `media_source_id`. It has no ready-made transcript.
+The Transcribe action returns `text`, `language`, `caller`, `mailbox_id` and
+`message_id` only after the selected provider finishes successfully. Concurrent
+triggered executions keep their own message selection.
+
+The recording and unread status remain unchanged. An unavailable or incompatible
+provider, an unsupported language, timeout or provider failure produces an action
+error while preserving the message. An independently run transcription must
+select both Mailbox and Message ID. The [complete YAML and provider requirements](VOICEMAIL.md#optional-transcription)
+use the same native trigger and action; no separate event listener or transcript
+store is needed.
 
 ## Understand the time limits
 

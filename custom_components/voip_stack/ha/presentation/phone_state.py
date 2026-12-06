@@ -149,6 +149,8 @@ def _phone_projection(hass, runtime, endpoint, dialogs, paging):
         "dnd": endpoint.dnd,
         "queues": list(endpoint.queues),
         "ring_group": endpoint.ring_group,
+        "conference_group": endpoint.conference_group,
+        "conference_ring": endpoint.conference_ring,
         **({"paging_groups": list(paging.get(endpoint.endpoint_id, ()))} if paging is not None else {}),
         "queue_states": (runtime.queues.phone_summary(endpoint.endpoint_id)
                          if getattr(runtime, "queues", None) is not None else []),

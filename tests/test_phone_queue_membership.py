@@ -67,18 +67,19 @@ def test_memberships_include_offline_phones_and_retained_native_config(monkeypat
         "browser:one": ("Support",), "esp_84c7bb000001": ("700",), "direct": ("Support",)}
 
 
-def test_pending_and_reconnect_snapshots_cannot_restore_removed_memberships():
-    module = _load("pbx.account.membership")
-    record = {"queues": [], "membership_pending": {"queues": ""},
-              "membership_observed": {"queues": "Old"}}
-    stale = module.observe_native_membership(record, "queues", "Old", allow_change=True)
-    assert stale["queues"] == () and stale["membership_pending"] == {"queues": ""}
-    confirmed = module.observe_native_membership(stale, "queues", "")
-    assert confirmed["membership_pending"] == {}
-    reconnect = module.observe_native_membership(confirmed, "queues", "Old")
-    assert reconnect["queues"] == () and reconnect["membership_pending"] == {"queues": ""}
-    live = module.observe_native_membership(confirmed, "queues", "New local", allow_change=True)
-    assert live["queues"] == ("New local",) and live["membership_pending"] == {}
+def test_saved_firmware_tracking_cannot_override_the_native_group_owner():
+    managed = _load("ha.configuration.managed_phones")
+    account = SimpleNamespace(subentry_type="phone", unique_id="phone:desk", title="Desk", data={
+        "kind": "sip_account", "managed_esphome": True, "device_id": "esp", "origin_entry_id": "native",
+        "mac": "84c7bb000001", "username": "desk", "password": "fixture-password",
+        "queues": ["Firmware only"], "membership_pending": {"queues": "Firmware only"},
+        "membership_observed": {"queues": "Old"}})
+    group = SimpleNamespace(subentry_type="group", subentry_id="group", data={
+        "group_id": "group", "kind": "queue", "name": "HA group", "members": ["desk"]})
+    entry = SimpleNamespace(data={"group_membership_version": 1}, subentries={"phone": account, "group": group})
+    phone = managed.managed_records(entry)["esp"]
+    assert phone.queues == ("HA group",)
+    assert "membership_pending" not in phone.record() and "membership_observed" not in phone.record()
 
 
 def test_existing_long_ring_declarations_keep_255_byte_text_contract(monkeypatch):

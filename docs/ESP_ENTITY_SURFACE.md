@@ -1,8 +1,8 @@
 # ESP phones and Home Assistant
 
 Starting with 2026.10.0, the VoIP component supplies its Home Assistant
-interface directly. No VoIP HA package is required. Compile with **ESPHome
-2026.10.0 or newer**.
+interface directly. No VoIP HA package is required. Maintained preview recipes
+use **ESPHome 2026.11.1** with their coordinated component sources.
 
 Keep your board's network, microphone and/or speaker configuration. Add the
 native API option below alongside any existing API encryption settings:
@@ -55,7 +55,15 @@ selection or the IDs needed to connect other components.
 When the native API is present, `voip_stack` creates **VoIP State**,
 **VoIP Caller**, **VoIP Destination**, **VoIP Last
 Reason** and **VoIP Contacts** entities. It also exposes
-extension, ring/conference groups and the conference-ring switch.
+the local extension alias. Group memberships and conference ringing belong
+to the HA phone account and use its existing group selectors. Create a group
+with **Add group** before selecting it. Changes require no ESP upload.
+
+Firmware `ring_groups`, `queues`, `conference_groups`, `conference_ring` and
+the corresponding native group text/switch entities are retired. HA imports
+existing memberships once; it then ignores group reports from old firmware.
+Remove these options from custom firmware YAML before rebuilding. SIP calls,
+LDAP/BLF, native Call controls, Assist and diagnostics remain available.
 
 The HA integration uses `voip_state` to discover the associated ESPHome hardware,
 including while offline. The configured SIP account supplies phone identity;
@@ -99,9 +107,10 @@ IP changes are reflected by the ESPHome owner and current SIP Contact bindings.
 
 A VoIP Stack account uses its literal SIP username. Its ESPHome hardware device
 is an association for provisioning and native controls, not another SIP
-identity. An automatically named managed account follows an effective ESPHome
-name change when idle, preserving its password and HA identity. An explicitly
-edited SIP username is retained. See [account naming](ESP_REGISTRATION.md#how-the-esp-gets-its-sip-username).
+identity. Existing account names and SIP credentials stay saved when the
+hardware is renamed. Change the account explicitly when needed; hardware
+association and native controls keep their existing identity. See
+[account naming](ESP_REGISTRATION.md#how-the-esp-gets-its-sip-username).
 
 A phone registered only with another PBX remains an external SIP contact unless
 an account is explicitly configured for it in VoIP Stack. For an explicit
@@ -150,8 +159,9 @@ voip_stack:
 
 Static contacts, direct SIP calling and manually configured registered
 accounts remain available when compiled. Disabling this interface does not
-disable SIP or RTP. Enabling it does not force calls through HA:
-`use_ha_as_first_contact` remains a separate routing preference.
+disable SIP or RTP. Enabling it does not force calls through HA. The optional `initial_contact`
+selects an ordinary username, number or SIP URI; leaving it empty selects the
+first alphabetical contact. Remove the retired `use_ha_as_first_contact` option.
 
 Device packages select optional `directory`, `blf` and `mwi` features separately.
 For manual account capacity, line selection and saved overrides, see
@@ -162,14 +172,14 @@ adapter does not reconfigure those independent providers.
 ## Migrating an existing phone
 
 Update the Home Assistant integration and rebuild the ESP with the coordinated
-maintained firmware. Start from an updated [maintained device YAML](../yamls)
+maintained firmware. Start from an updated [maintained device YAML](../yamls/README.md)
 and retain the board, audio, display and ringtone configuration. Remove any
 include of the deleted `voip/phonebook_subscribe.yaml` package.
 
 Native phone controls require `custom_services: true` in the existing `api:`
 block. Maintained profiles already select the native interface. Full-profile
-runtime connectivity uses `runtime/ha_connectivity.yaml`; optional diagnostic
-API actions use `diagnostics/runtime.yaml`.
+runtime connectivity uses [`packages/runtime/ha_connectivity.yaml`](../packages/runtime/ha_connectivity.yaml);
+optional diagnostic API actions use [`packages/diagnostics/runtime.yaml`](../packages/diagnostics/runtime.yaml).
 
 After rebuilding and installing the coordinated firmware, verify the native
 account association, SIP registration, LDAP contacts, calling and hangup.

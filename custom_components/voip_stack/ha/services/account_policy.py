@@ -63,7 +63,7 @@ async def async_set_account_settings(
         CONF_PHONE_AUTO_ANSWER, CONF_PHONE_CONFERENCE_GROUP, CONF_PHONE_CONFERENCE_RING,
         CONF_PHONE_EXTENSION, CONF_PHONE_QUEUES, CONF_PHONE_RING_GROUP, CONF_PHONE_SEND_VIDEO,
     )
-    from ..presentation.browser_phone_data import _clean_endpoint_field, _clean_group_name, _endpoint_store_id
+    from ..presentation.browser_phone_data import _clean_endpoint_field, _endpoint_store_id
     from ..presentation.browser_phone_projection import _ha_softphone_state
     from ..presentation.browser_phone_runtime import _async_save_ha_softphone_store, _publish_ha_softphone_state
     from ...pbx.account.membership import normalize_phone_queues
@@ -75,9 +75,26 @@ async def async_set_account_settings(
     if queues is not None:
         updates[CONF_PHONE_QUEUES] = list(normalize_phone_queues(queues))
     if ring_group is not None:
-        updates[CONF_PHONE_RING_GROUP] = _clean_group_name(ring_group)
+        updates[CONF_PHONE_RING_GROUP] = ring_group
     if conference_group is not None:
-        updates[CONF_PHONE_CONFERENCE_GROUP] = _clean_group_name(conference_group)
+        updates[CONF_PHONE_CONFERENCE_GROUP] = conference_group
+    if any(field in updates for field in (CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP)):
+        from ..configuration.entry import config_entry
+        from ..configuration.group_records import conference_membership_text, resolve_membership_references
+
+        entry = config_entry(hass)
+        if entry is not None:
+            for field in (CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP):
+                if field in updates:
+                    updates[field] = resolve_membership_references(entry, field, updates[field])
+            if CONF_PHONE_CONFERENCE_GROUP in updates:
+                from ..configuration.phone_config import phone_subentry_by_endpoint_id
+                from ...pbx.account.membership import membership_names
+
+                row = phone_subentry_by_endpoint_id(entry, endpoint_id)
+                if row is not None:
+                    updates[CONF_PHONE_CONFERENCE_GROUP] = conference_membership_text(row.data.get(CONF_PHONE_CONFERENCE_GROUP, ""),
+                        membership_names(CONF_PHONE_CONFERENCE_GROUP, updates[CONF_PHONE_CONFERENCE_GROUP]))
     if conference_ring is not None:
         updates[CONF_PHONE_CONFERENCE_RING] = bool(conference_ring)
     if auto_answer is not None:

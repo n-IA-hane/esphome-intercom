@@ -55,7 +55,7 @@ def entry_runtime_signature(entry: ConfigEntry) -> dict:
             "esphome_phone_memberships",
             "phone_services",
             "phone_provisioning",
-            "group_membership_version", "legacy_phone_references", CONF_REGISTRAR_ENABLED,
+            "group_membership_version", "conference_membership_version", "legacy_phone_references", CONF_REGISTRAR_ENABLED,
         }
     }
 

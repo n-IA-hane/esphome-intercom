@@ -285,7 +285,7 @@ def _add_phone_subentry(
     commit_memberships: bool = True,
 ) -> ConfigSubentry:
     from .group_updates import prepare_membership_updates, apply_membership_updates
-    memberships = {field: data[field] for field in (CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES) if field in data}
+    memberships = {field: data[field] for field in (CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP) if field in data}
     legacy_identity = str(data.get(CONF_PHONE_ENDPOINT_ID) or '') if not activate_registrar else ''
     if legacy_identity:
         subentry = replace(draft or ConfigSubentry(subentry_type=PHONE_SUBENTRY_TYPE, title=title,
@@ -298,7 +298,7 @@ def _add_phone_subentry(
         validate_phone_subentry_data(entry, {**data, CONF_PHONE_ENDPOINT_ID: identity})
         prepare_membership_updates(hass, entry, {identity: memberships})
         subentry = replace(subentry, data=MappingProxyType({key: value for key, value in subentry.data.items()
-            if key not in memberships}))
+            if key not in {CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES}}))
     hass.config_entries.async_add_subentry(entry, subentry)
     if activate_registrar and memberships and commit_memberships:
         apply_membership_updates(hass, entry, {phone_endpoint_id(subentry): memberships})
@@ -885,7 +885,7 @@ def replace_sip_account_subentries(
 
     validate_sip_account_namespace(entry, wanted.values())
     from .group_updates import prepare_membership_updates, apply_membership_updates
-    memberships = {str(data[CONF_PHONE_USERNAME]): {field: data[field] for field in (CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES)
+    memberships = {str(data[CONF_PHONE_USERNAME]): {field: data[field] for field in (CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP)
         if field in data} for data in wanted.values()}
     prepare_membership_updates(hass, entry, memberships)
 
@@ -929,7 +929,8 @@ def update_phone_subentry(
     from .group_records import project_phone_memberships
     from .change_signature import camera_only_storage_change, entry_configuration_signature
     data = project_phone_memberships(entry, endpoint_id, phone_subentry_data(subentry))
-    memberships = {field: value for field, value in updates.items() if field in {CONF_PHONE_QUEUES, CONF_PHONE_RING_GROUP}}
+    memberships = {field: value for field, value in updates.items()
+                   if field in {CONF_PHONE_QUEUES, CONF_PHONE_RING_GROUP, CONF_PHONE_CONFERENCE_GROUP}}
     if CONF_PHONE_ENDPOINT_ID in updates and updates[CONF_PHONE_ENDPOINT_ID] != phone_endpoint_id(subentry):
         raise ValueError("phone endpoint identity is immutable")
     if CONF_PHONE_USERNAME in updates and updates[CONF_PHONE_USERNAME] != subentry.data.get(CONF_PHONE_USERNAME):

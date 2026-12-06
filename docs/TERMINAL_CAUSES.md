@@ -1,7 +1,7 @@
 # Terminal causes and diagnostics
 
 A conversation has one terminal decision, owned by its existing
-`EndpointCallSession`. The decision uses `TerminationIntent`; every terminal
+`CallSession`. The decision uses `TerminationIntent`; every terminal
 account projection and call event reports that decision's canonical `reason`
 and `terminal_reason`. Feature display data cannot replace the committed cause.
 
@@ -13,7 +13,8 @@ not new public terminal causes.
 
 ## Vocabulary
 
-The authoritative vocabulary is the `TerminalReason` enum in `fsm.py`.
+The authoritative vocabulary is the `TerminalReason` enum in
+[`pbx/call/causes.py`](../custom_components/voip_stack/pbx/call/causes.py).
 
 | Cause family | Canonical values | Meaning |
 | --- | --- | --- |

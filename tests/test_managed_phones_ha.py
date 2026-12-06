@@ -308,21 +308,21 @@ async def test_provisioning_state_listener_is_indexed_and_tracks_registry_change
     await lab.hass.async_block_till_done()
     assert seen == []
     registry = er.async_get(lab.hass)
-    entity = registry.async_get_or_create("text", "esphome", "84c7bb000001-voip_queues",
+    entity = registry.async_get_or_create("sensor", "esphome", "84c7bb000001-voip_state",
         config_entry=lab.native, device_id=lab.device.id)
     await lab.hass.async_block_till_done()
-    lab.hass.states.async_set(entity.entity_id, "Reception")
+    lab.hass.states.async_set(entity.entity_id, "ringing")
     await lab.hass.async_block_till_done()
     assert seen == [entity.entity_id]
-    registry.async_update_entity(entity.entity_id, new_entity_id="text.renamed_queues")
+    registry.async_update_entity(entity.entity_id, new_entity_id="sensor.renamed_phone_state")
     await lab.hass.async_block_till_done()
     lab.hass.states.async_set(entity.entity_id, "Old identity")
-    lab.hass.states.async_set("text.renamed_queues", "Kitchen")
+    lab.hass.states.async_set("sensor.renamed_phone_state", "in_call")
     await lab.hass.async_block_till_done()
-    assert seen == [entity.entity_id, "text.renamed_queues"]
-    registry.async_remove("text.renamed_queues")
+    assert seen == [entity.entity_id, "sensor.renamed_phone_state"]
+    registry.async_remove("sensor.renamed_phone_state")
     await lab.hass.async_block_till_done()
-    lab.hass.states.async_set("text.renamed_queues", "Removed")
+    lab.hass.states.async_set("sensor.renamed_phone_state", "Removed")
     await lab.hass.async_block_till_done()
     assert len(seen) == 2
     await lab.controller.async_close()
@@ -731,7 +731,7 @@ async def test_queue_declaration_changes_preserve_native_delivery_and_unknown_ca
     assert lab.sent == sent
 
 
-async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_live_edits(managed):
+async def test_offline_ha_membership_ignores_retired_firmware_delivery_and_live_edits(managed):
     from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
     lab = managed
     await lab.controller.async_sync()
@@ -755,23 +755,23 @@ async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_l
     set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, "queues", [])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ()
-    assert phone_record(lab).membership_pending == {}
+    assert "membership_pending" not in phone_record(lab).record()
     assert not delivered
     lab.native.runtime_data.available = True
     lab.native.runtime_data.client.is_connected = True
     lab.hass.states.async_set(entity.entity_id, "Old")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ()
-    assert delivered == [{"entity_id": entity.entity_id, "value": ""}]
+    assert not delivered
     lab.hass.states.async_set(entity.entity_id, "")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
-    assert phone_record(lab).membership_pending == {}
+    assert "membership_pending" not in phone_record(lab).record()
     lab.hass.states.async_set(entity.entity_id, "unavailable")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     lab.hass.states.async_set(entity.entity_id, "Old")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ()
-    assert len(delivered) == 2
+    assert not delivered
     lab.hass.states.async_set(entity.entity_id, "")
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     lab.hass.states.async_set(entity.entity_id, "New local")
@@ -780,7 +780,7 @@ async def test_offline_desired_membership_survives_stale_reconnect_and_accepts_l
     set_phone_memberships(lab.hass, lab.entry, phone.endpoint_id, 'queues', ['New local'])
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     assert phone_record(lab).queues == ("New local",)
-    assert phone_record(lab).membership_pending == {}
+    assert "membership_pending" not in phone_record(lab).record()
     assert lab.sent == sent
 
 
@@ -814,7 +814,7 @@ async def test_central_group_batch_updates_browser_sip_and_offline_esp_atomicall
     assert lab.runtime.endpoints.get("browser_desk").queues == ("Renamed", "Keep")
     assert lab.runtime.endpoints.get("sip_desk").queues == ("Renamed", "Keep")
     assert phone_record(lab).queues == ("Renamed",)
-    assert phone_record(lab).membership_pending == {}
+    assert "membership_pending" not in phone_record(lab).record()
     assert lab.runtime.endpoints.get("browser_desk").ring_group == "Renamed ring, Keep ring"
     for kind, name in (('queue', 'Renamed'), ('ring', 'Renamed ring')):
         record = next(row for row in group_records(lab.entry, kind).values() if row['name'] == name)

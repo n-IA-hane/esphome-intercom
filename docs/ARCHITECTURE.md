@@ -29,15 +29,20 @@ paging retains its separate configured permissions. See
 
 Home Assistant is more than a card backend:
 
-- HA is its own SIP softphone endpoint;
-- HA is the central phonebook/dial-plan publisher;
-- HA is a SIP router/B2BUA for logical names, numbers, bridge requests and
-  transport boundaries;
-- HA supports independently configured provider/PBX trunks, registered or static;
-- HA can optionally act as a local registrar for standard SIP endpoints such as
-  Zoiper, Linphone, baresip or pjsua;
-- HA can optionally expose one native Assist pipeline as a local phonebook
-  destination.
+- a SIP account owns one identity, extension, routing policy, mailbox and group
+  memberships; registered phones and HA browser clients can share it;
+- the registrar authenticates SIP clients, while a browser document uses its
+  signed-in HA user's permissions and contributes its own receiving presence;
+- one PBX `CallSession` owns the conversation, permanent participants, media
+  resources, generation and terminal cleanup across all participating clients;
+- the common dial plan resolves names, numbers and SIP addresses, with the SIP
+  router/B2BUA and independent registered or static trunks at its boundaries;
+- native group records own ring, queue and conference membership; paging and
+  queue applications use the same account identities and call participants;
+- one entry-owned directory feeds HA views and LDAP, while standard SIP BLF,
+  presence and MWI project the corresponding phone and mailbox state;
+- Assist, Automation contacts, voicemail and other telephone applications attach
+  to the existing call through its media and control contracts.
 
 The default install needs no user dialplan. Direct ESP calls happen when the
 phonebook has complete direct SIP endpoint data. Logical names, numeric targets
@@ -51,13 +56,13 @@ ESP voip_stack
   SIP UA + SDP offer/answer + RTP PCM + local phonebook + SipPhoneState
 
 Home Assistant voip_stack
-  HA softphone + SIP UDP/TCP endpoint + router/B2BUA + RTP relay/resampler
-  + central phonebook + optional local registrar + optional trunk client
+  SIP accounts + SIP UDP/TCP endpoint + router/B2BUA + RTP relay/resampler
+  + shared browser document/media adapters + directory + registrar/trunks
   + optional native Assist pipeline media consumer
 
 Lovelace card
   ESP mirror mode: ESPHome entities and ESP buttons
-  HA softphone mode: HA softphone snapshot, commands and browser audio socket
+  ha_softphone mode: selected SIP account, shared document runtime and browser media
 ```
 
 Component ownership:
@@ -66,9 +71,8 @@ Component ownership:
   the public ESP call state.
 - `esp_audio_stack`, native ESPHome microphone/speaker components, `esp_aec`
   and `esp_afe` own physical audio capture/playback and processing.
-- `voip_stack` owns HA-side SIP dialogs, route decisions, trunk
-  registration, local SIP endpoint registrations, HA softphone media sessions
-  and the optional Assist call adapter.
+- the HA integration owns SIP dialogs, route decisions, trunk and client
+  registrations, browser media attachments and the optional Assist call adapter.
 - Cards never own the call FSM. They render state pushed by the owner and send
   user commands back to that owner.
 
@@ -79,6 +83,10 @@ That identifier lets the protocol core correlate a logical phone, call leg and
 media owner without depending on Home Assistant Device Registry APIs. It is
 reported in runtime snapshots for diagnostics and correlation, but it is not a
 second user-selectable identity and is never stored by new card configuration.
+
+The compact card's `ha_softphone` mode remains the supported saved YAML value
+for a browser client of a SIP account. It does not create another account,
+perform SIP REGISTER or move media away from an already answering handset.
 
 ### HA runtime ownership model
 
@@ -125,17 +133,17 @@ describes which choices survive a transfer.
 | SDP interpretation | `core/sdp_document.py`, `core/sdp_parser.py` | An immutable input document retains the raw text and ordered media lines. |
 | Audio and video negotiation | `core/media/leg.py`, `core/media/negotiator.py`, `core/sdp_video.py` | One engine returns media contracts; the SIP dialog commits the selected contract. Neutral audio facts live below the engine in `core/sdp_audio_facts.py`. |
 | SDP serialization | `core/sdp_composer.py` | Offers and answers use the negotiated contracts and the existing payload order. |
-| Initial outgoing INVITE | `sip_client.py`, `sip_invite_exchange.py` | `SipCallClient` owns the socket, transaction and dialog. `InviteExchange` contains temporary request and next-hop data. |
-| Outgoing application attempt | `outbound_dial.py` | One `OutboundDial` exposes first progress and one final `DialOutcome`. Browser origination and inbound bridges can publish immediately, then join the same result asynchronously; fork candidates use the same driver through `async_dial_outbound_leg`. Policy resolves the budget; the driver enforces its absolute deadline and cancellation. Media commit requires an already accepted destination. |
-| Forwarding | `call_forwarder.py`, `forward_plan.py`, `forward_operation.py`, `forward_group.py` | The existing call session owns one forward task, staged media, rollback and cleanup. |
-| Call events | `call_events.py`, `const.py` | Call owners publish through the native HA event bus with the existing call context. |
-| Directory delivery | `phonebook_coordinator.py` | The coordinator observes the entry-owned directory and sends updates. The sensor exposes its projection. |
-| Saved dashboard associations | `ha_bindings.py`, `lovelace_adapter.py` | `HaCardBindings` owns the persistent client index. The adapter reads saved Lovelace exports, including hidden views and disconnected browsers. |
-| ESPHome account provisioning | `esphome_provisioning.py`, `esphome_native.py` | The provisioner checks its revision and borrows the MAC-verified native connection and action inventory. Ordinary user commands use public HA services. |
-| Browser audio | `voip-stack-engine.js`, `voip-stack-audio-session.js` | The engine owns the call and socket; `BrowserAudioSession` owns the physical audio graph, tracks and worklets. |
+| Initial outgoing INVITE | `drivers/sip/sip_client.py`, `drivers/sip/sip_invite_exchange.py` | `SipCallClient` owns the socket, transaction and dialog. `InviteExchange` contains temporary request and next-hop data. |
+| Outgoing application attempt | `drivers/sip/outbound_dial.py` | One `OutboundDial` exposes first progress and one final `DialOutcome`. Browser origination and inbound bridges can publish immediately, then join the same result asynchronously; fork candidates use the same driver through `async_dial_outbound_leg`. Policy resolves the budget; the driver enforces its absolute deadline and cancellation. Media commit requires an already accepted destination. |
+| Forwarding | `ha/composition/routing/call_forwarder.py`, `pbx/dial/forward_plan.py`, `ha/composition/routing/forward_operation.py`, `ha/composition/routing/forward_group.py` | The existing call session owns one forward task, staged media, rollback and cleanup. |
+| Call events | `ha/presentation/call_events.py`, `ha/configuration/const.py` | Call owners publish through the native HA event bus with the existing call context. |
+| Directory delivery | `ha/composition/phonebook.py`, `ha/directory/directory_runtime.py`, `ha/device/ldap_server.py` | The coordinator refreshes the entry-owned directory and sensor projection; LDAP serves the shared contacts to clients. |
+| Saved dashboard associations | `ha/web/ha_bindings.py`, `ha/web/lovelace_adapter.py` | `HaCardBindings` owns the persistent client index. The adapter reads saved Lovelace exports, including hidden views and disconnected browsers. |
+| ESPHome account provisioning | `ha/device/esphome_provisioning.py`, `ha/device/esphome_native.py` | The provisioner checks its revision and borrows the MAC-verified native connection and action inventory. Ordinary user commands use public HA services. |
+| Browser audio | `voip-stack-engine.js`, `voip-stack-audio-session.js` | The shared document runtime owns its client audio session and socket; `BrowserAudioSession` owns the audio graph, tracks and worklets. The PBX owns the call. |
 | Browser video | `voip-stack-video.js`, `voip-stack-video-sender.js`, `voip-stack-video-receiver.js` | One parent owns the socket and common generation. Sender and receiver own camera/encoder and decoder/presentation resources respectively. |
-| Browser video on HA | `video_ws_view.py`, `video_ws_io.py`, `video_rtp_keepalive.py`, `media_ws_session.py` | The existing media session owns resources. Bounded datagram admission, partial acquisition rollback, RTP keepalives and worker shutdown have separate implementation boundaries. |
-| Queue configuration | `queue_policy.py`, `group_config.py`, `call_queues.py` | Configuration and runtime share one immutable policy parser; waiting, reservation, offer and conversation ownership remain distinct. |
+| Browser video on HA | `ha/web/video_ws_view.py`, `drivers/ws/video_ws_io.py`, `drivers/ws/video_rtp_keepalive.py`, `ha/web/media_ws_session.py` | The existing media session owns resources. Bounded datagram admission, partial acquisition rollback, RTP keepalives and worker shutdown have separate implementation boundaries. |
+| Queue configuration | `apps/queue/policy.py`, `apps/queue/coordinator.py`, `ha/configuration/group_config.py`, `ha/composition/queue/queue_application.py` | Configuration and runtime share one immutable policy parser; waiting, reservation, offer and conversation ownership remain distinct. |
 
 `core.sdp` is the public import entry point for SDP. Its exports refer to the
 same functions and immutable types implemented in the leaf modules. The parser,
@@ -217,7 +225,7 @@ authoritative endpoint snapshot instead of making the frontend infer a new
 Call-ID or state. Integration-specific WebSocket subscriptions remain where
 they carry live call/media presence rather than one-shot commands.
 
-`endpoint_runtime.py` assembles the canonical dispatcher from the routing and
+`ha/composition/endpoint_runtime.py` assembles the canonical dispatcher from the routing and
 session primitives. New routing policy must enter that dispatcher and must not
 create a parallel lifecycle or dial plan.
 

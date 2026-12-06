@@ -720,7 +720,7 @@ class ManagedRecordRepairFlow(RepairsFlow):
                     'ring_group': ', '.join(membership_names('ring_group', values['ring_group'])),
                     'extension': str(values['extension']), 'route_id': slugify_route_id(info.name),
                     'conference_group': ', '.join(membership_names('ring_group', values['conference_group'])),
-                    'conference_ring': bool(values['conference_ring']), 'membership_pending': {}, 'membership_observed': {},
+                    'conference_ring': bool(values['conference_ring']),
                     'api_host': str(origin.data.get('host') or '')}
                 from .ha.configuration.managed_phones import ManagedPhone
                 ManagedPhone(**{key: value for key, value in corrected.items() if key in ManagedPhone.__dataclass_fields__})

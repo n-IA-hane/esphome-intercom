@@ -22,7 +22,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from ..configuration.config import transport_config
 from ..configuration.const import CONF_REGISTRAR_ENABLED
 from ..runtime.esphome_inventory import (
-    connected, connection_is_current, connection_scope, device_info, entity_role, runtime_for_entry, slugify_route_id,
+    connected, device_info, entity_role, runtime_for_entry, slugify_route_id,
 )
 from ..configuration.device_selection import account_device_fields
 from ..configuration.change_signature import entry_configuration_signature
@@ -36,7 +36,7 @@ from ..configuration.managed_phones import (CONF_ESPHOME_ENROLLMENTS, MANAGED_AC
 from ...pbx.account.phone_endpoint import EndpointKind
 from ..configuration.phone_config import endpoint_from_data, sync_registry_from_entry
 from ..configuration.account_records import phone_subentry_data
-from ...pbx.account.membership import CONF_ESPHOME_PHONE_MEMBERSHIPS, MembershipObservation, membership_text, normalize_membership_tracking, normalize_phone_queues, observe_native_membership
+from ...pbx.account.membership import CONF_ESPHOME_PHONE_MEMBERSHIPS, normalize_phone_queues
 from ..runtime.entry import runtime_data, sip_registrar
 from ..diagnostics.provisioning_issues import (
     async_sync_esphome_account_name_issue,
@@ -45,9 +45,6 @@ from ..diagnostics.provisioning_issues import (
 from ...drivers.sip.sip_registrar import generate_password
 
 _LOGGER = logging.getLogger(__name__)
-_ROLES = {"voip_extension": "extension", "voip_ring_groups": "ring_group",
-          "voip_conference_groups": "conference_group", "voip_conference_ring": "conference_ring",
-          "voip_queues": "queues"}
 
 
 @callback
@@ -78,9 +75,6 @@ class EspHomeProvisioner:
         self._revision = 0
         self._directory_config = None
         self._directory_epoch = ""
-        self._membership_scopes = {}
-        self._membership_changes = {}
-        self._membership_delivered = {}
         self._identity_retry_signature = None
         self._projected_source = None
 
@@ -205,7 +199,7 @@ class EspHomeProvisioner:
         if not self._owned():
             return
         entities = frozenset(entity.entity_id for entity in er.async_get(self.hass).entities.values()
-                             if entity.platform == "esphome" and entity_role(entity) in {*_ROLES, "voip_state"})
+                             if entity.platform == "esphome" and entity_role(entity) == "voip_state")
         if entities == self._state_entities:
             return
         if self._state_unsubscribe is not None:
@@ -240,29 +234,11 @@ class EspHomeProvisioner:
         if not self._owned():
             return
         entity = er.async_get(self.hass).async_get(str(event.data.get("entity_id") or ""))
-        if entity is not None and entity.platform == "esphome" and entity_role(entity) in {
-                *_ROLES, "voip_state"}:
+        if entity is not None and entity.platform == "esphome" and entity_role(entity) == "voip_state":
             old, new = event.data.get("old_state"), event.data.get("new_state")
             if ((old is None or old.state in {"unknown", "unavailable"})
                     and new is not None and new.state not in {"unknown", "unavailable"}):
                 self._identity_retry_signature = None
-            field = _ROLES.get(entity_role(entity))
-            if field in {"queues", "ring_group"}:
-                if (old is not None and new is not None
-                        and old.state not in {"unknown", "unavailable"}
-                        and new.state not in {"unknown", "unavailable"}
-                        and entity.device_id in self._membership_scopes):
-                    self._membership_changes[(entity.device_id, field)] = (
-                        self._membership_scopes[entity.device_id],
-                        membership_text(field, old.state), membership_text(field, new.state))
-                elif new is None or new.state in {"unknown", "unavailable"}:
-                    self._membership_scopes.pop(entity.device_id, None)
-                    self._membership_delivered = {key: value for key, value in self._membership_delivered.items()
-                                                  if key[0] != entity.device_id}
-            elif entity_role(entity) == "voip_state" and (new is None or new.state in {"unknown", "unavailable"}):
-                self._membership_scopes.pop(entity.device_id, None)
-                self._membership_delivered = {key: value for key, value in self._membership_delivered.items()
-                                              if key[0] != entity.device_id}
             if old is None or new is None or old.state != new.state:
                 self.schedule()
 
@@ -271,7 +247,7 @@ class EspHomeProvisioner:
         identity = str(event.data.get("entity_id") or "")
         entity = er.async_get(self.hass).async_get(identity)
         if (identity in self._state_entities or event.data.get("old_entity_id") in self._state_entities
-                or (entity is not None and entity.platform == "esphome" and entity_role(entity) in {*_ROLES, "voip_state"})):
+                or (entity is not None and entity.platform == "esphome" and entity_role(entity) == "voip_state")):
             self._refresh_state_entities()
             self.schedule()
 
@@ -417,26 +393,10 @@ class EspHomeProvisioner:
             display_name=name, route_id=slugify_route_id(info.name), api_host=str(origin.data.get("host") or ""),
             extension=previous.extension if previous else "", ring_group=previous.ring_group if previous else "",
             queues=previous.queues if previous else (),
-            membership_pending=previous.membership_pending if previous else {},
-            membership_observed=previous.membership_observed if previous else {},
             conference_group=previous.conference_group if previous else "",
             conference_ring=previous.conference_ring if previous else False,
             active=bool(account.data.get("enabled", True)) if account is not None else True)
-        updates: MembershipObservation = {}
-        for entity in er.async_entries_for_device(er.async_get(self.hass), device.id):
-            role = entity_role(entity)
-            state = self.hass.states.get(entity.entity_id)
-            if (entity.platform == "esphome" and role in _ROLES and state is not None
-                    and state.state not in {"unknown", "unavailable"}):
-                value = state.state.strip()
-                field = _ROLES[role]
-                if field in {"queues", "ring_group"}:
-                    record = {**phone.record(), **updates}
-                    self._membership_changes.pop((device.id, field), None)
-                    record["membership_pending"][field] = membership_text(field, record.get(field))
-                    updates.update(observe_native_membership(record, field, value))
-        self._membership_scopes[device.id] = connection_scope(native)
-        return replace(phone, **updates)
+        return phone
 
     def _sync_account_device(self, phone, row):
         """Attach the SIP service to its subentry and preserve the transport device ID."""
@@ -618,9 +578,6 @@ class EspHomeProvisioner:
                         return
                     if not self._owned() or revision != self._revision:
                         return
-                    await self._deliver_memberships(phone.device_id, phone.record(), native)
-                    if not self._owned() or revision != self._revision:
-                        return
                 except Exception as error:
                     _LOGGER.warning("Phone provisioning incomplete for %s (%s)", phone.device_id, type(error).__name__)
             if not self._owned() or revision != self._revision:
@@ -647,34 +604,6 @@ class EspHomeProvisioner:
                 native = runtime_for_entry(origin)
                 if phone.active and native is not None:
                     await self._deliver_directory_refresh(phone, native)
-
-    async def _deliver_memberships(self, device_id, record, native):
-        """Deliver desired text through ESPHome's existing HA entity owner."""
-        revision, connection = self._revision, connection_scope(native)
-        for entity in er.async_entries_for_device(er.async_get(self.hass), device_id):
-            field = _ROLES.get(entity_role(entity))
-            pending = normalize_membership_tracking(record.get("membership_pending"))
-            if entity.platform != "esphome" or field not in pending:
-                continue
-            state = self.hass.states.get(entity.entity_id)
-            if state is None or state.state in {"unknown", "unavailable"}:
-                continue
-            if (not self._owned() or revision != self._revision or not connection_is_current(connection)
-                    or not connected(native)):
-                return
-            signature = (*map(id, connection), pending[field], record.get("membership_observed", {}).get(field))
-            key = (device_id, field)
-            if self._membership_delivered.get(key) == signature:
-                continue
-            try:
-                await self.hass.services.async_call("text", "set_value", {
-                    "entity_id": entity.entity_id, "value": pending[field]}, blocking=True)
-            except Exception as error:
-                _LOGGER.warning("Phone membership delivery pending for %s (%s)", device_id, type(error).__name__)
-                return
-            if not self._owned() or revision != self._revision or not connection_is_current(connection):
-                return
-            self._membership_delivered[key] = signature
 
     async def _deliver(self, phone, native):
         """Return whether the captured API owner still owns this sync operation."""

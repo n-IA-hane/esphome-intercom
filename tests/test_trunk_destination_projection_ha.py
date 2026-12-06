@@ -42,7 +42,8 @@ async def test_duplicate_visual_names_keep_distinct_canonical_routes(hass, proje
     options, references = trunk_destination_projection(hass, data.entry, ["Desk"], "")
     first, second = ("device:" + data.devices[name].id for name in ("desk-a", "desk-b"))
     labels = {option["value"]: option["label"] for option in options}
-    assert labels[first] != labels[second]
+    assert labels["desk-a"] != labels["desk-b"]
+    assert first not in labels and second not in labels
     assert trunk_destination_value(first, references) == "desk-a"
     assert trunk_destination_value(second, references) == "desk-b"
 
@@ -122,9 +123,49 @@ async def test_contact_write_exposes_welcome_as_device_and_event_destination(has
     entity = er.async_get(hass).async_get_or_create("event", "voip_stack",
         automation_contact_event_unique_id(entry.entry_id, "welcome-id"), config_entry=entry,
         config_subentry_id=row.subentry_id, device_id=device.id)
-    _options, references = trunk_destination_projection(hass, entry, [], "")
+    options, references = trunk_destination_projection(hass, entry, ["Welcome"], "")
+    assert [option for option in options if option["label"] == "Welcome"] == [
+        {"value": "welcome-id", "label": "Welcome"}]
     for value in ("device:" + device.id, "entity:" + entity.entity_id):
         destination = trunk_destination_value(value, references)
         decision = resolve_ha_router(destination, parse_roster_json(contact_dicts(entry)))
         assert decision.action is RouteAction.AUTOMATION and decision.entry.id == "welcome-id"
     assert not any(row.subentry_type == "phone" for row in entry.subentries.values())
+
+
+async def test_trunk_picker_lists_each_callable_account_once_without_settings_entities(hass, projected_accounts):
+    from custom_components.voip_stack.ha.configuration.trunk_destination_selector import (
+        trunk_destination_projection, trunk_destination_value,
+    )
+    data = projected_accounts
+    entities = er.async_get(hass)
+    controls = [entities.async_get_or_create(domain, 'voip_stack', 'desk-control-' + domain,
+        config_entry=data.entry, device_id=data.devices['desk-a'].id,
+        suggested_object_id='desk_' + domain) for domain in ('switch', 'sensor', 'button')]
+    call_event = entities.async_get_or_create('event', 'voip_stack', 'desk-call-event',
+        config_entry=data.entry, device_id=data.devices['desk-a'].id,
+        suggested_object_id='desk_call')
+    options, references = trunk_destination_projection(
+        hass, data.entry, ['Casa Test', 'Desk', 'External door'], 'home-account')
+    assert {row['value'] for row in options} == {'home-account', 'desk-a', 'desk-b', 'External door'}
+    assert next(row['label'] for row in options if row['value'] == 'home-account') == 'Casa Test'
+    assert all(not row['value'].startswith(('device:', 'entity:')) for row in options)
+    assert all(entity.entity_id not in row['label'] for entity in controls for row in options)
+    for entity in controls:
+        assert 'entity:' + entity.entity_id not in references
+        with pytest.raises(ValueError):
+            trunk_destination_value('entity:' + entity.entity_id, references)
+    assert trunk_destination_value('entity:' + call_event.entity_id, references) == 'desk-a'
+    assert trunk_destination_value('device:' + data.devices['desk-a'].id, references) == 'desk-a'
+
+
+async def test_selected_saved_name_remains_unchanged_without_duplicate_account_option(hass, projected_accounts):
+    from custom_components.voip_stack.ha.configuration.trunk_destination_selector import (
+        trunk_destination_projection, trunk_destination_value,
+    )
+    options, references = trunk_destination_projection(
+        hass, projected_accounts.entry, ['Casa Test'], 'Casa Test')
+    assert [row for row in options if row['label'] == 'Casa Test'] == [
+        {'value': 'Casa Test', 'label': 'Casa Test'}]
+    assert 'home-account' not in {row['value'] for row in options}
+    assert trunk_destination_value('Casa Test', references) == 'Casa Test'

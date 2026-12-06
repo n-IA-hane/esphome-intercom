@@ -6,9 +6,6 @@
 #ifdef USE_MEDIA_PLAYER
 #include "esphome/components/media_player/media_player.h"
 #endif
-#ifdef USE_SWITCH
-#include "esphome/components/switch/switch.h"
-#endif
 #include "lvgl_pointer_probe.h"
 #include <string_view>
 
@@ -58,31 +55,7 @@ class UiPhone {
     this->ringing = this->calling = this->in_call = false;
   }
   bool call_mailbox() { ++voip_action_writes; return true; }
-#ifdef USE_SWITCH
-  void set_conference_ring_switch(switch_::Switch *setting) { this->conference_ring_switch_ = setting; }
-  switch_::Switch *get_conference_ring_switch() const { return this->conference_ring_switch_; }
-#endif
-  bool get_conference_ring() const {
-#ifdef USE_SWITCH
-    if (this->conference_ring_switch_ != nullptr) return this->conference_ring_switch_->state;
-#endif
-    return this->conference_ring_;
-  }
-  void set_conference_ring(bool value) {
-#ifdef USE_SWITCH
-    if (this->conference_ring_switch_ != nullptr) {
-      if (value) this->conference_ring_switch_->turn_on();
-      else this->conference_ring_switch_->turn_off();
-      return;
-    }
-#endif
-    this->conference_ring_ = value;
-  }
- protected:
-#ifdef USE_SWITCH
-  switch_::Switch *conference_ring_switch_{nullptr};
-#endif
-  bool conference_ring_{false};
+
 };
 
 // The UI consumes renderer readiness, not decoder or RTP internals.

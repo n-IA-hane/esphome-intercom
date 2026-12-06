@@ -3,23 +3,26 @@
 from homeassistant.config_entries import ConfigSubentry
 
 from ...pbx.account.identity import normalize_roster_key
-from ...pbx.account.membership import MEMBERSHIP_FIELDS, membership_names
+from ...pbx.account.membership import membership_names
 from .group_config import normalize_group_data, reconcile_group_records, validate_group_namespace
 from .group_memberships import sync_group_membership_projection
-from .group_records import group_records
+from .group_records import GROUP_MEMBERSHIP_FIELDS, group_records, resolve_membership_references
 
 
-def prepare_membership_updates(hass, entry, updates, *, reconcile=True, legacy_policy=False):
+def prepare_membership_updates(hass, entry, updates, *, reconcile=True, legacy_policy=False, allow_create=True):
     """Preflight the complete command before any membership is persisted."""
+    if not allow_create:
+        updates = {identity: {field: resolve_membership_references(entry, field, value)
+                             for field, value in fields.items()} for identity, fields in updates.items()}
     if reconcile:
         reconcile_group_records(hass, entry)
     proposals = {}
     creations = []
     for endpoint_id, fields in updates.items():
         for field, value in fields.items():
-            if field not in MEMBERSHIP_FIELDS.values():
+            if field not in GROUP_MEMBERSHIP_FIELDS.values():
                 raise ValueError("Unsupported phone membership field")
-            kind = next(kind for kind, owned in MEMBERSHIP_FIELDS.items() if field == owned)
+            kind = next(kind for kind, owned in GROUP_MEMBERSHIP_FIELDS.items() if field == owned)
             wanted = {normalize_roster_key(name): name for name in membership_names(field, value)}
             records = group_records(entry, kind)
             occupied = {normalize_roster_key(record["name"]): identity for identity, record in records.items()}
@@ -49,9 +52,9 @@ def prepare_membership_updates(hass, entry, updates, *, reconcile=True, legacy_p
     return creations, proposals
 
 
-def apply_membership_updates(hass, entry, updates):
+def apply_membership_updates(hass, entry, updates, *, allow_create=True):
     """Apply phone-level edits through the native group membership owner."""
-    creations, proposals = prepare_membership_updates(hass, entry, updates)
+    creations, proposals = prepare_membership_updates(hass, entry, updates, allow_create=allow_create)
     for record in creations:
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="group", title=record["name"],
             unique_id=f"group:{record['group_id']}", data=record))
@@ -61,6 +64,6 @@ def apply_membership_updates(hass, entry, updates):
     sync_group_membership_projection(hass, entry)
 
 
-def set_phone_memberships(hass, entry, endpoint_id, field, value):
+def set_phone_memberships(hass, entry, endpoint_id, field, value, *, allow_create=True):
     """Persist a phone's membership using the same native group editor contract."""
-    apply_membership_updates(hass, entry, {endpoint_id: {field: value}})
+    apply_membership_updates(hass, entry, {endpoint_id: {field: value}}, allow_create=allow_create)

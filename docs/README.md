@@ -47,7 +47,7 @@ explains how to carry settings from an older YAML into the new device packages.
 | Share contacts and see ringing, busy and available phones | [LDAP directory](PHONEBOOK_PROTOCOL.md) and [SIP busy lamps](USER_GUIDE.md#busy-lamps-on-sip-phones) |
 | Choose a compact card, operator Dashboard or call popup | [Card views](USER_GUIDE.md#choose-a-card-view) and [global popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views) |
 | Build greetings, keypad menus and call routing in the HA editor | [Automation as dialplan cookbook](AUTOMATION_DIALPLAN.md) |
-| Review the current release | [Release history](../CHANGELOG.md) |
+| Review the current preview | [2026.12 changes](WHATS_NEW_2026_12_0_DEV.md) and [release history](../CHANGELOG.md) |
 | Choose a board and maintained YAML | [Deployment guide](DEPLOYMENT_GUIDE.md) |
 | Start simple and add ESP voice, calls, music or presentation | [Package walkthrough](../packages/README.md#work-through-a-full-profile) |
 | Complete the shortest supported setup | [Quick start](../README.md#fastest-start) |
@@ -67,6 +67,7 @@ the supported functions.
 | Topic | Document |
 |---|---|
 | Component and lifecycle ownership | [Architecture](ARCHITECTURE.md) |
+| Shared account identity, clients and document presence | [Accounts and clients](ACCOUNTS_AND_CLIENTS.md) |
 | Canonical end-to-end paths | [Call flows](CALL_FLOWS.md) |
 | SIP, SDP and RTP endpoint contract | [ESP VoIP profile](voip_profile.md) |
 | Retired proprietary protocol boundary | [Intercom protocol](INTERCOM_PROTOCOL.md) |
@@ -82,6 +83,15 @@ the supported functions.
 | Persistent phone defaults and automation precedence | [Phone routing](PHONE_ROUTING.md) |
 | Contextual routing recipes | [Automation cookbook](AUTOMATION_DIALPLAN.md) |
 | Ring and conference groups | [Groups](GROUPS.md) |
+| Native group devices, queues, operator state and metrics | [Groups and queues](GROUPS_AND_QUEUES.md) |
+| Finite messages and live one-way calls | [Paging](PAGING.md) |
+| Called-number extraction and routing | [Incoming numbers](INBOUND_NUMBERS.md) |
+| Desk-phone directory setup and TLS | [LDAP phones](LDAP_PHONES.md) |
+| Managed handsets, lines, keys and delivery | [Phone provisioning](PHONE_PROVISIONING.md) |
+| Discovery and application evidence by model | [Phone discovery matrix](PHONE_DISCOVERY_MATRIX.md) |
+| Telephone Assist and scoped call tools | [Assist intents](ASSIST_INTENTS.md) |
+| Schedules, on-call policy and door controls | [Office automations](OFFICE_AUTOMATIONS.md) |
+| Dahua compatibility settings and limits | [Dahua phones](DAHUA.md) |
 | Phone mailboxes, SIP message indicators and optional transcription | [Voicemail](VOICEMAIL.md) |
 | Parking, retrieval and directed pickup | [Call parking](CALL_PARKING.md) |
 | Blind transfer from the card and consultation transfer from a SIP handset | [Transfer a call](USER_GUIDE.md#forward-or-transfer-a-call) |
@@ -91,6 +101,49 @@ the supported functions.
 | Browser, SIP, P4 and supported S3 JPEG video paths | [SIP video](SIP_VIDEO.md) |
 | Register an ESP to HA or another PBX and select a line | [ESP accounts](ESP_REGISTRATION.md) |
 | Capture an ESP display through the existing native action | [Screenshot setup](ESP_SCREENSHOT.md) |
+
+## Media and implementation references
+
+These contributor references describe the implemented contracts. Their software,
+protocol and hardware evidence has the scope stated in each document.
+
+| Topic | Document |
+| --- | --- |
+| Codec selection, capabilities and per-leg packet times | [Audio negotiation](AUDIO_NEGOTIATION.md) |
+| Shared media offer/answer and update rules | [Media negotiation contract](MEDIA_NEGOTIATION_CONTRACT.md) |
+| ESP per-codec audio configuration | [ESP audio codecs](ESP_AUDIO_CODECS.md) |
+| Audio/video processing and conversion | [Media processing](MEDIA_PROCESSING.md) |
+| Committed bridge payload ownership | [Bridge payload lifetime](BRIDGE_PAYLOAD_LIFETIME.md) |
+| Call authority, preparation, parking and pickup | [Call control boundaries](CALL_CONTROL_CONSOLIDATION.md) |
+| Conversations, permanent participants and consultation identity | [Call identity and ownership](CALL_IDENTITY_AND_OWNERSHIP.md) |
+| Conference frame ports and mixer lifetime | [Conference PCM transport](CONFERENCE_PCM_CONSOLIDATION.md) |
+| One outgoing operation and its accepted result | [Outgoing attempt completion](OUTBOUND_ATTEMPT_CONSOLIDATION.md) |
+| Routing context and outcome ownership | [Routing and cause contracts](ROUTING_CONTEXT_AND_CAUSE_OWNERSHIP.md) |
+| Terminal reasons, diagnostics and SIP status | [Terminal causes](TERMINAL_CAUSES.md) |
+| Inherited ringing budgets and unlimited durations | [Ringing policy](RINGING_POLICY.md) |
+| SIP subscription transport and lease recovery | [Notification recovery](NOTIFY_TRANSPORT_RECOVERY.md) |
+| ESP incoming, outgoing and REFER deadlines | [Firmware call timeouts](FIRMWARE_CALL_TIMEOUTS.md) |
+| Caller identity through a provider line | [Trunk caller identity](TRUNK_CALLER_IDENTITY.md) |
+| P4 display, camera and media boundaries | [P4 hardware and media](P4_HARDWARE_AND_MEDIA.md) |
+| BOX V2 microphone delivery and processors | [Waveshare V2 processing](WAVESHARE_V2_PROCESSING.md) |
+| Independent PBX interoperability evidence | [Peer PBX qualification](PEER_PBX_QUALIFICATION.md) |
+| FreeSWITCH registration and media recipes | [FreeSWITCH](FREESWITCH.md) |
+
+## Release notes
+
+The current preview is [2026.12.0-dev](WHATS_NEW_2026_12_0_DEV.md). Earlier notes
+retain their named source versions and qualification limits:
+
+| Release | Notes |
+| --- | --- |
+| 2026.11 development | [November preview](WHATS_NEW_2026_11_0_DEV.md) |
+| 2026.10 development | [October preview](WHATS_NEW_2026_10_0_DEV.md) |
+| 2026.9.3 development | [September 9.3 preview](WHATS_NEW_2026_9_3_DEV.md) |
+| 2026.9.2 | [9.2 release](WHATS_NEW_2026_9_2.md) and [development notes](WHATS_NEW_2026_9_2_DEV.md) |
+| 2026.9.1 | [9.1 release](WHATS_NEW_2026_9_1.md) |
+| 2026.9.0 | [9.0 release](WHATS_NEW_2026_9_0.md) |
+| 2026.8.2 | [8.2 release](WHATS_NEW_2026_8_2.md) |
+| 2026.8.1 | [8.1 release](WHATS_NEW_2026_8_1.md) |
 
 ## Qualification
 
@@ -146,7 +199,6 @@ Each ESPHome component ships its own README with the full option list, YAML snip
 
 For an offline or browsable copy, [build the documentation site](DOCUMENTATION_SITE.md).
 
-- [Managed physical SIP phones and optional provisioning](PHONE_PROVISIONING.md)
 
 The [component compatibility reference](STABILIZATION.md) describes the preview
 builder, source selections and supported API behavior. Contributors can use the

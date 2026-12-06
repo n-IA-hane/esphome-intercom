@@ -1,7 +1,7 @@
 # Ring groups and conference groups
 
-VoIP Stack implements two PBX-style group primitives on the HA side. ESP
-devices and SIP endpoints only declare membership and place normal SIP calls.
+VoIP Stack implements two PBX-style group primitives on the HA side. The PBX
+owns membership; ESP devices and other SIP endpoints place normal SIP calls.
 
 ![Ring groups and audio conference groups](images/ring-group-conference-group.png)
 
@@ -12,10 +12,13 @@ devices and SIP endpoints only declare membership and place normal SIP calls.
 | Ring Kitchen and Office, then speak only to the first person who answers | Ring group |
 | Let Kitchen, Office and another phone all talk together | Conference group |
 
-For HA phones, open each phone's configuration and assign the same group name.
-For an ESP, use its group entities in HA when exposed by the maintained firmware.
-The group appears in the shared phonebook; call that group name like a contact.
-The detailed membership and YAML options below cover custom setups.
+Create the group with **Add group** under **Settings > Devices & services >
+VoIP Stack**, then choose its members in the group's editor or in each phone's
+membership controls. Ring and conference groups have their own configuration
+and device. The card uses checkbox lists for both: select several existing
+groups without typing their names. The group appears in the shared phonebook;
+call it like a contact. The detailed membership and YAML options below cover
+custom setups.
 
 ## Ring group
 
@@ -73,24 +76,18 @@ physically or auto-answer, its receiving HA frontend must be active with media
 permissions and a card loaded or, in the preview, global popups enabled. See
 [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
-## Declaring groups
+## Configure memberships
 
-ESP YAML:
+Create the groups before selecting them in an account editor, phone card,
+device entity or membership action. Those controls change membership without
+creating new groups. The examples below assume that the selected groups
+already exist.
 
-```yaml
-voip_stack:
-  conference_groups: "CG Casa"
-  ring_groups: "Home ring group"
-  conference_ring: false
-
-api:
-  custom_services: true
-```
-
-The component exposes `text.voip_ring_groups`, `text.voip_conference_groups` and
-`switch.voip_conference_ring`. Editing those entities from HA updates the ESP
-membership without reflashing. `voip_stack:` by itself can still run standalone,
-with `ha_integration: false`; its HA interface is otherwise created automatically when API is configured.
+Configure an ESP's memberships on its existing SIP account in HA, just like
+another SIP phone. Firmware does not declare group names or conference-ringing
+preferences. The account's **Ring for conference calls** setting replaces the
+retired ESP switch. Existing groups are imported during the HA upgrade before
+old firmware settings stop affecting membership.
 
 For a SIP account, select it in **VoIP Stack: Configure account settings** and
 edit its group fields. The picker supplies `device_id`. If omitted in YAML,
@@ -138,23 +135,18 @@ ring_group: "Home ring group, Garage ring group"
 conference_group: "CG Casa, CG Monitor"
 ```
 
-For ESP YAML root defaults the keys are plural:
+## Group configuration and membership
 
-```yaml
-ring_groups: "Home ring group, Garage ring group"
-conference_groups: "CG Casa, CG Monitor"
-```
+Use the native group editor to create, rename or delete a group. Renaming a
+group keeps its native identity and updates its membership references.
+Manually created groups are kept when empty by default. Removing a phone's last
+membership does not create a replacement group. Deleting the group removes its
+membership references.
 
-## Dynamic group lifecycle
-
-Groups are generated from declarations:
-
-- if at least one endpoint/contact declares `Home ring group`, the roster contains
-  `Home ring group`;
-- if the last declaration disappears, `Home ring group` disappears;
-- adding a new ESP with a new group name creates that group automatically;
-- changing HA softphone group settings or ESP group text entities rebuilds and
-  pushes the phonebook.
+Existing conference names and comma-separated memberships are imported into
+native group configurations. Account identities and saved group names are
+preserved. Later firmware reports do not replace the PBX memberships. Membership changes
+continue to update the shared phonebook.
 
 Group entries are ordinary roster entries from the dial-plan point of view.
 The card and ESP devices see the same central phonebook.
@@ -162,6 +154,6 @@ The card and ESP devices see the same central phonebook.
 ## Collision rules
 
 - A group name must not collide with a real endpoint/contact name.
-- If the same group name is declared as both ring and conference, conference
-  wins and the ring declaration is ignored.
+- The group editor reports conflicting names; resolve the conflict before
+  assigning membership.
 - The caller is never called back by its own ring group fan-out.

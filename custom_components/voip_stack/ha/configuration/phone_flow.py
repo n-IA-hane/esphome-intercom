@@ -13,7 +13,6 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
-from ...pbx.plan.directory import GroupKind
 from .config_validation import entry_route_mappings as _entry_route_mappings
 from .codec_settings import without_codec_preferences
 from homeassistant.data_entry_flow import Required as visible_required
@@ -87,18 +86,16 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     async def _common_schema(self, errors=None) -> vol.Schema:
         from .group_flow import destination_options
-        from .group_config import group_records
+        from .group_records import membership_group_records, resolve_membership_references
         from ...pbx.account.membership import membership_names, normalize_phone_queues
 
         current = self._current_data()
         entry = self._get_entry()
         destinations = destination_options(self.hass, entry)
         group_choices = {kind: [{'value': row['name'], 'label': row['name']}
-                               for row in group_records(entry, kind).values()] for kind in ('ring', 'queue')}
+                               for row in membership_group_records(entry, kind).values()] for kind in ('ring', 'queue', 'conference')}
+        selected_conferences = resolve_membership_references(entry, "conference_group", current.get(CONF_PHONE_CONFERENCE_GROUP))
         runtime = getattr(entry, 'runtime_data', None)
-        directory = getattr(runtime, 'directory', None)
-        conferences = {row.name for row in directory.snapshot() if row.group is not None and row.group.kind is GroupKind.CONFERENCE} if directory is not None else set()
-        conference_choices = [{'value': name, 'label': name} for name in sorted(conferences)]
         policy = persisted_phone_policy(current)
 
         from homeassistant.helpers.translation import async_get_translations
@@ -134,13 +131,13 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             vol.Optional(
                 CONF_PHONE_RING_GROUP,
                 default=list(membership_names('ring_group', current.get(CONF_PHONE_RING_GROUP))),
-            ): SelectSelector({'options': group_choices['ring'], 'multiple': True, 'custom_value': True, 'mode': 'dropdown'}),
+            ): SelectSelector({'options': group_choices['ring'], 'multiple': True, 'mode': 'dropdown'}),
             vol.Optional(CONF_PHONE_QUEUES, default=list(normalize_phone_queues(current.get(CONF_PHONE_QUEUES)))):
-                SelectSelector({'options': group_choices['queue'], 'multiple': True, 'custom_value': True, 'mode': 'dropdown'}),
+                SelectSelector({'options': group_choices['queue'], 'multiple': True, 'mode': 'dropdown'}),
             vol.Optional(
                 CONF_PHONE_CONFERENCE_GROUP,
-                default=list(membership_names('ring_group', current.get(CONF_PHONE_CONFERENCE_GROUP))),
-            ): SelectSelector({'options': conference_choices, 'multiple': True, 'custom_value': True, 'mode': 'dropdown'}),
+                default=list(membership_names('conference_group', selected_conferences)),
+            ): SelectSelector({'options': group_choices['conference'], 'multiple': True, 'mode': 'dropdown'}),
             vol.Required(
                 CONF_PHONE_CONFERENCE_RING,
                 default=bool(current.get(CONF_PHONE_CONFERENCE_RING, False)),
@@ -277,6 +274,16 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         conference_group = group_value(CONF_PHONE_CONFERENCE_GROUP)
         membership_values = {CONF_PHONE_RING_GROUP: ring_group, CONF_PHONE_QUEUES: queues,
                              CONF_PHONE_CONFERENCE_GROUP: conference_group}
+        from .group_records import conference_membership_text, resolve_membership_references
+        for field, value in tuple(membership_values.items()):
+            try:
+                membership_values[field] = resolve_membership_references(self._get_entry(), field, value)
+            except ValueError:
+                errors[field] = "phone_groups_invalid"
+        ring_group = membership_values[CONF_PHONE_RING_GROUP]
+        queues = list(membership_values[CONF_PHONE_QUEUES])
+        conference_group = conference_membership_text(current.get(CONF_PHONE_CONFERENCE_GROUP, ""),
+            membership_names("conference_group", membership_values[CONF_PHONE_CONFERENCE_GROUP]))
         unavailable = persisted_phone_policy(current).unavailable
         previous_offline_target = unavailable.target if unavailable is not None else ""
         offline_target = str(user_input.get(CONF_PHONE_OFFLINE_FORWARD_TARGET, previous_offline_target) or "").strip()
@@ -479,9 +486,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
         def apply_memberships(identity):
             if self._get_entry().data.get(GROUP_MEMBERSHIP_VERSION) == 1:
-                fields = {field: data[field] for field in ("ring_group", "queues") if field in data}
+                fields = {field: data[field] for field in ("ring_group", "queues", "conference_group") if field in data}
                 if fields:
-                    apply_membership_updates(self.hass, self._get_entry(), {identity: fields})
+                    apply_membership_updates(self.hass, self._get_entry(), {identity: fields}, allow_create=False)
                 data.pop("ring_group", None)
                 data.pop("queues", None)
 

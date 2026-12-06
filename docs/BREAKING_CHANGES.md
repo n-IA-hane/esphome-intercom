@@ -1,5 +1,20 @@
 # Breaking changes
 
+## Group membership selects existing groups
+
+Create ring groups, queues and conference groups through **Add group** on the
+VoIP Stack integration. Account forms, card pickers, device membership controls
+and membership actions no longer create groups from new names. Create the group
+first, then select its members. Existing groups and conference memberships are
+preserved; conference groups gain a native configuration and device.
+Upgrade HA first and verify the imported groups before rebuilding ESP firmware.
+Remove firmware `ring_groups`, `queues`, `conference_groups` and
+`conference_ring` declarations, including their corresponding `ha_integration`
+entity flags. The old group text entities and conference-ringing switch no
+longer configure membership. Use the existing SIP account in HA, including its
+**Ring for conference calls** preference. Older firmware may still expose those
+entities until it is updated; HA does not follow their later values.
+
 ## Account settings action
 
 Replace `voip_stack.set_ha_softphone_settings` with

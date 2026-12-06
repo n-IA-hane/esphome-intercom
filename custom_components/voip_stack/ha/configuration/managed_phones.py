@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 
 from ..runtime.esphome_inventory import device_info, normalize_mac, verified_action_names
 from ...drivers.sip.sip_registrar import validate_managed_username
-from ...pbx.account.membership import normalize_membership_tracking, normalize_phone_queues
+from ...pbx.account.membership import normalize_phone_queues
 
 CONF_MANAGED_PHONES = "managed_esphome_phones"
 CONF_ESPHOME_ENROLLMENTS = "esphome_sip_enrollments"
@@ -52,13 +52,9 @@ class ManagedPhone:
     conference_group: str = ""
     conference_ring: bool = False
     active: bool = True
-    membership_pending: dict[str, str] = field(default_factory=dict)
-    membership_observed: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "queues", normalize_phone_queues(self.queues))
-        for name in ("membership_pending", "membership_observed"):
-            object.__setattr__(self, name, normalize_membership_tracking(getattr(self, name)))
         mac = normalize_mac(self.mac)
         username = validate_managed_username(self.username)
         endpoint_id = self.endpoint_id or username

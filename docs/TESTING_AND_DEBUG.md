@@ -551,9 +551,6 @@ ESP devices expose useful SIP snapshots as sensors:
 - `sensor.<device>_voip_endpoint`
 - `sensor.<device>_voip_sip_snapshot`
 - `sensor.<device>_voip_last_reason`
-- `text.<device>_voip_ring_groups`
-- `text.<device>_voip_conference_groups`
-- `switch.<device>_voip_conference_ring`
 
 On profiles that expose **VoIP SIP Snapshot**, normal firmware publishes a
 snapshot when the call state changes. Press **VoIP Diagnostics** during a call

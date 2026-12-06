@@ -213,6 +213,7 @@ def test_mailbox_actions_identify_caller_and_localized_date(card_page):
 
 @pytest.mark.parametrize("field,label", [
     ("queues", "Code"), ("ring_group", "Gruppo di squillo"), ("paging_groups", "Gruppi annunci"),
+    ("conference_group", "Gruppo conferenza"),
 ])
 def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_state(card_page, field, label):
     from playwright.sync_api import expect
@@ -221,12 +222,14 @@ def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_sta
     page.evaluate("""async field => {
       window.saves=[];window.errors=[];window.failNext=false;
       window.confirmed={...card._softphoneSnapshot,endpoint_id:'desk',device_id:'desk-device',
-        queues:[],groups:{ring_group:''},paging_groups:[]};
+        queues:[],groups:{ring_group:'',conference_group:''},paging_groups:[]};
       card._rosterEntries=[
         {id:'queue:first',name:'First',metadata:{virtual_endpoint:'queue'}},
         {id:'queue:second',name:'Second',metadata:{virtual_endpoint:'queue'}},
         {id:'ring:first',name:'First',metadata:{group_type:'ring'}},
         {id:'ring:second',name:'Second',metadata:{group_type:'ring'}},
+        {id:'conference:first',name:'First',metadata:{group_type:'conference'}},
+        {id:'conference:second',name:'Second',metadata:{group_type:'conference'}},
         {id:'paging:first',name:'First',metadata:{virtual_endpoint:'paging',paging_group_id:'first'}},
         {id:'paging:second',name:'Second, upstairs',enabled:false,
           metadata:{virtual_endpoint:'paging',paging_group_id:'second'}}];
@@ -235,7 +238,8 @@ def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_sta
         saves.push({domain,service,data});
         if(failNext){failNext=false;throw Error('Rejected membership write');}
         const key=data.field||'queues';const values=data.value||data.queues;
-        if(key==='ring_group')confirmed={...confirmed,groups:{ring_group:values.join(', ')}};
+        if(['ring_group','conference_group'].includes(key))
+          confirmed={...confirmed,groups:{...confirmed.groups,[key]:values.join(', ')}};
         else confirmed={...confirmed,[key]:[...values]};
       };
       card._showError=message=>errors.push(message);
@@ -282,6 +286,180 @@ def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_sta
     first.press("Space")
     expect(groups).to_have_attribute("aria-busy", "false")
     expect(first).not_to_be_checked()
+
+
+def test_conference_picker_reopens_legacy_csv_and_preserves_ring_on_conference(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      window.saves=[];
+      window.confirmed={...card._softphoneSnapshot,
+        groups:{ring_group:'RG Casa',conference_group:'CG Casa, CG Monitor',conference_ring:true}};
+      card._rosterEntries=[
+        {id:'conference:monitor',name:'CG Monitor',metadata:{group_type:'conference',group_id:'monitor'}},
+        {id:'conference:casa',name:'CG Casa',metadata:{group_type:'conference',group_id:'casa'}},
+        {id:'ring:casa',name:'RG Casa',metadata:{group_type:'ring'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const names=data.value.map(value=>card._rosterEntries.find(entry=>entry.metadata.group_id===value)?.name||value);
+        confirmed={...confirmed,groups:{...confirmed.groups,conference_group:names.join(', ')}};
+      };
+      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name="Gruppo conferenza", exact=True)
+    expect(groups).to_be_visible(timeout=1500)
+    groups.locator("summary").click()
+    casa = groups.get_by_role("checkbox", name="CG Casa", exact=True)
+    monitor = groups.get_by_role("checkbox", name="CG Monitor", exact=True)
+    expect(casa).to_be_checked()
+    expect(monitor).to_be_checked()
+    expect(page.get_by_role("checkbox", name="Squilla per le conferenze", exact=True)).to_be_checked()
+    assert groups.locator("input:not([type=checkbox])").count() == 0
+    casa.click()
+    expect(casa).not_to_be_checked()
+    casa.click()
+    expect(casa).to_be_checked()
+    assert page.evaluate("confirmed.groups") == {
+        "ring_group": "RG Casa", "conference_group": "CG Casa, CG Monitor", "conference_ring": True,
+    }
+    assert page.evaluate("saves.map(s=>s.data)") == [
+        {"phone": "desk", "field": "conference_group", "value": ["monitor"]},
+        {"phone": "desk", "field": "conference_group", "value": ["casa", "monitor"]},
+    ]
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    expect(casa).to_be_checked()
+    expect(monitor).to_be_checked()
+    assert page.locator("voip-stack-card input[list='ha-softphone-conference-group-options']").count() == 0
+
+
+def test_conference_picker_esp_mirror_uses_the_same_confirmed_membership_service(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      card.config.mode='esp_mirror';card._settingsOpen=true;
+      card._rosterEntries=[
+        {id:'conference:casa',name:'CG Casa',metadata:{group_type:'conference',group_id:'casa'}},
+        {id:'conference:monitor',name:'CG Monitor',metadata:{group_type:'conference',group_id:'monitor'}}];
+      window.saves=[];
+      window.confirmed={endpoint_id:'esp:desk',device_id:'desk-device',
+        groups:{conference_group:'CG Casa, CG Monitor'}};
+      engine._phoneStates.set('esp:desk',confirmed);
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const names=data.value.map(value=>card._rosterEntries.find(entry=>entry.metadata.group_id===value).name);
+        confirmed={...confirmed,groups:{conference_group:names.join(', ')}};
+        engine._phoneStates.set('esp:desk',confirmed);
+      };
+      card._render();
+    }""")
+    groups = page.get_by_role("group", name="Gruppo conferenza", exact=True)
+    expect(groups).to_be_visible()
+    groups.locator("summary").click()
+    casa = groups.get_by_role("checkbox", name="CG Casa", exact=True)
+    monitor = groups.get_by_role("checkbox", name="CG Monitor", exact=True)
+    expect(casa).to_be_checked()
+    expect(monitor).to_be_checked()
+    casa.click()
+    expect(casa).not_to_be_checked()
+    expect(monitor).to_be_checked()
+    monitor.click()
+    expect(monitor).not_to_be_checked()
+    assert page.evaluate("saves") == [
+        {"domain": "voip_stack", "service": "set_phone_memberships",
+         "data": {"phone": "desk-device", "field": "conference_group", "value": ["monitor"]}},
+        {"domain": "voip_stack", "service": "set_phone_memberships",
+         "data": {"phone": "desk-device", "field": "conference_group", "value": []}},
+    ]
+    assert page.evaluate("confirmed.groups.conference_group") == ""
+
+
+def test_conference_ring_esp_mirror_uses_canonical_account_state_without_firmware_switch(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      card.config.mode='esp_mirror';card._settingsOpen=true;
+      window.saves=[];
+      window.confirmed={endpoint_id:'esp:desk',device_id:'desk-device',
+        conference_group:'CG Casa',conference_ring:false};
+      engine._phoneStates.set('esp:desk',confirmed);
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._rosterEntries=[{id:'conference:casa',name:'CG Casa',
+        metadata:{group_type:'conference',group_id:'casa'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_account_settings:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        if(domain!=='voip_stack'||service!=='set_account_settings')throw Error('Firmware group write');
+        saves.push({domain,service,data});
+        confirmed={...confirmed,conference_ring:data.conference_ring};
+        engine._phoneStates.set('esp:desk',confirmed);
+      };
+      card._render();
+    }""")
+    ring = page.get_by_role("checkbox", name="Squilla per le conferenze", exact=True)
+    expect(ring).not_to_be_checked()
+    expect(ring).to_be_enabled(timeout=1500)
+    ring.click()
+    expect(ring).to_be_checked()
+    ring.click()
+    expect(ring).not_to_be_checked()
+    assert page.evaluate("saves") == [
+        {"domain": "voip_stack", "service": "set_account_settings",
+         "data": {"device_id": "desk-device", "conference_ring": True}},
+        {"domain": "voip_stack", "service": "set_account_settings",
+         "data": {"device_id": "desk-device", "conference_ring": False}},
+    ]
+
+
+@pytest.mark.parametrize("field,label,kind", [
+    ("ring_group", "Gruppo di squillo", "ring"),
+    ("queues", "Code", "queue"),
+    ("paging_groups", "Gruppi annunci", "paging"),
+    ("conference_group", "Gruppo conferenza", "conference"),
+])
+def test_membership_picker_does_not_invent_saved_groups_outside_catalog(card_page, field, label, kind):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async ({field,kind}) => {
+      window.saves=[];
+      const groups={ring_group:'Missing group',conference_group:'Missing group'};
+      window.confirmed={...card._softphoneSnapshot,groups,queues:['Missing group'],paging_groups:['Missing group']};
+      card._rosterEntries=[{id:'existing',name:'Existing group',
+        metadata:{group_type:kind,virtual_endpoint:kind,paging_group_id:'existing'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const values=data.value||data.queues;
+        if(['ring_group','conference_group'].includes(field))
+          confirmed={...confirmed,groups:{...confirmed.groups,[field]:values.join(', ')}};
+        else confirmed={...confirmed,[field]:[...values]};
+      };
+      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+    }""", {"field": field, "kind": kind})
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name=label, exact=True)
+    expect(groups).to_be_visible(timeout=1500)
+    groups.locator("summary").click()
+    assert groups.locator("label").all_text_contents() == ["Existing group"]
+    assert groups.locator("input:not([type=checkbox])").count() == 0
+    assert page.evaluate("saves") == []
+    groups.get_by_role("checkbox", name="Existing group", exact=True).click()
+    expect(groups.get_by_role("checkbox", name="Existing group", exact=True)).to_be_checked()
+    assert page.evaluate("saves.map(s=>[s.service,s.data.value||s.data.queues])") == [[
+        "set_phone_queues" if field == "queues" else "set_phone_memberships",
+        ["existing"] if field == "paging_groups" else ["Existing group"],
+    ]]
 
 
 def test_paging_clear_renders_confirmed_state_while_phone_monitor_lags(card_page):

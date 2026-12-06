@@ -266,9 +266,11 @@ and [actionable notifications](docs/AUTOMATION_DIALPLAN.md#actionable-doorbell-n
 
 ## Shared contacts and live phone status (LDAP and BLF)
 
-Call queues and ring groups now have their own VoIP Stack service devices.
-Create one explicitly or declare its name on a phone, then manage the same
-membership from the group or the phone. Queues add persistent operator login,
+Ring groups, queues, conferences and paging groups have their own VoIP Stack
+service devices. Create them with **Add group** in the integration, then choose
+existing groups from the phone or group settings. Memberships belong to the
+HA account, including ESP phones, and need no firmware declarations or upload.
+Queues add persistent operator login,
 logout and pause. See [groups and queues](docs/GROUPS_AND_QUEUES.md).
 
 Use [paging](docs/PAGING.md) to deliver TTS announcements to your phones in
@@ -379,6 +381,19 @@ separate choices, explained in the [voicemail guide](docs/VOICEMAIL.md).
 media passes through HA. Start it explicitly from HA or the enabled card control;
 hangup finishes the recording. Direct calls bypassing HA and conferences are
 outside that recording scope. See [recording controls](docs/CALL_RECORDING.md).
+
+### Read a voicemail as text
+
+Use **Voicemail received** to start a native HA automation after a recording is
+saved, then choose **Transcribe voicemail** and an installed speech-to-text
+entity, such as Wyoming Whisper. The completed action returns the text for a
+notification or another HA action. Select a language supported by that provider;
+no STT service is installed or enabled automatically. The recording stays in HA
+Media and keeps its unread status. Provider availability and recognition quality
+remain separate from the phone call.
+
+Follow the [native transcription recipe](docs/AUTOMATION_DIALPLAN.md#turn-a-saved-voicemail-into-a-notification)
+and [provider requirements and YAML example](docs/VOICEMAIL.md#optional-transcription).
 
 ## Let Home Assistant handle reception
 

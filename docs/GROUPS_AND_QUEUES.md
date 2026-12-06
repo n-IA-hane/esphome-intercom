@@ -7,18 +7,21 @@ groups retain their separate shared-room behavior described in [Groups](GROUPS.m
 
 ## Create and edit a group
 
-Use **Add group** on the VoIP Stack integration to create a ring group or queue.
+Use **Add group** on the VoIP Stack integration to create a ring group, queue or
+conference group.
 Choose a name, an optional numeric extension and the member phones. The group
 has its own configuration subentry and service device. Its internal identity
 stays the same when its name or extension changes.
 
-A group also appears when the SIP account configuration explicitly declares a
-new name under **Groups and queues**, or through an explicit firmware/YAML
-declaration. Multiple accounts declaring the same name join the same group.
-Device membership entities and card pickers select existing groups and do not
-create groups from typed text. Their multiple-choice controls need no keyboard
-modifiers; clear the selection to leave all selected groups. Firmware/YAML
-declarations retain comma-separated names. Queue names are limited to 32
+A phone's account editor, membership entities, card and membership actions
+select existing groups. Entering a new membership name does not create a group;
+create it with **Add group** first. Ring, queue, paging and conference pickers
+use the same checkbox controls. Select several groups, reopen the list to add
+another, or clear the selection to leave them. Existing conference memberships
+are retained when their groups acquire a native configuration and device.
+Existing firmware and YAML memberships are imported during the upgrade. New
+memberships belong to the PBX account; the ESP firmware does not declare them.
+HA action fields continue to accept comma-separated names. Queue names are limited to 32
 UTF-8 bytes and their declaration list to 240 bytes. Existing HA ring-group
 declarations retain their 255-byte text limit. ESP firmware retains its native
 group limits of 32 bytes per name and 240 bytes per list.
@@ -36,41 +39,21 @@ The **Keep empty** setting controls lifetime:
   is removed. A temporary phone disconnection does not remove membership.
 - Enabling **Keep empty** preserves an automatic group even with no members.
 
-## ESPHome declarations and offline changes
+## Memberships on ESP phones
 
-For maintained native firmware:
+Choose the ESP's existing SIP account in the group editor, or select existing
+memberships on that account. The same controls apply to ordinary SIP phones.
+Changes are stored by HA and apply to group calls without a new SIP
+registration or firmware update.
 
-```yaml
-voip_stack:
-  ring_groups: "Reception"
-  queues: "Support, 1002"
-```
+Group declarations, group text entities and the conference-ringing switch are
+retired from the ESP firmware. Existing memberships are imported into the PBX
+once. An older phone republishing its old group settings cannot overwrite those
+memberships. Its retired ESPHome controls may remain visible until its next
+firmware update; use the VoIP Stack account controls instead.
 
-With the native HA integration enabled, the firmware exposes **VoIP Ring
-Groups** and **VoIP Queues** configuration texts. To omit the queue text while
-keeping the other HA controls, set `ha_integration: { queues: false }`. With
-`ha_integration: false`, an optional standalone text can be configured using
-the existing text platform:
-
-```yaml
-text:
-  - platform: voip_stack
-    type: queues
-    name: VoIP Queues
-```
-
-HA persists central-editor and card changes before attempting delivery to an
-ESP. An offline change remains pending and is delivered through the existing
-ESPHome text entity when it becomes available. Neither a membership change nor
-its delivery requests a new SIP registration or integration reload.
-
-A reconnect snapshot cannot replace a declaration already owned by HA. Unknown
-and unavailable text states preserve it. A matching text report confirms the
-pending value; a subsequent live text change on the same connected ESPHome
-owner can update it. Because the native text has no revision token, a local
-firmware/YAML change made while HA is offline does not override a declaration
-HA already knows. Use the HA editor after reconnect to change that declaration.
-The first declaration from a previously unknown phone is imported normally.
+Upgrade HA and check the imported groups before rebuilding firmware. Remove the
+retired YAML keys as described in [Breaking changes](BREAKING_CHANGES.md#group-membership-selects-existing-groups).
 
 ## Queue agent state
 
@@ -122,7 +105,7 @@ inherited values use the PBX setting. See [ringing policy](RINGING_POLICY.md).
 | Action | Fields |
 | --- | --- |
 | `voip_stack.set_phone_queues` | `phone`, `queues` as CSV text or a list of names. |
-| `voip_stack.set_phone_memberships` | `phone`, `field` (`queues` or `ring_group`), `value` as CSV text or a list. |
+| `voip_stack.set_phone_memberships` | `phone`, `field` (`queues`, `ring_group`, `paging_groups` or `conference_group`), `value` as CSV text or a list of existing groups. |
 | `voip_stack.set_queue_agent_state` | `queue`, `phone`, `state` (`available`, `paused`, `logged_out`), optional pause `reason`. |
 | `voip_stack.get_queue_state` | `queue`, optional `phone`; returns queue and member state. |
 | `voip_stack.configure_queue` | `queue` and the policy fields to change. |

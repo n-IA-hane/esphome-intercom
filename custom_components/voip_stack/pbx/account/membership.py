@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import TypedDict
+from collections.abc import Sequence
 
 MAX_QUEUE_LIST_BYTES = 240
 GROUP_MEMBERSHIP_VERSION = "group_membership_version"
@@ -47,58 +46,13 @@ def normalize_phone_queues(value: object) -> tuple[str, ...]:
 
 
 def membership_names(field: str, value: object) -> tuple[str, ...]:
-    if field not in MEMBERSHIP_FIELDS.values():
+    if field not in {*MEMBERSHIP_FIELDS.values(), "conference_group"}:
         raise ValueError("Unsupported phone membership field")
     return (_normalize_membership_names(value, name_bytes=255, list_bytes=255)
-            if field == "ring_group" else normalize_phone_queues(value))
+            if field != "queues" else normalize_phone_queues(value))
 
 
 def membership_value(field: str, value: object) -> tuple[str, ...] | str:
     """Normalize a canonical phone field, independently from group devices."""
     names = membership_names(field, value)
     return names if field == "queues" else ", ".join(names)
-
-
-def membership_text(field: str, value: object) -> str:
-    return ", ".join(membership_names(field, value))
-
-
-def normalize_membership_tracking(value: object) -> dict[str, str]:
-    if not isinstance(value, dict):
-        return {}
-    return {key: membership_text(key, item) for key, item in value.items()
-            if key in MEMBERSHIP_FIELDS.values()}
-
-
-class MembershipObservation(TypedDict, total=False):
-    """Fields published together when native phone membership is observed."""
-    queues: tuple[str, ...]
-    ring_group: str
-    membership_pending: dict[str, str]
-    membership_observed: dict[str, str]
-
-
-def observe_native_membership(record: Mapping[str, object], field: str, value: object, *,
-                              allow_change: bool = False) -> MembershipObservation:
-    """An HA desire survives snapshots; only live changes can replace it.
-
-    Native text has no revision token. A change made locally while HA is
-    offline therefore cannot override a previously observed HA-owned value.
-    """
-    observed = normalize_membership_tracking(record.get("membership_observed"))
-    pending = normalize_membership_tracking(record.get("membership_pending"))
-    incoming = membership_text(field, value)
-    canonical = membership_text(field, record.get(field))
-    if field not in pending and (field not in observed or allow_change):
-        canonical = incoming
-    if incoming == canonical:
-        pending.pop(field, None)
-    else:
-        pending[field] = canonical
-    observed[field] = incoming
-    update: MembershipObservation = {"membership_pending": pending, "membership_observed": observed}
-    if field == "queues":
-        update["queues"] = normalize_phone_queues(canonical)
-    else:
-        update["ring_group"] = membership_text(field, canonical)
-    return update

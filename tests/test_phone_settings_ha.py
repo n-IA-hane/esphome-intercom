@@ -405,6 +405,12 @@ async def test_paging_membership_requires_admin_even_for_own_phone(hass, phones,
     hass_user = await hass.auth.async_create_user("Phone user", group_ids=[GROUP_ID_USER])
     assert not hass_user.is_admin
     record = add_paging(hass, phones, "group", ["bedroom"])
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+
+    group = normalize_group_data({"kind": "ring", "name": "Existing control"})
+    hass.config_entries.async_add_subentry(phones.entry, ConfigSubentry(
+        subentry_type="group", title=group["name"], unique_id="group:" + group["group_id"], data=group))
     await hass.services.async_call("voip_stack", "set_phone_memberships", {
         "phone": "device-kitchen", "field": "ring_group", "value": "Existing control",
     }, blocking=True, context=Context(user_id=hass_user.id))

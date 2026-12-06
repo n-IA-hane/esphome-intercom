@@ -106,8 +106,8 @@ def conflicting_route(
                 if parse_mailbox_address(value) is not None:
                     return value
         route_keys = mapping_route_aliases(item)
-        if item.get("group_id") and item.get("kind") == "ring":
-            # A materialised ring group is the same route declared by its
+        if item.get("group_id") and item.get("kind") in {"ring", "conference"}:
+            # A materialised group is the same route declared by its
             # members. Its name may be reused as membership, not as a phone.
             group_name = normalized_aliases((item.get("name"),))
             existing_groups.update(group_name)

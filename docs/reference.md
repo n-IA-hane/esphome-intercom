@@ -23,7 +23,8 @@ phone applied its settings.
 
 The membership actions are `voip_stack.set_phone_memberships` (`phone`, `field`,
 `value`) and `voip_stack.set_phone_queues` (`phone`, `queues`). They edit the
-phone's existing configuration, including queued delivery to an offline ESP.
+phone's HA account configuration. Group choices must already exist, and edits
+apply while an ESP is offline without writing firmware text entities.
 
 Use `voip_stack.set_queue_agent_state` with `queue`, `phone` and `state` to log
 in, pause or log out; optional `reason` records a pause reason until the next
@@ -60,9 +61,6 @@ defaults and examples.
 voip_stack:
   id: phone
   extension: "300"
-  ring_groups: "Home,Workshop"
-  conference_groups: "Home"
-  conference_ring: false
   transport: udp  # SIP signaling transport only; audio is always RTP/UDP.
   sip_port: 5060
   rtp_port: 40000
@@ -73,6 +71,10 @@ voip_stack:
       port: 5060
       rtp_port: 40000
 ```
+
+Group membership and conference ringing are configured on the SIP PBX account.
+For VoIP Stack, use the existing HA group selectors. The former firmware group
+options and native group entities are retired; remove them from custom YAML.
 
 ### ESP component options
 
@@ -91,9 +93,6 @@ schema. Use the pinned component source for all fields and resource limits.
 | `audio.codecs` | Required ordered list of explicitly enabled codecs: `pcm`, `g722`, or profile-supported `opus`. Each codec has independent ordered `tx` and `rx` format lists. No codec is inserted implicitly. See [ESP codecs and migration](ESP_AUDIO_CODECS.md). |
 | `audio.codecs[].tx` / `.rx` | Up to eight formats per direction in total. Each format declares `sample_rate` and `frame_ms`; `pcm_format` defaults to `s16le` and `channels` to `1`. The PCM boundary rate and RTP clock are distinct for G.722 and Opus. |
 | `extension` | Optional internal dial-plan alias published to HA when the endpoint entity surface is exposed. |
-| `ring_groups` | Optional comma-separated PBX ring group memberships. |
-| `conference_groups` | Optional comma-separated conference group memberships. |
-| `conference_ring` | Ring this ESP when another participant starts one of its conference groups. Requires `conference_groups`. |
 | `registration` / `registration.accounts` | Optional registered accounts, capacity, default line, MWI and direct-call policy. Manual PBX accounts and an HA-managed line are distinct; see [ESP registration and lines](ESP_REGISTRATION.md). |
 | `blf` | Optional SIP presence/dialog subscriptions for account-bound contacts. See the selected Native registration/BLF guide and [phonebook identities](PHONEBOOK_PROTOCOL.md#standard-ldap-directory). |
 | `static_contacts` | Optional manual contacts loaded at boot. Structured entries accept `name`, `ip`, `port`, `rtp_port`, and `transport`. Compatible managed firmware uses the [LDAP directory](PHONEBOOK_PROTOCOL.md#standard-ldap-directory) for shared contacts and preserves manual entries. |

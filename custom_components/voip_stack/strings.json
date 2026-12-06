@@ -118,7 +118,7 @@
           "trunk_server": "Enter the hostname or IP address supplied by the provider.",
           "trunk_username": "Enter the provider username. It is required when registration is enabled.",
           "trunk_password": "When editing, leave empty to keep the saved password unchanged, including spaces. A new registered connection requires a password.",
-          "trunk_inbound_default_target": "Choose who receives incoming calls when no rule selects another destination."
+          "trunk_inbound_default_target": "Choose who should receive calls arriving on this line."
         },
         "sections": {
           "advanced": {
@@ -771,7 +771,7 @@
         "phone_line_occupied": "That physical line is already assigned to another account.",
         "phone_line_has_keys": "Reassign or remove keys using this line before removing the association.",
         "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "phone_groups_invalid": "Choose valid group names within the supported length.",
+        "phone_groups_invalid": "Select existing groups. Create a new group with Add group in VoIP Stack settings.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled."
@@ -874,7 +874,7 @@
             "trunk_server": "Enter the hostname or IP address supplied by the provider.",
             "trunk_username": "Enter the provider username. It is required when registration is enabled.",
             "trunk_password": "When editing, leave empty to keep the saved password unchanged, including spaces. A new registered connection requires a password.",
-            "trunk_inbound_default_target": "Choose who receives incoming calls when no rule selects another destination."
+            "trunk_inbound_default_target": "Choose who should receive calls arriving on this line."
           },
           "sections": {
             "advanced": {
@@ -1476,7 +1476,8 @@
     "group_kind": {
       "options": {
         "ring": "Ring group",
-        "queue": "Call queue"
+        "queue": "Call queue",
+        "conference": "Conference group"
       }
     },
     "trunk_did_source": {
@@ -2911,7 +2912,7 @@
   "services": {
     "set_phone_memberships": {
       "name": "Set phone group membership",
-      "description": "Change this account's ring groups, queues or existing paging groups. Paging membership requires an administrator.",
+      "description": "Select existing ring groups, queues, conference groups or paging groups for this account. Paging membership requires an administrator.",
       "fields": {
         "phone": {
           "name": "Phone"
@@ -2921,7 +2922,7 @@
         },
         "value": {
           "name": "Groups",
-          "description": "Choose groups of the selected type. Empty removes this account from that group type."
+          "description": "Select existing groups. Create a new group with Add group in VoIP Stack settings."
         }
       }
     },

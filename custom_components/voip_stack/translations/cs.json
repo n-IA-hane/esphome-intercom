@@ -118,7 +118,7 @@
           "trunk_server": "Zadejte název hostitele nebo IP adresu od poskytovatele.",
           "trunk_username": "Zadejte uživatelské jméno poskytovatele. Při zapnuté registraci je povinné.",
           "trunk_password": "Při úpravě ponechte prázdné pro zachování uloženého hesla včetně mezer. Nové registrované připojení vyžaduje heslo.",
-          "trunk_inbound_default_target": "Vyberte příjemce hovorů, pokud žádné pravidlo neurčí jiný cíl."
+          "trunk_inbound_default_target": "Vyberte, kdo má přijímat hovory na této lince."
         },
         "sections": {
           "advanced": {
@@ -771,7 +771,7 @@
         "phone_line_occupied": "Tato fyzická linka je již přiřazena jinému účtu.",
         "phone_line_has_keys": "Před odebráním přiřazení změňte nebo odstraňte tlačítka používající tuto linku.",
         "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "phone_groups_invalid": "Choose valid group names within the supported length.",
+        "phone_groups_invalid": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat skupinu v nastavení VoIP Stack.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled."
@@ -874,7 +874,7 @@
             "trunk_server": "Zadejte název hostitele nebo IP adresu od poskytovatele.",
             "trunk_username": "Zadejte uživatelské jméno poskytovatele. Při zapnuté registraci je povinné.",
             "trunk_password": "Při úpravě ponechte prázdné pro zachování uloženého hesla včetně mezer. Nové registrované připojení vyžaduje heslo.",
-            "trunk_inbound_default_target": "Vyberte příjemce hovorů, pokud žádné pravidlo neurčí jiný cíl."
+            "trunk_inbound_default_target": "Vyberte, kdo má přijímat hovory na této lince."
           },
           "sections": {
             "advanced": {
@@ -1476,7 +1476,8 @@
     "group_kind": {
       "options": {
         "ring": "Ring group",
-        "queue": "Call queue"
+        "queue": "Call queue",
+        "conference": "Konferenční skupina"
       }
     },
     "trunk_did_source": {
@@ -2911,7 +2912,7 @@
   "services": {
     "set_phone_memberships": {
       "name": "Nastavit členství telefonu ve skupinách",
-      "description": "Změní vyzváněcí skupiny, fronty nebo existující skupiny hlášení tohoto účtu. Členství ve skupinách hlášení vyžaduje správce.",
+      "description": "Vyberte existující vyzváněcí skupiny, fronty, konferenční skupiny nebo skupiny pro hlášení tohoto účtu. Skupiny pro hlášení vyžadují správce.",
       "fields": {
         "phone": {
           "name": "Telefon"
@@ -2921,7 +2922,7 @@
         },
         "value": {
           "name": "Skupiny",
-          "description": "Vyberte skupiny zvoleného typu. Prázdný výběr odebere účet ze skupin tohoto typu."
+          "description": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat skupinu v nastavení VoIP Stack."
         }
       }
     },

@@ -1,6 +1,6 @@
 set_phone_memberships:
   name: Set phone group membership
-  description: Change this account's ring groups, queues or existing paging groups. Paging membership requires an
+  description: Select existing ring groups, queues, conference groups or paging groups for this account. Paging membership requires an
     administrator.
   fields:
     phone:
@@ -21,6 +21,8 @@ set_phone_memberships:
             value: ring_group
           - label: Queues
             value: queues
+          - label: Conference groups
+            value: conference_group
           - label: Paging groups
             value: paging_groups
     value:
@@ -35,6 +37,8 @@ set_phone_memberships:
             model: Ring group
           - integration: voip_stack
             model: Call queue
+          - integration: voip_stack
+            model: Conference group
           - integration: voip_stack
             model: Paging group
 set_phone_queues:

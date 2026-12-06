@@ -4,7 +4,6 @@ from homeassistant.exceptions import ServiceValidationError
 
 from ...pbx.account.membership import membership_value
 from ..configuration.entry import config_entry
-from ..configuration.group_records import group_records
 from ..configuration.group_updates import set_phone_memberships
 from ..runtime.entry import require_runtime_data, runtime_data
 
@@ -38,11 +37,8 @@ async def _async_membership_service(call, field, value):
     values = [item.strip() for item in value.split(',') if item.strip()] if isinstance(value, str) else value
     if not isinstance(values, (list, tuple)):
         raise ServiceValidationError('Select the configured groups for this account')
-    kind = 'paging' if field == 'paging_groups' else 'queue' if field == 'queues' else 'ring'
+    kind = {'paging_groups': 'paging', 'queues': 'queue', 'ring_group': 'ring', 'conference_group': 'conference'}[field]
     adapted = [resolve_service_group_reference(call.hass, item, kind, strict=True) for item in values]
-    if kind != 'paging':
-        records = group_records(entry, kind)
-        adapted = [records[item]['name'] if item in records else item for item in adapted]
     value = adapted
     if field == "paging_groups":
         from ..web.authorization import async_require_service_admin
@@ -64,6 +60,6 @@ async def _async_membership_service(call, field, value):
         return
     try:
         desired = membership_value(field, value)
-        set_phone_memberships(call.hass, entry, endpoint.endpoint_id, field, desired)
+        set_phone_memberships(call.hass, entry, endpoint.endpoint_id, field, desired, allow_create=False)
     except ValueError as err:
         raise ServiceValidationError(str(err)) from err

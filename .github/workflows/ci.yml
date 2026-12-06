@@ -421,14 +421,16 @@ jobs:
           import tarfile
 
           base = Path(os.environ['RUNNER_TEMP']) / 'bha'
-          patterns = ('MAIN-STALL.json', 'wire.pcap', 'tcpdump.log', 'tshark-peer-window.stderr',
-                      'transfer_a/*-dec.wav', 'chromium/microphone-*.wav', 'chromium/*.pcm',
-                      'chromium/PCM-RMS-OBSERVATION.json',
-                      'chromium/SERVED-ASSETS.json', 'chromium/worker-websocket-observer.json')
+          patterns = ('MAIN-STALL.json', 'CHROMIUM_CONFERENCE_PCM.json',
+                      'wire.pcap', 'tcpdump.log', 'tshark-peer-window.stderr',
+                      'transfer_a/*-dec.wav', '*/microphone-*.wav', '*/*.pcm',
+                      '*/PCM-RMS-OBSERVATION.json',
+                      '*/SERVED-ASSETS.json', '*/worker-websocket-observer.json')
           output = Path('test-results/browser-media-witnesses.tar.gz')
           output.parent.mkdir(exist_ok=True)
           with tarfile.open(output, 'w:gz') as archive:
-              for case in sorted(base.glob('test_real_duplex_media_survive*')):
+              for case in sorted([*base.glob('test_real_duplex_media_survive*'),
+                                  *base.glob('test_three_chromium_conference*')]):
                   for pattern in patterns:
                       for witness in sorted(case.glob(pattern)):
                           if witness.is_file() and not witness.is_symlink():

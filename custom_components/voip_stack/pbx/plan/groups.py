@@ -151,9 +151,11 @@ def collect_groups(
         if len(entries) == 1:
             row = entries[0]
             saved = row.group
-            # The saved ring group already publishes this membership declaration.
-            if (group.group_type == GROUP_TYPE_RING and saved is not None and saved.kind is GroupKind.RING
-                    and saved.identity and row.reference.endpoint_id == f"group:ring:{saved.identity}"):
+            # The native group already publishes its canonical membership.
+            if (saved is not None and saved.kind is GroupKind(group.group_type) and saved.identity
+                    and (row.reference.endpoint_id == f"group:{group.group_type}:{saved.identity}"
+                         or saved.kind is GroupKind.CONFERENCE
+                         and row.reference.endpoint_id == f"group:conference:{row.id}")):
                 continue
         _LOGGER.warning("Skipping group %s because it collides with an existing roster entry", group.name)
     return {group.name: group for group in groups.values()}

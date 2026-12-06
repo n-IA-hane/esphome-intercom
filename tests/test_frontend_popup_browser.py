@@ -492,12 +492,14 @@ def test_standalone_esp_mirror_observes_queue_states_without_another_card(popup_
     page.evaluate("""async()=>{
       await import('/voip-stack-card.js');
       window.esp={device_id:'esp-device',endpoint_id:'esphome:esp-device',name:'Kitchen',kind:'esphome',
-        entities:{voip_state:'sensor.esp_voip_state',voip_queues:'text.esp_queues',
+        entities:{voip_state:'sensor.esp_voip_state',
           start_call_service:'esphome.esp_start_call'}};
       hass.states={
         'sensor.esp_voip_state':{state:'idle',attributes:{}},
-        'text.esp_queues':{state:'First queue, Second queue, Third queue',attributes:{}},
-        'sensor.voip_phonebook':{state:'ready',attributes:{roster_json:'[]'}}};
+        'sensor.voip_phonebook':{state:'ready',attributes:{roster_json:JSON.stringify([
+          {id:'queue:first',name:'First queue',metadata:{group_type:'queue'}},
+          {id:'queue:second',name:'Second queue',metadata:{group_type:'queue'}},
+          {id:'queue:third',name:'Third queue',metadata:{group_type:'queue'}}])}}};
       hass.services={voip_stack:{set_phone_settings:{},set_phone_queues:{},set_queue_agent_state:{}}};
       const originalSend=hass.connection.sendMessagePromise;
       hass.connection.sendMessagePromise=async request=>{
@@ -529,7 +531,7 @@ def test_standalone_esp_mirror_observes_queue_states_without_another_card(popup_
       mirror.setConfig({mode:'esp_mirror',device_id:esp.device_id,name:esp.name});
       mirror.hass=hass;root.shadowRoot.append(mirror);
     }""")
-    page.wait_for_function("mirror._queuesTextEntityId==='text.esp_queues'")
+    page.wait_for_function("mirror._membershipSnapshot()?.endpoint_id===esp.endpoint_id")
     card = page.locator("voip-stack-card")
     card.get_by_role("button", name="Options", exact=True).click()
     page.wait_for_function("mirror._els.membershipControls.queues.summary.textContent==='First queue, Second queue, Third queue'")

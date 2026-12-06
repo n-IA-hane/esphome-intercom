@@ -102,8 +102,7 @@ def _stage_saved_managed(entry, inputs: AccountMigrationInputs) -> None:
                     or (existing.data.get('device_id') and existing.data['device_id'] != hardware)):
                 raise PhoneIdentityConflict(existing.title, phone.username, old, subentry_id=existing.subentry_id)
             native = {key: value for key, value in phone.record().items() if key in {
-                'device_id', 'origin_entry_id', 'mac', 'route_id', 'api_host', 'active',
-                'membership_pending', 'membership_observed'}}
+                'device_id', 'origin_entry_id', 'mac', 'route_id', 'api_host', 'active'}}
             inputs.rows[existing.subentry_id] = replace(existing, data=MappingProxyType({**existing.data, **native,
                 'managed_esphome': True, 'managed_exclusive': bool(existing.data.get('managed_esphome'))}))
         else:
@@ -145,7 +144,6 @@ def _stage_discovered_esphome(hass, entry, inputs: AccountMigrationInputs, retai
                 conference_group=str(membership.get('conference_group', '')),
                 conference_ring=bool(membership.get('conference_ring', False)),
                 queues=membership.get('queues', ()), ring_group=str(membership.get('ring_group') or ''),
-                membership_pending=membership.get('membership_pending', {}), membership_observed=membership.get('membership_observed', {}),
                 active=managed_phone_mode(hass, origin, device.id, mac) is True)
         except (ValueError, TypeError) as error:
             inputs.invalid_managed[device.id] = {'error': type(error).__name__, 'membership_reference': old}

@@ -100,7 +100,7 @@ def _register_queue_and_announcement_services(hass: HomeAssistant, handler_for: 
                            vol.Required("queues"): vol.Any(SHORT_TEXT, [IDENTIFIER_TEXT])}, extra=vol.PREVENT_EXTRA))
     hass.services.async_register(DOMAIN, "set_phone_memberships", handler_for("set_phone_memberships"),
         schema=vol.Schema({vol.Required("phone"): IDENTIFIER_TEXT,
-            vol.Required("field"): vol.In(["queues", "ring_group", "paging_groups"]),
+            vol.Required("field"): vol.In(["queues", "ring_group", "conference_group", "paging_groups"]),
             vol.Required("value"): vol.Any(SHORT_TEXT, [IDENTIFIER_TEXT])}, extra=vol.PREVENT_EXTRA))
     hass.services.async_register(DOMAIN, "set_queue_agent_state", handler_for("set_queue_agent_state"),
         schema=vol.Schema({vol.Required("queue"): IDENTIFIER_TEXT, vol.Required("phone"): IDENTIFIER_TEXT,

@@ -563,11 +563,14 @@ are not placed in entity state.
 
 ## Configure groups
 
-Create a ring group or queue with **Add group** on the integration. The SIP
-account editor's **Groups and queues** fields also accept explicit new names.
-Device membership controls and the phone card select existing groups, with
-several choices allowed; clearing the selection removes those memberships.
-ESP firmware and explicit YAML declarations retain their comma-separated form.
+Create a ring group, queue or conference group with **Add group** on the
+integration. Each has its own configuration and device. Account editors,
+device membership controls and the phone card select existing groups without
+creating a group from a typed name. The card uses checkbox lists for ring,
+queue, paging and conference membership: select several, reopen the list to add
+another, or clear the selection to leave them.
+HA action fields retain their CSV or list format for existing groups. ESP
+firmware no longer declares group memberships; choose them on its SIP account.
 
 - A **ring group** rings all eligible members. The first answer wins.
 - A **conference group** joins participants to one HA audio mixer.

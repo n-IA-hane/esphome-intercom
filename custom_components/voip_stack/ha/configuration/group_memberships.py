@@ -1,11 +1,11 @@
 """Read native group declarations and publish their account and firmware views."""
 
 from ...pbx.account.membership import (
-    CONF_ESPHOME_PHONE_MEMBERSHIPS, GROUP_MEMBERSHIP_VERSION, MEMBERSHIP_FIELDS,
+    CONF_ESPHOME_PHONE_MEMBERSHIPS, GROUP_MEMBERSHIP_VERSION,
     membership_names,
 )
 
-from .group_records import group_membership_index
+from .group_records import CONFERENCE_MEMBERSHIP_VERSION, GROUP_MEMBERSHIP_FIELDS, group_membership_index
 
 
 def legacy_phone_memberships(hass, entry, kind):
@@ -13,7 +13,7 @@ def legacy_phone_memberships(hass, entry, kind):
     from .managed_phones import ManagedPhone, managed_records
     from .account_records import phone_endpoint_id, phone_subentries
 
-    field = MEMBERSHIP_FIELDS[kind]
+    field = GROUP_MEMBERSHIP_FIELDS[kind]
 
     seen = set()
     for phone in phone_subentries(entry):
@@ -56,7 +56,8 @@ def legacy_phone_memberships(hass, entry, kind):
 
 def iter_phone_memberships(hass, entry, kind):
     """Project each phone's declarations from the one ordered group member list."""
-    if entry.data.get(GROUP_MEMBERSHIP_VERSION) != 1:
+    version = CONFERENCE_MEMBERSHIP_VERSION if kind == "conference" else GROUP_MEMBERSHIP_VERSION
+    if entry.data.get(version) != 1:
         yield from legacy_phone_memberships(hass, entry, kind)
         return
     from .group_records import group_records
@@ -84,19 +85,75 @@ def sync_group_membership_projection(hass, entry):
     runtime = runtime_data(hass)
     if runtime is None:
         return
+    from .group_records import group_records
+
     endpoints = tuple(runtime.endpoints.endpoints)
-    memberships = group_membership_index(entry, (endpoint.endpoint_id for endpoint in endpoints))
+    records = group_records(entry)
+    memberships = group_membership_index(entry, (endpoint.endpoint_id for endpoint in endpoints), records=records)
     for endpoint in endpoints:
         fields = memberships.get(endpoint.endpoint_id)
         if fields is None:
             continue
         queues, ring_group = tuple(fields.queues), ", ".join(fields.ring_groups)
-        if endpoint.queues != queues or endpoint.ring_group != ring_group:
-            runtime.endpoints.update(endpoint.endpoint_id, queues=queues, ring_group=ring_group)
+        update = {"queues": queues, "ring_group": ring_group}
+        if entry.data.get(CONFERENCE_MEMBERSHIP_VERSION) == 1:
+            from .group_records import conference_membership_text
+            update["conference_group"] = conference_membership_text(endpoint.conference_group, fields.conference_groups)
+        if any(getattr(endpoint, key) != value for key, value in update.items()):
+            runtime.endpoints.update(endpoint.endpoint_id, **update)
         store = runtime.softphones.get(endpoint.endpoint_id)
         if store is not None:
             store["queues"] = list(queues)
             store.setdefault("groups", {})["ring_group"] = ring_group
+            if "conference_group" in update:
+                store["groups"]["conference_group"] = update["conference_group"]
+    if entry.data.get(CONFERENCE_MEMBERSHIP_VERSION) == 1:
+        sync_conference_membership_csv(hass, entry, records)
     controller = runtime.phone_provisioning
     if controller is not None:
         controller.schedule()
+
+
+def sync_conference_membership_csv(hass, entry, records):
+    """Persist compatible CSV projections from the one native conference owner."""
+    from .group_records import conference_membership_text
+
+    names = {}
+    for record in records.values():
+        if record["kind"] != "conference":
+            continue
+        for identity in record["members"]:
+            names.setdefault(identity, []).append(record["name"])
+    update_conference_csv(hass, entry, lambda identity, previous:
+        conference_membership_text(previous, names.get(identity, ())))
+
+
+def update_conference_csv(hass, entry, update):
+    """Write one compatible field in accounts, native contacts and old contact lists."""
+    from .account_records import phone_subentries, phone_endpoint_id
+    from .contact_config import contact_subentries
+    from .const import CONF_PHONEBOOK_CONTACTS
+
+    for row in phone_subentries(entry):
+        value = update(phone_endpoint_id(row), row.data.get("conference_group", ""))
+        if value != row.data.get("conference_group", ""):
+            hass.config_entries.async_update_subentry(entry, row, data={**row.data, "conference_group": value})
+
+    def contact_data(data):
+        metadata = dict(data.get("metadata") or {})
+        identity = str(data.get("id") or data.get("name") or "")
+        value = update(identity, metadata.get("conference_group", ""))
+        if value != metadata.get("conference_group", ""):
+            metadata["conference_group"] = value
+            return {**data, "metadata": metadata}
+        return data
+
+    for row in contact_subentries(entry):
+        data = contact_data(row.data)
+        if data != row.data:
+            hass.config_entries.async_update_subentry(entry, row, data=data)
+    contacts = entry.data.get(CONF_PHONEBOOK_CONTACTS)
+    if isinstance(contacts, list):
+        updated = [contact_data(data) if isinstance(data, dict) else data for data in contacts]
+        if updated != contacts:
+            hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_PHONEBOOK_CONTACTS: updated})

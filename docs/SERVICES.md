@@ -37,7 +37,7 @@ accepted in YAML, but are not shown in the visual editor.
 
 | Action | Required fields | Behavior |
 | --- | --- | --- |
-| `voip_stack.set_phone_memberships` | `phone`, `field`, `value` | Set `ring_group` or `queues` on the selected phone. `value` accepts comma-separated names or a list; empty removes memberships. |
+| `voip_stack.set_phone_memberships` | `phone`, `field`, `value` | Set `ring_group`, `queues`, `paging_groups` or `conference_group` on the selected phone. `value` accepts existing group names/IDs as CSV text or a list; empty removes memberships. Create new groups with the integration's group editor first. |
 | `voip_stack.set_phone_queues` | `phone`, `queues` | Queue-specific form of the same membership operation. New valid names create automatic queue devices. |
 | `voip_stack.set_queue_agent_state` | `queue`, `phone`, `state` | Use `available`, `paused` or `logged_out` without changing membership; optional `reason` records the pause reason until the next state change. |
 | `voip_stack.get_queue_state` | `queue` | Return policy, waiting count and member availability; optional `phone` filters the members. |

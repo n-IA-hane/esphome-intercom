@@ -89,10 +89,15 @@ def _store_administrator_contacts(hass, entries, *, group_commands=()):
     if entry is None:
         raise ServiceValidationError('VoIP Stack configuration is unavailable')
     commands = list(group_commands)
+    incoming_ids = {contact.id for contact in entries}
+    commands.extend(("conference", contact.id, ()) for contact in manual_roster_entries(hass)
+                    if contact.id not in incoming_ids)
     cleaned = []
     for contact in entries:
         if 'ring_group' in contact.metadata:
             commands.append((contact_group_destination(asdict(contact)), contact.metadata['ring_group']))
+        if 'conference_group' in contact.metadata:
+            commands.append(("conference", contact.id, contact.metadata['conference_group']))
         cleaned.append(replace(contact, metadata={key: value for key, value in contact.metadata.items() if key != 'ring_group'}))
     commit = prepare_contact_group_commands(hass, entry, commands, contacts=[asdict(contact) for contact in cleaned])
     store_manual_roster_entries(hass, cleaned)
