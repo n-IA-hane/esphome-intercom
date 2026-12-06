@@ -1636,20 +1636,20 @@
   },
   "issues": {
     "account_route_conflict": {
-      "title": "Risolvi il conflitto di destinazione dell’account SIP",
-      "description": "L’account SIP {phone} è in conflitto con la destinazione configurata {route}. Apri la riparazione, scegli l’account segnalato e assegna un nome utente SIP o un interno distinto. I riferimenti Home Assistant esistenti vengono conservati.",
+      "title": "Risolvi il conflitto di destinazione dell'account SIP",
+      "description": "L'account SIP {phone} è in conflitto con la destinazione configurata {route}. Apri la riparazione, scegli l'account segnalato e assegna un nome utente SIP o un interno distinto. I riferimenti Home Assistant esistenti vengono conservati.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Scegli l’account SIP da recuperare",
-            "description": "Seleziona l’account segnalato. Il dispositivo, le entità e l’identità di configurazione Home Assistant vengono conservati. Non cancellare e ricreare l’account.",
+            "title": "Scegli l'account SIP da recuperare",
+            "description": "Seleziona l'account segnalato. Il dispositivo, le entità e l'identità di configurazione Home Assistant vengono conservati. Non cancellare e ricreare l'account.",
             "data": {
               "account": "Account SIP"
             }
           },
           "edit_account": {
-            "title": "Correggi le impostazioni dell’account",
-            "description": "Scegli un nome utente SIP e un eventuale interno non usati da altre destinazioni. Salva per aggiornare questi campi e riprovare l’intera migrazione.",
+            "title": "Correggi le impostazioni dell'account",
+            "description": "Scegli un nome utente SIP e un eventuale interno non usati da altre destinazioni. Salva per aggiornare questi campi e riprovare l'intera migrazione.",
             "data": {
               "name": "Nome",
               "username": "Nome utente SIP",
@@ -1657,12 +1657,12 @@
             }
           },
           "confirm": {
-            "title": "Riprova l’aggiornamento degli account",
-            "description": "Dopo aver risolto il conflitto segnalato, conferma per riprovare l’aggiornamento degli account."
+            "title": "Riprova l'aggiornamento degli account",
+            "description": "Dopo aver risolto il conflitto segnalato, conferma per riprovare l'aggiornamento degli account."
           }
         },
         "error": {
-          "migration_retry_failed": "L’aggiornamento è ancora bloccato. Controlla il conflitto di account o riferimenti segnalato, correggine la causa e riprova."
+          "migration_retry_failed": "L'aggiornamento è ancora bloccato. Controlla il conflitto di account o riferimenti segnalato, correggine la causa e riprova."
         }
       }
     },
@@ -1683,19 +1683,19 @@
     },
     "phone_identity_conflict": {
       "title": "Controlla i riferimenti salvati del telefono",
-      "description": "L’aggiornamento è bloccato dai riferimenti salvati di {phone} (attuale: {canonical}; precedente: {legacy}). Apri la riparazione per verificare l’account corrispondente e i passaggi di recupero. Nel nuovo modello le identità chiamabili appartengono agli account SIP, condivisibili da una scheda e client SIP. Non ricreare un account soltanto per eliminare l’avviso.",
+      "description": "L'aggiornamento è bloccato dai riferimenti salvati di {phone} (attuale: {canonical}; precedente: {legacy}). Apri la riparazione per verificare l'account corrispondente e i passaggi di recupero. Nel nuovo modello le identità chiamabili appartengono agli account SIP, condivisibili da una scheda e client SIP. Non ricreare un account soltanto per eliminare l'avviso.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Scegli l’account SIP da recuperare",
-            "description": "Riferimento segnalato: {phone}\nIdentità attuale: {canonical}\nRiferimento precedente: {legacy}\n\nSeleziona l’account segnalato. Il dispositivo, le entità e l’identità di configurazione Home Assistant vengono conservati. Non cancellare e ricreare l’account.\n\nSe i riferimenti indicano due dispositivi o entità Home Assistant dello stesso account, cambiare solo il nome utente potrebbe non bastare. Mantieni entrambi i record finché non ne hai verificato l’appartenenza.",
+            "title": "Scegli l'account SIP da recuperare",
+            "description": "Riferimento segnalato: {phone}\nIdentità attuale: {canonical}\nRiferimento precedente: {legacy}\n\nSeleziona l'account segnalato. Il dispositivo, le entità e l'identità di configurazione Home Assistant vengono conservati. Non cancellare e ricreare l'account.\n\nSe i riferimenti indicano due dispositivi o entità Home Assistant dello stesso account, cambiare solo il nome utente potrebbe non bastare. Mantieni entrambi i record finché non ne hai verificato l'appartenenza.",
             "data": {
               "account": "Account SIP"
             }
           },
           "edit_account": {
-            "title": "Correggi le impostazioni dell’account",
-            "description": "Riferimento segnalato: {phone}\nIdentità attuale: {canonical}\nRiferimento precedente: {legacy}\n\nScegli un nome utente SIP e un eventuale interno non usati da altre destinazioni. Salva per aggiornare questi campi e riprovare l’intera migrazione.\n\nSe i riferimenti indicano due dispositivi o entità Home Assistant dello stesso account, cambiare solo il nome utente potrebbe non bastare. Mantieni entrambi i record finché non ne hai verificato l’appartenenza.",
+            "title": "Correggi le impostazioni dell'account",
+            "description": "Riferimento segnalato: {phone}\nIdentità attuale: {canonical}\nRiferimento precedente: {legacy}\n\nScegli un nome utente SIP e un eventuale interno non usati da altre destinazioni. Salva per aggiornare questi campi e riprovare l'intera migrazione.\n\nSe i riferimenti indicano due dispositivi o entità Home Assistant dello stesso account, cambiare solo il nome utente potrebbe non bastare. Mantieni entrambi i record finché non ne hai verificato l'appartenenza.",
             "data": {
               "name": "Nome",
               "username": "Nome utente SIP",
@@ -1703,12 +1703,12 @@
             }
           },
           "confirm": {
-            "title": "Riprova l’aggiornamento degli account",
-            "description": "Dopo aver risolto il conflitto segnalato, conferma per riprovare l’aggiornamento degli account."
+            "title": "Riprova l'aggiornamento degli account",
+            "description": "Dopo aver risolto il conflitto segnalato, conferma per riprovare l'aggiornamento degli account."
           },
           "retire_legacy_sensor": {
-            "title": "Mantieni il sensore dell’account e rimuovi quello vecchio",
-            "description": "Telefono: {phone}\nVecchio sensore da rimuovere: {legacy_entity}\nSensore dell’account da mantenere: {current_entity}\n\nIl precedente telefono Home Assistant usava un unico sensore di stato chiamata condiviso. Il modello attuale ha un sensore per ogni account SIP, anche quando una scheda e client SIP condividono l’account. I due sensori mostrati appartengono allo stesso account esistente: non serve crearne un altro.\n\n1. Sostituisci il vecchio sensore con quello dell’account nelle automazioni, negli script e nelle dashboard.\n2. Conferma sotto per rimuovere solo il vecchio sensore e riprovare l’aggiornamento. Il sensore dell’account, il dispositivo, l’account e le credenziali SIP vengono conservati.\n\nAnnulla per lasciare entrambi i sensori invariati. Se il nuovo tentativo fallisce, controlla gli altri Repairs: non cancellare l’account o il sensore mantenuto.",
+            "title": "Mantieni il sensore dell'account e rimuovi quello vecchio",
+            "description": "Telefono: {phone}\nVecchio sensore da rimuovere: {legacy_entity}\nSensore dell'account da mantenere: {current_entity}\n\nIl precedente telefono Home Assistant usava un unico sensore di stato chiamata condiviso. Il modello attuale ha un sensore per ogni account SIP, anche quando una scheda e client SIP condividono l'account. I due sensori mostrati appartengono allo stesso account esistente: non serve crearne un altro.\n\n1. Sostituisci il vecchio sensore con quello dell'account nelle automazioni, negli script e nelle dashboard.\n2. Conferma sotto per rimuovere solo il vecchio sensore e riprovare l'aggiornamento. Il sensore dell'account, il dispositivo, l'account e le credenziali SIP vengono conservati.\n\nAnnulla per lasciare entrambi i sensori invariati. Se il nuovo tentativo fallisce, controlla gli altri Repairs: non cancellare l'account o il sensore mantenuto.",
             "data": {
               "confirm_retirement": "Ho aggiornato i riferimenti al vecchio sensore e voglio rimuovere solo quel sensore"
             }
@@ -1716,9 +1716,9 @@
         },
         "error": {
           "confirm_retirement_required": "Conferma di aver aggiornato i riferimenti al vecchio sensore prima di rimuoverlo.",
-          "retirement_selection_changed": "Non è stato rimosso nulla. I sensori mostrati o l’account sono cambiati. Chiudi e riapri la riparazione per controllare la selezione attuale.",
-          "sensor_retired_migration_failed": "Il vecchio sensore è stato rimosso, ma l’aggiornamento è ancora bloccato. Controlla gli altri Repairs, correggi la causa segnalata e riprova. Mantieni il sensore dell’account; quello vecchio non verrà ricreato.",
-          "migration_retry_failed": "L’aggiornamento è ancora bloccato. Controlla il conflitto di account o riferimenti segnalato, correggine la causa e riprova."
+          "retirement_selection_changed": "Non è stato rimosso nulla. I sensori mostrati o l'account sono cambiati. Chiudi e riapri la riparazione per controllare la selezione attuale.",
+          "sensor_retired_migration_failed": "Il vecchio sensore è stato rimosso, ma l'aggiornamento è ancora bloccato. Controlla gli altri Repairs, correggi la causa segnalata e riprova. Mantieni il sensore dell'account; quello vecchio non verrà ricreato.",
+          "migration_retry_failed": "L'aggiornamento è ancora bloccato. Controlla il conflitto di account o riferimenti segnalato, correggine la causa e riprova."
         },
         "abort": {
           "retirement_selection_changed": "La selezione dei sensori è cambiata. Riapri la riparazione per verificarla."
@@ -1727,7 +1727,7 @@
     },
     "esphome_actions_incomplete": {
       "title": "Aggiorna i comandi telefonici di {phone}",
-      "description": "Home Assistant non può usare tutti i comandi di chiamata di {phone}. Questo avviso non indica un guasto alle chiamate SIP o all’audio.\n\n1. Apri ESPHome Builder e il file YAML di {phone}. Confrontalo con il [modello aggiornato per il tuo hardware]({configuration_url}).\n2. Conserva nome del dispositivo, pin hardware e credenziali. Aggiorna insieme i package del dispositivo e le sorgenti dei componenti della stessa versione.\n3. Compila e installa il firmware. Alla riconnessione del dispositivo, VoIP Stack ricontrolla i comandi.\n\nL’avviso può dipendere da package precedenti o dalla funzione VoIP disattivata. I normali telefoni SIP non richiedono i comandi ESPHome."
+      "description": "Home Assistant non può usare tutti i comandi di chiamata di {phone}. Questo avviso non indica un guasto alle chiamate SIP o all'audio.\n\n1. Apri ESPHome Builder e il file YAML di {phone}. Confrontalo con il [modello aggiornato per il tuo hardware]({configuration_url}).\n2. Conserva nome del dispositivo, pin hardware e credenziali. Aggiorna insieme i package del dispositivo e le sorgenti dei componenti della stessa versione.\n3. Compila e installa il firmware. Alla riconnessione del dispositivo, VoIP Stack ricontrolla i comandi.\n\nL'avviso può dipendere da package precedenti o dalla funzione VoIP disattivata. I normali telefoni SIP non richiedono i comandi ESPHome."
     },
     "media_capture_enabled": {
       "title": "La cattura dei media privati è attiva",
@@ -1743,7 +1743,7 @@
     },
     "parking_configuration": {
       "title": "Controlla la configurazione del parcheggio",
-      "description": "Il parcheggio chiamate non è disponibile perché accesso o slot hanno impostazioni non valide o sono in conflitto con un’altra destinazione. Apri Impostazioni > Dispositivi e servizi > VoIP Stack e controlla Parcheggio. Verifica numero di accesso, slot e durate rispetto a telefoni, contatti, gruppi e codici segreteria esistenti. Correggi l’impostazione in conflitto e salva. Le destinazioni esistenti non vengono sostituite."
+      "description": "Il parcheggio chiamate non è disponibile perché accesso o slot hanno impostazioni non valide o sono in conflitto con un'altra destinazione. Apri Impostazioni > Dispositivi e servizi > VoIP Stack e controlla Parcheggio. Verifica numero di accesso, slot e durate rispetto a telefoni, contatti, gruppi e codici segreteria esistenti. Correggi l'impostazione in conflitto e salva. Le destinazioni esistenti non vengono sostituite."
     },
     "mailbox_route_conflict": {
       "title": "Conflitto con i codici della segreteria",
@@ -1771,15 +1771,15 @@
     },
     "group_membership_conflict": {
       "title": "Controlla i nomi dei gruppi in conflitto",
-      "description": "Non è stato possibile convertire le appartenenze esistenti perché questi nomi di gruppo sono in conflitto con un’altra destinazione configurata: {groups}. In Impostazioni > Dispositivi e servizi > VoIP Stack, controlla i nomi dei gruppi e delle destinazioni interessate e risolvi il conflitto. Mantieni gli account esistenti: le appartenenze precedenti vengono conservate finché la conversione non riesce. Ora i gruppi si configurano in Home Assistant, senza dichiararli nel firmware ESP."
+      "description": "Non è stato possibile convertire le appartenenze esistenti perché questi nomi di gruppo sono in conflitto con un'altra destinazione configurata: {groups}. In Impostazioni > Dispositivi e servizi > VoIP Stack, controlla i nomi dei gruppi e delle destinazioni interessate e risolvi il conflitto. Mantieni gli account esistenti: le appartenenze precedenti vengono conservate finché la conversione non riesce. Ora i gruppi si configurano in Home Assistant, senza dichiararli nel firmware ESP."
     },
     "managed_record_invalid": {
-      "title": "Recupera l’account del telefono salvato",
-      "description": "L’account salvato associato a {phone} contiene impostazioni non valide e non può essere ripristinato. I dati originali sono conservati. Apri la riparazione, verifica l’associazione con l’hardware ESPHome e correggi i campi dell’account. Mantieni account e dispositivo senza ricrearli; gli account validi non sono coinvolti.",
+      "title": "Recupera l'account del telefono salvato",
+      "description": "L'account salvato associato a {phone} contiene impostazioni non valide e non può essere ripristinato. I dati originali sono conservati. Apri la riparazione, verifica l'associazione con l'hardware ESPHome e correggi i campi dell'account. Mantieni account e dispositivo senza ricrearli; gli account validi non sono coinvolti.",
       "fix_flow": {
         "step": {
           "account": {
-            "title": "Recupera l’account SIP salvato",
+            "title": "Recupera l'account SIP salvato",
             "description": "Seleziona il dispositivo ESPHome originale se è ancora presente. Se è stato rimosso, seleziona il sostituto a cui assegnare questo account. Correggi i campi mostrati. Lascia vuota la password per conservare una credenziale salvata valida. Sostituiscila solo se manca o non è valida. Conferma per riprovare il recupero.",
             "data": {
               "device_id": "Hardware ESPHome",
@@ -1795,18 +1795,18 @@
           }
         },
         "error": {
-          "migration_retry_failed": "Non è stato possibile recuperare l’account. Controlla che l’hardware selezionato sia quello originale, verifica i campi dell’account e riprova."
+          "migration_retry_failed": "Non è stato possibile recuperare l'account. Controlla che l'hardware selezionato sia quello originale, verifica i campi dell'account e riprova."
         }
       }
     },
     "archive_record_invalid": {
       "title": "Recupera il file della registrazione",
-      "description": "I metadati {filename} non sono leggibili o indicano un segmento WAV mancante. I file vengono conservati. Ripristina metadati e segmenti WAV da una copia valida già disponibile, poi apri la riparazione, seleziona l’account SIP proprietario della registrazione e riprova. Non cancellare l’account per eliminare l’avviso.",
+      "description": "I metadati {filename} non sono leggibili o indicano un segmento WAV mancante. I file vengono conservati. Ripristina metadati e segmenti WAV da una copia valida già disponibile, poi apri la riparazione, seleziona l'account SIP proprietario della registrazione e riprova. Non cancellare l'account per eliminare l'avviso.",
       "fix_flow": {
         "step": {
           "recording": {
-            "title": "Recupera l’appartenenza della registrazione",
-            "description": "Ripristina {filename} e i suoi segmenti WAV prima di continuare. Seleziona l’account SIP proprietario della registrazione. Verranno aggiornati solo i metadati di questa registrazione; i file audio vengono conservati.",
+            "title": "Recupera l'appartenenza della registrazione",
+            "description": "Ripristina {filename} e i suoi segmenti WAV prima di continuare. Seleziona l'account SIP proprietario della registrazione. Verranno aggiornati solo i metadati di questa registrazione; i file audio vengono conservati.",
             "data": {
               "account": "Account SIP"
             }
@@ -1824,7 +1824,7 @@
         "step": {
           "confirm": {
             "title": "Riprova la verifica della rubrica",
-            "description": "Correggi l’account o il contatto indicato nella configurazione dell’integrazione, poi continua. I record validi della rubrica restano disponibili."
+            "description": "Correggi l'account o il contatto indicato nella configurazione dell'integrazione, poi continua. I record validi della rubrica restano disponibili."
           }
         },
         "error": {
@@ -1833,8 +1833,8 @@
       }
     },
     "esphome_account_setup_required": {
-      "title": "Completa l’account SIP di {phone}",
-      "description": "L’account SIP e i riferimenti Home Assistant di {phone} sono stati conservati. Mantieni questo account e il dispositivo.\n\n1. Collega il telefono tramite l’integrazione ESPHome.\n2. Usa il suo [modello YAML mantenuto](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), aggiorna insieme package e sorgenti dei componenti, poi compila e installa il firmware con la registrazione dell’account Home Assistant attiva.\n3. Attendi la riconnessione dell’API e la registrazione SIP. La configurazione viene riprovata automaticamente. Il solo rilevamento dell’hardware non rende chiamabile il telefono."
+      "title": "Completa l'account SIP di {phone}",
+      "description": "L'account SIP e i riferimenti Home Assistant di {phone} sono stati conservati. Mantieni questo account e il dispositivo.\n\n1. Collega il telefono tramite l'integrazione ESPHome.\n2. Usa il suo [modello YAML mantenuto](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), aggiorna insieme package e sorgenti dei componenti, poi compila e installa il firmware con la registrazione dell'account Home Assistant attiva.\n3. Attendi la riconnessione dell'API e la registrazione SIP. La configurazione viene riprovata automaticamente. Il solo rilevamento dell'hardware non rende chiamabile il telefono."
     },
     "duration_configuration_invalid": {
       "title": "La configurazione del centralino richiede una correzione",
