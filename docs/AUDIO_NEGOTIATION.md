@@ -10,9 +10,9 @@ run a second audio negotiation.
 `core/audio_capabilities.py` describes the local codec, packetization and wire
 budgets. The PCM lists in `core/audio_format.py` order preferences; they are not
 an exhaustive table of accepted rate/packet-time combinations. The normal HA
-preferences remain 48 kHz mono TX and 16 kHz mono RX at 10 ms.
-The advertised receive packet time is a separate leg policy: dynamic HA
-receivers request 20 ms in SDP, subject to the negotiated capability constraints.
+preferences start with 48 kHz mono TX at 10 ms and 16 kHz mono RX at 20 ms.
+The advertised receive packet time follows the local receive policy for that
+mapping and the negotiated bounds; it is independent of the transmit preference.
 
 Discovery and OPTIONS can rank an outgoing proposal. They cannot add an
 unsupported local codec or invalidate a compatible authoritative INVITE or
@@ -28,6 +28,12 @@ The engine uses standard payload mappings, direction, `ptime` and `maxptime`
 attributes. Every accepted sendrecv alternative must be usable in both
 directions. No private per-payload attributes, identity headers or ESP discovery
 are required for directional preferences.
+
+A sendrecv description listing both L16/48000 and L16/16000 does not by itself
+identify a 16 kHz-only microphone. These are alternative mappings, not separate
+microphone and speaker declarations. HA can request 16 kHz/20 ms for its own
+receiver while accepting both negotiated payloads. The actual RTP payload
+mapping and decoded PCM establish what the peer transmits.
 
 Home Assistant initializes optional codec capabilities in its executor before
 SIP listeners use them. Configuration forms do not probe native codec libraries. Subsequent SDP and capability checks
@@ -82,9 +88,12 @@ and the bridge resamples.
 `test_sip_negotiation_capabilities_runtime.py` covers generic formats, decimal
 packetization, actual codec adapters, receiver bounds and complete UDP dialogs.
 `test_ha_generic_negotiation_ha.py` exercises the public HA call service against
-an independent registered phone offering only L16/8000 at 32 ms, with known
-OPTIONS capabilities or an ordinary 405 response. Both retain the same final
-media contract without a manufacturer-specific path.
+an independent registered L16/8000-only phone at 32 ms. Fresh standard OPTIONS
+SDP allows the compatible linear offer. An OPTIONS 405 response declares no
+such capability: the initial offer uses the available Opus/G.722/PCMA/PCMU
+baseline, and this L16-only peer rejects it with 488. Registration alone does
+not broaden unknown initial offers. Supported wire-compatibility profiles stay
+separately scoped; an incoming peer offer is evaluated from its actual SDP.
 
 Existing community regressions retain their actual media bytes, payload types,
 RTP timestamps, call cleanup and lifecycle checks. An old preset exclusion is

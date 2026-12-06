@@ -36,9 +36,11 @@ library package name alone. Unsupported descriptions receive an explicit refusal
 ## Standard descriptions and directional preferences
 
 For an ordinary new two-way call, the PBX selects the highest-ranked mapping
-that both parties can encode and decode. The automatic offer contains the
-available codecs from Opus, G.722, PCMA and PCMU, in that order. A codec list
-set for the account or trunk restricts and ranks the choices on that leg.
+that both parties can encode and decode. Without current capability evidence
+or a supported wire-compatibility profile, the initial offer contains the
+available codecs from Opus, G.722, PCMA and PCMU, in that order. Phones use
+automatic negotiation without global or per-account codec preference lists.
+A trunk allowlist only filters permitted codecs; its order never ranks them.
 Explicit directional capabilities can select a different mapping in each
 direction. Compatibility profiles can also request peer ordering. An
 established leg prefers its current mapping while it remains feasible.
@@ -78,9 +80,11 @@ The initial offer to a registered Contact can be narrowed using a fresh
 OPTIONS response from its signaling flow. The observation expires within five
 minutes or at the end of the registration lease, whichever comes first.
 Replacing the Contact or its credentials invalidates the observation. On a
-488 to this narrowed offer, the caller can retry once with the normal offer
-for that account. The retry still honors its codec restrictions. An ordinary
-trunk uses its configured list or the automatic baseline.
+488 to this narrowed offer, the caller can retry once with the normal baseline
+offer. The retry still honors any trunk allowlist and supported compatibility
+mapping. A phone without usable OPTIONS can reject that baseline with 488 if
+it supports only a disjoint linear format; registration does not supply the
+missing capability declaration.
 
 The HA card is a local client of an account using the integration's existing
 WebSocket media transport. The browser sends 48 kHz, 16-bit mono PCM in 10 ms

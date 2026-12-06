@@ -67,8 +67,8 @@ await video.close();
 
 
 @pytest.mark.browser_real
-@pytest.mark.parametrize("allow_camera", [True, False])
-def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allow_camera, tmp_path):
+@pytest.mark.parametrize("allow_camera,answer_video", [(True, True), (False, True), (False, False)])
+def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allow_camera, answer_video, tmp_path):
     """Real card/engine/session/sender with controlled HA and authenticated media I/O."""
     from playwright.sync_api import sync_playwright
 
@@ -133,10 +133,10 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
               card._ensureHaSoftphoneAudioPath=()=>{};
             }""", allow_camera)
             page.wait_for_function("card._softphoneSnapshot?.call_id==='answered-video'")
-            page.evaluate("card.answerPhoneCall({video:true})")
+            page.evaluate("video => card.answerPhoneCall({video})", answer_video)
             answer = page.evaluate("services.find(call=>call.service==='answer')")
             assert answer["data"]["send_video"] is allow_camera
-            assert answer["data"]["accept_video"] is True
+            assert "accept_video" not in answer["data"], "Local camera choice must preserve automatic remote video"
             assert page.evaluate("card._softphoneSnapshot.send_video") is (not allow_camera)
             page.evaluate("""async allowed=>{
               push({state:'in_call',video_active:true,video_direction:allowed?'sendrecv':'recvonly'});

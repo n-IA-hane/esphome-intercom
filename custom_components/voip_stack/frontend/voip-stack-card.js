@@ -707,7 +707,7 @@ class VoipStackCard extends HTMLElement {
 
   async answerPhoneCall({ video = false } = {}) {
     this.focusPhoneView();
-    await this._answer({ sendVideo: !!video, acceptVideo: !!video });
+    await this._answer({ sendVideo: !!video });
     if (this._errorMsg) throw new Error(this._errorMsg);
   }
 
