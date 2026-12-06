@@ -114,9 +114,11 @@ VoIP component source. Keep that source pinned together with the firmware.
 
 On registration the PBX can learn a SIP Contact's audio formats from OPTIONS.
 Fresh information narrows the initial offer for that Contact. Phones without an
-OPTIONS description use the ordinary offer. For a PCM-only phone that does not
-advertise capabilities, enable L16 explicitly for its account. A 488 rejecting
-a discovery-based offer allows one new initial INVITE within the configured
+OPTIONS description use the ordinary baseline offer. An L16-only phone needs
+fresh compatible OPTIONS SDP for an HA-originated proposal, or it can originate
+a call with its actual L16 offer. Registration alone does not add L16 to an
+unknown peer's initial offer; account codec preference lists are not available.
+A 488 rejecting a discovery-based offer permits one retry within the existing
 policy. A rejected change during an established call keeps the earlier media.
 
 The PBX and phone each state their own preferred receive interval. For example,

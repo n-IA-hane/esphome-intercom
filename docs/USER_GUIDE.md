@@ -265,9 +265,10 @@ door station needs DTMF. On short video cards it scrolls above the call bar.
 
 The [historical MOBOTIX video-call capture](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/pbx-mobotix-video-green.png)
 shows video received from a real door station in the VoIP Stack Home Assistant
-card. **P is disabled during video calls**:
-parking currently supports audio calls. Switching off Send Camera alone does
-not make a call audio-only when the peer is sending video.
+card. **P is available for supported SIP video calls** when the PBX reports
+that the call supports video parking. Unsupported video paths keep it disabled.
+Switching off Send Camera alone does not make a call audio-only when the peer
+is sending video. See [parking and pickup](CALL_PARKING.md) for supported media.
 
 ![DTMF keypad open during a call](images/phone-cards/softphone-dtmf.png)
 
@@ -719,7 +720,7 @@ Revoking that account or registration still prevents further authenticated retri
 
 In an HA automation, choose **VoIP Stack: Transfer call** and the destination.
 Native VoIP call triggers supply the current call. For a manually configured
-action, the participating **Phone** picker is under **Advanced options**.
+action, the participating **Phone** picker is under **Specific call**.
 An explicit call ID is only needed for advanced selection between concurrent
 calls. See the [action reference](SERVICES.md#voip_stacktransfer).
 
@@ -815,9 +816,12 @@ its BLF subscription with `noresource`. Subscriptions can request up to one hour
 and must refresh before expiry.
 
 Logical HA phones can be monitored in the same way as registered SIP phones.
-Closing their card does not make the logical phone unavailable. LDAP supplies
-contact identities and destinations; live availability and call activity arrive
-through the standard SIP subscriptions above.
+Removing a card from the current view keeps the account available while its
+associated HA document remains connected. Closing the document withdraws that
+client; without another live document or SIP registration, the account follows
+its unavailable rule. LDAP supplies contact identities and destinations; live
+availability and call activity arrive through the standard SIP subscriptions
+above.
 
 ## Parking and picking up calls
 
@@ -894,19 +898,20 @@ provider plus a message, or an audio file from the media picker. Busy targets
 are skipped. The answer window inherits each account's ringing limit or the
 stored PBX setting unless `answer_timeout` overrides it; `0` is unlimited.
 The separate total job limit is 120 seconds unless configured otherwise.
-Each target is an account. When several clients share that account, its
-eligible clients receive the offer according to its ringing policy; the first
-accepted client with a ready audio output plays the announcement. Other offers
-for that account close before the message starts. Distinct target accounts
-still receive the announcement together.
+Each target is an account. Every eligible registered SIP client and the
+account's active HA audio client can receive the announcement. Each ready
+output starts promptly; a later-answering client receives a finite message
+from its beginning if it can finish within the total job limit. Distinct target
+accounts receive the same announcement too. Ordinary calls still use the first
+answering client.
 
 A physical phone must permit trusted intercom or paging auto-answer from its
 PBX, or be answered within the applicable window. A phone that only rings has
 not played the announcement. A receiving HA card needs an active client able
 to play audio, but its ordinary **Auto Answer** setting can remain off. Paging
 does not open its microphone. A closed browser has no speaker for an
-announcement, even when its saved association keeps the account logically
-available. See [paging compatibility](PAGING.md#automatic-answer-and-compatibility).
+announcement. A saved association alone does not keep a closed browser
+available; another live client can still make its account available. See [paging compatibility](PAGING.md#automatic-answer-and-compatibility).
 
 This example assumes the existing account `Reception` and a configured TTS
 entity `tts.piper`; select your own account/group and provider in the editor:
@@ -982,10 +987,11 @@ For browser calls:
 ## Auto answer
 
 Auto Answer on a browser phone needs microphone access before a call arrives.
-When Auto Answer is first turned on the card requests microphone and camera
-immediately. If opened on another browser, the card checks it as soon as the
-phone is shown: a browser that has not decided yet asks at that moment, and an
-Android WebView (Companion app or a kiosk app,) requests it through the app.
+When Auto Answer is first turned on, the card opens and releases the microphone
+before saving the setting. The receiving browser or Companion instance must
+have its own microphone permission. Camera access follows the Send Camera
+preference when a call opens its media; enabling Auto Answer does not request
+the camera.
 If the microphone cannot be opened, the card shows why and calls ring for a
 manual answer. A camera that cannot be opened answers without sending video.
 After allowing the microphone in Android settings, reload the dashboard or

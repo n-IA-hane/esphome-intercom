@@ -1023,6 +1023,67 @@ def test_cold_without_card_persistence_and_shared_owner(popup_page):
     assert page.evaluate("services") == []
 
 
+def test_answer_transition_keeps_popup_open_until_explicit_minimize(popup_page):
+    """The accepted answer keeps the same visible call through connecting."""
+    from playwright.sync_api import expect
+
+    page = popup_page
+    enable(page)
+    page.evaluate("""() => push({state:'ringing',call_id:'answer-transition',generation:3,dial_id:8,
+      direction:'incoming',caller:'Front door',can_answer:true})""")
+    dialog = page.get_by_role("dialog", name="Desk", exact=True)
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("button", name="Answer", exact=True)).to_be_visible()
+    page.evaluate("""() => {
+      window.answerDialog=root.shadowRoot.querySelector('voip-stack-phone-dialog');
+      window.answerNativeDialog=answerDialog.shadowRoot.querySelector('dialog');
+      window.answerCard=answerDialog.shadowRoot.querySelector('voip-stack-card');
+    }""")
+    assert page.evaluate("answerCard.isConnected")
+    assert page.evaluate("mics") == 0
+    contexts = page.evaluate("contexts")
+
+    # Replay the accepted backend answer for this exact occurrence. The
+    # presentation observer must not acquire media or replace the live view.
+    for state in ("connecting", "in_call"):
+        page.evaluate("state => push({state,can_answer:false})", state)
+        expect(dialog).to_be_visible()
+        expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_hidden()
+        assert page.evaluate("""() =>
+          root.shadowRoot.querySelector('voip-stack-phone-dialog')===answerDialog &&
+          answerDialog.shadowRoot.querySelector('dialog')===answerNativeDialog &&
+          answerDialog.shadowRoot.querySelector('voip-stack-card')===answerCard &&
+          answerCard.isConnected && answerNativeDialog.matches(':modal')""")
+        assert page.evaluate("[current.call_id,current.generation,current.dial_id]") == [
+            "answer-transition", 3, 8,
+        ]
+        assert page.evaluate("mics") == 0
+        assert page.evaluate("contexts") == contexts
+
+    page.get_by_role("button", name="Minimize call", exact=True).click()
+    expect(dialog).to_be_hidden()
+    expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_visible()
+    assert page.evaluate("answerCard.isConnected") is False
+    assert page.evaluate("mics") == 0
+    page.get_by_role("button", name="Reopen call", exact=True).click()
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("button", name="Hang up call", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_hidden()
+    assert page.evaluate("root.shadowRoot.querySelector('voip-stack-phone-dialog')===answerDialog")
+    assert page.evaluate("mics") == 0
+    assert page.evaluate("contexts") == contexts
+
+    page.evaluate("push({state:'idle',can_answer:false})")
+    expect(dialog).to_be_hidden()
+    expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_hidden()
+    expect(page.locator("voip-stack-phone-dialog voip-stack-card")).to_have_count(0)
+    assert page.evaluate("__voipStackEngine._ringtoneTimer===null")
+    assert page.evaluate("__voipStackPopup._timer===null || __voipStackPopup._timer===undefined")
+    assert page.evaluate("mics") == 0
+    assert page.evaluate("contexts") == contexts
+    assert page.evaluate("services") == []
+
+
 def test_minimize_reopen_terminal_and_explicit_hangup(popup_page):
     page = popup_page
     enable(page)

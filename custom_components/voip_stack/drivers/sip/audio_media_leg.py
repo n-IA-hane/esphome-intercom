@@ -985,7 +985,7 @@ class AudioMediaLeg:
         if not self.tx_frames:
             return 0
         frame = self.tx_frames.popleft()
-        rtp.use_audio_clock(self.sender, self.encoder.fmt.rtp_clock_rate)
+        self._use_audio_clock(self.encoder.fmt.rtp_clock_rate)
         try:
             if not self.can_send or self.stream.quiesced:
                 self.counters["tx_suppressed"] += 1
@@ -1002,7 +1002,7 @@ class AudioMediaLeg:
     def send_payload(self, payload: bytes, fmt, *, timestamp=None, sequence=None, marker=False) -> bool:
         if self.closed:
             return False
-        rtp.use_audio_clock(self.sender, fmt.rtp_clock_rate)
+        self._use_audio_clock(fmt.rtp_clock_rate)
         stamp = self.sender.timestamp if timestamp is None else int(timestamp)
         advances = sequence is None or ((int(sequence) - self.sender.sequence) & 65535) < 32768
         try:

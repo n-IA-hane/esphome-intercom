@@ -13,7 +13,7 @@ const DIALOG = "voip-stack-phone-dialog";
 const PREFERENCE = "voip_stack_popup_phone";
 const newBindingId = () => "browser-" + Array.from(crypto.getRandomValues(new Uint8Array(16)),
   value => value.toString(16).padStart(2, "0")).join("");
-const ACTIVE = new Set(["ringing", "incoming", "calling", "in_call"]);
+const ACTIVE = new Set(["ringing", "incoming", "calling", "connecting", "in_call"]);
 const activeCall = state => !!state?.call_id && ACTIVE.has(state.state) && state.enabled !== false;
 const node = (tag, text = "") => Object.assign(document.createElement(tag), { textContent: text });
 

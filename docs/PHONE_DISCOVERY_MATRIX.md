@@ -5,7 +5,7 @@ DHCP record or the PBX receives a compatible SIP `ua-profile` announcement.
 An administrator can also add the phone by MAC and select its profile.
 The tables cover the 98 profiles with downloadable bundles in the referenced
 catalog. Its other 104 entries contain imported source only. Each phone keeps
-the catalog revision selected by its administrator. [Catalog manifest at revision 04fee24](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/04fee24de3d92fc75c4474a51cda07cc2a5e893a/manifest.json)
+the catalog revision selected by its administrator. [Catalog manifest at revision 3faa153](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/3faa1539cc5715b4ddb1af06f94d771f11d6c05b/manifest.json)
 
 ## What can appear from a DHCP record
 
@@ -48,12 +48,12 @@ delivery method and firmware where known.
 | Snom 360 | Multicast SIP subscription and a settings-file URL in the notification. 3CX also documents option 66 on firmware 8.7.3.19. | A physical 360 on firmware 8.7.3.25.9 received the SIP notification at boot, downloaded its XML, registered its line and completed an internal call. The switch port was forwarding when the phone sent its request. [Boot-time troubleshooting](PHONE_PROVISIONING.md#phone-discovered-but-still-waiting-for-its-file-after-boot) · [Snom SIP trace](https://service.snom.com/plugins/viewsource/viewpagesrc.action?pageId=234336488) · [3CX Snom 360 guide](https://www.3cx.com/blog/docs/snom-provisioning/) |
 | Yealink T46U | SIP PnP or DHCP option 66, 43 or a configured custom option supplies the provisioning server. A phone can try boot and common configuration files before the MAC-specific CFG. | The bundle renders `{mac}.cfg`. HA DHCP matching is covered in software. Hardware download and settings readback remain open. [Yealink provisioning guide](https://support.yealink.com/docs/sip-t46u/yealink-sip-ip-phones-auto-provisioning-guide-v1-5-pdf/2fc6c7bd89fb4fe692f3867ea363ff4a) |
 | Fanvil X3U Pro | The manual describes SIP PnP, DHCP, a static server, and TR-069. The directory can serve the device-specific CFG file. | On firmware 2.12.20 the project observed a native apply request, matching download and changed settings. Automatic application is qualified only for this model and firmware. [Fanvil manual](https://www.fanvil.com/upload/files/20220518/134146j8vz.pdf) · [Catalog qualification](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/04fee24de3d92fc75c4474a51cda07cc2a5e893a/README.md#directory-modes-and-application-capabilities) |
-| Grandstream GRP2614 | Multicast SIP provisioning is configurable. The vendor PBX sends an XML file URL by SIP and a directory by DHCP option 66. The GRP tries `cfg{mac}.xml` when looking in a directory. | Catalog revision 04fee24 declares `{mac}.xml`. A directory fetch on that revision has a filename mismatch. Hardware confirmation must record the requested path and the applied revision. [GRP manual](https://documentation.grandstream.com/knowledge-base/grp261x-grp262x-grp263x-series-administration-guide/) · [Grandstream Zero Config](https://documentation.grandstream.com/knowledge-base/zero-config-guide/) |
+| Grandstream GRP2614 | Multicast SIP provisioning is configurable. The vendor PBX sends an XML file URL by SIP and a directory by DHCP option 66. The GRP tries `cfg{mac}.xml` when looking in a directory. | The current catalog serves `cfg{mac}.xml` for hardware boot downloads and retains `{mac}.xml` as a compatibility link. SIP PnP supplies the complete file URL; DHCP and manual setup use the directory. Hardware confirmation must still record the requested path and applied revision. [GRP manual](https://documentation.grandstream.com/knowledge-base/grp261x-grp262x-grp263x-series-administration-guide/) · [Grandstream Zero Config](https://documentation.grandstream.com/knowledge-base/zero-config-guide/) |
 
 For other models the catalog validates the output syntax in software.
 Fanvil profiles generate XML named `{mac}.cfg`. Yealink profiles generate CFG
-named `{mac}.cfg`. Snom and Grandstream profiles in revision 04fee24 generate
-XML named `{mac}.xml`. A model's bundle can render a file independently of
+named `{mac}.cfg`. Snom profiles generate XML named `{mac}.xml`; Grandstream profiles serve
+`cfg{mac}.xml` and retain the compatible `{mac}.xml` link. A model's bundle can render a file independently of
 the phone's ability to discover the PBX, request that filename or apply the
 settings. Legacy models, family aliases, DECT bases and software clients
 require their own startup and configuration evidence.
