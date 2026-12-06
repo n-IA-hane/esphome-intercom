@@ -150,7 +150,8 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
                     result["errors"] = {"base": "sensor_retired_migration_failed"}
                 return result
         return self.async_show_form(step_id="retire_legacy_sensor", errors=errors,
-            description_placeholders={"legacy_entity": pair[0].entity_id, "current_entity": pair[1].entity_id},
+            description_placeholders={"legacy_entity": pair[0].entity_id, "current_entity": pair[1].entity_id,
+                "phone": pair[2].name_by_user or pair[2].name or entry.title},
             data_schema=vol.Schema({vol.Required("confirm_retirement", default=False): BooleanSelector()}))
 
     async def async_step_edit_account(self, user_input=None):

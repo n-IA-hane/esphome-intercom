@@ -127,5 +127,6 @@ def async_sync_esphome_account_setup_issue(hass, entry, device_id, *, pending):
     device = dr.async_get(hass).async_get(device_id)
     ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id, is_fixable=False, is_persistent=False,
         severity=ir.IssueSeverity.ERROR, translation_key='esphome_account_setup_required',
-        translation_placeholders={'phone': device.name if device is not None and device.name else 'ESPHome phone'},
+        translation_placeholders={'phone': (device.name_by_user or device.name or entry.title)
+            if device is not None else entry.title},
         learn_more_url='/config/devices/device/' + device_id)

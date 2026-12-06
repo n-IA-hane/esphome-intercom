@@ -1636,33 +1636,33 @@
   },
   "issues": {
     "account_route_conflict": {
-      "title": "Vyřešte konflikt směrování účtu SIP",
-      "description": "The SIP account {phone} conflicts with the configured route {route}. Open the repair, choose the account and correct its SIP username or extension. The migration retains existing Home Assistant references.",
+      "title": "Vyřešte konflikt cíle SIP účtu",
+      "description": "SIP účet {phone} je v konfliktu s nastaveným cílem {route}. Otevřete tuto opravu, vyberte dotčený účet a nastavte jedinečné SIP uživatelské jméno nebo klapku. Stávající odkazy Home Assistant zůstanou zachovány.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Choose the SIP account to repair",
-            "description": "Select a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.",
+            "title": "Vyberte SIP účet k opravě",
+            "description": "Vyberte dotčený účet. Jeho stávající zařízení Home Assistant, entity i identita konfigurace zůstanou zachovány. Účet nemažte a znovu nevytvářejte.",
             "data": {
-              "account": "SIP account"
+              "account": "SIP účet"
             }
           },
           "edit_account": {
-            "title": "Correct the account settings",
-            "description": "Choose a distinct SIP username and optional extension, then submit to retry the complete migration.",
+            "title": "Opravte nastavení účtu",
+            "description": "Zvolte SIP uživatelské jméno a případnou klapku, které nepoužívá jiný cíl. Odesláním uložíte tato pole a znovu spustíte celou migraci.",
             "data": {
-              "name": "Name",
-              "username": "SIP username",
-              "extension": "Optional extension"
+              "name": "Název",
+              "username": "SIP uživatelské jméno",
+              "extension": "Volitelná klapka"
             }
           },
           "confirm": {
-            "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "title": "Zopakujte migraci účtů",
+            "description": "Po vyřešení uvedeného konfliktu potvrďte opakování aktualizace účtů."
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry."
+          "migration_retry_failed": "Aktualizace je stále blokována. Zkontrolujte uvedený konflikt účtu nebo odkazu, opravte příčinu a zkuste to znovu."
         }
       }
     },
@@ -1682,52 +1682,52 @@
       }
     },
     "phone_identity_conflict": {
-      "title": "Identitu telefonu je nutné obnovit",
-      "description": "The saved references for {phone} require reconciliation (native: {canonical}, previous: {legacy}). Open the repair to correct the account settings and retry migration while preserving its Home Assistant device, entities and bindings.",
+      "title": "Zkontrolujte uložené odkazy telefonu",
+      "description": "Aktualizaci blokují uložené odkazy pro {phone} (aktuální: {canonical}; předchozí: {legacy}). Otevřete tuto opravu a zkontrolujte příslušný účet a postup obnovy. V novém modelu patří identity pro volání SIP účtům, které mohou sdílet karta a SIP klienti. Účet nevytvářejte znovu jen kvůli odstranění upozornění.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Choose the SIP account to repair",
-            "description": "Zaznamenaný konflikt: {phone}\nNativní identita: {canonical}\nPředchozí odkaz: {legacy}\n\nSelect a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.\n\nPokud odkazy označují dvě zařízení nebo entity Home Assistant stejného účtu, samotná změna uživatelského jména nemusí konflikt vyřešit. Záznamy zachovejte, dokud nebude ověřeno jejich přiřazení.",
+            "title": "Vyberte SIP účet k opravě",
+            "description": "Uvedený odkaz: {phone}\nAktuální identita: {canonical}\nPředchozí odkaz: {legacy}\n\nVyberte dotčený účet. Jeho stávající zařízení Home Assistant, entity i identita konfigurace zůstanou zachovány. Účet nemažte a znovu nevytvářejte.\n\nPokud tyto odkazy označují dvě zařízení nebo entity Home Assistant stejného účtu, samotná změna uživatelského jména nemusí stačit. Oba záznamy zachovejte, dokud neověříte jejich přiřazení.",
             "data": {
-              "account": "SIP account"
+              "account": "SIP účet"
             }
           },
           "edit_account": {
-            "title": "Correct the account settings",
-            "description": "Zaznamenaný konflikt: {phone}\nNativní identita: {canonical}\nPředchozí odkaz: {legacy}\n\nChoose a distinct SIP username and optional extension, then submit to retry the complete migration.\n\nPokud odkazy označují dvě zařízení nebo entity Home Assistant stejného účtu, samotná změna uživatelského jména nemusí konflikt vyřešit. Záznamy zachovejte, dokud nebude ověřeno jejich přiřazení.",
+            "title": "Opravte nastavení účtu",
+            "description": "Uvedený odkaz: {phone}\nAktuální identita: {canonical}\nPředchozí odkaz: {legacy}\n\nZvolte SIP uživatelské jméno a případnou klapku, které nepoužívá jiný cíl. Odesláním uložíte tato pole a znovu spustíte celou migraci.\n\nPokud tyto odkazy označují dvě zařízení nebo entity Home Assistant stejného účtu, samotná změna uživatelského jména nemusí stačit. Oba záznamy zachovejte, dokud neověříte jejich přiřazení.",
             "data": {
-              "name": "Name",
-              "username": "SIP username",
-              "extension": "Optional extension"
+              "name": "Název",
+              "username": "SIP uživatelské jméno",
+              "extension": "Volitelná klapka"
             }
           },
           "confirm": {
-            "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "title": "Zopakujte migraci účtů",
+            "description": "Po vyřešení uvedeného konfliktu potvrďte opakování aktualizace účtů."
           },
           "retire_legacy_sensor": {
-            "title": "Retire the duplicate legacy call-state sensor",
-            "description": "Old sensor to retire: {legacy_entity}\nCurrent sensor to keep: {current_entity}\n\nThese two sensors belong to the same phone. Before continuing, update any automations, scripts or dashboards that use the old sensor to use the current sensor instead.\n\nConfirm to remove only the old sensor and retry the upgrade. The current sensor, phone device, account and SIP credentials are retained. Cancel to leave both sensors unchanged.",
+            "title": "Zachovejte senzor účtu a odeberte starý senzor",
+            "description": "Telefon: {phone}\nStarý senzor k odebrání: {legacy_entity}\nSenzor účtu k zachování: {current_entity}\n\nDřívější telefon Home Assistant používal jeden společný senzor stavu hovoru. V aktuálním modelu má každý SIP účet vlastní senzor, i když účet sdílí karta a SIP klienti. Oba uvedené senzory patří témuž existujícímu účtu; nový účet není potřeba.\n\n1. Nahraďte starý senzor senzorem účtu v automatizacích, skriptech a přehledech.\n2. Potvrzením níže odeberete pouze starý senzor a zopakujete aktualizaci. Senzor účtu, telefon, účet i SIP přihlašovací údaje zůstanou zachovány.\n\nZrušením ponecháte oba senzory beze změny. Pokud opakování selže, zkontrolujte ostatní Repairs. Neodstraňujte účet ani zachovaný senzor.",
             "data": {
-              "confirm_retirement": "I have updated the old sensor references and want to retire it"
+              "confirm_retirement": "Aktualizoval jsem odkazy na starý senzor a chci odebrat pouze tento senzor"
             }
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry.",
-          "confirm_retirement_required": "Confirm that you have updated the old sensor references before retiring it.",
-          "retirement_selection_changed": "Nothing was removed. The displayed sensors or their account changed. Close and reopen this Repair to review the current selection.",
-          "sensor_retired_migration_failed": "The old sensor was retired, but the upgrade is still blocked. Review the remaining Repairs, correct the reported conflict and retry. The old sensor will not be recreated."
+          "confirm_retirement_required": "Před odebráním potvrďte, že jste aktualizovali odkazy na starý senzor.",
+          "retirement_selection_changed": "Nic nebylo odebráno. Zobrazené senzory nebo účet se změnily. Zavřete a znovu otevřete tuto opravu a zkontrolujte aktuální výběr.",
+          "sensor_retired_migration_failed": "Starý senzor byl odebrán, ale aktualizace je stále blokována. Zkontrolujte ostatní Repairs, opravte uvedenou příčinu a zkuste to znovu. Zachovejte senzor účtu; starý senzor nebude znovu vytvořen.",
+          "migration_retry_failed": "Aktualizace je stále blokována. Zkontrolujte uvedený konflikt účtu nebo odkazu, opravte příčinu a zkuste to znovu."
         },
         "abort": {
-          "retirement_selection_changed": "The sensor selection changed. Reopen this Repair to review it again."
+          "retirement_selection_changed": "Výběr senzorů se změnil. Znovu otevřete tuto opravu a zkontrolujte jej."
         }
       }
     },
     "esphome_actions_incomplete": {
-      "title": "Ovládání ESPHome telefonu není kompletní",
-      "description": "U zařízení {phone} chybí akce pro ovládání hovorů ESPHome: {actions}. Aktualizujte jeho softwarový balíček VoIP telefonu a firmware."
+      "title": "Aktualizujte ovládání hovorů na {phone}",
+      "description": "Home Assistant nemůže používat všechny funkce ovládání hovorů na {phone}. Upozornění neznamená poruchu SIP hovorů ani zvuku.\n\n1. Otevřete ESPHome Builder a soubor YAML pro {phone}. Porovnejte jej s [aktuální šablonou pro váš hardware]({configuration_url}).\n2. Zachovejte název zařízení, hardwarové piny a přihlašovací údaje. Aktualizujte balíčky zařízení a zdroje komponent společně na stejnou verzi.\n3. Zkompilujte a nainstalujte firmware. Po opětovném připojení zařízení zkontroluje VoIP Stack ovládání znovu.\n\nUpozornění mohou způsobit starší balíčky nebo vypnutá funkce VoIP. Běžné SIP telefony ovládání ESPHome nepotřebují."
     },
     "media_capture_enabled": {
       "title": "Záznam soukromých médií hovorů je povolen",
@@ -1743,11 +1743,11 @@
     },
     "parking_configuration": {
       "title": "Zkontrolujte nastavení parkování",
-      "description": "Zvolte platná parkovací čísla bez konfliktů s telefony, kontakty nebo skupinami. Stávající cíle zůstanou zachovány."
+      "description": "Parkování hovorů není dostupné, protože přístup nebo parkovací pozice mají neplatná nastavení či kolidují s jiným cílem. Otevřete Nastavení > Zařízení a služby > VoIP Stack a zkontrolujte Parkování. Porovnejte přístupové číslo, pozice a doby s existujícími telefony, kontakty, skupinami a kódy hlasové schránky. Opravte konfliktní nastavení a uložte je. Stávající cíle se nenahrazují."
     },
     "mailbox_route_conflict": {
       "title": "Konflikt kódů hlasové schránky",
-      "description": "Telefon, kontakt nebo skupina používá adresu hlasové schránky. Přejmenujte konfliktní cíl; stávající směrování zůstane zachováno."
+      "description": "Přístupové kódy hlasové schránky nejsou dostupné, protože telefon, kontakt nebo skupina používá stejnou adresu pro volání. V Nastavení > Zařízení a služby > VoIP Stack najděte konfliktní cíl a přiřaďte mu jiný název nebo klapku. Stávající směrování zůstává zachováno; upozornění nemaže hlasové zprávy."
     },
     "phone_service_unavailable": {
       "description": "Naslouchací službu {service} na portu {port} se nepodařilo spustit. V nastavení adresáře LDAP zkontrolujte adresu, port a cesty k certifikátům a poté nastavení uložte pro nový pokus. SIP nadále funguje a telefony si ponechají předchozí adresář.",
@@ -1770,23 +1770,23 @@
       "description": "Telefon ESPHome {phone} nelze obnovit, protože jeho pole {field} ({value}) již používá jiný telefon. Ostatní telefony zůstávají dostupné. Otevřete stránku zařízení a zkontrolujte jeho název nebo identitu používanou pro směrování hovorů. Identifikátory ani přihlašovací údaje nebyly změněny."
     },
     "group_membership_conflict": {
-      "title": "Group membership needs a configuration change",
-      "description": "These existing phone declarations overlap another configured destination: {groups}. Open VoIP Stack and correct the affected phone or group settings. Their existing declarations are retained until conversion can finish."
+      "title": "Zkontrolujte konfliktní názvy skupin",
+      "description": "Stávající členství nelze převést, protože tyto názvy skupin kolidují s jiným nastaveným cílem: {groups}. V Nastavení > Zařízení a služby > VoIP Stack zkontrolujte názvy dotčených skupin a cílů a konflikt vyřešte. Existující účty zachovejte; předchozí členství zůstává uloženo až do úspěšného převodu. Členství ve skupinách se nyní nastavuje v Home Assistant, nikoli ve firmwaru ESP."
     },
     "managed_record_invalid": {
-      "title": "Saved phone account needs recovery",
-      "description": "The saved account associated with {phone} is malformed. Its original data has been retained. Correct the native hardware association and account fields to retry without affecting healthy accounts.",
+      "title": "Obnovte uložený účet telefonu",
+      "description": "Uložený účet přiřazený k {phone} obsahuje neplatná nastavení a nelze jej obnovit. Původní data zůstala zachována. Otevřete tuto opravu, zkontrolujte přiřazení hardwaru ESPHome a opravte údaje účtu. Účet a zařízení zachovejte místo jejich nového vytvoření; platných účtů se problém netýká.",
       "fix_flow": {
         "step": {
           "account": {
-            "title": "Recover the saved SIP account",
-            "description": "Choose its ESPHome hardware and correct its account fields. Leave the password empty to retain the saved credential, or provide a replacement when the saved credential is invalid.",
+            "title": "Obnovte uložený SIP účet",
+            "description": "Vyberte původní zařízení ESPHome, pokud je stále uvedeno. Pokud bylo odstraněno, vyberte náhradní zařízení, kterému má tento účet patřit. Opravte uvedená pole. Heslo ponechte prázdné, chcete-li zachovat platné uložené přihlašovací údaje. Nové zadejte jen tehdy, pokud chybí nebo je neplatné. Potvrzením zopakujete obnovu.",
             "data": {
-              "device_id": "ESPHome hardware",
-              "name": "Account name",
-              "username": "SIP username",
-              "password": "Replacement SIP password",
-              "queues": "Queues",
+              "device_id": "Hardware ESPHome",
+              "name": "Název účtu",
+              "username": "SIP uživatelské jméno",
+              "password": "Náhradní SIP heslo",
+              "queues": "Fronty",
               "ring_group": "Vyzváněcí skupina",
               "extension": "Klapka",
               "conference_group": "Konferenční skupina",
@@ -1795,46 +1795,46 @@
           }
         },
         "error": {
-          "migration_retry_failed": "The saved account still cannot be recovered. Correct the reported fields and retry."
+          "migration_retry_failed": "Uložený účet nelze obnovit. Ověřte, že je vybrán původní hardware, zkontrolujte údaje účtu a zkuste to znovu."
         }
       }
     },
     "archive_record_invalid": {
-      "title": "Recording file needs recovery",
-      "description": "Recording file {filename} could not be read or references a missing WAV segment. Its files have been preserved. Restore the metadata and WAV files from a valid backup, then open the repair to select their SIP account and retry.",
+      "title": "Obnovte soubor nahrávky",
+      "description": "Metadata nahrávky {filename} nelze přečíst nebo odkazují na chybějící segment WAV. Soubory zůstaly zachovány. Obnovte metadata a segmenty WAV z existující platné kopie. Poté otevřete tuto opravu, vyberte SIP účet vlastníka nahrávky a zkuste to znovu. Účet kvůli odstranění upozornění nemažte.",
       "fix_flow": {
         "step": {
           "recording": {
-            "title": "Recover recording ownership",
-            "description": "Restore {filename} and its WAV segments before continuing. Select the account that owns this recording. Only this recording metadata is updated; audio files are preserved.",
+            "title": "Obnovte vlastníka nahrávky",
+            "description": "Před pokračováním obnovte {filename} a jeho segmenty WAV. Vyberte SIP účet vlastníka nahrávky. Změní se pouze metadata této nahrávky; zvukové soubory zůstanou zachovány.",
             "data": {
-              "account": "SIP account"
+              "account": "SIP účet"
             }
           }
         },
         "error": {
-          "recording_recovery_failed": "The recording is still invalid, missing a WAV segment, or busy. Restore its files and retry when recording has stopped."
+          "recording_recovery_failed": "Nahrávka je stále neplatná, chybí segment WAV nebo se právě používá. Obnovte soubory a zkuste to znovu po ukončení nahrávání."
         }
       }
     },
     "directory_record_invalid": {
-      "title": "Directory configuration contains invalid records",
-      "description": "LDAP omitted {count} invalid configured records: {objects}. Other records remain searchable. Correct these accounts or contacts in the integration configuration, then retry.",
+      "title": "Opravte neplatné záznamy adresáře",
+      "description": "LDAP vynechal {count} neplatných nastavených záznamů: {objects}. Ostatní záznamy lze dál vyhledávat. V Nastavení > Zařízení a služby > VoIP Stack opravte uvedené účty nebo kontakty včetně názvů a adres pro volání. Poté otevřete tuto opravu a zopakujte kontrolu adresáře.",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Retry directory validation",
-            "description": "Correct the indicated account or contact in the integration configuration, then continue. Valid directory records remain available."
+            "title": "Zopakujte kontrolu adresáře",
+            "description": "Opravte uvedený účet nebo kontakt v nastavení integrace a pokračujte. Platné záznamy adresáře zůstanou dostupné."
           }
         },
         "error": {
-          "directory_record_invalid": "Some configured directory records are still invalid. Correct their names and dialable addresses, then retry."
+          "directory_record_invalid": "Některé záznamy adresáře jsou stále neplatné. Opravte jejich názvy a adresy pro volání a zkuste to znovu."
         }
       }
     },
     "esphome_account_setup_required": {
-      "title": "ESPHome phone account needs native setup",
-      "description": "The account and saved Home Assistant references for {phone} are preserved. Connect the phone and install the current VoIP firmware with register_ha_account support so it can receive its account settings and register over SIP. The phone stays offline until SIP registration; hardware discovery alone does not make it callable."
+      "title": "Dokončete nastavení SIP účtu pro {phone}",
+      "description": "SIP účet a uložené odkazy Home Assistant pro {phone} byly zachovány. Zachovejte tento účet i zařízení.\n\n1. Připojte telefon prostřednictvím integrace ESPHome.\n2. Použijte jeho [udržovanou šablonu YAML](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), společně aktualizujte balíčky a zdroje komponent a nainstalujte zkompilovaný firmware se zapnutou registrací účtu Home Assistant.\n3. Vyčkejte na obnovení API připojení a SIP registraci. Nastavení se zopakuje automaticky. Samotné nalezení hardwaru neumožňuje na telefon volat."
     },
     "duration_configuration_invalid": {
       "title": "Opravte uloženou konfiguraci ústředny",

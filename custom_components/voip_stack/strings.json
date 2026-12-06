@@ -1637,19 +1637,19 @@
   "issues": {
     "account_route_conflict": {
       "title": "Resolve the conflicting SIP account route",
-      "description": "The SIP account {phone} conflicts with the configured route {route}. Open the repair, choose the account and correct its SIP username or extension. The migration retains existing Home Assistant references.",
+      "description": "The SIP account {phone} conflicts with the configured destination {route}. Open this repair, choose the affected account and give it a distinct SIP username or extension. Existing Home Assistant references are kept.",
       "fix_flow": {
         "step": {
           "init": {
             "title": "Choose the SIP account to repair",
-            "description": "Select a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.",
+            "description": "Select the affected account. Its existing Home Assistant device, entities and configuration identity are retained. Do not delete and recreate the account.",
             "data": {
               "account": "SIP account"
             }
           },
           "edit_account": {
             "title": "Correct the account settings",
-            "description": "Choose a distinct SIP username and optional extension, then submit to retry the complete migration.",
+            "description": "Choose a SIP username and optional extension not used by another destination. Submit to save these fields and retry the complete migration.",
             "data": {
               "name": "Name",
               "username": "SIP username",
@@ -1658,11 +1658,11 @@
           },
           "confirm": {
             "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "description": "After resolving the reported conflict, confirm to retry the account upgrade."
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry."
+          "migration_retry_failed": "The upgrade remains blocked. Review the reported account or reference conflict, correct its cause and retry."
         }
       }
     },
@@ -1682,20 +1682,20 @@
       }
     },
     "phone_identity_conflict": {
-      "title": "Phone identity needs recovery",
-      "description": "The saved references for {phone} require reconciliation (native: {canonical}, previous: {legacy}). Open the repair to correct the account settings and retry migration while preserving its Home Assistant device, entities and bindings.",
+      "title": "Review the saved phone references",
+      "description": "The upgrade is blocked by saved phone references for {phone} (current: {canonical}; previous: {legacy}). Open this repair to review the matching account and recovery steps. The new account model keeps callable identities in SIP accounts, including accounts shared by a card and SIP clients. Do not recreate an account merely to remove this warning.",
       "fix_flow": {
         "step": {
           "init": {
             "title": "Choose the SIP account to repair",
-            "description": "Recorded conflict: {phone}\nNative identity: {canonical}\nPrevious reference: {legacy}\n\nSelect a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.\n\nIf these identify two Home Assistant devices or entities for the same account, changing its username alone may not resolve the conflict. Keep the records until their ownership has been checked.",
+            "description": "Recorded reference: {phone}\nCurrent identity: {canonical}\nPrevious reference: {legacy}\n\nSelect the affected account. Its existing Home Assistant device, entities and configuration identity are retained. Do not delete and recreate the account.\n\nIf these references identify two Home Assistant devices or entities for the same account, changing only its username may not resolve the conflict. Keep both records until their ownership has been checked.",
             "data": {
               "account": "SIP account"
             }
           },
           "edit_account": {
             "title": "Correct the account settings",
-            "description": "Recorded conflict: {phone}\nNative identity: {canonical}\nPrevious reference: {legacy}\n\nChoose a distinct SIP username and optional extension, then submit to retry the complete migration.\n\nIf these identify two Home Assistant devices or entities for the same account, changing its username alone may not resolve the conflict. Keep the records until their ownership has been checked.",
+            "description": "Recorded reference: {phone}\nCurrent identity: {canonical}\nPrevious reference: {legacy}\n\nChoose a SIP username and optional extension not used by another destination. Submit to save these fields and retry the complete migration.\n\nIf these references identify two Home Assistant devices or entities for the same account, changing only its username may not resolve the conflict. Keep both records until their ownership has been checked.",
             "data": {
               "name": "Name",
               "username": "SIP username",
@@ -1704,21 +1704,21 @@
           },
           "confirm": {
             "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "description": "After resolving the reported conflict, confirm to retry the account upgrade."
           },
           "retire_legacy_sensor": {
-            "title": "Retire the duplicate legacy call-state sensor",
-            "description": "Old sensor to retire: {legacy_entity}\nCurrent sensor to keep: {current_entity}\n\nThese two sensors belong to the same phone. Before continuing, update any automations, scripts or dashboards that use the old sensor to use the current sensor instead.\n\nConfirm to remove only the old sensor and retry the upgrade. The current sensor, phone device, account and SIP credentials are retained. Cancel to leave both sensors unchanged.",
+            "title": "Keep the account sensor and retire the old sensor",
+            "description": "Phone: {phone}\nOld sensor to remove: {legacy_entity}\nAccount sensor to keep: {current_entity}\n\nThe previous Home Assistant phone used one shared call-state sensor. The current model gives each SIP account its own sensor, including accounts shared by a card and SIP clients. Both sensors shown here belong to the same existing account; no new account is needed.\n\n1. Replace the old sensor with the account sensor in automations, scripts and dashboards.\n2. Confirm below to remove only the old sensor and retry the upgrade. The account sensor, phone device, account and SIP credentials are kept.\n\nCancel to leave both sensors unchanged. If retry still fails, review the remaining Repairs; do not delete the account or the sensor you kept.",
             "data": {
-              "confirm_retirement": "I have updated the old sensor references and want to retire it"
+              "confirm_retirement": "I have updated the old sensor references and want to remove only that sensor"
             }
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry.",
-          "confirm_retirement_required": "Confirm that you have updated the old sensor references before retiring it.",
-          "retirement_selection_changed": "Nothing was removed. The displayed sensors or their account changed. Close and reopen this Repair to review the current selection.",
-          "sensor_retired_migration_failed": "The old sensor was retired, but the upgrade is still blocked. Review the remaining Repairs, correct the reported conflict and retry. The old sensor will not be recreated."
+          "confirm_retirement_required": "Confirm that you have updated references to the old sensor before removing it.",
+          "retirement_selection_changed": "Nothing was removed. The displayed sensors or account changed. Close and reopen this repair to review the current selection.",
+          "sensor_retired_migration_failed": "The old sensor was removed, but the upgrade is still blocked. Review the remaining Repairs, correct the reported cause and retry. Keep the account sensor; the old sensor will not be recreated.",
+          "migration_retry_failed": "The upgrade remains blocked. Review the reported account or reference conflict, correct its cause and retry."
         },
         "abort": {
           "retirement_selection_changed": "The sensor selection changed. Reopen this Repair to review it again."
@@ -1726,8 +1726,8 @@
       }
     },
     "esphome_actions_incomplete": {
-      "title": "ESPHome phone control is incomplete",
-      "description": "{phone} is missing the ESPHome call-control actions: {actions}. Update its VoIP phone package and firmware."
+      "title": "Update phone controls for {phone}",
+      "description": "Home Assistant cannot use all call controls on {phone}. This warning does not mean that SIP calls or audio are failing.\n\n1. Open ESPHome Builder and the YAML file for {phone}. Compare it with the [updated template for your hardware]({configuration_url}).\n2. Keep the device name, hardware pins and credentials. Update the device packages and component sources together from the same release.\n3. Compile and install the firmware. After the device reconnects, VoIP Stack checks the controls again.\n\nOlder packages or a disabled VoIP feature can cause this warning. Ordinary SIP phones do not require ESPHome controls."
     },
     "media_capture_enabled": {
       "title": "Private media capture is enabled",
@@ -1743,11 +1743,11 @@
     },
     "parking_configuration": {
       "title": "Parking configuration needs attention",
-      "description": "Choose valid parking access and slot numbers that do not conflict with existing phones, contacts or groups. Existing destinations remain unchanged."
+      "description": "Call parking is unavailable because its access or slot configuration is invalid or conflicts with another destination. Open Settings > Devices & services > VoIP Stack and review Parking. Check its access number, slots and durations against existing phones, contacts, groups and voicemail codes. Correct the conflicting setting and save. Existing destinations are not replaced."
     },
     "mailbox_route_conflict": {
       "title": "Voicemail feature codes conflict",
-      "description": "A phone, contact or group uses a voicemail feature address. Rename the conflicting destination; existing routes remain unchanged."
+      "description": "Voicemail access codes cannot be used because a phone, contact or group has the same callable address. Open Settings > Devices & services > VoIP Stack, find the conflicting destination and give it a distinct name or extension. Existing routes are kept; this warning does not delete voicemail messages."
     },
     "phone_service_unavailable": {
       "title": "LDAP directory unavailable",
@@ -1770,17 +1770,17 @@
       "description": "The ESPHome phone {phone} could not be restored because its {field} ({value}) is already owned by another phone. Other phones remain available. Open the device page to review its name or routing identity. No identifiers or credentials were changed."
     },
     "group_membership_conflict": {
-      "title": "Group membership needs a configuration change",
-      "description": "These existing phone declarations overlap another configured destination: {groups}. Open VoIP Stack and correct the affected phone or group settings. Their existing declarations are retained until conversion can finish."
+      "title": "Review conflicting group names",
+      "description": "Existing memberships could not be converted because these group names overlap another configured destination: {groups}. In Settings > Devices & services > VoIP Stack, review the affected group and destination names and resolve the conflict. Keep the existing accounts; their previous memberships are retained until conversion succeeds. Group membership is now edited in Home Assistant, not declared in ESP firmware."
     },
     "managed_record_invalid": {
-      "title": "Saved phone account needs recovery",
-      "description": "The saved account associated with {phone} is malformed. Its original data has been retained. Correct the native hardware association and account fields to retry without affecting healthy accounts.",
+      "title": "Recover the saved phone account",
+      "description": "The saved account associated with {phone} contains invalid settings and cannot be restored. Its original data is retained. Open this repair, review its ESPHome hardware association and correct its account fields. Keep the account and device rather than recreating them; healthy accounts are unaffected.",
       "fix_flow": {
         "step": {
           "account": {
             "title": "Recover the saved SIP account",
-            "description": "Choose its ESPHome hardware and correct its account fields. Leave the password empty to retain the saved credential, or provide a replacement when the saved credential is invalid.",
+            "description": "Select the original ESPHome device if it is still listed. If it was removed, select the replacement that should own this account. Correct the displayed fields. Leave the password empty to keep a valid saved credential. Enter a replacement only if it is missing or invalid. Confirm to retry recovery.",
             "data": {
               "device_id": "ESPHome hardware",
               "name": "Account name",
@@ -1795,31 +1795,31 @@
           }
         },
         "error": {
-          "migration_retry_failed": "The saved account still cannot be recovered. Correct the reported fields and retry."
+          "migration_retry_failed": "The saved account could not be recovered. Check that the selected hardware is the original device, verify the account fields and try again."
         }
       }
     },
     "archive_record_invalid": {
-      "title": "Recording file needs recovery",
-      "description": "Recording file {filename} could not be read or references a missing WAV segment. Its files have been preserved. Restore the metadata and WAV files from a valid backup, then open the repair to select their SIP account and retry.",
+      "title": "Recover the recording file",
+      "description": "Recording metadata {filename} could not be read or references a missing WAV segment. Its files are retained. Restore the metadata and WAV segments from an existing valid copy, then open this repair, select the SIP account that owns the recording and retry. Do not delete the account to clear this notice.",
       "fix_flow": {
         "step": {
           "recording": {
             "title": "Recover recording ownership",
-            "description": "Restore {filename} and its WAV segments before continuing. Select the account that owns this recording. Only this recording metadata is updated; audio files are preserved.",
+            "description": "Restore {filename} and its WAV segments before continuing. Select the SIP account that owns the recording. Only this recording metadata is updated; audio files are kept.",
             "data": {
               "account": "SIP account"
             }
           }
         },
         "error": {
-          "recording_recovery_failed": "The recording is still invalid, missing a WAV segment, or busy. Restore its files and retry when recording has stopped."
+          "recording_recovery_failed": "The recording is still invalid, missing a WAV segment or busy. Restore its files and retry when recording has stopped."
         }
       }
     },
     "directory_record_invalid": {
-      "title": "Directory configuration contains invalid records",
-      "description": "LDAP omitted {count} invalid configured records: {objects}. Other records remain searchable. Correct these accounts or contacts in the integration configuration, then retry.",
+      "title": "Correct the invalid directory records",
+      "description": "LDAP omitted {count} invalid configured records: {objects}. Other records remain searchable. Open Settings > Devices & services > VoIP Stack and correct the indicated accounts or contacts, including their names and callable addresses. Then open this repair to retry directory validation.",
       "fix_flow": {
         "step": {
           "confirm": {
@@ -1828,13 +1828,13 @@
           }
         },
         "error": {
-          "directory_record_invalid": "Some configured directory records are still invalid. Correct their names and dialable addresses, then retry."
+          "directory_record_invalid": "Some directory records are still invalid. Correct their names and callable addresses, then retry."
         }
       }
     },
     "esphome_account_setup_required": {
-      "title": "ESPHome phone account needs native setup",
-      "description": "The account and saved Home Assistant references for {phone} are preserved. Connect the phone and install the current VoIP firmware with register_ha_account support so it can receive its account settings and register over SIP. The phone stays offline until SIP registration; hardware discovery alone does not make it callable."
+      "title": "Finish setting up the SIP account for {phone}",
+      "description": "The SIP account and saved Home Assistant references for {phone} have been kept. Keep this account and device.\n\n1. Connect the phone through the ESPHome integration.\n2. Use its [maintained YAML template](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), update packages and component sources together, then compile and install firmware with Home Assistant account registration enabled.\n3. Wait for the API to reconnect and for SIP registration. Setup retries automatically. Hardware discovery alone does not make the phone callable."
     },
     "trunk_dtmf_retired": {
       "title": "Review incoming calls on {trunk}",

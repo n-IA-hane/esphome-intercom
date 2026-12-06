@@ -829,6 +829,7 @@ async def test_esphome_call_control_repair_tracks_missing_actions(
     assert issue.translation_placeholders == {
         "phone": "P4",
         "actions": "start_call_on_line, answer_call, decline_call, hangup_call",
+        "configuration_url": "https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md",
     }
 
     lab.native.runtime_data.services = native_services()

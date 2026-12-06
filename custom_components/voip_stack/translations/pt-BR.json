@@ -1636,33 +1636,33 @@
   },
   "issues": {
     "account_route_conflict": {
-      "title": "Resolva o conflito de rota da conta SIP",
-      "description": "The SIP account {phone} conflicts with the configured route {route}. Open the repair, choose the account and correct its SIP username or extension. The migration retains existing Home Assistant references.",
+      "title": "Resolva o conflito de destino da conta SIP",
+      "description": "A conta SIP {phone} está em conflito com o destino configurado {route}. Abra este reparo, escolha a conta afetada e atribua um usuário SIP ou ramal diferente. As referências existentes do Home Assistant serão preservadas.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Choose the SIP account to repair",
-            "description": "Select a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.",
+            "title": "Escolha a conta SIP a recuperar",
+            "description": "Selecione a conta afetada. O dispositivo, as entidades e a identidade de configuração existentes no Home Assistant serão preservados. Não exclua e recrie a conta.",
             "data": {
-              "account": "SIP account"
+              "account": "Conta SIP"
             }
           },
           "edit_account": {
-            "title": "Correct the account settings",
-            "description": "Choose a distinct SIP username and optional extension, then submit to retry the complete migration.",
+            "title": "Corrija as configurações da conta",
+            "description": "Escolha um usuário SIP e um ramal opcional que não sejam usados por outro destino. Envie para salvar esses campos e repetir a migração completa.",
             "data": {
-              "name": "Name",
-              "username": "SIP username",
-              "extension": "Optional extension"
+              "name": "Nome",
+              "username": "Usuário SIP",
+              "extension": "Ramal opcional"
             }
           },
           "confirm": {
-            "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "title": "Tente a migração das contas novamente",
+            "description": "Após resolver o conflito informado, confirme para repetir a atualização das contas."
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry."
+          "migration_retry_failed": "A atualização continua bloqueada. Revise o conflito de conta ou referência informado, corrija a causa e tente novamente."
         }
       }
     },
@@ -1682,52 +1682,52 @@
       }
     },
     "phone_identity_conflict": {
-      "title": "A identidade do telefone precisa ser recuperada",
-      "description": "The saved references for {phone} require reconciliation (native: {canonical}, previous: {legacy}). Open the repair to correct the account settings and retry migration while preserving its Home Assistant device, entities and bindings.",
+      "title": "Revise as referências salvas do telefone",
+      "description": "A atualização está bloqueada por referências salvas de {phone} (atual: {canonical}; anterior: {legacy}). Abra este reparo para conferir a conta correspondente e os passos de recuperação. No novo modelo, as identidades que recebem chamadas pertencem a contas SIP, que podem ser compartilhadas por um cartão e clientes SIP. Não recrie uma conta apenas para remover o aviso.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Choose the SIP account to repair",
-            "description": "Conflito registrado: {phone}\nIdentidade nativa: {canonical}\nReferência anterior: {legacy}\n\nSelect a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.\n\nSe essas referências identificarem dois dispositivos ou entidades do Home Assistant para a mesma conta, mudar apenas o usuário pode não resolver o conflito. Preserve os registros até que sua associação seja verificada.",
+            "title": "Escolha a conta SIP a recuperar",
+            "description": "Referência informada: {phone}\nIdentidade atual: {canonical}\nReferência anterior: {legacy}\n\nSelecione a conta afetada. O dispositivo, as entidades e a identidade de configuração existentes no Home Assistant serão preservados. Não exclua e recrie a conta.\n\nSe estas referências identificarem dois dispositivos ou entidades do Home Assistant para a mesma conta, mudar somente o usuário pode não resolver o conflito. Preserve ambos os registros até verificar a quem pertencem.",
             "data": {
-              "account": "SIP account"
+              "account": "Conta SIP"
             }
           },
           "edit_account": {
-            "title": "Correct the account settings",
-            "description": "Conflito registrado: {phone}\nIdentidade nativa: {canonical}\nReferência anterior: {legacy}\n\nChoose a distinct SIP username and optional extension, then submit to retry the complete migration.\n\nSe essas referências identificarem dois dispositivos ou entidades do Home Assistant para a mesma conta, mudar apenas o usuário pode não resolver o conflito. Preserve os registros até que sua associação seja verificada.",
+            "title": "Corrija as configurações da conta",
+            "description": "Referência informada: {phone}\nIdentidade atual: {canonical}\nReferência anterior: {legacy}\n\nEscolha um usuário SIP e um ramal opcional que não sejam usados por outro destino. Envie para salvar esses campos e repetir a migração completa.\n\nSe estas referências identificarem dois dispositivos ou entidades do Home Assistant para a mesma conta, mudar somente o usuário pode não resolver o conflito. Preserve ambos os registros até verificar a quem pertencem.",
             "data": {
-              "name": "Name",
-              "username": "SIP username",
-              "extension": "Optional extension"
+              "name": "Nome",
+              "username": "Usuário SIP",
+              "extension": "Ramal opcional"
             }
           },
           "confirm": {
-            "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "title": "Tente a migração das contas novamente",
+            "description": "Após resolver o conflito informado, confirme para repetir a atualização das contas."
           },
           "retire_legacy_sensor": {
-            "title": "Retire the duplicate legacy call-state sensor",
-            "description": "Old sensor to retire: {legacy_entity}\nCurrent sensor to keep: {current_entity}\n\nThese two sensors belong to the same phone. Before continuing, update any automations, scripts or dashboards that use the old sensor to use the current sensor instead.\n\nConfirm to remove only the old sensor and retry the upgrade. The current sensor, phone device, account and SIP credentials are retained. Cancel to leave both sensors unchanged.",
+            "title": "Mantenha o sensor da conta e remova o sensor antigo",
+            "description": "Telefone: {phone}\nSensor antigo a remover: {legacy_entity}\nSensor da conta a manter: {current_entity}\n\nO telefone anterior do Home Assistant usava um único sensor compartilhado de estado da chamada. No modelo atual, cada conta SIP tem seu próprio sensor, mesmo quando um cartão e clientes SIP compartilham a conta. Os dois sensores exibidos pertencem à mesma conta existente; não é necessário criar outra conta.\n\n1. Substitua o sensor antigo pelo sensor da conta nas automações, nos scripts e nos painéis.\n2. Confirme abaixo para remover apenas o sensor antigo e tentar a atualização novamente. O sensor da conta, o dispositivo, a conta e as credenciais SIP serão preservados.\n\nCancele para manter ambos os sensores inalterados. Se a nova tentativa falhar, revise os outros Repairs; não exclua a conta nem o sensor mantido.",
             "data": {
-              "confirm_retirement": "I have updated the old sensor references and want to retire it"
+              "confirm_retirement": "Atualizei as referências do sensor antigo e quero remover somente esse sensor"
             }
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry.",
-          "confirm_retirement_required": "Confirm that you have updated the old sensor references before retiring it.",
-          "retirement_selection_changed": "Nothing was removed. The displayed sensors or their account changed. Close and reopen this Repair to review the current selection.",
-          "sensor_retired_migration_failed": "The old sensor was retired, but the upgrade is still blocked. Review the remaining Repairs, correct the reported conflict and retry. The old sensor will not be recreated."
+          "confirm_retirement_required": "Confirme que atualizou as referências do sensor antigo antes de removê-lo.",
+          "retirement_selection_changed": "Nada foi removido. Os sensores exibidos ou a conta mudaram. Feche e reabra este reparo para conferir a seleção atual.",
+          "sensor_retired_migration_failed": "O sensor antigo foi removido, mas a atualização continua bloqueada. Revise os outros Repairs, corrija a causa informada e tente novamente. Mantenha o sensor da conta; o antigo não será recriado.",
+          "migration_retry_failed": "A atualização continua bloqueada. Revise o conflito de conta ou referência informado, corrija a causa e tente novamente."
         },
         "abort": {
-          "retirement_selection_changed": "The sensor selection changed. Reopen this Repair to review it again."
+          "retirement_selection_changed": "A seleção dos sensores mudou. Reabra este reparo para conferi-la."
         }
       }
     },
     "esphome_actions_incomplete": {
-      "title": "O controle do telefone ESPHome está incompleto",
-      "description": "{phone} não expõe as ações de controle de chamada do ESPHome: {actions}. Atualize o pacote e o firmware do telefone VoIP."
+      "title": "Atualize os controles de chamada de {phone}",
+      "description": "O Home Assistant não consegue usar todos os controles de chamada de {phone}. Este aviso não significa falha nas chamadas SIP ou no áudio.\n\n1. Abra o ESPHome Builder e o arquivo YAML de {phone}. Compare com o [modelo atualizado para seu hardware]({configuration_url}).\n2. Preserve o nome do dispositivo, os pinos do hardware e as credenciais. Atualize os pacotes do dispositivo e as fontes dos componentes juntos, na mesma versão.\n3. Compile e instale o firmware. Quando o dispositivo reconectar, o VoIP Stack verificará os controles novamente.\n\nPacotes antigos ou o recurso VoIP desativado podem causar este aviso. Telefones SIP comuns não precisam de controles ESPHome."
     },
     "media_capture_enabled": {
       "title": "A captura de mídia privada está ativada",
@@ -1743,11 +1743,11 @@
     },
     "parking_configuration": {
       "title": "Verifique a configuração de estacionamento",
-      "description": "Escolha números válidos sem conflitos com telefones, contatos ou grupos. Os destinos existentes serão preservados."
+      "description": "O estacionamento de chamadas está indisponível porque o acesso ou as vagas têm configuração inválida ou conflitam com outro destino. Abra Configurações > Dispositivos e serviços > VoIP Stack e revise Estacionamento. Confira o número de acesso, as vagas e as durações em relação a telefones, contatos, grupos e códigos de correio de voz existentes. Corrija a configuração em conflito e salve. Os destinos existentes não são substituídos."
     },
     "mailbox_route_conflict": {
       "title": "Conflito nos códigos do correio de voz",
-      "description": "Um telefone, contato ou grupo usa um endereço do correio de voz. Renomeie o destino em conflito; as rotas existentes serão preservadas."
+      "description": "Os códigos de acesso ao correio de voz estão indisponíveis porque um telefone, contato ou grupo usa o mesmo endereço para chamadas. Abra Configurações > Dispositivos e serviços > VoIP Stack, encontre o destino em conflito e atribua outro nome ou ramal. As rotas existentes são preservadas; este aviso não exclui mensagens de voz."
     },
     "phone_service_unavailable": {
       "description": "O serviço de escuta {service} na porta {port} não pôde ser iniciado. Verifique o endereço, a porta e os caminhos dos certificados nas configurações do diretório LDAP e salve para tentar novamente. O SIP continua funcionando e os telefones mantêm o diretório anterior.",
@@ -1770,23 +1770,23 @@
       "description": "O telefone ESPHome {phone} não pôde ser restaurado porque o campo {field} ({value}) já é usado por outro telefone. Os outros telefones continuam disponíveis. Abra a página do dispositivo para verificar seu nome ou a identidade usada para encaminhar chamadas. Os identificadores e as credenciais não foram alterados."
     },
     "group_membership_conflict": {
-      "title": "Group membership needs a configuration change",
-      "description": "These existing phone declarations overlap another configured destination: {groups}. Open VoIP Stack and correct the affected phone or group settings. Their existing declarations are retained until conversion can finish."
+      "title": "Revise os nomes de grupos em conflito",
+      "description": "Não foi possível converter as associações existentes porque estes nomes de grupo conflitam com outro destino configurado: {groups}. Em Configurações > Dispositivos e serviços > VoIP Stack, revise os nomes dos grupos e destinos afetados e resolva o conflito. Mantenha as contas existentes; as associações anteriores serão preservadas até a conversão terminar. Agora os grupos são configurados no Home Assistant, sem declarações no firmware ESP."
     },
     "managed_record_invalid": {
-      "title": "Saved phone account needs recovery",
-      "description": "The saved account associated with {phone} is malformed. Its original data has been retained. Correct the native hardware association and account fields to retry without affecting healthy accounts.",
+      "title": "Recupere a conta de telefone salva",
+      "description": "A conta salva associada a {phone} contém configurações inválidas e não pode ser restaurada. Os dados originais foram preservados. Abra este reparo, revise a associação com o hardware ESPHome e corrija os campos da conta. Mantenha a conta e o dispositivo, sem recriá-los; as contas válidas não são afetadas.",
       "fix_flow": {
         "step": {
           "account": {
-            "title": "Recover the saved SIP account",
-            "description": "Choose its ESPHome hardware and correct its account fields. Leave the password empty to retain the saved credential, or provide a replacement when the saved credential is invalid.",
+            "title": "Recupere a conta SIP salva",
+            "description": "Selecione o dispositivo ESPHome original se ainda estiver listado. Se ele foi removido, selecione o substituto que deve ser proprietário desta conta. Corrija os campos exibidos. Deixe a senha vazia para manter uma credencial salva válida. Informe outra somente se estiver ausente ou inválida. Confirme para repetir a recuperação.",
             "data": {
-              "device_id": "ESPHome hardware",
-              "name": "Account name",
-              "username": "SIP username",
-              "password": "Replacement SIP password",
-              "queues": "Queues",
+              "device_id": "Hardware ESPHome",
+              "name": "Nome da conta",
+              "username": "Usuário SIP",
+              "password": "Nova senha SIP",
+              "queues": "Filas",
               "ring_group": "Grupo de toque",
               "extension": "Extensão",
               "conference_group": "Grupo de conferência",
@@ -1795,46 +1795,46 @@
           }
         },
         "error": {
-          "migration_retry_failed": "The saved account still cannot be recovered. Correct the reported fields and retry."
+          "migration_retry_failed": "Não foi possível recuperar a conta salva. Confira se o hardware selecionado é o dispositivo original, revise os campos da conta e tente novamente."
         }
       }
     },
     "archive_record_invalid": {
-      "title": "Recording file needs recovery",
-      "description": "Recording file {filename} could not be read or references a missing WAV segment. Its files have been preserved. Restore the metadata and WAV files from a valid backup, then open the repair to select their SIP account and retry.",
+      "title": "Recupere o arquivo da gravação",
+      "description": "Os metadados {filename} não puderam ser lidos ou indicam um segmento WAV ausente. Os arquivos foram preservados. Restaure os metadados e os segmentos WAV de uma cópia válida já existente. Depois abra este reparo, selecione a conta SIP proprietária da gravação e tente novamente. Não exclua a conta para remover o aviso.",
       "fix_flow": {
         "step": {
           "recording": {
-            "title": "Recover recording ownership",
-            "description": "Restore {filename} and its WAV segments before continuing. Select the account that owns this recording. Only this recording metadata is updated; audio files are preserved.",
+            "title": "Recupere a associação da gravação",
+            "description": "Restaure {filename} e seus segmentos WAV antes de continuar. Selecione a conta SIP proprietária da gravação. Somente os metadados desta gravação serão atualizados; os arquivos de áudio serão preservados.",
             "data": {
-              "account": "SIP account"
+              "account": "Conta SIP"
             }
           }
         },
         "error": {
-          "recording_recovery_failed": "The recording is still invalid, missing a WAV segment, or busy. Restore its files and retry when recording has stopped."
+          "recording_recovery_failed": "A gravação ainda está inválida, falta um segmento WAV ou ela está em uso. Restaure os arquivos e tente novamente quando a gravação terminar."
         }
       }
     },
     "directory_record_invalid": {
-      "title": "Directory configuration contains invalid records",
-      "description": "LDAP omitted {count} invalid configured records: {objects}. Other records remain searchable. Correct these accounts or contacts in the integration configuration, then retry.",
+      "title": "Corrija os registros inválidos do diretório",
+      "description": "O LDAP omitiu {count} registros configurados inválidos: {objects}. Os outros registros continuam disponíveis para pesquisa. Abra Configurações > Dispositivos e serviços > VoIP Stack e corrija as contas ou os contatos indicados, incluindo nomes e endereços para chamadas. Depois abra este reparo para repetir a validação do diretório.",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Retry directory validation",
-            "description": "Correct the indicated account or contact in the integration configuration, then continue. Valid directory records remain available."
+            "title": "Repita a validação do diretório",
+            "description": "Corrija a conta ou o contato indicado na configuração da integração e continue. Os registros válidos do diretório continuam disponíveis."
           }
         },
         "error": {
-          "directory_record_invalid": "Some configured directory records are still invalid. Correct their names and dialable addresses, then retry."
+          "directory_record_invalid": "Alguns registros do diretório ainda estão inválidos. Corrija seus nomes e endereços para chamadas e tente novamente."
         }
       }
     },
     "esphome_account_setup_required": {
-      "title": "ESPHome phone account needs native setup",
-      "description": "The account and saved Home Assistant references for {phone} are preserved. Connect the phone and install the current VoIP firmware with register_ha_account support so it can receive its account settings and register over SIP. The phone stays offline until SIP registration; hardware discovery alone does not make it callable."
+      "title": "Conclua a conta SIP de {phone}",
+      "description": "A conta SIP e as referências salvas do Home Assistant para {phone} foram preservadas. Mantenha esta conta e o dispositivo.\n\n1. Conecte o telefone pela integração ESPHome.\n2. Use seu [modelo YAML mantido](https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md), atualize os pacotes e as fontes dos componentes juntos e instale o firmware compilado com o registro de conta do Home Assistant ativado.\n3. Aguarde a reconexão da API e o registro SIP. A configuração será tentada novamente de forma automática. Descobrir o hardware não basta para receber chamadas."
     },
     "duration_configuration_invalid": {
       "title": "Corrija a configuração salva da central",

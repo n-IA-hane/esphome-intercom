@@ -19,6 +19,14 @@ _PHONE_ACTIONS = {
     "answer_call": (), "decline_call": (("reason", 3),), "hangup_call": (),
 }
 
+_FIRMWARE_TEMPLATES = "https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md"
+_FIRMWARE_MODELS = {
+    "freenove_esp32_s3_wroom": (
+        "https://github.com/n-IA-hane/esphome-intercom/blob/dev/"
+        "yamls/full-experience/single-bus/generic-s3-full-aec-camera.yaml"
+    ),
+}
+
 
 def async_sync_esphome_account_name_issue(hass, device_id, *, name="", error=None) -> None:
     """Clear the enrollment issue once this ESP can supply its SIP username."""
@@ -89,7 +97,10 @@ def async_sync_esphome_action_issue(hass: HomeAssistant, device: dict) -> None:
         severity=ir.IssueSeverity.WARNING,
         translation_key="esphome_actions_incomplete",
         translation_placeholders={
-            "phone": str(device.get("name") or "ESPHome phone"),
+            "phone": str(hardware.name_by_user or device.get("name") or hardware.name
+                         or info.friendly_name or info.name or "ESPHome"),
             "actions": ", ".join(missing),
+            "configuration_url": _FIRMWARE_MODELS.get(info.model, _FIRMWARE_TEMPLATES),
         },
+        learn_more_url=_FIRMWARE_MODELS.get(info.model, _FIRMWARE_TEMPLATES),
     )
