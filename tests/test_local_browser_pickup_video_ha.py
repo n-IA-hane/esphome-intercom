@@ -49,8 +49,6 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
     from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
     from custom_components.voip_stack.ha.web import audio_ws_view, video_ws_view
     from custom_components.voip_stack.core.media import audio_ws
-    from custom_components.voip_stack.ha.web.media_ws_session import async_media_websocket_session
-    from custom_components.voip_stack.drivers.ws.runtime import MediaWebSocketOwner
 
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     entry = config_entry(lab.hass)

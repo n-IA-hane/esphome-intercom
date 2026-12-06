@@ -17,12 +17,10 @@ from ..core.transactions import after_commit, preserve
 from .call.leg_driver import LegDriver
 from .call.session import SessionHandoff
 from .call.operations import CallOperation, OperationRevoked
+from .call.media_receipt import HoldMediaRevision, HoldReceipt
 
 
 T = TypeVar("T")
-
-
-from .call.media_receipt import HoldMediaRevision, HoldReceipt
 
 
 class PreparedHold:

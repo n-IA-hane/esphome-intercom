@@ -1,7 +1,6 @@
 """A compliant independent UDP peer proves unknown-video offer policy publicly."""
 
 from custom_components.voip_stack.drivers.sip.admission import route_refusal_response
-from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 from tests.terminal_test_inputs import legacy_intent_from

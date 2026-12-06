@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 
 from ...core.task_cleanup import async_wait_for_cleanup
 from .calls import SipClientBinding
 from ...pbx.call.phases import LegKind
 from ...pbx.dial.offers import LegCloseMode
-from .outbound_attempts import async_close_outbound_leg, async_retire_outbound_offer
+from .outbound_attempts import async_close_outbound_leg
 
 
 def group_leg_observer(registry, session, *, selection=None, offer_peer_leg_id=None):

@@ -11,7 +11,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol, Self, TYPE_CHECKING
+from typing import Self, TYPE_CHECKING
 
 from ...core.transactions import preserve
 from ..call.session import CallLeg, CallSession, CleanupStage, SessionHandoff, SessionTerminationResult

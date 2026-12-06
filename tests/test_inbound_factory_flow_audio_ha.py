@@ -5,8 +5,9 @@ from tests import media_negotiation_inputs as media_inputs
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 import time
 
 import pytest
@@ -21,6 +22,8 @@ from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite, SipUdpEndpoint
+from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
+from custom_components.voip_stack.drivers.sip.sip_capabilities import probe_contact
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar, SipRegistration
 
 
@@ -43,7 +46,14 @@ class _WirePeer(asyncio.DatagramProtocol):
         if request.method == "ACK":
             self.acked.set()
             return
-        if request.method == "INVITE":
+        if request.method == "OPTIONS":
+            body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Independent capabilities\r\n"
+                    "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0 8 96 97\r\n"
+                    "a=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\n"
+                    "a=rtpmap:96 L16/16000/1\r\na=rtpmap:97 L16/48000/1\r\n"
+                    "a=ptime:20\r\na=maxptime:20\r\na=sendrecv\r\n").encode()
+            response = sip.build_uas_response(request, 200, "OK", to_tag="wire-peer", body=body)
+        elif request.method == "INVITE":
             # Independent offer oracle: match only the literal advertised
             # mapping, not the production negotiator's format selection.
             if self.encoding == "PCMU":
@@ -97,7 +107,11 @@ async def _exercise_factory(hass, monkeypatch, *, factory, outbound=False, advis
         registrar.registrations["phone"] = SipRegistration(username="phone", contact_uri=contact,
             source_host="127.0.0.1", source_port=source_port, transport="UDP", outbound=outbound,
             expires_at=time.time() + 60, call_id="authenticated-registration")
-        manager = SimpleNamespace(udp_server=SimpleNamespace(endpoint=owner))
+        lab.runtime.services.adopt("registrar", registrar)
+        manager = SipEndpointManager(host="127.0.0.1", port=listener_port,
+            local_ip="127.0.0.1", local_rtp_port=44000, tcp_enabled=False,
+            supported_formats=[AudioFormat(16000, frame_ms=20)], on_invite=AsyncMock())
+        manager.udp_server = SimpleNamespace(endpoint=owner)
         monkeypatch.setattr(sip_runtime, "sip_registrar", lambda _: registrar)
         monkeypatch.setattr(sip_runtime, "sip_endpoint_manager", lambda _: manager)
         monkeypatch.setattr(sip_runtime, "configure_local_contact", lambda *_: None)
@@ -109,6 +123,18 @@ async def _exercise_factory(hass, monkeypatch, *, factory, outbound=False, advis
             # Configured capability metadata also remains advisory.
             metadata.update(sip_audio_tx_formats=["L16/16000/1/20"], sip_audio_rx_formats=["L16/16000/1/20"])
         entry = RosterEntry("phone", sip_uri=contact, metadata=metadata)
+        if encoding == "PCMU" and codec_policy is None:
+            # A registered contact needs a current standard OPTIONS observation;
+            # account-wide advisory fields cannot expand an unknown offer.
+            assert await probe_contact(registrar, manager, "phone", None, current_owners=lambda: True)
+            binding = registrar.registered_contacts("phone")[0]
+            assert binding.capabilities_fresh
+            discovered = registrar.entry_for_bindings(registrar.accounts["phone"], (binding,))
+            entry = replace(discovered, metadata={**discovered.metadata, **metadata})
+            assert entry.sip_contacts.media.options is not None
+            # The assertions below observe factory I/O after discovery finished.
+            for peer in peers:
+                peer.messages.clear()
         decision = RouteDecision(RouteAction.BRIDGE, target="phone", entry=entry)
         media = RtpPcmFormat(96, "L16", 16000, 1, 20)
         source_offer = media_inputs.build_offer_directional("127.0.0.9", "127.0.0.9", 34000,
@@ -136,17 +162,25 @@ async def _exercise_factory(hass, monkeypatch, *, factory, outbound=False, advis
 
         monkeypatch.setattr(endpoint_dialing, "bridge_audio_profile", profile)
 
+        dial_policy = None
+        if codec_policy is not None:
+            from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
+
+            # A filter belongs to the trunk before its offer profile is planned.
+            lab.runtime.trunk_config = normalized_trunk_config({**lab.runtime.trunk_config,
+                "trunk_audio_codecs": list(codec_policy.audio)})
+            lab.runtime.services.release("trunk", lab.runtime.services.get("trunk"))
+            dial_policy = endpoint_dialing.OutboundLegPolicy(use_trunk_flow=True)
+
         def client_factory(**kwargs):
             observed["client_rtp_formats"] = kwargs["supported_send_rtp_formats"]
-            if codec_policy is not None:
-                kwargs["codec_policy"] = codec_policy
             client = SipCallClient(**kwargs)
             clients.append(client)
             return client
 
         monkeypatch.setattr(endpoint_dialing, "SipCallClient", client_factory)
         offer = dialer.prepare_outbound_leg(member="phone", peers=[], roster_entries=[entry],
-            local_name="Caller", invite=invite, port_reservation=ports)
+            local_name="Caller", invite=invite, port_reservation=ports, policy=dial_policy)
         assert offer is not None
         observed["result"] = await offer.client.invite(target=offer.uri.user,
             remote_host=offer.uri.host, remote_sip_port=offer.uri.port, timeout=2)

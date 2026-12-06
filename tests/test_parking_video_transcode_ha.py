@@ -43,7 +43,6 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
     from custom_components.voip_stack.ha.directory.entries import assemble_directory_entries
     from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
     from custom_components.voip_stack.drivers.ws import video_transcoder
-    from custom_components.voip_stack.ha.media import media_ports
     from custom_components.voip_stack.ha.configuration.store import config_entry
 
     runtime = trunks

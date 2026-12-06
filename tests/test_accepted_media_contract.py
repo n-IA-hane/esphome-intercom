@@ -1,24 +1,20 @@
 """Remote optional-video admission and immutable local answers share one leg."""
 
-from tests import media_negotiation_inputs as media_inputs
 
+from tests import media_negotiation_inputs as media_inputs
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
-sip_calls = _load_sip_adapter("drivers.sip.calls")
-
-
 from tests.terminal_test_inputs import legacy_intent_for
-
-
 import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
-
 import pytest
-
 from . import test_sip_protocol as protocol
 from .permanent_media_support import attach_runtime, make_audio_leg
 from .voip_phase1_support import sdp, sip
+
+
+sip_calls = _load_sip_adapter("drivers.sip.calls")
 
 
 @pytest.mark.parametrize("local_self_call", [False, True])

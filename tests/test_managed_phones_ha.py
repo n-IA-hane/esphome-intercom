@@ -523,7 +523,7 @@ async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(ma
             assert source["device_id"] == lab.device.id and source["endpoint_id"] == phone.endpoint_id
         state_id = next(e.entity_id for e in account_rows if e.unique_id.endswith("_call_state"))
         assert any(e.unique_id.endswith("_media_processing") for e in account_rows)
-        assert any(e.unique_id.endswith("_external_call_access") for e in account_rows)
+        assert not any(e.unique_id.endswith("_external_call_access") for e in account_rows)
         assert lab.hass.states.get(state_id).state == "idle"
         calls = lab.runtime.sip
         calls._bind_endpoint_registry(lab.runtime.endpoints)

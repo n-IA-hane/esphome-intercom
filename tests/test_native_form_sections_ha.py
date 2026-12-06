@@ -33,10 +33,11 @@ def test_malformed_native_section_is_a_native_field_error(nested):
     assert raised.value.path == ["connection"]
 
 
-def test_conflicting_flat_and_section_values_are_rejected_before_defaults():
-    with pytest.raises(vol.Invalid) as raised:
-        form()({"name": "Carrier", "port": 5060, "connection": {"port": 5070}})
-    assert raised.value.path == ["connection"]
+def test_explicit_native_section_overrides_prefilled_flat_values_without_bypassing_validation():
+    assert form()({"name": "Carrier", "port": 5060, "connection": {"port": 5070}}) == {
+        "name": "Carrier", "port": 5070, "domain": ""}
+    with pytest.raises(vol.Invalid):
+        form()({"name": "Carrier", "port": 5060, "connection": {"port": 0}})
 
 
 @pytest.mark.parametrize("errors", [None, {"port": "invalid_port"}])

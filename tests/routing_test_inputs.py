@@ -2,7 +2,6 @@
 
 from tests import media_negotiation_inputs as media_inputs
 
-import asyncio
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -12,11 +11,9 @@ from custom_components.voip_stack.ha.presentation.call_projection import project
 from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
-from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
-from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
 from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
 
 pytestmark = pytest.mark.ha

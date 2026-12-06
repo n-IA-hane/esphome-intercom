@@ -211,6 +211,106 @@ def test_mailbox_actions_identify_caller_and_localized_date(card_page):
             expect(page.get_by_role("button", name=name)).to_be_visible()
 
 
+@pytest.mark.parametrize("field,label", [
+    ("queues", "Code"), ("ring_group", "Gruppo di squillo"), ("paging_groups", "Gruppi annunci"),
+])
+def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_state(card_page, field, label):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async field => {
+      window.saves=[];window.errors=[];window.failNext=false;
+      window.confirmed={...card._softphoneSnapshot,endpoint_id:'desk',device_id:'desk-device',
+        queues:[],groups:{ring_group:''},paging_groups:[]};
+      card._rosterEntries=[
+        {id:'queue:first',name:'First',metadata:{virtual_endpoint:'queue'}},
+        {id:'queue:second',name:'Second',metadata:{virtual_endpoint:'queue'}},
+        {id:'ring:first',name:'First',metadata:{group_type:'ring'}},
+        {id:'ring:second',name:'Second',metadata:{group_type:'ring'}},
+        {id:'paging:first',name:'First',metadata:{virtual_endpoint:'paging',paging_group_id:'first'}},
+        {id:'paging:second',name:'Second, upstairs',enabled:false,
+          metadata:{virtual_endpoint:'paging',paging_group_id:'second'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        if(failNext){failNext=false;throw Error('Rejected membership write');}
+        const key=data.field||'queues';const values=data.value||data.queues;
+        if(key==='ring_group')confirmed={...confirmed,groups:{ring_group:values.join(', ')}};
+        else confirmed={...confirmed,[key]:[...values]};
+      };
+      card._showError=message=>errors.push(message);
+      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      engine._phoneStates.set('desk',{endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']});
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._render();
+    }""", field)
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name=label, exact=True)
+    expect(groups).to_be_visible(timeout=1500)
+    summary = groups.locator("summary")
+    summary.click()
+    first = groups.get_by_role("checkbox", name="First", exact=True)
+    second_name = "Second, upstairs" if field == "paging_groups" else "Second"
+    second = groups.get_by_role("checkbox", name=second_name, exact=True)
+    first.click()
+    expect(first).to_be_checked()
+    summary.click()
+    summary.click()
+    second.click()
+    expect(first).to_be_checked()
+    expect(second).to_be_checked()
+    first.click()
+    expect(first).not_to_be_checked()
+    expect(second).to_be_checked()
+    second.click()
+    expect(first).not_to_be_checked()
+    expect(second).not_to_be_checked()
+    assert page.evaluate("saves.map(s=>s.data.value||s.data.queues)") == (
+        [["first"], ["first", "second"], ["second"], []] if field == "paging_groups"
+        else [["First"], ["First", "Second"], ["Second"], []])
+    assert page.get_by_role("button", name="Rimuovi da tutti i gruppi annunci", exact=True).count() == 0
+    page.evaluate("window.failNext=true")
+    first.click()
+    expect(first).not_to_be_checked()
+    assert page.evaluate("errors") == ["Rejected membership write"]
+    first.focus()
+    first.press("Space")
+    expect(groups).to_have_attribute("aria-busy", "false")
+    expect(first).to_be_checked()
+    first.press("Space")
+    expect(groups).to_have_attribute("aria-busy", "false")
+    expect(first).not_to_be_checked()
+
+
+def test_paging_clear_renders_confirmed_state_while_phone_monitor_lags(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      window.confirmed={...card._softphoneSnapshot,endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']};
+      card._rosterEntries=[{id:'paging:first',name:'First',metadata:{virtual_endpoint:'paging',paging_group_id:'first'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{confirmed={...confirmed,paging_groups:[...data.value]};};
+      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      engine._phoneStates.set('desk',{endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']});
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;card._render();
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    if page.get_by_role("group", name="Gruppi annunci", exact=True).count():
+        groups = page.get_by_role("group", name="Gruppi annunci", exact=True)
+        groups.locator("summary").click()
+        groups.get_by_role("checkbox", name="First", exact=True).click()
+        expect(groups.get_by_role("checkbox", name="First", exact=True)).not_to_be_checked()
+    else:
+        page.get_by_role("button", name="Rimuovi da tutti i gruppi annunci", exact=True).click()
+        assert page.get_by_role("listbox", name="Gruppi annunci", exact=True).evaluate("el=>el.selectedOptions.length") == 0
+    assert page.evaluate("confirmed.paging_groups") == []
+
+
 def test_paging_options_save_existing_groups_once_and_clear_memberships(card_page):
     from playwright.sync_api import expect
 
@@ -231,20 +331,20 @@ def test_paging_options_save_existing_groups_once_and_clear_memberships(card_pag
       card._render();
     }""")
     page.get_by_role("button", name="Opzioni", exact=True).click()
-    groups = page.get_by_role("listbox", name="Gruppi annunci", exact=True)
+    groups = page.get_by_role("group", name="Gruppi annunci", exact=True)
     expect(groups).to_be_visible()
-    assert groups.locator("option").all_text_contents() == ["Ingresso (Non disponibile)", "Ufficio"]
-    assert groups.evaluate("el=>Array.from(el.selectedOptions,o=>o.value)") == ["office"]
-    groups.select_option(["office", "empty"])
-    expect(groups).to_be_enabled()
+    groups.locator("summary").click()
+    assert groups.locator("label").all_text_contents() == ["Ingresso", "Ufficio"]
+    expect(groups.get_by_role("checkbox", name="Ufficio", exact=True)).to_be_checked()
+    groups.get_by_role("checkbox", name="Ingresso", exact=True).click()
     assert page.evaluate("saves") == [{"domain": "voip_stack", "service": "set_phone_memberships",
         "data": {"phone": "desk", "field": "paging_groups", "value": ["empty", "office"]}}]
     assert page.evaluate("loads") == 1
-    page.get_by_role("button", name="Rimuovi da tutti i gruppi annunci", exact=True).click()
-    expect(page.get_by_role("button", name="Rimuovi da tutti i gruppi annunci", exact=True)).to_be_disabled()
-    assert page.evaluate("saves[1].data.value") == []
-    assert page.evaluate("loads") == 2
-    assert groups.evaluate("el=>el.selectedOptions.length") == 0
+    groups.get_by_role("checkbox", name="Ingresso", exact=True).click()
+    groups.get_by_role("checkbox", name="Ufficio", exact=True).click()
+    assert page.evaluate("saves[2].data.value") == []
+    assert page.evaluate("loads") == 3
+    assert groups.locator("input:checked").count() == 0
 
 
 def test_paging_options_require_admin_and_supported_server_in_esp_mirror(card_page):
@@ -259,7 +359,7 @@ def test_paging_options_require_admin_and_supported_server_in_esp_mirror(card_pa
       card._settingsOpen=true;
       card._render();
     }""")
-    groups = page.get_by_role("listbox", name="Gruppi annunci", exact=True)
+    groups = page.get_by_role("group", name="Gruppi annunci", exact=True)
     expect(groups).to_be_hidden()
     page.evaluate("""() => {
       engine._phoneStates.set('esp:desk',{endpoint_id:'esp:desk',device_id:'desk-device',paging_groups:[]});
@@ -270,7 +370,8 @@ def test_paging_options_require_admin_and_supported_server_in_esp_mirror(card_pa
       card._render();
     }""")
     expect(groups).to_be_visible()
-    groups.select_option(["office"])
+    groups.locator("summary").click()
+    groups.get_by_role("checkbox", name="Ufficio", exact=True).click()
     assert page.evaluate("saves") == [{"phone": "desk-device", "field": "paging_groups", "value": ["office"]}]
     page.evaluate("""() => {card._hass.user.is_admin=false;card._render();}""")
     expect(groups).to_be_hidden()

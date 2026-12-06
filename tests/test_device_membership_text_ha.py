@@ -85,12 +85,18 @@ async def test_extension_text_keeps_existing_namespace_validation_and_creates_no
     assert row.data["extension"] == "055111" and not group_records(lab.entry)
 
 
-async def test_explicit_account_service_can_still_create_a_group(phone_lab):
-    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
+async def test_native_group_editor_can_still_create_a_group(phone_lab):
+    from .test_group_configuration_native_ha import prepare_flows
 
     lab = phone_lab
     await account(lab, "desk", "desk", "201")
-    await async_set_account_settings(lab.hass, endpoint_id="desk", ring_group="Explicit service group")
+    prepare_flows(lab)
+    form = await lab.hass.config_entries.subentries.async_init((lab.entry.entry_id, "group"), context={"source": "user"})
+    form = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], {"kind": "ring"})
+    result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], {
+        "name": "Explicit group", "members": [{"destination": "desk"}],
+    })
+    assert result["type"] == "create_entry"
     groups = list(group_records(lab.entry).values())
-    assert len(groups) == 1 and groups[0]["name"] == "Explicit service group"
+    assert len(groups) == 1 and groups[0]["name"] == "Explicit group"
     assert groups[0]["members"] == ["desk"]

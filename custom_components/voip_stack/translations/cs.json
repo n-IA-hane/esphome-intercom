@@ -109,67 +109,105 @@
         "title": "Volitelný SIP Trunk",
         "description": "Připojte Home Assistant k jednomu poskytovateli nebo ústředně (PBX). Příchozí hovory se řídí nastaveným směrováním a volitelnými automatizacemi.",
         "data": {
-          "trunk_transport": "Transport SIP trunku",
-          "trunk_server": "Server trunku",
-          "trunk_port": "SIP port trunku",
-          "trunk_domain": "Doména trunku",
-          "trunk_username": "Uživatelské jméno trunku",
-          "trunk_auth_username": "Uživatelské jméno pro autorizaci",
-          "trunk_password": "Heslo",
-          "trunk_register_expires": "Platnost REGISTER vyprší",
-          "trunk_outbound_proxy": "Odchozí proxy",
-          "trunk_inbound_default_target": "Cíl příchozích hovorů",
-          "automation_routing_enabled": "Povolit automatizacím vybrat příchozí cíl",
-          "trunk_allowed_ips": "Povolené příchozí IP adresy",
-          "trunk_audio_codecs": "Povolené zvukové kodeky",
-          "trunk_video_codecs": "Povolené video kodeky",
-          "trunk_outbound_media_address": "IPv4 adresa médií pro odchozí hovory",
-          "trunk_media_nat": "Media NAT traversal",
-          "trunk_did_source": "Called number source",
-          "trunk_did_header": "Custom called-number header",
-          "trunk_did_fixed": "Fixed called number",
-          "trunk_did_fallbacks": "Alternative sources in priority order",
-          "trunk_did_prefix_rules": "Ordered prefix replacements",
-          "trunk_caller_id_policy": "Identita odchozího volajícího",
-          "trunk_caller_id": "Číslo volajícího trunku",
-          "trunk_caller_name": "Jméno volajícího trunku",
-          "trunk_inbound_account": "Ověřovat příchozí protistranu místním účtem SIP"
+          "trunk_server": "Server poskytovatele",
+          "trunk_username": "Uživatelské jméno SIP",
+          "trunk_password": "Heslo SIP",
+          "trunk_inbound_default_target": "Cíl příchozích hovorů"
         },
         "data_description": {
-          "trunk_transport": "SIP transportní protokol použitý pro spojení mezi HA a poskytovatelem.",
-          "trunk_server": "Hostname registrátoru nebo proxy serveru poskytovatele.",
-          "trunk_port": "SIP port poskytovatele, obvykle 5060.",
-          "trunk_domain": "Volitelná SIP oblast (realm) či doména. Pokud není vyplněna, použije se hodnota trunk_server.",
-          "trunk_username": "Uživatelské jméno SIP účtu a výchozí uživatel v Request-URI pro příchozí hovory.",
-          "trunk_auth_username": "Uživatelské jméno pro Digest autentizaci (pokud se liší od SIP uživatelského jména).",
-          "trunk_password": "Heslo pro Digest autentizaci.",
-          "trunk_register_expires": "Doba platnosti registrace (REGISTER) v sekundách.",
-          "trunk_outbound_proxy": "Volitelný proxy server (hostname nebo sip:host:port) použitý jako další skok (next hop) pro signalizaci.",
-          "trunk_allowed_ips": "Zadejte každou povolenou zdrojovou IP adresu nebo CIDR síť samostatně. Ty se mohou lišit od odchozího serveru. Vyžadováno u trunků bez registrace.",
-          "trunk_audio_codecs": "Na tomto trunku lze vyjednat pouze vybrané zvukové kodeky. Pořadí výběru neurčuje přednost: VoIP Stack volí nejlepší společný formát podle oznámených schopností protistrany. Vyberte alespoň jeden zvukový kodek.",
-          "trunk_video_codecs": "Na tomto trunku lze vyjednat pouze vybrané video kodeky. Prázdný seznam vypne video na této lince. Nadále jsou nutné kompatibilní koncové body a povolená video cesta.",
-          "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
-          "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-          "trunk_caller_id_policy": "Identita trunku přepíše volajícího. Identita volajícího použije veřejné číslo účtu, je-li nastaveno. Uživatelské jméno účtu slouží pro vnitřní linky mezi ústřednami. Přihlašovací údaje Digest a Contact zůstávají oddělené. Přesměrované hovory z trunku v obou režimech volajícího zachovají původní From.",
-          "trunk_caller_id": "Společné číslo používané pouze pro identitu trunku. Prázdná hodnota použije uživatelské jméno trunku. Nemění ověřování ani volané číslo.",
-          "trunk_caller_name": "Společné zobrazované jméno pro identitu trunku. Prázdná hodnota použije jeho číslo volajícího.",
-          "trunk_inbound_account": "Existující povolený místní účet pro ověření příchozích INVITE vzdálené ústředny a prezentaci jejích volajících linek. Digest je vyžadován i pro známou zdrojovou IP. Jeden povolený trunk na účet.",
-          "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
-          "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination."
+          "trunk_server": "Zadejte název hostitele nebo IP adresu od poskytovatele.",
+          "trunk_username": "Zadejte uživatelské jméno poskytovatele. Při zapnuté registraci je povinné.",
+          "trunk_password": "Při úpravě ponechte prázdné pro zachování uloženého hesla včetně mezer. Nové registrované připojení vyžaduje heslo.",
+          "trunk_inbound_default_target": "Vyberte příjemce hovorů, pokud žádné pravidlo neurčí jiný cíl."
         },
         "sections": {
           "advanced": {
-            "name": "Pokročilé nastavení",
+            "name": "Pokročilé",
             "data": {
-              "trunk_options_interval": "OPTIONS interval (seconds)",
-              "trunk_allow_large_invite_tcp": "Povolit TCP pro velké pozvánky",
-              "trunk_path_mtu": "Známá MTU cesty SIP (bajty)"
+              "trunk_options_interval": "Interval kontroly připojení",
+              "trunk_allow_large_invite_tcp": "Povolit TCP pro velké zprávy zahájení hovoru",
+              "trunk_path_mtu": "Známá MTU cesty"
             },
             "data_description": {
-              "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+              "trunk_options_interval": "Sekundy mezi kontrolami připojení. Hodnota 0 kontroly vypne.",
               "trunk_allow_large_invite_tcp": "Může pomoci, pokud videohovor selže při navazování. Popisy video kodeků a ověřování mohou zvětšit SIP INVITE nad velikost jednoho IP paketu. Pokud poskytovatel podporuje TCP, může je ústředna zvolit před prvním odesláním INVITE, který zůstane velký i po zkrácení. Registrace zůstává na UDP, zvuk a video používají RTP. Při vypnuté volbě se velké INVITE odesílají přes UDP v IP fragmentech, které některé sítě zahazují.",
               "trunk_path_mtu": "Zadejte 0 pro neznámou MTU nebo 576 až 65535 bajtů včetně hlaviček IP a UDP. Menší MTU vede k dřívějšímu zkrácení INVITE a při povoleném TCP také k jeho dřívějšímu výběru. Větší zpráva SIP může projít přes UDP jako fragmenty IP."
-            }
+            },
+            "description": "Kontroly připojení a velké zprávy zahájení hovoru."
+          },
+          "connection": {
+            "name": "Připojení",
+            "data": {
+              "trunk_transport": "Typ připojení",
+              "trunk_port": "Port serveru",
+              "trunk_domain": "Doména SIP",
+              "trunk_auth_username": "Přihlašovací jméno",
+              "trunk_register_expires": "Doba registrace",
+              "trunk_outbound_proxy": "Odchozí proxy"
+            },
+            "data_description": {
+              "trunk_transport": "Ponechte UDP, pokud poskytovatel neurčí TCP nebo TLS. Povolení velkých zpráv pro zahájení hovoru je v pokročilém nastavení.",
+              "trunk_port": "Použijte port od poskytovatele. Výchozí hodnota je 5060.",
+              "trunk_domain": "Prázdné pole použije adresu serveru; vyplňte pouze jinou doménu určenou poskytovatelem.",
+              "trunk_auth_username": "Prázdné pole použije jméno SIP výše; vyplňte pouze samostatné přihlašovací jméno od poskytovatele.",
+              "trunk_register_expires": "Požadovaná platnost registrace v sekundách. Použijte hodnotu poskytovatele nebo ponechte výchozí.",
+              "trunk_outbound_proxy": "Vyplňte pouze proxy adresu určenou poskytovatelem; jinak ponechte prázdné."
+            },
+            "description": "Přenos a přihlášení k poskytovateli."
+          },
+          "incoming": {
+            "name": "Příchozí hovory",
+            "data": {
+              "trunk_did_source": "Zdroj volaného čísla",
+              "trunk_did_header": "Vlastní hlavička volaného čísla",
+              "trunk_did_fixed": "Pevné volané číslo",
+              "trunk_did_fallbacks": "Další zdroje volaného čísla",
+              "trunk_did_prefix_rules": "Pravidla předvoleb čísel",
+              "trunk_inbound_account": "Účet SIP volající ústředny",
+              "trunk_allowed_ips": "Důvěryhodné příchozí adresy",
+              "automation_routing_enabled": "Směrovat příchozí hovory automatizacemi"
+            },
+            "data_description": {
+              "trunk_did_source": "Odkud se čte volané číslo. Ponechte výchozí hodnotu, pokud poskytovatel neurčí jiný zdroj.",
+              "trunk_did_header": "Pouze pro vlastní zdroj: zadejte název hlavičky SIP od poskytovatele.",
+              "trunk_did_fixed": "Pouze pro pevný zdroj čísla: toto číslo se použije pro pravidla příchozích hovorů.",
+              "trunk_did_fallbacks": "Další místa ke kontrole, pokud první zdroj neposkytne číslo.",
+              "trunk_did_prefix_rules": "Volitelné seřazené dvojice prefix a replacement; použije se jen první odpovídající pravidlo.",
+              "trunk_inbound_account": "Pouze pro protistranu ověřovanou jako existující účet SIP; pro běžné hovory poskytovatele ponechte nenastavené.",
+              "trunk_allowed_ips": "Zdrojové IP adresy nebo sítě pro připojení bez registrace či ověření účtem SIP. Neomezené rozsahy jsou odmítnuty.",
+              "automation_routing_enabled": "Zapněte pouze tehdy, mají-li cíl hovoru vybírat automatizace Home Assistantu."
+            },
+            "description": "Volaná čísla a důvěryhodná příchozí připojení."
+          },
+          "identity": {
+            "name": "Identita volajícího",
+            "data": {
+              "trunk_caller_id_policy": "Identita volajícího v odchozích hovorech",
+              "trunk_caller_id": "Odchozí číslo připojení",
+              "trunk_caller_name": "Odchozí jméno připojení"
+            },
+            "data_description": {
+              "trunk_caller_id_policy": "Vyberte číslo a jméno předávané poskytovateli. Přihlášení se tím nemění.",
+              "trunk_caller_id": "Použije se pro identitu připojení. Prázdné pole použije jeho uživatelské jméno SIP.",
+              "trunk_caller_name": "Použije se pro identitu připojení. Prázdné pole zobrazí zvolené číslo."
+            },
+            "description": "Číslo a jméno předávané poskytovateli."
+          },
+          "media": {
+            "name": "Média",
+            "data": {
+              "trunk_media_nat": "Síťová adresa pro zvuk a video",
+              "trunk_outbound_media_address": "Ruční adresa pro zvuk a video",
+              "trunk_audio_codecs": "Povolené zvukové formáty",
+              "trunk_video_codecs": "Povolené video formáty"
+            },
+            "data_description": {
+              "trunk_media_nat": "Automaticky používá servery STUN Home Assistantu. Přímo používá směrovanou síť. Ručně používá adresu níže.",
+              "trunk_outbound_media_address": "Pouze v ručním režimu: zadejte IPv4 adresu, kterou má poskytovatel používat pro zvuk a video.",
+              "trunk_audio_codecs": "Vyberte formáty podporované poskytovatelem. Zachovejte alespoň jeden zvukový formát.",
+              "trunk_video_codecs": "Vyberte formáty podporované poskytovatelem. Pro čistě zvukové hovory seznam vyprázdněte."
+            },
+            "description": "Formáty a síťové adresy pro zvuk a video."
           }
         }
       },
@@ -340,36 +378,93 @@
         }
       },
       "phone_account": {
-        "title": "Create SIP account for this line",
+        "title": "SIP účet",
         "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
         "data": {
-          "name": "Jméno",
+          "name": "Název účtu",
           "extension": "Klapka",
-          "username": "SIP uživatelské jméno",
-          "password": "SIP heslo",
-          "enabled": "Povoleno",
-          "dnd": "Nerušit",
-          "ring_group": "Vyzváněcí skupina",
-          "conference_group": "Konferenční skupina",
-          "conference_ring": "Vyzvánět při konferenčních hovorech",
-          "video_enabled": "Povolit vyjednávání videa",
-          "voicemail_enabled": "Zapnout hlasovou schránku",
-          "physical_bindings": "Přiřazené fyzické telefony",
-          "auto_answer": "Automaticky přijmout v prohlížeči",
-          "send_video": "Odesílat video z prohlížeče",
-          "queues": "Queues",
-          "ringing_timeout": "No-answer ringing limit",
-          "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
-          "forward_route": "Vždy",
-          "busy_route": "Při obsazení",
-          "unavailable_route": "Při nedostupnosti",
-          "no_answer_route": "Při nezvednutí"
+          "username": "Uživatelské jméno SIP",
+          "password": "Heslo SIP",
+          "physical_bindings": "Fyzické telefony"
         },
         "data_description": {
-          "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
-          "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-          "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-          "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
+          "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
+          "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
+          "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
+          "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+          "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+        },
+        "sections": {
+          "routing": {
+            "name": "Příchozí hovory",
+            "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
+            "data": {
+              "forward_route": "Vždy",
+              "busy_route": "Když je obsazeno",
+              "unavailable_route": "Když je nedostupný",
+              "no_answer_route": "Když nikdo neodpoví",
+              "ringing_timeout": "Doba vyzvánění",
+              "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
+            },
+            "data_description": {
+              "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
+              "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+              "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+              "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+              "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
+              "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
+            }
+          },
+          "membership": {
+            "name": "Skupiny a fronty",
+            "description": "Vyberte existující skupiny a fronty, do kterých tento účet patří.",
+            "data": {
+              "ring_group": "Vyzváněcí skupiny",
+              "queues": "Fronty",
+              "conference_group": "Konferenční skupiny",
+              "conference_ring": "Vyzvánět při konferencích"
+            },
+            "data_description": {
+              "ring_group": "Vyberte existující vyzváněcí skupiny pro tento účet. Pokud nemá být v žádné skupině, nechte prázdné.",
+              "queues": "Vyberte existující fronty, ze kterých má účet přijímat hovory. Pokud je nepotřebujete, nechte prázdné.",
+              "conference_group": "Vyberte existující konferenční skupiny pro tento účet. Pokud je nepotřebujete, nechte prázdné.",
+              "conference_ring": "Nechat tento účet vyzvánět při volání do některé z vybraných konferenčních skupin."
+            }
+          },
+          "identity": {
+            "name": "Identita odchozích hovorů",
+            "description": "Nastavte číslo a jméno zobrazované u odchozích hovorů.",
+            "data": {
+              "outbound_caller_id": "Číslo odchozího volajícího",
+              "outbound_caller_name": "Jméno odchozího volajícího",
+              "allow_external_calls": "Může volat na externí čísla"
+            },
+            "data_description": {
+              "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
+              "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
+              "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+            }
+          },
+          "settings": {
+            "name": "Možnosti účtu",
+            "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
+            "data": {
+              "enabled": "Povolit účet",
+              "dnd": "Nerušit",
+              "video_enabled": "Povolit videohovory",
+              "auto_answer": "Automaticky přijímat v prohlížeči",
+              "send_video": "Odesílat obraz z mé kamery",
+              "voicemail_enabled": "Hlasová schránka"
+            },
+            "data_description": {
+              "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+              "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
+              "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
+              "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+              "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+              "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
+            }
+          }
         }
       },
       "esphome_enrollment": {
@@ -452,7 +547,8 @@
       "trunk_inbound_account_in_use": "Tento účet je již přiřazen jinému povolenému trunku.",
       "duration_invalid": "Zadejte dobu v uvedeném rozsahu.",
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
-      "advanced_policy_invalid": "Correct the advanced policy values."
+      "advanced_policy_invalid": "Correct the advanced policy values.",
+      "trunk_section_invalid": "Zkontrolujte pole v této části."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
@@ -470,12 +566,12 @@
   },
   "config_subentries": {
     "phone": {
-      "entry_type": "Konfigurace účtu SIP",
+      "entry_type": "SIP účet",
       "initiate_flow": {
-        "user": "Přidat účet SIP",
-        "reconfigure": "Upravit účet SIP"
+        "user": "SIP účet",
+        "reconfigure": "Upravit SIP účet"
       },
-      "title": "Účet SIP",
+      "title": "SIP účet",
       "step": {
         "user": {
           "title": "Přidat účet SIP",
@@ -485,75 +581,182 @@
           }
         },
         "sip_account": {
-          "title": "Standardní SIP účet",
+          "title": "SIP účet",
           "description": "Vytvořte přihlašovací údaje pro jakýkoli standardní SIP/RTP telefon nebo softphone. Není použito žádné chování specifické pro konkrétní prodejce.",
           "data": {
-            "name": "Jméno",
+            "name": "Název účtu",
             "extension": "Klapka",
-            "username": "SIP uživatelské jméno",
-            "password": "SIP heslo",
-            "enabled": "Povoleno",
-            "dnd": "Nerušit",
-            "ring_group": "Vyzváněcí skupina",
-            "conference_group": "Konferenční skupina",
-            "conference_ring": "Vyzvánět při konferenčních hovorech",
-            "video_enabled": "Povolit vyjednávání videa",
-            "voicemail_enabled": "Zapnout hlasovou schránku",
-            "physical_bindings": "Přiřazené fyzické telefony",
-            "auto_answer": "Automaticky přijmout v prohlížeči",
-            "send_video": "Odesílat video z prohlížeče",
-            "queues": "Queues",
-            "ringing_timeout": "No-answer ringing limit",
-            "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
-            "outbound_caller_id": "Veřejné číslo odchozího volajícího",
-            "outbound_caller_name": "Jméno odchozího volajícího",
-            "forward_route": "Vždy",
-            "busy_route": "Při obsazení",
-            "unavailable_route": "Při nedostupnosti",
-            "no_answer_route": "Při nezvednutí"
+            "username": "Uživatelské jméno SIP",
+            "password": "Heslo SIP",
+            "physical_bindings": "Fyzické telefony"
           },
           "data_description": {
-            "voicemail_enabled": "Vypnutím trvale odstraníte zprávy, soubory, PIN a nastavení schránky. Opětovné zapnutí vytvoří prázdnou schránku.",
-            "auto_answer": "Automaticky přijmout hovor, pokud má připojený prohlížeč oprávnění k mikrofonu.",
-            "send_video": "Ve výchozím nastavení odesílat obraz z kamery připojeného prohlížeče, pokud je vyjednáno video a je k dispozici oprávnění.",
-            "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
-            "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
-            "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
-            "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "outbound_caller_id": "Volitelné veřejné přímé číslo pro trunky s identitou volajícího. Uživatelské jméno a uložená ID zařízení a entit se nemění. Trunky používající uživatelské jméno toto číslo ignorují.",
-            "outbound_caller_name": "Volitelné jméno pro trunky s identitou volajícího. Prázdná hodnota zachová jméno účtu.",
-            "forward_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
-            "busy_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
-            "unavailable_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
-            "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
+            "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
+            "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
+            "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
+            "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+          },
+          "sections": {
+            "routing": {
+              "name": "Příchozí hovory",
+              "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
+              "data": {
+                "forward_route": "Vždy",
+                "busy_route": "Když je obsazeno",
+                "unavailable_route": "Když je nedostupný",
+                "no_answer_route": "Když nikdo neodpoví",
+                "ringing_timeout": "Doba vyzvánění",
+                "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
+              },
+              "data_description": {
+                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
+                "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
+                "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
+              }
+            },
+            "membership": {
+              "name": "Skupiny a fronty",
+              "description": "Vyberte existující skupiny a fronty, do kterých tento účet patří.",
+              "data": {
+                "ring_group": "Vyzváněcí skupiny",
+                "queues": "Fronty",
+                "conference_group": "Konferenční skupiny",
+                "conference_ring": "Vyzvánět při konferencích"
+              },
+              "data_description": {
+                "ring_group": "Vyberte existující vyzváněcí skupiny pro tento účet. Pokud nemá být v žádné skupině, nechte prázdné.",
+                "queues": "Vyberte existující fronty, ze kterých má účet přijímat hovory. Pokud je nepotřebujete, nechte prázdné.",
+                "conference_group": "Vyberte existující konferenční skupiny pro tento účet. Pokud je nepotřebujete, nechte prázdné.",
+                "conference_ring": "Nechat tento účet vyzvánět při volání do některé z vybraných konferenčních skupin."
+              }
+            },
+            "identity": {
+              "name": "Identita odchozích hovorů",
+              "description": "Nastavte číslo a jméno zobrazované u odchozích hovorů.",
+              "data": {
+                "outbound_caller_id": "Číslo odchozího volajícího",
+                "outbound_caller_name": "Jméno odchozího volajícího",
+                "allow_external_calls": "Může volat na externí čísla"
+              },
+              "data_description": {
+                "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
+                "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
+                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+              }
+            },
+            "settings": {
+              "name": "Možnosti účtu",
+              "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
+              "data": {
+                "enabled": "Povolit účet",
+                "dnd": "Nerušit",
+                "video_enabled": "Povolit videohovory",
+                "auto_answer": "Automaticky přijímat v prohlížeči",
+                "send_video": "Odesílat obraz z mé kamery",
+                "voicemail_enabled": "Hlasová schránka"
+              },
+              "data_description": {
+                "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+                "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
+                "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
+                "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+                "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+                "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
+              }
+            }
           }
         },
         "reconfigure": {
-          "title": "Překonfigurovat telefon",
+          "title": "Upravit SIP účet",
           "data": {
-            "queues": "Queues",
-            "ringing_timeout": "No-answer ringing limit",
-            "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
-            "outbound_caller_id": "Veřejné číslo odchozího volajícího",
-            "outbound_caller_name": "Jméno odchozího volajícího",
-            "forward_route": "Vždy",
-            "busy_route": "Při obsazení",
-            "unavailable_route": "Při nedostupnosti",
-            "no_answer_route": "Při nezvednutí"
+            "name": "Název účtu",
+            "extension": "Klapka",
+            "username": "Uživatelské jméno SIP",
+            "password": "Heslo SIP",
+            "physical_bindings": "Fyzické telefony"
           },
           "data_description": {
-            "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
-            "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
-            "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
-            "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "outbound_caller_id": "Volitelné veřejné přímé číslo pro trunky s identitou volajícího. Uživatelské jméno a uložená ID zařízení a entit se nemění. Trunky používající uživatelské jméno toto číslo ignorují.",
-            "outbound_caller_name": "Volitelné jméno pro trunky s identitou volajícího. Prázdná hodnota zachová jméno účtu.",
-            "forward_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
-            "busy_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
-            "unavailable_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
-            "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
+            "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
+            "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
+            "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
+            "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+          },
+          "sections": {
+            "routing": {
+              "name": "Příchozí hovory",
+              "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
+              "data": {
+                "forward_route": "Vždy",
+                "busy_route": "Když je obsazeno",
+                "unavailable_route": "Když je nedostupný",
+                "no_answer_route": "Když nikdo neodpoví",
+                "ringing_timeout": "Doba vyzvánění",
+                "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
+              },
+              "data_description": {
+                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
+                "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
+                "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
+              }
+            },
+            "membership": {
+              "name": "Skupiny a fronty",
+              "description": "Vyberte existující skupiny a fronty, do kterých tento účet patří.",
+              "data": {
+                "ring_group": "Vyzváněcí skupiny",
+                "queues": "Fronty",
+                "conference_group": "Konferenční skupiny",
+                "conference_ring": "Vyzvánět při konferencích"
+              },
+              "data_description": {
+                "ring_group": "Vyberte existující vyzváněcí skupiny pro tento účet. Pokud nemá být v žádné skupině, nechte prázdné.",
+                "queues": "Vyberte existující fronty, ze kterých má účet přijímat hovory. Pokud je nepotřebujete, nechte prázdné.",
+                "conference_group": "Vyberte existující konferenční skupiny pro tento účet. Pokud je nepotřebujete, nechte prázdné.",
+                "conference_ring": "Nechat tento účet vyzvánět při volání do některé z vybraných konferenčních skupin."
+              }
+            },
+            "identity": {
+              "name": "Identita odchozích hovorů",
+              "description": "Nastavte číslo a jméno zobrazované u odchozích hovorů.",
+              "data": {
+                "outbound_caller_id": "Číslo odchozího volajícího",
+                "outbound_caller_name": "Jméno odchozího volajícího",
+                "allow_external_calls": "Může volat na externí čísla"
+              },
+              "data_description": {
+                "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
+                "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
+                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+              }
+            },
+            "settings": {
+              "name": "Možnosti účtu",
+              "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
+              "data": {
+                "enabled": "Povolit účet",
+                "dnd": "Nerušit",
+                "video_enabled": "Povolit videohovory",
+                "auto_answer": "Automaticky přijímat v prohlížeči",
+                "send_video": "Odesílat obraz z mé kamery",
+                "voicemail_enabled": "Hlasová schránka"
+              },
+              "data_description": {
+                "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+                "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
+                "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
+                "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+                "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+                "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
+              }
+            }
           }
         }
       },
@@ -603,16 +806,26 @@
             "number": "Externí číslo",
             "sip_uri": "SIP adresa",
             "fallback_destination": "Cíl, pokud hovor není zpracován",
-            "timeout": "Čekat na automatizaci",
-            "sip_profile": "Profil kompatibility SIP",
-            "dahua_audio": "Kompatibilita zvuku Dahua"
+            "timeout": "Čekat na automatizaci"
           },
           "data_description": {
             "extension": "Ponechte prázdné, pokud chcete kontakt vytáčet podle jeho jména v telefonním seznamu.",
             "fallback_destination": "Pokud žádná automatizace hovor nezpracuje, přesměruje se sem. Ponechte prázdné pro ukončení hovoru.",
-            "timeout": "Sekundy před spuštěním záložního cíle, pokud žádná automatizace nepřevezme kontrolu nad hovorem. Nejedná se o dobu vyzvánění telefonu.",
-            "sip_profile": "Automatická volba zachovává rozpoznávání protistrany. Pro statickou dveřní stanici Dahua vyberte Dahua.",
-            "dahua_audio": "Automatická volba se řídí skutečným User-Agentem. Standardní režim vynechává Dahua PCM; režim PCM jej přidává do nabídky. Symetrický režim také přizpůsobuje vysílání přijímanému kodeku, který již byl vyjednán pro odesílání."
+            "timeout": "Sekundy před spuštěním záložního cíle, pokud žádná automatizace nepřevezme kontrolu nad hovorem. Nejedná se o dobu vyzvánění telefonu."
+          },
+          "sections": {
+            "compatibility": {
+              "name": "Kompatibilita",
+              "description": "Ponechte automatické rozpoznání, pokud telefon nevyžaduje konkrétní SIP nebo zvukový profil Dahua.",
+              "data": {
+                "sip_profile": "Profil kompatibility SIP",
+                "dahua_audio": "Kompatibilita zvuku Dahua"
+              },
+              "data_description": {
+                "sip_profile": "Automatická volba zachovává rozpoznávání protistrany. Pro statickou dveřní stanici Dahua vyberte Dahua.",
+                "dahua_audio": "Automatická volba se řídí skutečným User-Agentem. Standardní režim vynechává Dahua PCM; režim PCM jej přidává do nabídky. Symetrický režim také přizpůsobuje vysílání přijímanému kodeku, který již byl vyjednán pro odesílání."
+              }
+            }
           }
         }
       },
@@ -636,80 +849,121 @@
           "title": "SIP trunk",
           "description": "Pojmenujte tuto linku a zvolte, zda poskytovatel vyžaduje registraci.",
           "data": {
-            "name": "Jméno",
-            "trunk_enabled": "Povolit tento trunk",
-            "trunk_register": "Registrovat trunk",
-            "make_default": "Použít jako výchozí odchozí trunk"
+            "name": "Název připojení",
+            "trunk_enabled": "Připojení zapnuto",
+            "trunk_register": "Registrovat u poskytovatele",
+            "make_default": "Výchozí připojení pro odchozí hovory"
           },
           "data_description": {
-            "make_default": "Použije se, pokud trunk nevybere akce volání ani volající telefon. Pokud je zvolený trunk nedostupný, nikdy se automaticky nepřepne na jinou linku."
+            "make_default": "Použije se, pokud žádné pravidlo nevybere pro odchozí hovor jiné připojení.",
+            "name": "Název tohoto připojení k poskytovateli nebo ústředně v Home Assistantu.",
+            "trunk_enabled": "Vypnutím zachováte nastavení bez používání připojení.",
+            "trunk_register": "Zapněte, pokud poskytovatel vyžaduje registraci SIP. Vypněte pouze pro důvěryhodné propojení ústředen."
           }
         },
         "trunk": {
           "title": "Volitelný SIP Trunk",
           "description": "Připojte Home Assistant k jednomu poskytovateli nebo ústředně (PBX). Příchozí hovory se řídí nastaveným směrováním a volitelnými automatizacemi.",
           "data": {
-            "trunk_transport": "Transport SIP trunku",
-            "trunk_server": "Server trunku",
-            "trunk_port": "SIP port trunku",
-            "trunk_domain": "Doména trunku",
-            "trunk_username": "Uživatelské jméno trunku",
-            "trunk_auth_username": "Uživatelské jméno pro autorizaci",
-            "trunk_password": "Heslo",
-            "trunk_register_expires": "Platnost REGISTER vyprší",
-            "trunk_outbound_proxy": "Odchozí proxy",
-            "trunk_inbound_default_target": "Cíl příchozích hovorů",
-            "automation_routing_enabled": "Povolit automatizacím vybrat příchozí cíl",
-            "trunk_allowed_ips": "Povolené příchozí IP adresy",
-            "trunk_audio_codecs": "Povolené zvukové kodeky",
-            "trunk_video_codecs": "Povolené video kodeky",
-            "trunk_outbound_media_address": "IPv4 adresa médií pro odchozí hovory",
-            "trunk_media_nat": "Media NAT traversal",
-            "trunk_did_source": "Called number source",
-            "trunk_did_header": "Custom called-number header",
-            "trunk_did_fixed": "Fixed called number",
-            "trunk_did_fallbacks": "Alternative sources in priority order",
-            "trunk_did_prefix_rules": "Ordered prefix replacements",
-            "trunk_caller_id_policy": "Identita odchozího volajícího",
-            "trunk_caller_id": "Číslo volajícího trunku",
-            "trunk_caller_name": "Jméno volajícího trunku",
-            "trunk_inbound_account": "Ověřovat příchozí protistranu místním účtem SIP"
+            "trunk_server": "Server poskytovatele",
+            "trunk_username": "Uživatelské jméno SIP",
+            "trunk_password": "Heslo SIP",
+            "trunk_inbound_default_target": "Cíl příchozích hovorů"
           },
           "data_description": {
-            "trunk_transport": "SIP transportní protokol použitý pro spojení mezi HA a poskytovatelem.",
-            "trunk_server": "Hostname registrátoru nebo proxy serveru poskytovatele.",
-            "trunk_port": "SIP port poskytovatele, obvykle 5060.",
-            "trunk_domain": "Volitelná SIP oblast (realm) či doména. Pokud není vyplněna, použije se hodnota trunk_server.",
-            "trunk_username": "Uživatelské jméno SIP účtu a výchozí uživatel v Request-URI pro příchozí hovory.",
-            "trunk_auth_username": "Uživatelské jméno pro Digest autentizaci (pokud se liší od SIP uživatelského jména).",
-            "trunk_password": "Heslo pro Digest autentizaci.",
-            "trunk_register_expires": "Doba platnosti registrace (REGISTER) v sekundách.",
-            "trunk_outbound_proxy": "Volitelný proxy server (hostname nebo sip:host:port) použitý jako další skok (next hop) pro signalizaci.",
-            "trunk_allowed_ips": "Zadejte každou povolenou zdrojovou IP adresu nebo CIDR síť samostatně. Ty se mohou lišit od odchozího serveru. Vyžadováno u trunků bez registrace.",
-            "trunk_audio_codecs": "Na tomto trunku lze vyjednat pouze vybrané zvukové kodeky. Pořadí výběru neurčuje přednost: VoIP Stack volí nejlepší společný formát podle oznámených schopností protistrany. Vyberte alespoň jeden zvukový kodek.",
-            "trunk_video_codecs": "Na tomto trunku lze vyjednat pouze vybrané video kodeky. Prázdný seznam vypne video na této lince. Nadále jsou nutné kompatibilní koncové body a povolená video cesta.",
-            "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
-            "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-            "trunk_caller_id_policy": "Identita trunku přepíše volajícího. Identita volajícího použije veřejné číslo účtu, je-li nastaveno. Uživatelské jméno účtu slouží pro vnitřní linky mezi ústřednami. Přihlašovací údaje Digest a Contact zůstávají oddělené. Přesměrované hovory z trunku v obou režimech volajícího zachovají původní From.",
-            "trunk_caller_id": "Společné číslo používané pouze pro identitu trunku. Prázdná hodnota použije uživatelské jméno trunku. Nemění ověřování ani volané číslo.",
-            "trunk_caller_name": "Společné zobrazované jméno pro identitu trunku. Prázdná hodnota použije jeho číslo volajícího.",
-            "trunk_inbound_account": "Existující povolený místní účet pro ověření příchozích INVITE vzdálené ústředny a prezentaci jejích volajících linek. Digest je vyžadován i pro známou zdrojovou IP. Jeden povolený trunk na účet.",
-            "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
-            "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination."
+            "trunk_server": "Zadejte název hostitele nebo IP adresu od poskytovatele.",
+            "trunk_username": "Zadejte uživatelské jméno poskytovatele. Při zapnuté registraci je povinné.",
+            "trunk_password": "Při úpravě ponechte prázdné pro zachování uloženého hesla včetně mezer. Nové registrované připojení vyžaduje heslo.",
+            "trunk_inbound_default_target": "Vyberte příjemce hovorů, pokud žádné pravidlo neurčí jiný cíl."
           },
           "sections": {
             "advanced": {
-              "name": "Pokročilé nastavení",
+              "name": "Pokročilé",
               "data": {
-                "trunk_options_interval": "OPTIONS interval (seconds)",
-                "trunk_allow_large_invite_tcp": "Povolit TCP pro velké pozvánky",
-                "trunk_path_mtu": "Známá MTU cesty SIP (bajty)"
+                "trunk_options_interval": "Interval kontroly připojení",
+                "trunk_allow_large_invite_tcp": "Povolit TCP pro velké zprávy zahájení hovoru",
+                "trunk_path_mtu": "Známá MTU cesty"
               },
               "data_description": {
-                "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+                "trunk_options_interval": "Sekundy mezi kontrolami připojení. Hodnota 0 kontroly vypne.",
                 "trunk_allow_large_invite_tcp": "Může pomoci, pokud videohovor selže při navazování. Popisy video kodeků a ověřování mohou zvětšit SIP INVITE nad velikost jednoho IP paketu. Pokud poskytovatel podporuje TCP, může je ústředna zvolit před prvním odesláním INVITE, který zůstane velký i po zkrácení. Registrace zůstává na UDP, zvuk a video používají RTP. Při vypnuté volbě se velké INVITE odesílají přes UDP v IP fragmentech, které některé sítě zahazují.",
                 "trunk_path_mtu": "Zadejte 0 pro neznámou MTU nebo 576 až 65535 bajtů včetně hlaviček IP a UDP. Menší MTU vede k dřívějšímu zkrácení INVITE a při povoleném TCP také k jeho dřívějšímu výběru. Větší zpráva SIP může projít přes UDP jako fragmenty IP."
-              }
+              },
+              "description": "Kontroly připojení a velké zprávy zahájení hovoru."
+            },
+            "connection": {
+              "name": "Připojení",
+              "data": {
+                "trunk_transport": "Typ připojení",
+                "trunk_port": "Port serveru",
+                "trunk_domain": "Doména SIP",
+                "trunk_auth_username": "Přihlašovací jméno",
+                "trunk_register_expires": "Doba registrace",
+                "trunk_outbound_proxy": "Odchozí proxy"
+              },
+              "data_description": {
+                "trunk_transport": "Ponechte UDP, pokud poskytovatel neurčí TCP nebo TLS. Povolení velkých zpráv pro zahájení hovoru je v pokročilém nastavení.",
+                "trunk_port": "Použijte port od poskytovatele. Výchozí hodnota je 5060.",
+                "trunk_domain": "Prázdné pole použije adresu serveru; vyplňte pouze jinou doménu určenou poskytovatelem.",
+                "trunk_auth_username": "Prázdné pole použije jméno SIP výše; vyplňte pouze samostatné přihlašovací jméno od poskytovatele.",
+                "trunk_register_expires": "Požadovaná platnost registrace v sekundách. Použijte hodnotu poskytovatele nebo ponechte výchozí.",
+                "trunk_outbound_proxy": "Vyplňte pouze proxy adresu určenou poskytovatelem; jinak ponechte prázdné."
+              },
+              "description": "Přenos a přihlášení k poskytovateli."
+            },
+            "incoming": {
+              "name": "Příchozí hovory",
+              "data": {
+                "trunk_did_source": "Zdroj volaného čísla",
+                "trunk_did_header": "Vlastní hlavička volaného čísla",
+                "trunk_did_fixed": "Pevné volané číslo",
+                "trunk_did_fallbacks": "Další zdroje volaného čísla",
+                "trunk_did_prefix_rules": "Pravidla předvoleb čísel",
+                "trunk_inbound_account": "Účet SIP volající ústředny",
+                "trunk_allowed_ips": "Důvěryhodné příchozí adresy",
+                "automation_routing_enabled": "Směrovat příchozí hovory automatizacemi"
+              },
+              "data_description": {
+                "trunk_did_source": "Odkud se čte volané číslo. Ponechte výchozí hodnotu, pokud poskytovatel neurčí jiný zdroj.",
+                "trunk_did_header": "Pouze pro vlastní zdroj: zadejte název hlavičky SIP od poskytovatele.",
+                "trunk_did_fixed": "Pouze pro pevný zdroj čísla: toto číslo se použije pro pravidla příchozích hovorů.",
+                "trunk_did_fallbacks": "Další místa ke kontrole, pokud první zdroj neposkytne číslo.",
+                "trunk_did_prefix_rules": "Volitelné seřazené dvojice prefix a replacement; použije se jen první odpovídající pravidlo.",
+                "trunk_inbound_account": "Pouze pro protistranu ověřovanou jako existující účet SIP; pro běžné hovory poskytovatele ponechte nenastavené.",
+                "trunk_allowed_ips": "Zdrojové IP adresy nebo sítě pro připojení bez registrace či ověření účtem SIP. Neomezené rozsahy jsou odmítnuty.",
+                "automation_routing_enabled": "Zapněte pouze tehdy, mají-li cíl hovoru vybírat automatizace Home Assistantu."
+              },
+              "description": "Volaná čísla a důvěryhodná příchozí připojení."
+            },
+            "identity": {
+              "name": "Identita volajícího",
+              "data": {
+                "trunk_caller_id_policy": "Identita volajícího v odchozích hovorech",
+                "trunk_caller_id": "Odchozí číslo připojení",
+                "trunk_caller_name": "Odchozí jméno připojení"
+              },
+              "data_description": {
+                "trunk_caller_id_policy": "Vyberte číslo a jméno předávané poskytovateli. Přihlášení se tím nemění.",
+                "trunk_caller_id": "Použije se pro identitu připojení. Prázdné pole použije jeho uživatelské jméno SIP.",
+                "trunk_caller_name": "Použije se pro identitu připojení. Prázdné pole zobrazí zvolené číslo."
+              },
+              "description": "Číslo a jméno předávané poskytovateli."
+            },
+            "media": {
+              "name": "Média",
+              "data": {
+                "trunk_media_nat": "Síťová adresa pro zvuk a video",
+                "trunk_outbound_media_address": "Ruční adresa pro zvuk a video",
+                "trunk_audio_codecs": "Povolené zvukové formáty",
+                "trunk_video_codecs": "Povolené video formáty"
+              },
+              "data_description": {
+                "trunk_media_nat": "Automaticky používá servery STUN Home Assistantu. Přímo používá směrovanou síť. Ručně používá adresu níže.",
+                "trunk_outbound_media_address": "Pouze v ručním režimu: zadejte IPv4 adresu, kterou má poskytovatel používat pro zvuk a video.",
+                "trunk_audio_codecs": "Vyberte formáty podporované poskytovatelem. Zachovejte alespoň jeden zvukový formát.",
+                "trunk_video_codecs": "Vyberte formáty podporované poskytovatelem. Pro čistě zvukové hovory seznam vyprázdněte."
+              },
+              "description": "Formáty a síťové adresy pro zvuk a video."
             }
           }
         }
@@ -734,7 +988,8 @@
         "trunk_inbound_account_invalid": "Vyberte existující povolený místní účet SIP.",
         "trunk_inbound_account_in_use": "Tento účet je již přiřazen jinému povolenému trunku.",
         "advanced_policy_invalid": "Correct the advanced policy values.",
-        "trunk_destination_invalid": "Select a current VoIP Stack destination."
+        "trunk_destination_invalid": "Select a current VoIP Stack destination.",
+        "trunk_section_invalid": "Zkontrolujte pole v této části."
       },
       "abort": {
         "reconfigure_successful": "Konfigurace trunku byla aktualizována."
@@ -751,51 +1006,108 @@
         "user": {
           "title": "Group type",
           "data": {
-            "kind": "Type"
+            "kind": "Typ skupiny"
+          },
+          "data_description": {
+            "kind": "Vyberte vyzváněcí skupinu nebo frontu. Členy a nastavení zvolíte v dalším kroku."
           }
         },
         "group": {
           "title": "Configure group",
           "description": "Add members to one list and drag them into order. Phone settings display membership from this group.",
           "data": {
-            "name": "Name",
-            "extension": "Extension",
-            "members": "Ordered members",
-            "enabled": "Enabled",
-            "keep_empty": "Keep this group when empty",
-            "max_waiting": "Maximum waiting callers",
-            "max_wait": "Maximum wait (seconds)",
-            "ring_timeout": "Ring time per attempt (seconds)",
-            "no_agent_wait": "Wait without agents (seconds)",
-            "retry_delay": "Retry delay (seconds)",
-            "wrap_up": "Pause after a call (seconds)",
-            "fallback": "Fallback destination",
-            "hold_media": "Hold audio",
-            "strategy": "Způsob rozdělování hovorů",
-            "auto_pause_after": "Pozastavit po nezodpovězených vyzváněních (0 vypne)",
-            "fallback_full": "Náhradní cíl při plné frontě",
-            "fallback_timeout": "Náhradní cíl po maximální době čekání",
-            "fallback_no_agents": "Náhradní cíl bez dostupných operátorů",
-            "fallback_disabled": "Náhradní cíl při vypnuté frontě",
-            "fallback_removed": "Náhradní cíl při odstranění fronty",
-            "overall_timeout": "Overall ringing limit",
-            "step_timeout": "Ringing time per step",
-            "clear_hold_media": "Remove saved hold audio",
-            "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny"
+            "name": "Název",
+            "members": "Příjemci"
           },
           "data_description": {
-            "auto_pause_after": "Hodnota 0 funkci vypne. Hodnota 3 pozastaví přiřazování po třech nezodpovězených pokusech s vyzváněním; obsazenost, nedostupnost a zrušení se nepočítají.",
-            "fallback": "Choose a directory destination or enter a telephone number or SIP address. An empty value ends the call when no specific fallback applies.",
-            "ring_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently. The queue total wait still bounds every attempt.",
-            "max_wait": "Celková doba čekání včetně vyzvánění a přestávek mezi pokusy. Poslední pokus může být kratší, aby tento limit dodržel. Nula znamená bez omezení.",
-            "retry_delay": "Přestávka před dalším pokusem o předání stejného čekajícího hovoru. Změna dostupnosti operátora může vyvolat dřívější kontrolu.",
-            "fallback_timeout": "Cíl po uplynutí maximální doby čekání. Cíl hlasové schránky ihned nahraje zprávu; telefonní cíl použije běžná pravidla vyzvánění telefonu. Prázdná hodnota použije společný náhradní cíl.",
-            "members": "Select account devices. A ring group also accepts a directory destination, telephone number or SIP address. Remove an unavailable saved member or replace it in the same row.",
-            "strategy": "Parallel rings eligible members together. Sequential follows the member list. Queue distribution follows its selected strategy and uses the same ordered list.",
-            "overall_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "step_timeout": "Maximum time before advancing to the next member or priority tier. The default is 15 seconds and cannot exceed the overall limit.",
-            "hold_media": "Choose audio from Home Assistant Media for waiting callers.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited."
+            "members": "Vyberte účty, které mají přijímat hovory. Skupina vyzvánění může také použít cíl ze seznamu, číslo nebo SIP adresu. Nedostupné uložené členy lze nahradit.",
+            "name": "Název v telefonním seznamu, kterým lze tuto skupinu volat."
+          },
+          "sections": {
+            "settings": {
+              "name": "Nastavení skupiny",
+              "data": {
+                "extension": "Linka",
+                "enabled": "Povoleno",
+                "keep_empty": "Ponechat prázdnou skupinu"
+              },
+              "data_description": {
+                "extension": "Volitelné číslo skupiny s nejvýše 32 číslicemi. Úvodní nuly se zachovají.",
+                "enabled": "Povolit této skupině přijímat hovory.",
+                "keep_empty": "Ponechat skupinu v konfiguraci i po odebrání posledního člena."
+              },
+              "description": "Nastavte linku, zapnutí a zachování prázdné skupiny."
+            },
+            "ringing": {
+              "name": "Vyzvánění a časování",
+              "data": {
+                "strategy": "Rozdělování hovorů",
+                "inherit_ringing_timeout": "Použít limit vyzvánění ústředny",
+                "overall_timeout": "Celková doba vyzvánění",
+                "ring_timeout": "Doba vyzvánění jednoho pokusu",
+                "step_timeout": "Doba vyzvánění jednoho pokusu",
+                "retry_delay": "Pauza před dalším pokusem",
+                "no_agent_wait": "Čekání bez operátorů",
+                "wrap_up": "Pauza po hovoru",
+                "auto_pause_after": "Nezodpovězené pokusy před pozastavením"
+              },
+              "data_description": {
+                "strategy": "Zvolte, kdo vyzvání současně nebo kdo dostane další pokus.",
+                "inherit_ringing_timeout": "Použít limit vyzvánění ústředny. Vypněte pro nastavení vlastního limitu této skupiny.",
+                "overall_timeout": "Jak dlouho čekat na odpověď před použitím náhradního cíle. Převezměte dobu z PBX nebo zadejte vlastní; nula znamená bez omezení.",
+                "ring_timeout": "Doba jednoho pokusu o vyzvánění ve frontě. 0 tento limit ruší; maximální čekání ve frontě stále platí.",
+                "step_timeout": "Jak dlouho nechat vyzvánět příjemce před přechodem na dalšího. Výchozí hodnota je 15 sekund a nesmí překročit celkový limit.",
+                "retry_delay": "Pauza před dalším pokusem o čekající hovor. Změna dostupnosti operátora může vyvolat dřívější kontrolu.",
+                "no_agent_wait": "Čekat na dostupného operátora před použitím cíle bez operátorů. 0 reaguje ihned, pokud nikdo není dostupný.",
+                "wrap_up": "Pauza po hovoru, než operátor může přijmout další hovor z fronty. 0 jej zpřístupní ihned.",
+                "auto_pause_after": "Pozastavit operátora po tomto počtu nezodpovězených pokusů. 0 automatické pozastavení vypíná; obsazeno, nedostupnost a zrušené hovory se nepočítají."
+              },
+              "description": "Zvolte způsob vyzvánění členů, dobu čekání a pauzy mezi pokusy."
+            },
+            "capacity": {
+              "name": "Limity fronty",
+              "data": {
+                "max_waiting": "Maximální počet čekajících hovorů",
+                "max_wait": "Maximální čekání ve frontě"
+              },
+              "data_description": {
+                "max_waiting": "Kolik hovorů může čekat v této frontě.",
+                "max_wait": "Maximální celková doba ve frontě včetně vyzvánění a pauz. 0 limit ruší."
+              },
+              "description": "Nastavte maximální počet čekajících hovorů a maximální dobu čekání."
+            },
+            "fallbacks": {
+              "name": "Náhradní cíle",
+              "data": {
+                "fallback": "Společný náhradní cíl",
+                "fallback_full": "Cíl při plné frontě",
+                "fallback_timeout": "Cíl po maximálním čekání",
+                "fallback_no_agents": "Cíl bez operátorů",
+                "fallback_disabled": "Cíl při vypnuté frontě",
+                "fallback_removed": "Cíl při odebrané frontě"
+              },
+              "data_description": {
+                "fallback": "Cíl, když skupina nemůže spojit hovor a neplatí konkrétní náhradní cíl. Prázdná hodnota hovor ukončí.",
+                "fallback_full": "Cíl, když fronta nemůže přijmout další čekající hovor. Prázdná hodnota použije společný náhradní cíl.",
+                "fallback_timeout": "Cíl po vypršení maximální doby čekání. Prázdná hodnota použije společný náhradní cíl.",
+                "fallback_no_agents": "Cíl, když ani po čekání bez operátorů není nikdo dostupný. Prázdná hodnota použije společný náhradní cíl.",
+                "fallback_disabled": "Cíl při vypnutí fronty. Prázdná hodnota použije společný náhradní cíl.",
+                "fallback_removed": "Cíl pro čekající hovory při odebrání fronty. Prázdná hodnota použije společný náhradní cíl."
+              },
+              "description": "Zvolte, kam směrovat hovory, když skupina nemůže odpovědět."
+            },
+            "hold_audio": {
+              "name": "Zvuk při čekání",
+              "data": {
+                "hold_media": "Zvuk při čekání",
+                "clear_hold_media": "Odebrat zvuk při čekání"
+              },
+              "data_description": {
+                "hold_media": "Vyberte v médiích Home Assistant zvuk přehrávaný čekajícím volajícím.",
+                "clear_hold_media": "Zruší výběr zvuku fronty. Soubor média zůstane dostupný."
+              },
+              "description": "Vyberte nebo odstraňte zvuk přehrávaný čekajícím volajícím."
+            }
           }
         }
       },
@@ -840,15 +1152,15 @@
       }
     },
     "physical_phone": {
-      "entry_type": "Konfigurace fyzického telefonu",
+      "entry_type": "Fyzický SIP telefon",
       "initiate_flow": {
         "user": "Add physical phone",
         "reconfigure": "Nastavit fyzický telefon"
       },
-      "title": "Physical SIP phone",
+      "title": "Fyzický SIP telefon",
       "step": {
         "user": {
-          "title": "Physical phone",
+          "title": "Fyzický SIP telefon",
           "description": "Vyberte model telefonu. První účet SIP můžete přiřadit nyní nebo později.",
           "data": {
             "name": "Name",
@@ -926,40 +1238,97 @@
           }
         },
         "account": {
-          "title": "Create SIP account for this line",
+          "title": "SIP účet",
           "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
           "data": {
-            "name": "Jméno",
+            "name": "Název účtu",
             "extension": "Klapka",
-            "username": "SIP uživatelské jméno",
-            "password": "SIP heslo",
-            "enabled": "Povoleno",
-            "dnd": "Nerušit",
-            "ring_group": "Vyzváněcí skupina",
-            "conference_group": "Konferenční skupina",
-            "conference_ring": "Vyzvánět při konferenčních hovorech",
-            "video_enabled": "Povolit vyjednávání videa",
-            "voicemail_enabled": "Zapnout hlasovou schránku",
-            "physical_bindings": "Přiřazené fyzické telefony",
-            "auto_answer": "Automaticky přijmout v prohlížeči",
-            "send_video": "Odesílat video z prohlížeče",
-            "queues": "Queues",
-            "ringing_timeout": "No-answer ringing limit",
-            "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
-            "forward_route": "Vždy",
-            "busy_route": "Při obsazení",
-            "unavailable_route": "Při nedostupnosti",
-            "no_answer_route": "Při nezvednutí"
+            "username": "Uživatelské jméno SIP",
+            "password": "Heslo SIP",
+            "physical_bindings": "Fyzické telefony"
           },
           "data_description": {
-            "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
+            "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
+            "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
+            "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
+            "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+          },
+          "sections": {
+            "routing": {
+              "name": "Příchozí hovory",
+              "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
+              "data": {
+                "forward_route": "Vždy",
+                "busy_route": "Když je obsazeno",
+                "unavailable_route": "Když je nedostupný",
+                "no_answer_route": "Když nikdo neodpoví",
+                "ringing_timeout": "Doba vyzvánění",
+                "inherit_ringing_timeout": "Použít dobu vyzvánění ústředny"
+              },
+              "data_description": {
+                "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
+                "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
+                "inherit_ringing_timeout": "Použít dobu vyzvánění telefonní ústředny. Vypnutím nastavíte vlastní čas pro tento účet. Hodnota zadaná pro jednotlivý hovor má přednost."
+              }
+            },
+            "membership": {
+              "name": "Skupiny a fronty",
+              "description": "Vyberte existující skupiny a fronty, do kterých tento účet patří.",
+              "data": {
+                "ring_group": "Vyzváněcí skupiny",
+                "queues": "Fronty",
+                "conference_group": "Konferenční skupiny",
+                "conference_ring": "Vyzvánět při konferencích"
+              },
+              "data_description": {
+                "ring_group": "Vyberte existující vyzváněcí skupiny pro tento účet. Pokud nemá být v žádné skupině, nechte prázdné.",
+                "queues": "Vyberte existující fronty, ze kterých má účet přijímat hovory. Pokud je nepotřebujete, nechte prázdné.",
+                "conference_group": "Vyberte existující konferenční skupiny pro tento účet. Pokud je nepotřebujete, nechte prázdné.",
+                "conference_ring": "Nechat tento účet vyzvánět při volání do některé z vybraných konferenčních skupin."
+              }
+            },
+            "identity": {
+              "name": "Identita odchozích hovorů",
+              "description": "Nastavte číslo a jméno zobrazované u odchozích hovorů.",
+              "data": {
+                "outbound_caller_id": "Číslo odchozího volajícího",
+                "outbound_caller_name": "Jméno odchozího volajícího",
+                "allow_external_calls": "Může volat na externí čísla"
+              },
+              "data_description": {
+                "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
+                "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
+                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+              }
+            },
+            "settings": {
+              "name": "Možnosti účtu",
+              "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
+              "data": {
+                "enabled": "Povolit účet",
+                "dnd": "Nerušit",
+                "video_enabled": "Povolit videohovory",
+                "auto_answer": "Automaticky přijímat v prohlížeči",
+                "send_video": "Odesílat obraz z mé kamery",
+                "voicemail_enabled": "Hlasová schránka"
+              },
+              "data_description": {
+                "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+                "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
+                "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
+                "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+                "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+                "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
+              }
+            }
           }
         },
         "reconfigure": {
-          "title": "Configure physical phone",
+          "title": "Fyzický SIP telefon",
           "menu_options": {
             "user": "Nastavení a model telefonu",
             "bindings": "Lines and key properties"
@@ -1842,9 +2211,6 @@
       },
       "service_enabled": {
         "name": "Enabled"
-      },
-      "phone_endpoint_external_call_access": {
-        "name": "Externí hovory"
       }
     },
     "text": {
@@ -2545,7 +2911,7 @@
   "services": {
     "set_phone_memberships": {
       "name": "Nastavit členství telefonu ve skupinách",
-      "description": "Change a phone's ring groups, queues or memberships in existing paging groups. Paging membership requires an administrator.",
+      "description": "Změní vyzváněcí skupiny, fronty nebo existující skupiny hlášení tohoto účtu. Členství ve skupinách hlášení vyžaduje správce.",
       "fields": {
         "phone": {
           "name": "Telefon"
@@ -2554,21 +2920,21 @@
           "name": "Typ skupiny"
         },
         "value": {
-          "name": "Groups",
-          "description": "Choose groups matching the selected group type. Empty removes this account from that type of group."
+          "name": "Skupiny",
+          "description": "Vyberte skupiny zvoleného typu. Prázdný výběr odebere účet ze skupin tohoto typu."
         }
       }
     },
     "set_phone_queues": {
       "name": "Nastavit fronty telefonu",
-      "description": "Choose the native queues for this SIP account.",
+      "description": "Vyberte fronty pro tento SIP účet.",
       "fields": {
         "phone": {
           "name": "Telefon"
         },
         "queues": {
-          "name": "Queues",
-          "description": "Choose the queues for this account, or clear the selection to leave all queues."
+          "name": "Fronty",
+          "description": "Vyberte fronty pro tento účet nebo výběr vymažte pro opuštění všech front."
         }
       }
     },
@@ -2664,7 +3030,7 @@
         },
         "ring_timeout": {
           "name": "Doba vyzvánění na pokus",
-          "description": "Seconds per offer; 0 removes that limit and YAML null inherits the PBX. The queue maximum wait still applies. Omit to retain the stored value."
+          "description": "Sekundy na pokus. Nula znamená neomezeně; YAML null přebírá pravidlo ústředny. Maximální čekání fronty stále platí. Vynechte pro zachování aktuální hodnoty."
         },
         "no_agent_wait": {
           "name": "Čekání bez operátorů"
@@ -2679,7 +3045,8 @@
           "name": "Náhradní cíl"
         },
         "hold_media": {
-          "name": "Hold audio"
+          "name": "Zvuk při čekání",
+          "description": "Zvuk přehrávaný čekajícím volajícím. Vynechte pro zachování aktuálního výběru."
         },
         "strategy": {
           "name": "Způsob rozdělování hovorů"
@@ -2707,6 +3074,28 @@
         "fallback_removed": {
           "name": "Náhradní cíl při odebrání",
           "description": "Pro tuto podmínku přepíše společný náhradní cíl. Prázdná hodnota převezme společný cíl."
+        }
+      },
+      "sections": {
+        "settings": {
+          "name": "Nastavení",
+          "description": "Povolte nebo zakažte tento cíl. Vynechané hodnoty zachovají aktuální nastavení."
+        },
+        "ringing": {
+          "name": "Vyzvánění",
+          "description": "Rozdělování, limity vyzvánění a přestávky mezi pokusy."
+        },
+        "capacity": {
+          "name": "Kapacita",
+          "description": "Omezte počet čekajících volajících a jejich celkovou dobu čekání."
+        },
+        "fallbacks": {
+          "name": "Náhradní cíle",
+          "description": "Vyberte cíle pro volající, které fronta nemůže obsloužit."
+        },
+        "hold_audio": {
+          "name": "Zvuk při čekání",
+          "description": "Zvuk přehrávaný čekajícím volajícím. Vynechte pro zachování aktuálního výběru."
         }
       }
     },
@@ -2736,13 +3125,23 @@
         },
         "answer_timeout": {
           "name": "Doba na přijetí",
-          "description": "Optional per-recipient ringing limit. Omit to inherit the account and PBX; zero is unlimited. The separate total announcement limit still applies."
+          "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
         },
         "timeout": {
           "name": "Celkový časový limit"
         },
         "wait": {
           "name": "Počkat na dokončení"
+        }
+      },
+      "sections": {
+        "speech": {
+          "name": "Možnosti řeči",
+          "description": "Volitelný jazyk a nastavení podporované zvoleným poskytovatelem TTS."
+        },
+        "timing": {
+          "name": "Časové limity",
+          "description": "Volitelné limity vyzvánění a dokončení této akce."
         }
       }
     },
@@ -2760,8 +3159,8 @@
       "description": "Přijme vyzvánějící hovor na vybraném telefonu. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Volitelné zařízení telefonu Home Assistant nebo ESPHome."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "send_video": {
           "name": "Odesílat video",
@@ -2769,25 +3168,21 @@
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Vyberte konkrétní hovor, pokud vyzvání více hovorů."
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "accept_video": {
           "name": "Přijmout video",
           "description": "Přijímá nabídnuté video na telefonu v prohlížeči. Vypnutím přijmete pouze zvuk nezávisle na nastavení místní kamery."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -2796,15 +3191,16 @@
       "description": "Odmítne vyzvánějící hovor na vybraném telefonu. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Volitelné zařízení telefonu Home Assistant nebo ESPHome."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "line_id": {
           "name": "Linka fyzického telefonu",
           "description": "Volitelná nastavená pozice linky při výběru spravovaného fyzického telefonu SIP."
         },
         "call_id": {
-          "name": "ID hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "status": {
           "name": "Stav SIP"
@@ -2815,23 +3211,19 @@
         "decline_reason": {
           "name": "Důvod automatizace"
         },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
-        },
         "media_client_id": {
           "name": "Dokument prohlížeče",
           "description": "Identita dokumentu prohlížeče. Pokud je zadána, odmítne pouze čekající nabídku tohoto dokumentu."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -2853,7 +3245,7 @@
         },
         "answer_timeout": {
           "name": "Čekat na přijetí",
-          "description": "Optional ringing limit for the initial Automation-originated destination. Omit to inherit the account and PBX policy; 0 is unlimited. A later forwarding action selects its own destination budget. A final SIP answer ends ringing before media preparation."
+          "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
         },
         "destination": {
           "name": "Cíl",
@@ -2872,9 +3264,9 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
         }
       }
     },
@@ -2883,8 +3275,8 @@
       "description": "Přesměruje aktuální vyzvánějící nebo aktivní hovor na jiný cíl.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Volitelný telefon Home Assistant, který vlastní hovor."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "destination": {
           "name": "Cíl",
@@ -2899,11 +3291,8 @@
           "description": "Volitelná linka pro externí cíl přesměrování. Bez výběru zachová trunk hovoru nebo nastavení telefonu."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Automaticky doplněno nativními spouštěči VoIP. Vyplňte pouze pro starší automatizace s výslovným výběrem hovoru."
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "expected_state": {
           "name": "Očekávaný stav"
@@ -2913,7 +3302,7 @@
         },
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
-          "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+          "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
         },
         "use_collected_digits": {
           "name": "Použít zadané číslice",
@@ -2925,9 +3314,13 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -2940,30 +3333,26 @@
           "description": "Název v seznamu, klapka nebo adresa SIP pro přepojení."
         },
         "device_id": {
-          "name": "Telefon",
-          "description": "Volitelný výběr místního telefonu pro výslovně určený hovor."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Potřeba pouze bez nativního spouštěče hovoru VoIP."
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "replaces_call_id": {
           "name": "ID konzultačního hovoru",
           "description": "Použijte navázaný konzultační hovor pro přepojení s konzultací."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -2972,7 +3361,8 @@
       "description": "Nastaví výslovnou lhůtu pro vytáčení nebo vyzvánění. Vypršení vyšle událost automatizace, ale samo nezmění směrování.",
       "fields": {
         "call_id": {
-          "name": "ID hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "phase": {
           "name": "Fáze"
@@ -2988,20 +3378,12 @@
         "expected_sequence": {
           "name": "Očekávaná sekvence",
           "description": "Volitelná ochrana proti zastaralé automatizaci převzatá z události hovoru."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3010,21 +3392,14 @@
       "description": "Zruší dříve nastavenou lhůtu bez změny hovoru.",
       "fields": {
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3034,7 +3409,7 @@
       "fields": {
         "call_id": {
           "name": "ID hovoru",
-          "description": "Čekající SIP Call-ID z výskytu route_requested v entitě události."
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "action": {
           "name": "Akce"
@@ -3057,25 +3432,17 @@
         },
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
-          "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+          "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
         },
         "trunk_id": {
           "name": "Odchozí SIP trunk",
           "description": "Volitelná nakonfigurovaná odchozí linka pro tento cíl."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3088,7 +3455,8 @@
           "description": "Název v telefonním seznamu, skupina, klapka, registrovaný telefon, klapka Assist, URI SIP nebo směrovatelné číslo."
         },
         "call_id": {
-          "name": "ID hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "expected_state": {
           "name": "Očekávaný stav"
@@ -3102,21 +3470,17 @@
         },
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
-          "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Generace hovoru zachycená při zahájení příkazu. Příkazy pro předchozí stav hovoru jsou odmítnuty."
-        },
-        "dial_id": {
-          "name": "Pokus o volání",
-          "description": "Pokus o volání zachycený při zahájení příkazu. Opožděný příkaz nemůže ovlivnit následující pokus."
+          "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3125,25 +3489,22 @@
       "description": "Ukončí hovor na vybraném telefonu. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Volitelné zařízení telefonu Home Assistant nebo ESPHome."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "line_id": {
           "name": "Linka fyzického telefonu",
           "description": "Volitelná nastavená pozice linky při výběru spravovaného fyzického telefonu SIP."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Volitelný pokročilý výběr spárovaný s call_id. Jediný odchozí hovor Automatizace se vybere automaticky."
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3238,8 +3599,30 @@
           "description": "Zazvoní na tento kontakt, když jiný účastník zahájí jeho konferenční skupinu. Při vypnutí se kontakt stále může připojit ručně."
         },
         "ring_group": {
-          "name": "Optional Ring Group",
-          "description": "Set this public destination membership in native ring groups. The group editor owns the saved ordered members."
+          "name": "Vyzváněcí skupiny",
+          "description": "Přidejte tento cíl do existujících vyzváněcích skupin. Seřazený seznam členů spravuje editor skupiny."
+        }
+      },
+      "sections": {
+        "automation": {
+          "name": "Automatizace",
+          "description": "Náhradní cíl a čekání pro kontakt Automatizace."
+        },
+        "connection": {
+          "name": "Připojení",
+          "description": "Přímá SIP adresa a připojení. Pro běžné směrování přes adresář ponechte prázdné."
+        },
+        "compatibility": {
+          "name": "Kompatibilita",
+          "description": "Ponechte automatické rozpoznání, pokud telefon nevyžaduje konkrétní SIP nebo zvukový profil Dahua."
+        },
+        "membership": {
+          "name": "Členství ve skupinách",
+          "description": "Vyberte existující skupiny a zda má tento cíl vyzvánět při zahájení konference."
+        },
+        "media": {
+          "name": "Média",
+          "description": "Ruční zvukové formáty a limity paketů. Pro automatické vyjednání ponechte prázdné."
         }
       }
     },
@@ -3254,7 +3637,7 @@
     },
     "set_contacts": {
       "name": "Nastavit kontakty telefonního seznamu",
-      "description": "Replace manual contacts through the administrator JSON import. Explicit ring_group fields update native group membership.",
+      "description": "Nahradí ruční kontakty pomocí správcovského importu JSON. Výslovná pole ring_group aktualizují stejné nativní skupiny.",
       "fields": {
         "roster_json": {
           "name": "Telefonní seznam JSON"
@@ -3270,8 +3653,8 @@
       "description": "Soukromě vrátí aktuální centrální telefonní seznam JSON správci."
     },
     "push_phonebook": {
-      "name": "Refresh phone directory",
-      "description": "Refresh the canonical Home Assistant phone directory and request an LDAP refresh on configured phones."
+      "name": "Aktualizovat telefonní seznam",
+      "description": "Aktualizuje sdílený telefonní seznam Home Assistant a vyžádá aktualizaci LDAP na nakonfigurovaných fyzických telefonech."
     },
     "set_external_call_access": {
       "name": "Nastavit přístup k externím hovorům",
@@ -3325,11 +3708,8 @@
           "name": "Odesílat video"
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Použije nastavení kamery pouze pro tuto generaci vybraného hovoru."
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "media_client_id": {
           "name": "Dokument prohlížeče",
@@ -3337,8 +3717,9 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Pokročilý výběr hovoru"
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3367,21 +3748,27 @@
         },
         "ringing_timeout": {
           "name": "Časový limit vyzvánění",
-          "description": "Seconds before the no-answer action. Zero is unlimited. Use YAML null to inherit the PBX setting; omit the field to keep the current value."
+          "description": "Sekundy do akce při nepřijetí hovoru. Nula znamená neomezeně; YAML null přebírá pravidlo ústředny. Vynechte pro zachování aktuální hodnoty."
         },
         "no_answer_action": {
           "name": "Když nikdo nepřijme",
-          "description": "Independent fallback: none, hangup, forward or voicemail. none clears the explicit fallback; expiration then ends with no_answer."
+          "description": "Zvolte bez pravidla, ukončit, přesměrovat nebo hlasovou schránku. Bez pravidla odstraní výslovný náhradní cíl; po vypršení hovor skončí s no_answer."
         },
         "no_answer_to": {
           "name": "Cíl při nepřijetí",
           "description": "Pro přesměrování je nutný cíl z telefonního seznamu nebo URI SIP. Pro hlasovou schránku vyberte název telefonu nebo klapku, nebo ponechte prázdné pro schránku tohoto telefonu."
         }
+      },
+      "sections": {
+        "routing": {
+          "name": "Směrování",
+          "description": "Pravidla přesměrování budoucích hovorů. Vynechaná pole se nemění."
+        }
       }
     },
     "set_account_settings": {
       "name": "Nastavení účtu",
-      "description": "Set persistent account preferences. Ring membership updates the same native group records used by the group editor.",
+      "description": "Nastaví uložené předvolby účtu. Členství ve vyzváněcích skupinách aktualizuje stejné nativní skupiny jako editor skupin.",
       "fields": {
         "device_id": {
           "name": "Telefon",
@@ -3392,8 +3779,8 @@
           "description": "Volitelné číslo klapky zveřejněné koncovým bodem telefonu Home Assistant."
         },
         "ring_group": {
-          "name": "Ring Group",
-          "description": "Ring groups assigned to this account. Group editors own the saved ordered member lists."
+          "name": "Vyzváněcí skupiny",
+          "description": "Vyzváněcí skupiny tohoto účtu. Jde o stejné skupiny jako v nativním editoru skupin."
         },
         "conference_group": {
           "name": "Konferenční skupina",
@@ -3412,11 +3799,8 @@
           "description": "Uloží nastavení kamery telefonu a během spojeného hovoru ho použije v prohlížeči, který hovor vede."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Použije nastavení kamery pouze pro tuto generaci vybraného hovoru."
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "media_client_id": {
           "name": "Dokument prohlížeče",
@@ -3424,8 +3808,9 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Pokročilý výběr hovoru"
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3466,6 +3851,16 @@
         "ring_group": {
           "name": "Volitelná vyzváněcí skupina",
           "description": "Přidá tento registrovaný účet SIP do jedné nebo více vyzváněcích skupin. Více skupin zadejte jako seznam oddělený čárkami."
+        }
+      },
+      "sections": {
+        "settings": {
+          "name": "Nastavení",
+          "description": "Povolte účet nebo výslovně povolte nahrazení existujícího uživatelského jména."
+        },
+        "membership": {
+          "name": "Členství ve skupinách",
+          "description": "Vyberte existující skupiny a zda má tento cíl vyzvánět při zahájení konference."
         }
       }
     },
@@ -3535,21 +3930,17 @@
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Volitelný pokročilý výběr. Nativní spouštěče a jediný odchozí hovor Automatizace automaticky vyberou svůj hovor."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Potřeba pouze s výslovným call_id; použijte generaci vrácenou akcí Volat."
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "device_id": {
-          "name": "Telefon pro ruční spuštění",
-          "description": "Při ruční zkoušce vyberte telefon s hovorem Automatizace."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3576,21 +3967,25 @@
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Volitelný pokročilý výběr při zpracování více hovorů. Nativní spouštěče a jediný odchozí hovor Automatizace automaticky vyberou svůj hovor."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Potřeba pouze s výslovným ID hovoru. Nativní spouštěče a jediný odchozí hovor Automatizace jej doplní automaticky."
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "device_id": {
-          "name": "Telefon pro ruční spuštění",
-          "description": "Při zkoušení této akce bez spouštěče VoIP vyberte telefon s hovorem automatizace."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "speech": {
+          "name": "Možnosti řeči",
+          "description": "Volitelný jazyk a nastavení podporované zvoleným poskytovatelem TTS."
+        },
+        "timing": {
+          "name": "Časové limity",
+          "description": "Volitelné limity vyzvánění a dokončení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3603,60 +3998,58 @@
           "description": "Počet sekund čekání bez přijetí od 1 do 3600. Výchozí hodnota je 60. Pro přesměrování při nepřijetí u poskytovatele nastavte delší dobu, než je časovač přesměrování poskytovatele."
         },
         "device_id": {
-          "name": "Telefon pro ruční spuštění",
-          "description": "Potřeba pouze mimo nativní spouštěč VoIP. Telefon musí mít nepřijatý hovor zpracovávaný kontaktem Automatizace."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Pro starší akce mimo nativní spouštěč VoIP."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
     "wait_for_dtmf": {
       "name": "Čekat na vstup z klávesnice",
-      "description": "Čeká na číslice volajícího v tomto hovoru automatizace. Následující podmínka může ověřit přijaté číslice nebo vypršení času.",
+      "description": "Sbírá číslice volajícího. Pauza 3 sekundy ukončí zadávání; # není potřeba. Poté použijte Vstup z klávesnice volajícího odpovídá s Sběr číslic dokončen nebo přesměrování hovoru se získanými číslicemi. Bez šablony nebo proměnné odpovědi.",
       "fields": {
         "timeout": {
-          "name": "Čekání na číslice",
-          "description": "Sekundy čekání po přijetí hovoru. Výchozí hodnota je 10 sekund."
+          "name": "Celkový limit čekání",
+          "description": "Maximální čekání po přijetí hovoru včetně pauz mezi číslicemi. Vynechte pro použití limitu ústředny pro zadávání z klávesnice."
         },
         "max_digits": {
-          "name": "Počet číslic",
-          "description": "Ukončí po tomto počtu číslic. Výchozí hodnota je jedna."
+          "name": "Maximální počet číslic",
+          "description": "Ukončí zadávání po tomto počtu číslic. Výchozí hodnota je 32; pauza může zadávání ukončit dříve."
         },
         "terminator": {
-          "name": "Ukončovací klávesa",
-          "description": "Výchozí hodnota je #. Prázdná hodnota vypne ukončovací klávesu."
+          "name": "Volitelná ukončovací klávesa",
+          "description": "Volitelně vyberte # nebo * pro okamžité ukončení. Výchozí hodnota je prázdná. Nejde o pauzu mezi číslicemi; klávesa se do získaných číslic nezahrnuje."
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Pro starší akce mimo nativní spouštěč hovoru."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "device_id": {
-          "name": "Telefon pro ruční spuštění",
-          "description": "Při zkoušení této akce bez spouštěče VoIP vyberte telefon s hovorem automatizace."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "inter_digit_timeout": {
-          "name": "Time between digits",
-          "description": "Optional seconds to wait after each digit. A gap returns the digits collected so far with timeout status. The total wait limit still applies."
+          "name": "Pauza mezi číslicemi",
+          "description": "Po první číslici tato pauza ukončí získaný vstup. Výchozí hodnota je 3 sekundy. Ukončovací klávesa není potřeba; celkový časový limit stále platí."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3738,19 +4131,18 @@
           "description": "Začne tónem nahrávání, například po akci tts_say."
         },
         "device_id": {
-          "name": "Telefon vlastnící hovor"
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3759,8 +4151,8 @@
       "description": "Ponechá navázaný zvukový hovor na parkovací pozici. Jiný telefon jej vyzvedne zavoláním na číslo pozice.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Telefon opouštějící rozhovor. Nativní spouštěč hovoru jej může vybrat automaticky."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "slot": {
           "name": "Parkovací pozice",
@@ -3768,16 +4160,13 @@
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Volitelný výslovný hovor patřící vybranému telefonu."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3786,23 +4175,22 @@
       "description": "Nahraje obě strany navázaného rozhovoru pomocí zvuku, který již prochází přes Home Assistant. Nahrávání skončí při zavěšení, předání médií nebo po nastaveném časovém limitu.",
       "fields": {
         "device_id": {
-          "name": "Telefon"
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "max_seconds": {
           "name": "Nejdelší doba trvání",
           "description": "Nula nahrává do zastavení, zavěšení nebo předání médií. Bez zadání se použije limit nahrávání PBX."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3811,19 +4199,18 @@
       "description": "Dokončí nahrávání tohoto telefonu a vrátí jeho stávající zvukový soubor, zatímco rozhovor pokračuje.",
       "fields": {
         "device_id": {
-          "name": "Telefon"
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3877,30 +4264,32 @@
         },
         "answer_timeout": {
           "name": "Čekat na přijetí",
-          "description": "Optional callback ringing limit. Omit to inherit the recovering account and PBX; zero is unlimited."
+          "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
         },
         "call_id": {
-          "name": "ID hovoru"
-        },
-        "expected_generation": {
-          "name": "Generace hovoru"
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "leg_id": {
           "name": "Větev hovoru"
         },
         "send_video": {
           "name": "Odesílat video",
-          "description": "For a browser retrieving a parking slot, send its camera when video is accepted. Omit to keep the existing pickup behavior."
+          "description": "Při převzetí zaparkovaného hovoru v prohlížeči odešle kameru, pokud je video přijato. Vynechte pro zachování aktuální předvolby kamery."
         },
         "accept_video": {
           "name": "Přijmout video",
-          "description": "For a browser retrieving a parking slot, turn off to continue with audio only. Omit to keep the existing pickup behavior."
+          "description": "Při převzetí zaparkovaného hovoru v prohlížeči vypněte pro pokračování pouze se zvukem. Vynechte pro přijetí nabízeného vzdáleného videa."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Use explicit concurrent-call selection or optional video overrides for browser parking-slot retrieval."
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     },
@@ -3957,8 +4346,8 @@
       "description": "Odešle číslice v aktuálním hovoru Automation nebo v probíhajícím hovoru vybraného telefonu přes jeho stávající RTP nebo SIP INFO. Hovory Automation používají stejný kontext hovoru jako převod textu na řeč bez výběru telefonu.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Vyberte telefon pro běžný hovor nebo ruční spuštění. Vynechte při nativním spouštěči VoIP nebo po volání kontaktem Automation ve stejném běhu."
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
         },
         "digits": {
           "name": "Číslice",
@@ -3966,11 +4355,7 @@
         },
         "call_id": {
           "name": "ID hovoru",
-          "description": "Vyberte jeden z více hovorů. Pro explicitní ID hovoru Automation zadejte také generaci. Nativní spouštěče a jediný odchozí hovor Automation vybírají obě hodnoty automaticky."
-        },
-        "expected_generation": {
-          "name": "Generace hovoru",
-          "description": "Odmítne změněnou generaci. Povinné s explicitním ID hovoru Automation."
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "duration_ms": {
           "name": "Délka stisku",
@@ -3986,8 +4371,13 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Pokročilé možnosti"
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     }

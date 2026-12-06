@@ -24,9 +24,9 @@ from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.phone_config import update_phone_subentry
 from ..runtime.entry import require_runtime_data
 from ..configuration.entry import config_entry
+from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 
 CONF_ESPHOME_MAILBOXES = "esphome_mailboxes"
-from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 
 
 def mailbox_display_name(endpoint):

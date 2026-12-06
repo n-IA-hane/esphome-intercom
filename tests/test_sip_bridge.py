@@ -3,16 +3,12 @@
 
 from __future__ import annotations
 
+
 from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
 from tests import media_negotiation_inputs as media_inputs
-
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
-sip_calls = _load_sip_adapter("drivers.sip.calls")
-
-
 from tests.terminal_test_inputs import legacy_intent_from
-
 import dataclasses
 from unittest.mock import AsyncMock, patch
 from .permanent_media_support import make_audio_leg, make_relay, close_relay, attach_runtime
@@ -21,7 +17,6 @@ from custom_components.voip_stack.drivers.sip import bridge_contract
 from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 from custom_components.voip_stack.pbx.bridge.pcm_connection import PcmDuplexConnection
 from custom_components.voip_stack.drivers.ws.frame_audio_port import FrameAudioPort
-
 from .voip_phase1_support import (
     _reserved_udp_ports,
     asyncio,
@@ -38,6 +33,9 @@ from .voip_phase1_support import (
     types,
     unittest,
 )
+
+
+sip_calls = _load_sip_adapter("drivers.sip.calls")
 
 
 class SipBridgeTest(unittest.IsolatedAsyncioTestCase):

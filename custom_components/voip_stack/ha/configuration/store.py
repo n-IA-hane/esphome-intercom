@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 
-from .const import DOMAIN
 from .entry import config_entry
 from ..runtime.entry import sip_registrar
 

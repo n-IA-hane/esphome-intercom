@@ -1,6 +1,7 @@
 """Trunk sections retain flat storage, opaque secrets and the validated client owner."""
 
 from unittest.mock import AsyncMock, Mock
+from types import SimpleNamespace
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.selector import TextSelectorType
@@ -41,7 +42,8 @@ def sections(schema):
     return {key.schema: value for key, value in schema.schema.items() if key.schema in TRUNK_FORM_SECTIONS}
 
 
-async def test_minimal_registered_trunk_uses_native_defaults_and_flat_storage(hass):
+@pytest.mark.parametrize("explicit_destination", [False, True])
+async def test_minimal_registered_trunk_uses_native_defaults_and_flat_storage(hass, explicit_destination):
     flow = editor(hass)
     form = await flow.async_step_trunk()
     schema = form["data_schema"]
@@ -50,7 +52,10 @@ async def test_minimal_registered_trunk_uses_native_defaults_and_flat_storage(ha
         "trunk_server", "trunk_username", "trunk_password", "trunk_inbound_default_target"}
     assert all(value.options["collapsed"] for value in sections(schema).values())
     assert next(value for key, value in schema.schema.items() if key.schema == "trunk_password").config["type"] == TextSelectorType.PASSWORD
-    saved = await flow.async_step_trunk(schema(credentials()))
+    values = credentials()
+    if not explicit_destination:
+        values.pop("trunk_inbound_default_target")
+    saved = await flow.async_step_trunk(schema(values))
     assert not set(TRUNK_FORM_SECTIONS).intersection(saved)
     assert saved["trunk_transport"] == "udp" and saved["trunk_port"] == 5060
     assert saved["trunk_auth_username"] == saved["trunk_domain"] == ""
@@ -70,6 +75,26 @@ async def test_existing_flat_configuration_reopens_and_keeps_opaque_password(has
     saved = await flow.async_step_trunk(form["data_schema"]({}))
     assert normalized_trunk_config(saved) == previous
     assert trunk_client_config(normalized_trunk_config(saved)) == trunk_client_config(previous)
+
+
+async def test_existing_reversed_allowlists_resave_and_disable_without_reordering(hass):
+    from custom_components.voip_stack.ha.configuration.trunk_form import _disabled_trunk_data
+
+    previous = normalized_trunk_config({**credentials(trunk_password=" opaque secret with spaces "),
+        "trunk_enabled": True, "trunk_options_interval": 37})
+    previous["trunk_audio_codecs"] = ["PCMU", "PCMA"]
+    previous["trunk_video_codecs"] = ["JPEG", "H264"]
+    flow = editor(hass, previous)
+    form = await flow.async_step_trunk()
+    values = form["data_schema"]({})
+    for key in ("trunk_audio_codecs", "trunk_video_codecs"):
+        assert values[key] == previous[key]
+    saved = await flow.async_step_trunk(values)
+    assert normalized_trunk_config(saved) == previous
+    assert saved["trunk_password"] == previous["trunk_password"]
+    disabled = _disabled_trunk_data({}, previous)
+    for key in ("trunk_audio_codecs", "trunk_video_codecs", "trunk_password"):
+        assert disabled[key] == previous[key]
 
 
 async def test_new_trunk_cannot_reuse_a_failed_draft_password(hass):
@@ -131,3 +156,44 @@ async def test_first_native_trunk_page_and_mode_have_next_button(hass):
     assert (await flow.async_step_user())["last_step"] is False
     legacy = editor(hass)
     assert (await legacy.async_step_trunk_mode())["last_step"] is False
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_active_trunk_keeps_its_client_and_rejects_connection_changes(hass, monkeypatch, changed):
+    from custom_components.voip_stack.ha.configuration import trunk_flow
+
+    previous = normalized_trunk_config({**credentials(trunk_password=" saved opaque secret "),
+        "trunk_enabled": True, "trunk_options_interval": 37})
+    previous["trunk_id"] = "carrier"
+    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry.add_to_hass(hass)
+    current = ConfigSubentry(subentry_type="trunk", title="Carrier", unique_id="trunk:carrier", data=previous)
+    hass.config_entries.async_add_subentry(entry, current)
+    flow = TrunkSubentryFlowHandler()
+    flow.hass = hass
+    flow._get_entry = lambda: entry
+    flow._current = current
+    flow._identity = "carrier"
+    flow._base_input = {"trunk_id": "carrier", "trunk_registration_id": 1}
+    flow._store_entry = Mock(side_effect=lambda data: data)
+    dialogs = {"existing-call": object()}
+    old = SimpleNamespace(config=trunk_client_config(previous), ready=True,
+        _outbound_dialogs=dialogs, inbound_endpoint=None)
+    monkeypatch.setattr(trunk_flow, "sip_trunk", lambda *_args: old)
+    create = Mock(side_effect=AssertionError("An active trunk must not create another client"))
+    monkeypatch.setattr(trunk_flow, "create_trunk_client", create)
+    form = await flow.async_step_trunk()
+    values = form["data_schema"]({})
+    if changed:
+        values["trunk_server"] = "other.example.org"
+    result = await flow.async_step_trunk(values)
+    if changed:
+        assert result["errors"] == {"base": "trunk_in_use"}
+        flow._store_entry.assert_not_called()
+    else:
+        assert result["trunk_password"] == previous["trunk_password"]
+        assert "trunk_audio_codecs" not in result and "trunk_video_codecs" not in result
+        flow._store_entry.assert_called_once()
+    assert old.ready and old._outbound_dialogs is dialogs
+    assert entry.subentries[current.subentry_id].data == previous
+    create.assert_not_called()

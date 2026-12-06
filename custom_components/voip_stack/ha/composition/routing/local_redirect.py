@@ -7,7 +7,6 @@ from ....drivers.sip.dial_result import RedirectRefusal, rejected_redirect_targe
 from ....drivers.sip.termination import SipTerminalResponse
 from dataclasses import dataclass, field, replace
 import logging
-import re
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +23,7 @@ if TYPE_CHECKING:
     from ....drivers.sip.sip_listener import SipInvite
 
 from ....core import sip
-from ....pbx.dial.dial_fork import DialCandidate, DialDisposition, DialOutcome, LegCloseMode, reduce_dial_failures
+from ....pbx.dial.dial_fork import DialDisposition, DialOutcome, LegCloseMode, reduce_dial_failures
 from ....pbx.plan.dial_plan import RingPolicy
 from ...configuration.duration_policy import resolve_service_timeout
 from .endpoint_routing import EndpointRouteResolver

@@ -17,10 +17,12 @@ from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.ha.configuration.store import config_entry
 
-from .test_browser_phone_policy_ha import browser_lab as native_lab, lab as lab
+from . import test_browser_phone_policy_ha as browser_policy_inputs
+from .test_browser_phone_policy_ha import lab as lab
 from .test_local_source_runtime import document_call, microphone
 
 pytestmark = pytest.mark.ha
+native_lab = browser_policy_inputs.browser_lab
 
 
 async def settled_conversation(lab):

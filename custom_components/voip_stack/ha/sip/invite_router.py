@@ -324,7 +324,7 @@ async def route_invite(
     if invalid_target := phone_refusal_response(target_endpoint, invite.call_id):
         return invalid_target
     if not force_ha_softphone:
-        route_session = registry.observe_session(invite.call_id)
+        _route_session = registry.observe_session(invite.call_id)
         if rejected_route := route_refusal_response(decision):
             return rejected_route
     if (

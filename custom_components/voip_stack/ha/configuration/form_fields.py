@@ -19,8 +19,6 @@ def flatten_form_sections(values, sections):
         nested = result.pop(name, {})
         if not isinstance(nested, Mapping) or set(nested) - set(allowed):
             raise ValueError(name)
-        if any(key in result and result[key] != value for key, value in nested.items()):
-            raise ValueError(name)
         result.update(nested)
     return result
 

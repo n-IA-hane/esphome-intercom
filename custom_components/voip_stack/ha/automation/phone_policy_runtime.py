@@ -5,7 +5,6 @@ from __future__ import annotations
 from ...drivers.sip.dialog_observations import confirmed_client_for
 
 
-from ...pbx.call.observations import CallState
 from ...pbx.call.session import CallToken
 from ...pbx.call.causes import TerminalReason
 

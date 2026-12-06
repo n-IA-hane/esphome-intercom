@@ -6,7 +6,6 @@ Replaces and direct attended transfer use the same PBX membership exchange.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol

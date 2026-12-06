@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from ..call.command_occurrence import CallCommandOccurrence
     from ..call.application import ApplicationAttachment, ApplicationMedia, PreparedApplication
     from ..call.termination import TerminationIntent
-    from ..call.session import CallSession, SessionHandoff
+    from ..call.session import SessionHandoff
     from ..call.connection_ports import RetirableConnection
     from ..call.control import CallControl
     from ..call.session import CallLeg

@@ -648,7 +648,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         session = registry.upsert("member", state="ringing", owner="router")
         registry.observe_leg(session.call_id, "browser:default", kind=call_phases.LegKind.SIP, role="callee",
             endpoint_id="default", state="ringing", generation=session.generation)
-        events = _load_module("ha.presentation.call_events")
+        _retained_events = _load_module("ha.presentation.call_events")
         before = len(hass.bus.events)
         policy = _load_module("ha.automation.phone_policy_runtime")
         with patch.object(policy, "apply_phone_policy_state") as apply_policy:
@@ -1322,7 +1322,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_host="127.0.0.1",
             remote_rtp_port=45678,
         )
-        entry = types.SimpleNamespace(name="Conference", id="Conference")
+        _retained_entry = types.SimpleNamespace(name="Conference", id="Conference")
         result = await _join_source(manager, invite)
         self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
         self.assertIn("m=audio", _answer_sdp(hass, invite.call_id))
@@ -1670,7 +1670,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_host="127.0.0.1",
             remote_rtp_port=45679,
         )
-        entry = types.SimpleNamespace(name="Conference", id="Conference")
+        _retained_entry_1673 = types.SimpleNamespace(name="Conference", id="Conference")
         result = await _join_source(manager, invite)
         self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
         self.assertNotIn("ha_softphone", hass.data[const.DOMAIN])
@@ -1706,7 +1706,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         hass = _FakeHass()
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
         fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-        entry = types.SimpleNamespace(name="Conference", id="Conference")
+        _retained_entry_1709 = types.SimpleNamespace(name="Conference", id="Conference")
 
         first = sip_listener.SipInvite(
             source_host="127.0.0.1",

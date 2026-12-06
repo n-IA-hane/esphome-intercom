@@ -14,7 +14,7 @@ from homeassistant.core import Context, HomeAssistant
 from ..runtime.counterpart_display import counterpart_display
 from ...pbx.call.session import CallToken, CallSession
 from ...pbx.call.termination import TerminationInitiator, TerminationIntent
-from ...drivers.sip.termination import observed_termination, SipTerminalEvent
+from ...drivers.sip.termination import observed_termination
 from ...pbx.call.phases import LegKind, LegPhase, SessionPhase
 from ..runtime.entry import require_runtime_data, runtime_data
 from ...pbx.call.causes import TerminalReason

@@ -142,7 +142,7 @@ class CallScopeTest(unittest.TestCase):
         self.add("test-call", claimed=("test",), endpoint_id="test")
         PendingRoute().publish(self.registry, "casa-call")
         PendingRoute().publish(self.registry, "test-call")
-        hass = SimpleNamespace(registry=self.registry)
+        _retained_hass = SimpleNamespace(registry=self.registry)
 
         self.assertEqual(
             call_scope.single_pending_route_call_id(self.registry, "casa"),

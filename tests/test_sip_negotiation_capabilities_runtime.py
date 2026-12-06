@@ -5,7 +5,6 @@ from tests import media_negotiation_inputs as media_inputs
 
 import asyncio
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 

@@ -175,7 +175,6 @@ def test_legacy_probe_and_advanced_policy_are_distinct_repair_owners(hass):
 
 async def test_existing_native_probe_survives_early_legacy_move_until_repair(hass, monkeypatch):
     from custom_components import voip_stack
-    from custom_components.voip_stack.ha.configuration import migrations as migration_owner
 
     parent = legacy_data(default_trunk_id="provider")
     parent.pop("trunk_options_interval")
@@ -361,7 +360,6 @@ async def test_legacy_id_collision_preserves_native_and_materializes_distinct_pr
 @pytest.mark.parametrize("failure", ["parent-changed", "native-changed", "save-failed", "retry-failed"])
 async def test_source_conflict_repair_preserves_concurrent_edits_and_failed_retry(hass, monkeypatch, failure):
     from custom_components import voip_stack
-    from custom_components.voip_stack.ha.configuration import migrations as migration_owner
 
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=5,
         data=legacy_data(trunk_enabled=True, trunk_register=False,

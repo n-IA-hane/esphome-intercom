@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 from ...core import sdp
 from ...core.task_cleanup import async_wait_for_cleanup
-from ...drivers.sip import calls as sip_calls
 from ...drivers.sip.retained_offer import PreparedLegNegotiation, _destination_invite, _finish_retained_offer
 from ..runtime.entry import require_runtime_data
 from .source_offer import compensate_source_media

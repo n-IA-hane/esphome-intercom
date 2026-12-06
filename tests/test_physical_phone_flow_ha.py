@@ -82,7 +82,6 @@ async def test_account_binding_validation_overlays_existing_account_draft(physic
 
 @pytest.fixture
 def physical_flow(phone_lab, monkeypatch):
-    from custom_components.voip_stack.ha.configuration import physical_phone_flow
     from custom_components.voip_stack.ha.configuration.phone_config import (
         _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry,
     )
@@ -495,17 +494,20 @@ async def test_assisted_account_stays_draft_until_final_inventory_validation(phy
     form = await binding_editor(state)
     form = await submit(state, form, bindings(lines=[{"slot": "1", "endpoint_id": CREATE_ACCOUNT}], keys=[]))
     assert form["step_id"] == "account"
-    rejected = await submit(state, form, {"name": "New account", "username": "new", "password": ""})
+    rejected = await submit(state, form, {"name": "New account", "username": "new", "password": "",
+        "identity": {"allow_external_calls": False}})
     assert rejected["errors"]["password"] == "phone_password_required"
     form = await submit(state, rejected, {"name": "New account", "username": "new", "password": "fixture-new-secret",
-                                         "extension": "483", "enabled": True})
+        "extension": "483", "enabled": True, "identity": {"allow_external_calls": False}})
     assert form["step_id"] == "bindings"
     assert {item.subentry_id for item in state.lab.entry.subentries.values() if item.subentry_type == "phone"} == accounts_before
+    assert "new" not in state.lab.entry.data.get("external_call_blocked_endpoints", ())
     values = form["data_schema"]({})
     assert "fixture-new-secret" not in repr(values)
     with pytest.raises(InvalidData):
         await submit(state, form, {**values, "keys": [{"slot": "99", "function": "line", "line": "1"}]})
     assert len([item for item in state.lab.entry.subentries.values() if item.subentry_type == "phone"]) == len(accounts_before)
+    assert "new" not in state.lab.entry.data.get("external_call_blocked_endpoints", ())
     result = await submit(state, form, {**values, "keys": []})
     assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
     from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_data
@@ -514,7 +516,25 @@ async def test_assisted_account_stays_draft_until_final_inventory_validation(phy
     saved = physical_phone_data(physical_record(state))
     assert saved["lines"][0]["endpoint_id"] == account["endpoint_id"]
     assert account["password"] == "fixture-new-secret"
+    assert state.lab.entry.data["external_call_blocked_endpoints"] == ["new"]
+    assert "allow_external_calls" not in account and "allow_external_calls" not in saved
     assert "password" not in saved["lines"][0]
+
+
+async def test_cancelled_inline_account_does_not_leave_external_call_permission(physical_flow):
+    from custom_components.voip_stack.ha.configuration.physical_phone_flow import CREATE_ACCOUNT
+
+    state = physical_flow
+    form = await binding_editor(state)
+    before_data = deepcopy(dict(state.lab.entry.data))
+    before_accounts = {row.subentry_id for row in state.lab.entry.subentries.values() if row.subentry_type == "phone"}
+    form = await submit(state, form, bindings(lines=[{"slot": "1", "endpoint_id": CREATE_ACCOUNT}], keys=[]))
+    form = await submit(state, form, {"name": "Not saved", "username": "not-saved", "password": "fixture-new-secret",
+        "identity": {"allow_external_calls": False}})
+    assert form["step_id"] == "bindings"
+    state.lab.hass.config_entries.subentries.async_abort(form["flow_id"])
+    assert state.lab.entry.data == before_data
+    assert {row.subentry_id for row in state.lab.entry.subentries.values() if row.subentry_type == "phone"} == before_accounts
 
 
 async def test_disabling_provisioning_mid_flow_aborts_without_persisting(physical_flow):

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from ..runtime.event_types import (AUTOMATION_EVENT_TYPES, CALL_EVENT_SCHEMA_VERSION, CALL_ORIGINS,
-    automation_event_type, canonical_call_origin, is_logbook_call_summary)
+from ..runtime.event_types import (
+    AUTOMATION_EVENT_TYPES as AUTOMATION_EVENT_TYPES,
+    CALL_EVENT_SCHEMA_VERSION as CALL_EVENT_SCHEMA_VERSION,
+    automation_event_type,
+    canonical_call_origin as canonical_call_origin,
+    is_logbook_call_summary as is_logbook_call_summary,
+)
 
-from typing import Any
 from dataclasses import dataclass
 from functools import lru_cache
 import re

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryFlow
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -52,7 +53,7 @@ ACCOUNT_FORM_SECTIONS = {
                 "ringing_timeout", "inherit_ringing_timeout"},
     "membership": {CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP,
                    CONF_PHONE_CONFERENCE_RING},
-    "identity": {"outbound_caller_id", "outbound_caller_name"},
+    "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls"},
     "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
                  CONF_PHONE_AUTO_ANSWER, CONF_PHONE_SEND_VIDEO, "voicemail_enabled"},
 }
@@ -66,6 +67,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _suggested_password = ""
     _account_draft = None
     _physical_binding_options = None
+    _allow_external_calls: bool | None = None
+    _external_call_access_initial: bool | None = None
+    _permission_record_id: str | None = None
+    _permission_unique_id: str | None = None
+    _permission_existing_ids: frozenset[str] | None = None
 
     @property
     def account_draft(self):
@@ -106,6 +112,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                             ("hangup", "End the call"), ("mailbox_for", "Voicemail for {name}"))}
         own_targets = (str(current.get(CONF_PHONE_ENDPOINT_ID) or ""),
                        str(current.get(CONF_PHONE_USERNAME) or ""))
+        from ...pbx.plan.trunk_policy import external_call_denied
 
         fields: dict[Any, Any] = {
             vol.Required(
@@ -173,7 +180,13 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 ),
             }
         )
+        if self._external_call_access_initial is None:
+            self._external_call_access_initial = not bool(external_call_denied(entry.data, own_targets[0]))
+        permission_default = (self._external_call_access_initial
+                              if self._allow_external_calls is None else self._allow_external_calls)
         fields.update({
+            vol.Required("allow_external_calls", default=permission_default):
+                BooleanSelector(),
             vol.Optional("outbound_caller_id", default=policy.outbound_caller_id): TextSelector(),
             vol.Optional("outbound_caller_name", default=policy.outbound_caller_name): TextSelector(),
             vol.Required(CONF_PHONE_AUTO_ANSWER, default=bool(current.get(CONF_PHONE_AUTO_ANSWER, False))): BooleanSelector(),
@@ -431,6 +444,18 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         data.update({CONF_PHONE_AUTO_ANSWER: bool(values.get(CONF_PHONE_AUTO_ANSWER, False)),
                      CONF_PHONE_SEND_VIDEO: bool(values.get(CONF_PHONE_SEND_VIDEO, False))})
         data[CONF_PHONE_POLICY] = policy_data
+        data.pop("allow_external_calls", None)
+        if self._external_call_access_initial is None:
+            from ...pbx.plan.trunk_policy import external_call_denied
+
+            self._external_call_access_initial = not bool(external_call_denied(
+                self._get_entry().data, str(current.get(CONF_PHONE_ENDPOINT_ID) or "")))
+        if "allow_external_calls" in user_input:
+            allowed = user_input["allow_external_calls"]
+            if type(allowed) is not bool:
+                errors["allow_external_calls"] = "phone_policy_invalid"
+            else:
+                self._allow_external_calls = (allowed if allowed != self._external_call_access_initial else None)
         if not self._reconfigure and not errors:
             self._account_draft = draft_phone_subentry(data, previous=self._account_draft, title=name)
         for name, owned in ACCOUNT_FORM_SECTIONS.items():
@@ -440,6 +465,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         return data, errors
 
     async def _finish(self, data: dict[str, Any], *, remove_mailbox: bool = False, physical_bindings=None):
+        data.pop("allow_external_calls", None)
         from ...pbx.account.membership import GROUP_MEMBERSHIP_VERSION
         from .group_updates import apply_membership_updates
 
@@ -502,6 +528,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 except ValueError:
                     return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
                                                 errors={"base": "phone_alias_conflict"})
+                self._permission_record_id = current.subentry_id
                 self.hass.config_entries.async_schedule_reload(self._get_entry().entry_id)
                 return self.async_abort(reason="reconfigure_successful")
             apply_memberships(data[CONF_PHONE_ENDPOINT_ID])
@@ -512,6 +539,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 title=str(data[CONF_PHONE_NAME]),
             )
             apply_account_bindings(self.hass, self._get_entry(), prepared)
+            self._permission_record_id = self._get_reconfigure_subentry().subentry_id
             return result
         apply_memberships(data[CONF_PHONE_ENDPOINT_ID])
         apply_account_bindings(self.hass, self._get_entry(), prepared)
@@ -521,7 +549,34 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         if data.get(CONF_PHONE_ENABLED, True):
             from .registration_policy import async_enable_registrar_for_new_account
             async_enable_registrar_for_new_account(self.hass, self._get_entry())
+        self._permission_existing_ids = frozenset(self._get_entry().subentries)
+        self._permission_unique_id = draft.unique_id
         return self.async_create_entry(title=draft.title, data=draft.data, unique_id=draft.unique_id)
+
+    @callback
+    def async_remove(self) -> None:
+        """Apply permission only after HA has admitted the native account record."""
+        allowed, self._allow_external_calls = self._allow_external_calls, None
+        try:
+            if allowed is None:
+                return
+            entry = self.hass.config_entries.async_get_entry(self.handler[0])
+            if entry is None:
+                return
+            if self._permission_record_id is not None:
+                row = entry.subentries.get(self._permission_record_id)
+            elif self._permission_unique_id is not None:
+                row = next((value for value in entry.subentries.values()
+                            if value.unique_id == self._permission_unique_id
+                            and value.subentry_id not in (self._permission_existing_ids or ())), None)
+            else:
+                return
+            if row is not None and row.subentry_type == "phone":
+                from .account_policy import async_update_external_call_access
+
+                async_update_external_call_access(self.hass, entry, phone_endpoint_id(row), allowed)
+        finally:
+            super().async_remove()
 
     async def async_step_user(self, user_input=None):
         """Every managed phone is one ordinary SIP account."""

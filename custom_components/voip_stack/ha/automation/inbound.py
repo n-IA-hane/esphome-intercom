@@ -12,7 +12,6 @@ from ...pbx.call.route_selection import RouteChoice as AutomationRoute
 from .routing_automation import SIP_ROUTE_DECISION_TIMEOUT as SIP_ROUTE_DECISION_TIMEOUT
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ...pbx.call.observations import CallState
-from ...pbx.call.causes import TerminalReason
 from ...core.trace import trace_call
 
 if TYPE_CHECKING:

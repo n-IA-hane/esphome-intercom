@@ -2,17 +2,32 @@
 
 from __future__ import annotations
 
+
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
-sip_calls = _load_sip_adapter("drivers.sip.calls")
-
-
 import asyncio
 import types
-
 import pytest
-
 from .voip_phase1_support import _load_intercom_module
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from unittest.mock import AsyncMock
+from custom_components.voip_stack.core.media.bridge_video import video_bridge_offer_formats
+from custom_components.voip_stack.drivers.sip import bridge_contract
+from custom_components.voip_stack.ha.media import application_offer, bridge_offer, bridge_video_offer
+from custom_components.voip_stack.ha.media import media_renegotiation as module
+from custom_components.voip_stack.ha.media import sip_bridge
+from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity
+from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
+from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
+from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
+from .permanent_media_support import attach_runtime, make_relay, close_relay, make_audio_leg, publish_relay_strategies
+from .sip_peer_sockets import bind_media_pair
+
+sip_calls = _load_sip_adapter("drivers.sip.calls")
 
 
 SDP = _load_intercom_module("core.sdp")
@@ -102,26 +117,6 @@ def _dialog(video=None, **values):
     data.update(values)
     return _DialogPeer(**data)
 
-
-
-from contextlib import asynccontextmanager  # noqa: E402 - load fixture modules before production imports
-from dataclasses import replace  # noqa: E402 - load fixture modules before production imports
-from unittest.mock import AsyncMock  # noqa: E402 - load fixture modules before production imports
-
-from custom_components.voip_stack.core.media.bridge_video import video_bridge_offer_formats
-from custom_components.voip_stack.drivers.sip import bridge_contract  # noqa: E402
-from custom_components.voip_stack.ha.media import application_offer, bridge_offer, bridge_video_offer  # noqa: E402
-from custom_components.voip_stack.ha.media import media_renegotiation as module
-from custom_components.voip_stack.ha.media import sip_bridge  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
-from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
-from custom_components.voip_stack.pbx.runtime.registry import CallRegistry  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay  # noqa: E402 - load fixture modules before production imports
-from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg  # noqa: E402 - load fixture modules before production imports
-from .permanent_media_support import attach_runtime, make_relay, close_relay, make_audio_leg, publish_relay_strategies  # noqa: E402 - load fixture modules before production imports
-from .sip_peer_sockets import bind_media_pair  # noqa: E402 - load fixture modules before production imports
 
 pytestmark = pytest.mark.asyncio
 

@@ -9,8 +9,7 @@ import logging
 
 from homeassistant.core import HomeAssistant
 
-from ....pbx.plan.directory import GroupDestination, GroupKind
-from ....pbx.plan.directory import DirectoryService, QueueAgentDestination, ServiceDestination
+from ....pbx.plan.directory import QueueAgentDestination
 from ....drivers.sip.trunk_identity import trunk_available
 from ...configuration.config import trunk_config, trunk_enabled
 from ....pbx.plan.peer import Peer

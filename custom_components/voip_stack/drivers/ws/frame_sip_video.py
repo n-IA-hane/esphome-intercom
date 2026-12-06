@@ -18,7 +18,7 @@ from typing import Protocol
 
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core import rtp, sdp
-from ...core.transactions import preserve, on_rollback
+from ...core.transactions import preserve
 from ...core.video_rtcp import (
     build_fir, build_pli, build_receiver_compound, build_sender_compound, parse_compound,
 )

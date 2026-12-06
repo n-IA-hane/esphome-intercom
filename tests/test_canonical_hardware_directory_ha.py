@@ -45,7 +45,6 @@ async def registered_account(lab):
 
 
 def wire_offer(row):
-    from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
     from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 

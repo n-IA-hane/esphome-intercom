@@ -7,14 +7,15 @@ import logging
 
 import pytest
 
+from . import test_managed_phones_ha as managed_inputs
 from .test_managed_phones_ha import (
     custom_integration_path as custom_integration_path,
     phone_lab as phone_lab,
-    managed as managed_phone,
     phone_record,
 )
 
 pytestmark = pytest.mark.ha
+managed_phone = managed_inputs.managed
 
 
 @pytest.fixture

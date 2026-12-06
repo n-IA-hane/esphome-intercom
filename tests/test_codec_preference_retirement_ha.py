@@ -111,6 +111,9 @@ async def test_setup_cleans_current_dev_fields_before_runtime_initialization(pho
         options={**DEV, "preserved_option": "same"}, version=7, minor_version=7)
     phone = add_row(lab.hass, lab.entry, "phone", "Desk", {"kind": "sip_account", "name": "Desk",
         "username": "Desk", "password": "isolated-kept-password", "username_source": "user", **DEV})
+    retired = er.async_get(lab.hass).async_get_or_create("switch", "voip_stack",
+        "phone_endpoint_Desk_external_call_access", config_entry=lab.entry,
+        config_subentry_id=phone.subentry_id)
     for name in ("_async_setup_shared", "_async_apply_assist_intents", "_async_start_sip_trunk", "_initialize_directory"):
         monkeypatch.setattr(integration, name, AsyncMock())
     monkeypatch.setattr(mailbox, "async_setup_mailboxes", AsyncMock())
@@ -120,6 +123,7 @@ async def test_setup_cleans_current_dev_fields_before_runtime_initialization(pho
         assert not RETIRED.intersection(lab.entry.data)
         assert not RETIRED.intersection(lab.entry.subentries[phone.subentry_id].data)
         assert lab.entry.options == {"preserved_option": "same"}
+        assert er.async_get(lab.hass).async_get(retired.entity_id) is None
         owner = CallRegistry(allow_dark_sessions=True)
         owner.activate()
         integration_services(lab.hass).attach("registrar", lab.registrar)

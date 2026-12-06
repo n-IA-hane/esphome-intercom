@@ -15,11 +15,9 @@ from ....pbx.call.phases import LegKind
 from dataclasses import dataclass
 
 from ....pbx.dial.dial_attempt import DialAttempt
-from ....pbx.dial.dial_fork import DialOutcome, DialDisposition, LegCloseMode
+from ....pbx.dial.dial_fork import LegCloseMode
 from ....pbx.plan.dial_plan import RingPolicy
 from .group_candidates import GroupOfferSource, GroupCandidateRuntime, GroupCandidates, async_prepare_account_candidates
-from ....drivers.ws.dial import BrowserLeg
-from ....drivers.sip.outbound_attempts import async_close_outbound_leg
 from ....drivers.sip.outbound_dial import async_dial_outbound_leg
 from ....pbx.plan.plan import ApplicationDisposition
 from .ring_group_fork import build_offer_candidates

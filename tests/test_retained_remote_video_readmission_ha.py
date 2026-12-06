@@ -309,7 +309,7 @@ async def test_staged_remote_video_cleanup_cannot_keep_intent_lock_or_audio_leas
 async def test_remote_video_readmission_respects_direction_without_granting_local_camera(source_call, monkeypatch,
         direction, expected):
     state = source_call
-    picker = await retained_both_off(state, monkeypatch)
+    _retained_picker = await retained_both_off(state, monkeypatch)
     reply = await remote_video_offer(state, monkeypatch, direction=direction)
     assert reply.status_code == 200 and sdp.parse_video_sdp(reply.body)['direction'] == expected
     media = document_media(state)

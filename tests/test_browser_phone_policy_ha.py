@@ -19,20 +19,17 @@ import socket as socket
 import struct
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import Context, ServiceCall
 
 from custom_components.voip_stack.ha.composition.routing import call_forwarder
 from custom_components.voip_stack.ha.services import softphone_originate
-from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer
-from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.ha.sip.signaling import enable_reused_tcp_connection, uri_transport
 from custom_components.voip_stack.core import rtp
 
 from .test_automation_originate_ha import lab as lab
@@ -434,7 +431,6 @@ async def test_forward_preserves_explicit_browser_camera_intent(browser_lab, des
 async def test_native_unanswered_action_can_speak_to_outgoing_browser_caller(browser_lab, monkeypatch):
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack
     from custom_components.voip_stack.ha.automation import automation_call
-    from custom_components.voip_stack.ha.composition import local_application
     from custom_components.voip_stack.ha.automation import automation_context
 
     lab = browser_lab
@@ -470,7 +466,6 @@ async def test_native_unanswered_action_can_speak_to_outgoing_browser_caller(bro
 @pytest.mark.parametrize("route", ["application", "ha_transfer", "assist", "sip", "group"])
 @pytest.mark.parametrize("failure", ["before_flush", "after_flush"])
 async def test_outgoing_uac_retirement_waits_for_route_flush_and_retry(browser_lab, monkeypatch, route, failure):
-    from custom_components.voip_stack.ha.automation import automation_call
     from custom_components.voip_stack.ha.automation import automation_context
     from custom_components.voip_stack.ha.assist.assist_pipeline import AssistConversation
     from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
@@ -492,7 +487,7 @@ async def test_outgoing_uac_retirement_waits_for_route_flush_and_retry(browser_l
     assert all(sock is not None and sock.fileno() >= 0 for sock in sockets)
     used = set(lab.runtime.rtp_port_pool.snapshot().used_ports)
     binding = None
-    application = None
+    _retained_application = None
 
     async def consume(_conversation, _conversation_id):
         await asyncio.Event().wait()

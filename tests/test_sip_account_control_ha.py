@@ -552,7 +552,7 @@ async def test_ring_group_worker_terminal_outcomes_allow_next_call(
         return entry
 
     members = ["missing-member"] if ending == "unavailable" else ["transfer_b", "transfer_c"]
-    group = configure_group(members, .3 if ending == "timeout" else 1)
+    _retained_group = configure_group(members, .3 if ending == "timeout" else 1)
 
     async def start():
         created = asyncio.get_running_loop().create_future()
@@ -604,7 +604,7 @@ async def test_ring_group_worker_terminal_outcomes_allow_next_call(
     assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
     # Reuse both member claims and the same RTP pool after self-termination.
-    group = configure_group(["transfer_b", "transfer_c"], 5)
+    _retained_group = configure_group(["transfer_b", "transfer_c"], 5)
     next_session = await start()
     await wait_until(lambda: members_ringing(next_session))
     if origin == "sip":

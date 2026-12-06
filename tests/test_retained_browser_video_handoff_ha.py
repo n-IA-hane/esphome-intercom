@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from aiohttp import WSMsgType
 import pytest
 
-from custom_components.voip_stack.ha.web import audio_ws_view, video_ws_view
+from custom_components.voip_stack.ha.web import video_ws_view
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.drivers.ws.runtime import MediaWebSocketOwner
@@ -765,14 +765,14 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
         "accept_video": True}, blocking=True, context=state.context))
     state.tasks.append(answer)
     state.audio, state.boundary = await attach_recipient_audio(state, recipient, command=answer)
-    audio = state.audio
+    _retained_audio = state.audio
     await answer
     assert (await transfer)["success"]
     video = current_video(state)
     await attach_recipient_video(state, recipient, video)
     await verify_browser_picture(state)
     await verify_remote_picture(state)
-    descriptor, relay = document_media(state), registry.resource_for(state.call_id, "relay")
+    descriptor, _retained_relay = document_media(state), registry.resource_for(state.call_id, "relay")
     audio_leg = state.source_leg.media.audio
     _initial_invite, initial_transport, initial_clock = state.client.dialog, audio_leg.stream.rtp_transport, state.audio.frame_audio
     initial_lease = audio_leg.stream.lease
@@ -898,12 +898,12 @@ async def test_audio_only_source_transfer_camera_on_keeps_pcm_after_browser_reco
         "accept_video": True}, blocking=True, context=state.context))
     state.tasks.append(answer)
     state.audio, state.boundary = await attach_recipient_audio(state, recipient, command=answer)
-    audio = state.audio
+    _retained_audio_901 = state.audio
     await answer
     assert (await transfer)["success"]
     await verify_pcm_only(state)
-    descriptor = document_media(state)
-    relay = registry.resource_for(state.call_id, "relay")
+    _retained_descriptor = document_media(state)
+    _retained_relay_906 = registry.resource_for(state.call_id, "relay")
     original = state.client.dialog
     state.lab.hass.services.async_register("voip_stack", "set_send_video", voip_stack._handle_set_send_video_service)
     reconnected = None

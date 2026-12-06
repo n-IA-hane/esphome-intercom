@@ -19,7 +19,7 @@ from ...pbx.call.call_scope import (
 )
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ..sip.endpoint_termination import EndpointTerminationHandler
-from ...pbx.call.termination import TerminationInitiator, TerminationIntent
+from ...pbx.call.termination import TerminationInitiator
 from .terminal_inputs import command_termination
 from ...drivers.sip.termination import SipTerminalResponse
 from ..sip.signaling import prepare_sip_termination
@@ -30,7 +30,6 @@ from .service_endpoints import (
 )
 from ...pbx.call.causes import TerminalReason
 from ..automation.route_decisions import set_pending_route_decision
-from ..runtime.entry import conference_component
 from ..runtime.errors import service_error
 from ..presentation.browser_phone_data import _ha_softphone_store
 

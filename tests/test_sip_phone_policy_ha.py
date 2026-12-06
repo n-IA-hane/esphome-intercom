@@ -6,7 +6,6 @@ from custom_components.voip_stack.drivers.ws.participants import find_document_p
 from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
 
 
-from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 import asyncio

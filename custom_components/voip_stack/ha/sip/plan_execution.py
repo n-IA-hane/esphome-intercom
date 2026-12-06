@@ -22,7 +22,7 @@ from ..runtime.entry import active_plan
 from ...pbx.call.phases import LegKind
 from ...pbx.call.termination import TerminationIntent, TerminationPreparation
 from ...pbx.call.causes import TerminalReason
-from ...pbx.plan.plan import ApplicationDisposition, ApplicationRequest, ApplicationResult, RouteLaunch, StepKind
+from ...pbx.plan.plan import ApplicationRequest, ApplicationResult, StepKind
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.call.origin import CallOrigin, CallPermissions
 from ...pbx.plan.routing import ParkingMode

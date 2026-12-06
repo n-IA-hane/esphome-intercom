@@ -57,7 +57,7 @@ async def test_final_entry_removal_forgets_runtime_but_preserves_global_views(ha
 async def test_phonebook_duplicate_name_notification(hass, caplog):
     from homeassistant.components import persistent_notification as notifications
     from homeassistant.core import callback
-    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, find_entry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
 
     updates = []
@@ -100,7 +100,6 @@ async def test_phonebook_duplicate_name_notification(hass, caplog):
 
 async def test_shared_label_does_not_warn_when_public_group_name_resolves(hass):
     from unittest.mock import patch
-    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
     from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry, find_entry
 
@@ -118,7 +117,7 @@ async def test_shared_label_does_not_warn_when_public_group_name_resolves(hass):
 async def test_phonebook_unique_names_do_not_notify(hass):
     from homeassistant.components import persistent_notification as notifications
     from homeassistant.core import callback
-    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, find_entry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
 
     updates = []
@@ -323,7 +322,6 @@ async def test_transfer_service_returns_the_refer_subscription_result(
 
     from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
     from custom_components.voip_stack.ha.sip import endpoint_termination
-    from custom_components.voip_stack.pbx.call.termination import TerminationInitiator
 
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
@@ -559,7 +557,7 @@ async def test_phonebook_pushes_only_changed_content_and_rehydrates_one_device(m
     from homeassistant.helpers import device_registry as dr
     from custom_components.voip_stack.ha.device import esphome_provisioning
     from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
-    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, find_entry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
     from .test_phone_services_ha import directory_actions
     lab = managed
@@ -1239,7 +1237,7 @@ async def test_retired_native_phones_migrate_without_removing_supported_phones(h
 async def test_duplicate_extension_repair_names_conflicts_and_clears(hass):
     from homeassistant.helpers import issue_registry as ir
     from custom_components.voip_stack.ha.diagnostics.configuration_issues import async_sync_extension_issues
-    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, find_entry
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     esp = RosterEntry(id="spotpear", name="Spotpear", extension="1000", metadata={"endpoint_id": "esphome:ball"})
     assist = RosterEntry(id="assist", name="Assist", extension="1000", metadata={"virtual_endpoint": "assist_pipeline"})

@@ -10,6 +10,12 @@ exists, even without an open browser. SIP registrations and HA associations
 contribute to the same availability rule. Use a no-answer rule when no client
 answers. See [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
 
+In the SIP account configuration, open **Incoming calls**. Each rule has one
+menu: **No rule**, **Voicemail**, **End the call**, or a directory destination.
+Selecting a destination forwards the call there; you can also enter a number
+or SIP address. The four rules cover all incoming calls, busy, unavailable and
+unanswered calls. Existing saved rules keep their meaning when reopened.
+
 Open the phone card's **Options > Call routing**, or choose the native action
 **VoIP Stack: Configure phone routing** and select the phone in the device picker.
 

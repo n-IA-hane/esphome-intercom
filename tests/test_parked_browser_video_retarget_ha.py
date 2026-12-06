@@ -16,7 +16,7 @@ from custom_components.voip_stack.pbx.park import ParkingError
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations,
-    BrowserBoundary, verify_browser_media, sdp as sdp, wait_until,
+    verify_browser_media, sdp as sdp, wait_until,
 )
 
 pytestmark = pytest.mark.ha

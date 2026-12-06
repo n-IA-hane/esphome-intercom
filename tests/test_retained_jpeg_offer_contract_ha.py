@@ -5,7 +5,6 @@ from custom_components.voip_stack.drivers.ws.participants import find_document_p
 
 from tests import media_negotiation_inputs as media_inputs
 
-from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 from tests.terminal_test_inputs import legacy_intent_from
@@ -21,7 +20,6 @@ from .native_video_test_inputs import native_relation, current_video
 from tests.test_queue_call_ha import queue_lab as queue_lab
 from tests.test_trunk_calls_ha import trunks as trunks
 from tests.test_parked_browser_video_retarget_ha import pickup, verify_resumed_browser_media
-from custom_components.voip_stack.ha.web import video_ws_view
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
@@ -294,7 +292,6 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
 ):
     import socket
     import asyncio
-    from custom_components.voip_stack.ha.web import audio_ws_view
     from custom_components.voip_stack.ha.configuration.const import (
         CONF_SIP_VIDEO,
         CONF_VIDEO_CAMERA_SEND,
@@ -506,7 +503,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
         )
         from custom_components.voip_stack.core import rtp
 
-        audio = picked.audio
+        _retained_audio = picked.audio
         picked_boundary = picked.boundary
         rate, _pcm, channels, ptime = picked_boundary.json[0]["tx_format"].split(":")
         samples = round(int(rate) * float(ptime) / 1000) * int(channels)

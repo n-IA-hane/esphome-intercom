@@ -3,25 +3,14 @@
 
 from __future__ import annotations
 
+
 from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
 from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
-
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_occurrence_view
-call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
-
-
 from tests.support.module_loader import load_voip_stack_module as _load_registry_view
-registry_snapshot = _load_registry_view("ha.diagnostics.registry_snapshot")
-
-
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
-sip_calls = _load_sip_adapter("drivers.sip.calls")
-
-
 from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
-
-
 import asyncio
 import importlib.util
 import sys
@@ -29,6 +18,15 @@ import types
 import unittest
 from unittest import mock
 from pathlib import Path
+
+
+call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
+
+
+registry_snapshot = _load_registry_view("ha.diagnostics.registry_snapshot")
+
+
+sip_calls = _load_sip_adapter("drivers.sip.calls")
 
 
 ROOT = Path(__file__).resolve().parents[1]

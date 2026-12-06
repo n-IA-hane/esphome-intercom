@@ -1,6 +1,5 @@
 """Permanent media indexing participates in the same outer publication journal."""
 
-import asyncio
 from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
 from types import SimpleNamespace
 

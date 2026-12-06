@@ -19,7 +19,7 @@ from custom_components.voip_stack.drivers.ws.browser_media_descriptor import bro
 from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_trunk_calls_ha import sip_test_account
-from .native_document_test_inputs import (register_documents, connect_pair, answer_call, ready_audio,
+from .native_document_test_inputs import (register_documents, connect_pair, ready_audio,
     drain_tasks, exchange_pcm, until)
 
 pytestmark = pytest.mark.ha

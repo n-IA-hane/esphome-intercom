@@ -192,7 +192,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
     session = registry.upsert("outbound-call", state="in_call", ingress="extension",
         direction="outgoing", route_kind="direct", caller="Casa", callee="Codex")
     leg = registry.add_leg(session.call_id, "outbound-peer", kind=LegKind.SIP, role="callee", state="in_call")
-    digits = bind_digits(hass, registry, dtmf_events)
+    _retained_digits = bind_digits(hass, registry, dtmf_events)
     from .voip_phase1_support import _load_intercom_module
     signaling = _load_intercom_module("ha.media.media_signaling")
     binding = SimpleNamespace(leg=leg,

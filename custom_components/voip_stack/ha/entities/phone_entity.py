@@ -10,6 +10,29 @@ from ..configuration.const import DOMAIN
 from .endpoint_device import async_link_endpoint_entity, endpoint_device_info
 
 
+@callback
+def async_remove_retired_external_call_switches(hass, entry) -> None:
+    """Retire only this entry's dev permission switches and their runtime links."""
+    entities = er.async_get(hass)
+    removed = set()
+    for row in er.async_entries_for_config_entry(entities, entry.entry_id):
+        if (row.platform == DOMAIN and row.domain == "switch"
+                and row.unique_id.startswith("phone_endpoint_")
+                and row.unique_id.endswith("_external_call_access")):
+            removed.add(row.entity_id)
+            entities.async_remove(row.entity_id)
+    if not removed:
+        return
+    from ..runtime.entry import runtime_data
+
+    runtime = runtime_data(hass)
+    if runtime is not None:
+        for endpoint in runtime.endpoints.endpoints:
+            retained = endpoint.entity_ids - removed
+            if retained != endpoint.entity_ids:
+                runtime.endpoints.update(endpoint.endpoint_id, entity_ids=retained)
+
+
 class PhoneEndpointEntity(Entity):
     """Keep a phone's HA identity independent from its state/control policy."""
 

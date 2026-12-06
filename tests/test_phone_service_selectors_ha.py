@@ -30,6 +30,39 @@ async def register_actions(hass):
         hass.services.async_register('voip_stack', name, handler)
 
 
+@pytest.mark.parametrize('language', ['en', 'it', 'de', 'cs', 'pt-BR'])
+async def test_all_native_action_sections_load_and_translate(phone_lab, language):
+    from homeassistant.helpers.translation import async_get_translations
+    from .test_service_action_sections import action_metadata, flat_fields
+
+    lab = phone_lab
+
+    async def handler(call):
+        raise AssertionError('Description loading must not execute an action')
+
+    metadata = action_metadata()
+    for service in metadata:
+        lab.hass.services.async_register('voip_stack', service, handler)
+    actions = (await async_get_all_descriptions(lab.hass))['voip_stack']
+    assert set(actions) == set(metadata)
+    translations = await async_get_translations(lab.hass, language, 'services', ['voip_stack'])
+    catalog = json.loads((Path(__file__).parents[1] / 'custom_components/voip_stack/translations' /
+                          f'{language}.json').read_text())['services']
+    for service, action in actions.items():
+        assert set(flat_fields(action['fields'])) == set(flat_fields(metadata[service].get('fields', {})))
+        for section, row in action['fields'].items():
+            if 'fields' not in row:
+                continue
+            assert row['collapsed'] is True
+            prefix = f'component.voip_stack.services.{service}.sections.{section}'
+            assert translations[prefix + '.name'] == catalog[service]['sections'][section]['name']
+            assert translations[prefix + '.description'] == catalog[service]['sections'][section]['description']
+    prefix = 'component.voip_stack.services.wait_for_dtmf.fields.'
+    for field in ('max_digits', 'inter_digit_timeout', 'terminator'):
+        assert translations[prefix + field + '.name'] == catalog['wait_for_dtmf']['fields'][field]['name']
+        assert translations[prefix + field + '.description'] == catalog['wait_for_dtmf']['fields'][field]['description']
+
+
 def configured_rows():
     return [
         RosterEntry('Ws3', name='Ws3', extension='102', metadata={
@@ -78,8 +111,8 @@ async def test_action_selectors_save_public_strings_and_allow_manual_number(phon
     assert SelectSelector(destination)('Reception@Hotel') == 'Reception@Hotel'
     assert '54da57478a40e69420df7586730f6706' not in repr(actions)
     assert 'device' in actions['pickup']['fields']['target_device_id']['selector']
-    advanced = actions['transfer']['fields']['advanced']['fields']
-    assert 'device' in advanced['device_id']['selector']
+    specific = actions['transfer']['fields']['specific_call']['fields']
+    assert 'device' in specific['device_id']['selector']
     assert 'device' in actions['provision_phone']['fields']['device_id']['selector']
     assert 'purge_devices' not in actions
     assert not lab.hass.services.has_service('voip_stack', 'purge_devices')
@@ -175,19 +208,19 @@ async def test_normal_phonebook_refresh_publishes_native_action_choices(managed)
 PHONE_ACTION_FIELDS = [
     ('call', ('device_id',)),
     ('set_phone_memberships', ('phone',)),
-    ('answer', ('device_id',)), ('decline', ('device_id',)),
-    ('forward', ('device_id',)), ('transfer', ('advanced', 'device_id')),
-    ('hangup', ('device_id',)), ('set_external_call_access', ('device_id',)),
+    ('answer', ('specific_call', 'device_id')), ('decline', ('specific_call', 'device_id')),
+    ('forward', ('specific_call', 'device_id')), ('transfer', ('specific_call', 'device_id')),
+    ('hangup', ('specific_call', 'device_id')), ('set_external_call_access', ('device_id',)),
     ('set_dnd', ('device_id',)), ('set_auto_answer', ('device_id',)),
     ('set_send_video', ('device_id',)), ('set_phone_settings', ('device_id',)),
     ('set_account_settings', ('device_id',)),
-    ('play_media', ('device_id',)),
-    ('tts_say', ('advanced', 'device_id')), ('wait_unanswered', ('advanced', 'device_id')),
-    ('wait_for_dtmf', ('advanced', 'device_id')),
+    ('play_media', ('specific_call', 'device_id')),
+    ('tts_say', ('specific_call', 'device_id')), ('wait_unanswered', ('specific_call', 'device_id')),
+    ('wait_for_dtmf', ('specific_call', 'device_id')),
     ('set_voicemail_settings', ('device_id',)), ('get_voicemail', ('mailbox',)),
     ('transcribe_voicemail', ('mailbox',)), ('send_to_voicemail', ('mailbox',)),
-    ('park', ('device_id',)), ('start_recording', ('device_id',)),
-    ('stop_recording', ('device_id',)), ('get_recording', ('device_id',)),
+    ('park', ('specific_call', 'device_id')), ('start_recording', ('specific_call', 'device_id')),
+    ('stop_recording', ('specific_call', 'device_id')), ('get_recording', ('device_id',)),
     ('delete_recording', ('device_id',)), ('get_phone_state', ('device_id',)),
     ('pickup', ('device_id',)), ('pickup', ('target_device_id',)),
 ]
@@ -267,5 +300,5 @@ async def test_provisioning_admin_and_trunk_selectors_keep_their_existing_scope(
         assert phone_field(actions, service, ('device_id',))['selector']['device'] == {'integration': 'voip_stack', 'multiple': False}
     assert phone_field(actions, 'call', ('trunk_id',))['selector']['device'] == {
         'filter': [{'integration': 'voip_stack', 'model': 'SIP trunk'}], 'multiple': False}
-    assert phone_field(actions, 'send_to_voicemail', ('advanced', 'device_id'))['selector']['device'] == {
+    assert phone_field(actions, 'send_to_voicemail', ('specific_call', 'device_id'))['selector']['device'] == {
         'filter': [{'integration': 'voip_stack', 'model': 'SIP account'}], 'multiple': False}

@@ -13,7 +13,6 @@ from ...pbx.call.session import CallLeg, CallSession, SessionHandoff
 from ...pbx.dial.offers import LegCloseMode
 from ...pbx.dial.pickup_admission import PickupError, pickup_driver_for
 from ...pbx.dial.pickup_offers import PickupOfferPreparation, PreparedPickupOffer
-from ...pbx.call.route_selection import RouteChoice
 from .dial import BrowserOffer, DocumentOffers
 
 if TYPE_CHECKING:

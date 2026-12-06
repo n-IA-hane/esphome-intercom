@@ -21,7 +21,6 @@ from ....pbx.plan.command_guards import validate_call_snapshot
 from ....pbx.plan.errors import PlanAdmissionError
 from ....pbx.plan.targets import route_rejection_cause
 from ....pbx.dial.pickup_admission import PickupError
-from ....pbx.call.route_selection import DestinationSelection
 from ...runtime.entry import call_runtime_artifacts as _call_registry
 from ...runtime.tasks import create_runtime_task
 from ...directory.directory_runtime import roster_from_peers as _roster_from_peers

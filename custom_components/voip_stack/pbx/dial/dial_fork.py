@@ -16,7 +16,7 @@ from .offers import (
     DialOutcome,
     ForkAllResult,
     ForkResult,
-    ForkRetirement,
+    ForkRetirement as ForkRetirement,
     LegCloseMode,
     RetireFork,
     WinnerCommit,

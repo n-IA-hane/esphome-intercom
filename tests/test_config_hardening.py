@@ -117,18 +117,17 @@ def _load_disabled_trunk_data():
     from .voip_phase1_support import PKG_NAME, _load_intercom_module
 
     config_tree = ast.parse(TRUNK_FORM.read_text())
-    helper = next(
-        node
-        for node in config_tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_disabled_trunk_data"
-    )
+    helpers = [node for node in config_tree.body if isinstance(node, ast.FunctionDef)
+               and node.name in {"_trunk_codec_values", "_disabled_trunk_data"}]
+    assert len(helpers) == 2
     const_namespace = vars(_load_intercom_module("ha.configuration.const"))
     namespace = {
         "__name__": f"{PKG_NAME}.config_flow",
         "__package__": f"{PKG_NAME}.ha.configuration",
         "Mapping": dict,
         "Any": object,
-        "CodecPolicy": _load_intercom_module("core.codec_policy").CodecPolicy,
+        "AUDIO_CODECS": _load_intercom_module("core.codec_policy").AUDIO_CODECS,
+        "normalize_codecs": _load_intercom_module("core.codec_policy").normalize_codecs,
         "DEFAULT_AUDIO_CODECS": _load_intercom_module("core.codec_policy").DEFAULT_AUDIO_CODECS,
         "VIDEO_CODECS": _load_intercom_module("core.codec_policy").VIDEO_CODECS,
         "normalized_invite_size_config": _load_intercom_module("core.sip_invite_size").normalized_invite_size_config,
@@ -136,7 +135,7 @@ def _load_disabled_trunk_data():
     }
     exec(
         compile(
-            ast.fix_missing_locations(ast.Module(body=[helper], type_ignores=[])),
+            ast.fix_missing_locations(ast.Module(body=helpers, type_ignores=[])),
             str(TRUNK_FORM),
             "exec",
         ),

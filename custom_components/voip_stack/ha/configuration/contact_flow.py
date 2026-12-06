@@ -7,7 +7,10 @@ from homeassistant.helpers.selector import SelectSelector, TextSelector, NumberS
 
 from .config_validation import entry_route_mappings
 from .contact_rules import ContactProfileError, contact_from_data, validate_contact_namespace
+from .form_fields import SectionedSchema, flatten_form_sections
 from ...pbx.plan.durations import configured_service_timeout
+
+CONTACT_FORM_SECTIONS = {"compatibility": {"sip_profile", "dahua_audio"}}
 
 
 class ContactSubentryFlowHandler(ConfigSubentryFlow):
@@ -21,6 +24,7 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
             return await self.async_step_contact()
         return self.async_show_form(
             step_id="user",
+            last_step=False,
             data_schema=vol.Schema(
                 {
                     vol.Required("type", default="contact"): SelectSelector(
@@ -55,6 +59,7 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
             )
         errors = {}
         if user_input is not None:
+            user_input = flatten_form_sections(user_input, CONTACT_FORM_SECTIONS)
             values.update(user_input)
             values["type"] = self._kind
             try:
@@ -69,6 +74,7 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                     raise ValueError("A contact requires a number or SIP address")
             except ContactProfileError:
                 errors["base"] = "invalid_sip_profile"
+                errors["compatibility"] = "invalid_sip_profile"
             except ValueError:
                 errors["base"] = "invalid_contact"
             else:
@@ -129,7 +135,8 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                 }
             )
         return self.async_show_form(
-            step_id="contact", data_schema=vol.Schema(schema), errors=errors
+            step_id="contact", data_schema=SectionedSchema(vol.Schema(schema), CONTACT_FORM_SECTIONS,
+                errors=errors, error_key="invalid_sip_profile"), errors=errors
         )
 
 

@@ -498,7 +498,7 @@ def test_standalone_esp_mirror_observes_queue_states_without_another_card(popup_
         'sensor.esp_voip_state':{state:'idle',attributes:{}},
         'text.esp_queues':{state:'First queue, Second queue, Third queue',attributes:{}},
         'sensor.voip_phonebook':{state:'ready',attributes:{roster_json:'[]'}}};
-      hass.services={voip_stack:{set_phone_settings:{},set_queue_agent_state:{}}};
+      hass.services={voip_stack:{set_phone_settings:{},set_phone_queues:{},set_queue_agent_state:{}}};
       const originalSend=hass.connection.sendMessagePromise;
       hass.connection.sendMessagePromise=async request=>{
         if(request.type==='voip_stack/resolve_device')return {device:esp};
@@ -532,7 +532,7 @@ def test_standalone_esp_mirror_observes_queue_states_without_another_card(popup_
     page.wait_for_function("mirror._queuesTextEntityId==='text.esp_queues'")
     card = page.locator("voip-stack-card")
     card.get_by_role("button", name="Options", exact=True).click()
-    page.wait_for_function("mirror._els.queuesInput.value==='First queue, Second queue, Third queue'")
+    page.wait_for_function("mirror._els.membershipControls.queues.summary.textContent==='First queue, Second queue, Third queue'")
     witness = page.evaluate("""() => ({
       active:streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_phone_states').length,
       states:[...mirror._els.queueStates.querySelectorAll('select')].map(e=>e.value),
@@ -543,7 +543,7 @@ def test_standalone_esp_mirror_observes_queue_states_without_another_card(popup_
     })""")
     assert witness == {"active": 1, "states": ["available", "paused", "logged_out"],
         "visible": True, "cards": 1, "popup": False, "softphoneStreams": 0}
-    card.get_by_label("First queue", exact=True).select_option("logged_out")
+    card.get_by_role("combobox", name="First queue", exact=True).select_option("logged_out")
     page.wait_for_function("services.some(s=>s.service==='set_queue_agent_state')")
     assert page.evaluate("services") == [{"domain": "voip_stack", "service": "set_queue_agent_state",
         "data": {"queue": "first", "phone": "esp-device", "state": "logged_out"}}]

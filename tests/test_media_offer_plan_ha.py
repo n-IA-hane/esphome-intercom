@@ -37,7 +37,9 @@ def declared_offer(device: str, *, complete: bool = True):
 
 def test_a_p4_is_offered_its_two_formats_instead_of_nine():
     plan = declared_offer("esp-p4")
-    assert plan.audio == (("L16", 48000, 1), ("L16", 16000, 1))
+    assert plan.audio == (("L16", 16000, 1), ("L16", 48000, 1))
+    assert (plan.send_formats[0].sample_rate, plan.send_formats[0].frame_ms) == (48000, 10)
+    assert (plan.receive_formats[0].sample_rate, plan.receive_formats[0].frame_ms) == (16000, 20)
     assert plan.packet_ms == 20, "the phone sends 16 kHz at 20 ms: that is what is asked (R3)"
 
 

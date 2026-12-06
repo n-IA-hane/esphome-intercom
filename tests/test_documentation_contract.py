@@ -69,14 +69,17 @@ def _service_fields() -> dict[str, set[str]]:
         (ROOT / "custom_components/voip_stack/services.yaml").read_text()
     )
     result: dict[str, set[str]] = {}
-    for name, service in services.items():
-        fields: set[str] = set()
-        for key, value in (service.get("fields") or {}).items():
-            if key == "advanced":
-                fields.update((value.get("fields") or {}).keys())
+    def field_names(fields):
+        names = set()
+        for key, value in fields.items():
+            if "fields" in value:
+                names.update(field_names(value["fields"]))
             else:
-                fields.add(key)
-        result[name] = fields
+                names.add(key)
+        return names
+
+    for name, service in services.items():
+        result[name] = field_names(service.get("fields") or {})
     return result
 
 
@@ -272,7 +275,11 @@ def test_published_release_notes_are_not_duplicated_under_docs() -> None:
 
 
 def test_ha_services_are_documented_and_examples_use_real_fields() -> None:
+    # YAML examples use the public backend contract, including explicit guards
+    # intentionally omitted from the native action editor.
     service_fields = _service_fields()
+    for service, schema in load_service_schemas().items():
+        service_fields[service] = schema_fields(schema)
     services_guide = (DOCS / "SERVICES.md").read_text()
     reference = (DOCS / "reference.md").read_text()
     for service in service_fields:

@@ -32,7 +32,7 @@ from .offers import (
 from ..plan.ring_settings import ForkStrategy
 from ..call.route_selection import DestinationSelection, RouteChoice
 from ..call.phases import LegPhase
-from ..call.causes import TerminalReason
+from ..call.causes import TerminalReason as TerminalReason
 from ..call.session import CallLeg, CallSession, SessionHandoff
 from ..call.claims import EndpointClaimReceipt
 from ..call.operations import CallOperation, OperationRevoked

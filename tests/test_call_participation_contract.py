@@ -30,7 +30,7 @@ from custom_components.voip_stack.pbx.call.termination import TerminationInitiat
 from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 from custom_components.voip_stack.drivers.ws.runtime import MediaWebSocketOwner
-from tests.support.reference_driver import PortDriver, connection_fixture, prepare_connection
+from tests.support.reference_driver import connection_fixture, prepare_connection
 
 
 PCM = AudioFormat(16000, PcmFormat.S16LE, 1, 20)

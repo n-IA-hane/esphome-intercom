@@ -215,6 +215,34 @@ with sync_playwright() as runner:
                 elif action == "snapshot":
                     result = page.evaluate("""()=>hass.callWS({type:'voip_stack/ha_softphone_state',
                         device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
+                elif action == "group-settings":
+                    page.evaluate("""async () => {
+                      const states=await hass.callWS({type:'get_states'});
+                      window.hass={...hass,services:await hass.callWS({type:'get_services'}),
+                        states:Object.fromEntries(states.map(state=>[state.entity_id,state]))};
+                      card.hass=hass;
+                    }""")
+                    options = page.get_by_role("button", name="Options", exact=True)
+                    if options.get_attribute("aria-expanded") != "true":
+                        options.click()
+                    groups = page.get_by_role("group", name=command.get("label", "Paging groups"), exact=True)
+                    groups.wait_for(state="visible", timeout=5000)
+                    if groups.get_attribute("open") is None:
+                        groups.locator("summary").click()
+                    if command.get("clear"):
+                        desired = set()
+                    elif "groups" in command:
+                        desired = set(command["groups"])
+                    else:
+                        desired = None
+                    if desired is not None:
+                        for checkbox in groups.get_by_role("checkbox").all():
+                            if checkbox.is_checked() != (checkbox.input_value() in desired):
+                                checkbox.click()
+                                page.wait_for_function("() => !card._routingSettingsBusy", timeout=5000)
+                    page.wait_for_function("() => !card._routingSettingsBusy", timeout=5000)
+                    result = {"selected": groups.evaluate("el=>Array.from(el.querySelectorAll('input:checked'),o=>o.value)"),
+                              "choices": groups.locator("label").all_text_contents()}
                 elif action == "reload":
                     before = page.evaluate("()=>engine.mediaClientId")
                     page.reload()

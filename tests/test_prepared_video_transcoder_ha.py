@@ -12,7 +12,6 @@ import av
 from PIL import Image
 import pytest
 
-from custom_components.voip_stack.drivers.ws import video_transcoder
 from custom_components.voip_stack.ha.media import relay_codecs
 from custom_components.voip_stack.ha.web import video_ws_view as view
 from custom_components.voip_stack.core import rtp, sdp, video_rtp

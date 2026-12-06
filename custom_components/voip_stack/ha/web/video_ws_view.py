@@ -14,15 +14,13 @@ from ...drivers.sip import calls as sip_calls
 
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 import logging
-import socket
 import struct as struct
 import time as time
-from typing import Any
 
 from aiohttp import WSMsgType, web
 
@@ -35,8 +33,6 @@ from ..configuration.const import CONF_VIDEO_TRANSCODING
 from ..diagnostics.media_debug import merge_media_debug
 from .media_call_lifetime import active_media_call, listen_for_media_call_end
 from ...pbx.call.session import CallToken
-from ...pbx.bridge.media_leg import MediaAttachment
-from ...drivers.sip.media_stream import MediaStream
 from ..media.media_ports import acquire_media_stream, attach_leg_media
 from ...core.worker_tasks import WorkerTasks
 from .media_ws_session import (
@@ -71,11 +67,9 @@ from ...core.video_rtcp import (
     parse_compound,
 )
 from ..media.relay_codecs import RelayCodecs
-from ...core.media.video_conversion import VideoTranscoderError
 from ...drivers.ws.video_transcoder import FfmpegVideoTranscoder
 from ...core.video_rtp import (
     RtpExtendedSequenceTracker as RtpExtendedSequenceTracker,
-    RtpReorderBuffer,
     RtpSenderState,
     VideoAccessUnit as VideoAccessUnit,
     split_annex_b as split_annex_b,
@@ -83,13 +77,16 @@ from ...core.video_rtp import (
 from ...core.imageattr import constraints_payload
 from .phone_views import phone_views
 from ...drivers.ws.video_ws_frames import (
-    BrowserVideoSender, _MAX_BROWSER_ACCESS_UNIT_BYTES, _MAX_BROWSER_RECEIVE_ACCESS_UNIT_BYTES, _VIDEO_ACCESS_UNIT, _VIDEO_HEADER,
-    _VIDEO_RTP_RECEIVE_BURST_PACKETS, _async_validate_browser_jpeg,
-    _make_video_depacketizer, _video_access_units_to_ws, decode_browser_video_packet,
+    BrowserVideoSender, _MAX_BROWSER_ACCESS_UNIT_BYTES, _MAX_BROWSER_RECEIVE_ACCESS_UNIT_BYTES, _VIDEO_HEADER,
+    _VIDEO_RTP_RECEIVE_BURST_PACKETS, _make_video_depacketizer, _video_access_units_to_ws, decode_browser_video_packet,
 )
 from .websocket_owner import (
     WebSocketOwnerBusyError,
 )
+from ...drivers.ws.video_receive_state import video_loss_requires_key_frame as _video_loss_requires_key_frame
+from ...drivers.ws.video_codec_session import VideoCodecSession as _VideoMediaSession
+from ...drivers.ws.video_receive_state import sync_video_reorder_counters as _sync_video_reorder_counters
+from ...drivers.ws.video_jpeg_normalizer import BrowserJpegNormalizer as _BrowserJpegNormalizer
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -109,11 +106,6 @@ _KEYFRAME_FEEDBACK_INTERVAL = 1.0
 _SYMMETRIC_RTP_KEEPALIVE_INTERVAL = 0.25
 _SYMMETRIC_RTP_KEEPALIVE_ATTEMPTS = 8
 _SYMMETRIC_RTP_REFRESH_INTERVAL = 15.0
-
-
-from ...drivers.ws.video_receive_state import video_loss_requires_key_frame as _video_loss_requires_key_frame
-
-from ...drivers.ws.video_codec_session import VideoCodecSession as _VideoMediaSession
 
 
 def _transcoder_format_signature(
@@ -630,10 +622,6 @@ def _sync_video_protocol_drop_counters(
     counters["video_rtcp_drop_addr"] += source_drops
     counters["video_rtcp_drop_error"] += size_drops
 
-
-from ...drivers.ws.video_receive_state import sync_video_reorder_counters as _sync_video_reorder_counters
-
-from ...drivers.ws.video_jpeg_normalizer import BrowserJpegNormalizer as _BrowserJpegNormalizer
 
 def _observe_nonfatal_video_task(
     task: asyncio.Task,

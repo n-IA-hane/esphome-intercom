@@ -6,7 +6,6 @@ from custom_components.voip_stack.drivers.ws.frame_ports import document_video_p
 from custom_components.voip_stack.drivers.ws.participants import find_document_participant
 
 
-from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 from tests.terminal_test_inputs import legacy_intent_from
@@ -18,7 +17,6 @@ from homeassistant.exceptions import ServiceValidationError
 import pytest
 
 from custom_components.voip_stack.ha.services import service_handlers as voip_stack
-from custom_components.voip_stack.ha.web import video_ws_view
 from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame as encode_audio_frame, decode_audio_frame as decode_audio_frame
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND

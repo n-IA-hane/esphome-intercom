@@ -43,6 +43,7 @@ class PagingJob:
     data: dict
     targets: dict[str, PhoneEndpoint]
     session: CallSession
+    display_name: str
     live_application: ApplicationHost | None = None
     task: asyncio.Task[PagingReport] | None = None
     calls: dict[str, PagingAccountDial] = field(default_factory=dict)
@@ -127,7 +128,7 @@ class PagingJob:
         account = None
         try:
             account = PagingAccountDial(self.manager.hass, self.identity, self.targets[identity],
-                self.preparation, self.delivery, self.status, self.data.get("answer_timeout"))
+                self.preparation, self.delivery, self.status, self.data.get("answer_timeout"), self.display_name)
             self.calls[identity] = account
             await account.run()
             return self.delivery.has_account_output(identity)
@@ -233,7 +234,9 @@ class PagingRuntime:
         session = application.session if application is not None else registry.upsert(
             f"paging:{identity}", state="calling", owner="paging", route_kind="paging",
             caller="Announcement", callee="Paging", announcement_id=identity)
-        job = PagingJob(self, identity, data, {target.endpoint_id: target for target in targets}, session, live_application=application)
+        display_name = application.contact.display_name if application is not None else session.caller
+        job = PagingJob(self, identity, data, {target.endpoint_id: target for target in targets}, session,
+            display_name, live_application=application)
         self.jobs[identity] = job
         if application is not None:
             application.job = job

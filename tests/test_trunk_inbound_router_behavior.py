@@ -8,7 +8,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from custom_components.voip_stack.ha.composition import endpoint_runtime
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.drivers.sip.sip_listener import SipInvite
 from custom_components.voip_stack.drivers.sip.sip_ingress import classify_trunk_invite

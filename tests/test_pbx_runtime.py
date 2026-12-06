@@ -1,25 +1,23 @@
 from __future__ import annotations
 
-from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
 
+from custom_components.voip_stack.pbx.call.pending_route import PendingRoute
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_occurrence_view
-call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
-
-
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
-sip_calls = _load_sip_adapter("drivers.sip.calls")
-
-
 from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
-
-
 import asyncio
 import importlib.util
 from pathlib import Path
 import sys
 import types
 import unittest
+
+
+call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
+
+
+sip_calls = _load_sip_adapter("drivers.sip.calls")
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,7 +105,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(closed, ["terminate", "close"])
 
     async def test_observed_participant_has_complete_authority_at_its_first_notification(self):
-        routing = _load_module("pbx.plan.routing")
+        _retained_routing = _load_module("pbx.plan.routing")
         route_selection = _load_module("pbx.call.route_selection")
         terminal = _load_module("pbx.call.causes").TerminalReason
         for state, phase, cause in (

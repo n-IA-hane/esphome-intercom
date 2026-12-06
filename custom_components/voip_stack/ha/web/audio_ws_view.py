@@ -34,7 +34,6 @@ from ...drivers.ws.browser_media_descriptor import browser_media_descriptor, bro
 from ...pbx.call.session import CallToken
 from ..configuration.config import media_capture_enabled
 from ...core.audio_format import MAX_PCM_FRAME_BYTES
-from ...core.media.bridge import plan_browser_audio
 from ...core.utilities.debug_capture import (
     DEBUG_CAPTURE_MAX_PENDING_WRITES,
     capture_temp_path,
@@ -58,7 +57,6 @@ from .media_call_lifetime import (
     listen_for_media_call_end as _listen_for_call_end,
 )
 from ..runtime.entry import registration_data, require_runtime_data
-from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.rtp_payload import RtpPayloadEncoder as RtpPayloadEncoder
 from ...core.media.rtp_audio_receiver import RtpAudioReceiver as RtpAudioReceiver
 from ...core.worker_tasks import WorkerTasks

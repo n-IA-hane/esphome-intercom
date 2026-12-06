@@ -26,11 +26,12 @@ from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoin
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDialog
 
 from .sip_peer_sockets import bind_media_pair
-from .routing_test_inputs import routing as uncomposed_routing
+from . import routing_test_inputs
 from .test_automation_originate_ha import lab as lab
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate, outgoing_client
 
 pytestmark = pytest.mark.ha
+uncomposed_routing = routing_test_inputs.routing
 
 
 @pytest.fixture

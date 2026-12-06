@@ -128,15 +128,15 @@ class AutomationCall(LocalCallApplication):
             resolve_service_timeout(self.hass, "unanswered_wait", call.data.get("duration"))))
 
     async def wait_for_dtmf(self, call):
-        from ...pbx.call.dtmf import DigitPolicy
+        from ...pbx.call.dtmf import DEFAULT_MENU_INPUT, DigitPolicy
         execution = current_execution.get()
         if execution is not None:
             execution.dtmf_result = None
         result = await self._invoke(self.policy.collect(self._action(call), DigitPolicy(
-            maximum=int(call.data.get("max_digits", 1)),
-            terminator=str(call.data.get("terminator", "#")),
+            maximum=int(call.data.get("max_digits", DEFAULT_MENU_INPUT.maximum)),
+            terminator=str(call.data.get("terminator", DEFAULT_MENU_INPUT.terminator)),
             total_timeout=resolve_service_timeout(self.hass, "dtmf_timeout", call.data.get("timeout")),
-            inter_digit_timeout=call.data.get("inter_digit_timeout"))))
+            inter_digit_timeout=call.data.get("inter_digit_timeout", DEFAULT_MENU_INPUT.inter_digit_timeout))))
         if execution is not None:
             execution.dtmf_result = result
         return result

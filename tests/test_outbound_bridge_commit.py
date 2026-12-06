@@ -608,7 +608,7 @@ async def test_bridge_success_keeps_media_until_session_termination(owned_bridge
     if video:
         from custom_components.voip_stack.ha.media import connection_negotiation
 
-        video_route = h.enable_video()
+        _retained_video_route = h.enable_video()
         monkeypatch.setattr(connection_negotiation, "prepare_retained_source", AsyncMock(return_value=None))
     result = await h.commit(local_source=local_source, response_already_sent=preanswered)
     assert result is not None and result.relay.connected

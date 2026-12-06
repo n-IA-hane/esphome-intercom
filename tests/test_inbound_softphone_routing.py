@@ -17,7 +17,6 @@ from custom_components.voip_stack.ha.sip import signaling as sip_runtime
 from custom_components.voip_stack.ha.configuration.group_config import materialize_ring_step
 from custom_components.voip_stack.drivers.ws.dial import BrowserLeg
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
-from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from .route_test_inputs import dial_group
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.pbx.call.route_selection import RouteChoice

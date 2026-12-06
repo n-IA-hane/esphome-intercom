@@ -15,7 +15,6 @@ from homeassistant.core import HomeAssistant
 from ...drivers.ws.browser_playback import BrowserPlayback
 from ...drivers.ws.paging import BrowserPagingMedia
 from ..runtime.entry import call_runtime_artifacts as call_registry
-from ...pbx.call.causes import TerminalReason
 from ...pbx.call.session import CallLeg, CallSession, CleanupStage
 from ...pbx.dial.dial_attempt import DialAttempt
 from ..runtime.entry import require_runtime_data

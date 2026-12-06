@@ -45,6 +45,26 @@ function installWheelScrollHandoff(scroller) {
   }, { passive: false });
 }
 
+function buildMembershipControls(id, title, translate) {
+  const row = document.createElement("div");
+  row.className = "softphone-group-row";
+  const label = document.createElement("span");
+  label.id = `${id}-label`;
+  label.textContent = translate(title);
+  const root = document.createElement("details");
+  root.id = id;
+  root.className = "membership-choice";
+  root.setAttribute("role", "group");
+  root.setAttribute("aria-labelledby", label.id);
+  const summary = document.createElement("summary");
+  summary.textContent = translate("Choose groups");
+  const options = document.createElement("div");
+  options.className = "membership-options";
+  root.append(summary, options);
+  row.append(label, root);
+  return { row, root, summary, options };
+}
+
 function buildMediaDeviceControls(prefix, translate = (value) => value) {
   const root = document.createElement("section");
   root.className = "media-device-controls";
@@ -697,6 +717,11 @@ export function buildMainCardSkeleton(cardVersion) {
       .softphone-group-row label { min-width: 0; text-align: left; }
       .paging-group-row[hidden] { display: none; }
       .paging-group-hint { grid-column: 1 / -1; font-size: 0.9em; }
+      .membership-choice { min-width: 0; border: 1px solid var(--divider-color); border-radius: 6px; }
+      .membership-choice summary { padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
+      .membership-options { max-height: 12rem; overflow-y: auto; padding: 0 8px 8px; }
+      .membership-options label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; overflow-wrap: anywhere; }
+      .softphone-group-row .membership-options input { width: auto; flex: 0 0 auto; margin: 0; }
       .softphone-group-row input,
       .softphone-group-row select {
         width: 100%;
@@ -1152,60 +1177,22 @@ export function buildMainCardSkeleton(cardVersion) {
     extensionRow.appendChild(extensionInput);
     softphoneGroupsPanel.appendChild(extensionRow);
 
-    const ringGroupRow = document.createElement("div");
-    ringGroupRow.className = "softphone-group-row";
-    const ringGroupLabel = document.createElement("label");
-    ringGroupLabel.htmlFor = "ha-softphone-ring-group";
-    ringGroupLabel.textContent = translate("Ring Group");
-    const ringGroupInput = document.createElement("input");
-    ringGroupInput.type = "text";
-    ringGroupInput.id = "ha-softphone-ring-group";
-    ringGroupInput.setAttribute("list", "ha-softphone-ring-group-options");
-    ringGroupInput.autocomplete = "off";
-    const ringGroupOptions = document.createElement("datalist");
-    ringGroupOptions.id = "ha-softphone-ring-group-options";
-    ringGroupRow.appendChild(ringGroupLabel);
-    ringGroupRow.appendChild(ringGroupInput);
-    ringGroupRow.appendChild(ringGroupOptions);
-    softphoneGroupsPanel.appendChild(ringGroupRow);
-
-    const queuesRow = document.createElement("div");
-    queuesRow.className = "softphone-group-row";
-    const queuesLabel = document.createElement("label");
-    queuesLabel.htmlFor = "phone-queues";
-    queuesLabel.textContent = translate("Queues");
-    const queuesInput = document.createElement("input");
-    queuesInput.type = "text";
-    queuesInput.id = "phone-queues";
-    queuesInput.maxLength = 240;
-    queuesInput.autocomplete = "off";
-    queuesInput.setAttribute("list", "phone-queue-options");
-    const queuesOptions = document.createElement("datalist");
-    queuesOptions.id = "phone-queue-options";
-    queuesRow.append(queuesLabel, queuesInput, queuesOptions);
-    softphoneGroupsPanel.appendChild(queuesRow);
+    const membershipControls = {
+      ring_group: buildMembershipControls("ha-softphone-ring-group", "Ring Group", translate),
+      queues: buildMembershipControls("phone-queues", "Queues", translate),
+      paging_groups: buildMembershipControls("phone-paging-groups", "Paging groups", translate),
+    };
+    softphoneGroupsPanel.append(membershipControls.ring_group.row, membershipControls.queues.row);
     const queueStates = document.createElement("div");
     softphoneGroupsPanel.appendChild(queueStates);
 
-    const pagingGroupRow = document.createElement("div");
-    pagingGroupRow.className = "softphone-group-row paging-group-row";
+    const pagingGroupRow = membershipControls.paging_groups.row;
+    pagingGroupRow.classList.add("paging-group-row");
     pagingGroupRow.hidden = true;
-    const pagingGroupLabel = document.createElement("label");
-    pagingGroupLabel.htmlFor = "phone-paging-groups";
-    pagingGroupLabel.textContent = translate("Paging groups");
-    const pagingGroupControls = document.createElement("div");
-    const pagingGroupSelect = document.createElement("select");
-    pagingGroupSelect.id = "phone-paging-groups";
-    pagingGroupSelect.multiple = true;
-    pagingGroupSelect.size = 3;
-    const pagingGroupClear = document.createElement("button");
-    pagingGroupClear.type = "button";
-    pagingGroupClear.textContent = translate("Remove from all paging groups");
-    pagingGroupControls.append(pagingGroupSelect, pagingGroupClear);
     const pagingGroupHint = document.createElement("div");
     pagingGroupHint.className = "paging-group-hint";
     pagingGroupHint.textContent = translate("Choose the existing groups whose announcements this phone should receive.");
-    pagingGroupRow.append(pagingGroupLabel, pagingGroupControls, pagingGroupHint);
+    pagingGroupRow.appendChild(pagingGroupHint);
     softphoneGroupsPanel.appendChild(pagingGroupRow);
 
     const conferenceGroupRow = document.createElement("div");
@@ -1345,8 +1332,7 @@ export function buildMainCardSkeleton(cardVersion) {
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
-      softphoneGroupsPanel, extensionRow, extensionInput, ringGroupInput, ringGroupOptions, queuesInput, queuesOptions, queueStates,
-      pagingGroupRow, pagingGroupSelect, pagingGroupClear,
+      softphoneGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates,
       conferenceGroupInput, conferenceGroupOptions, conferenceRingRow, conferenceRingCheckbox,
       stats, err,
     };

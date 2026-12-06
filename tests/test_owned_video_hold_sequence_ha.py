@@ -3,31 +3,21 @@
 from custom_components.voip_stack.drivers.ws.participants import find_document_participant
 
 
-from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
-from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
-from dataclasses import asdict
 import json
 import socket
 import struct
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 from aiohttp import WSMsgType
 import pytest
 
-from custom_components.voip_stack.ha.web import audio_ws_view, video_ws_view
-from custom_components.voip_stack.ha.services import softphone_originate
 from .browser_pcm_probe import verify_pcm_only
-from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import rtp, sdp, sip
-from custom_components.voip_stack.pbx.call.termination import TerminationIntent
-from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.pbx.plan.roster import RosterEntry
-from custom_components.voip_stack.ha.configuration.store import config_entry
+from custom_components.voip_stack.pbx.call.termination import TerminationIntent as TerminationIntent
 from .test_automation_originate_ha import lab as lab
 from .test_browser_pcm_edge_ha import WebSocketBoundary
 from .test_voicemail_ha import custom_integrations as custom_integrations

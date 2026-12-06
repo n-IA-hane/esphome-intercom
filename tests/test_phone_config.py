@@ -78,8 +78,8 @@ endpoint_registry = _load("pbx.account.endpoint_registry")
 
 def _documents(counts=None):
     documents = _load("pbx.account.browser_documents").BrowserDocuments()
-    for endpoint_id, count in (counts or {}).items():
-        for index in range(count):
+    for endpoint_id, document_count in (counts or {}).items():
+        for index in range(document_count):
             documents.acquire(endpoint_id, f"test-document-{index}", object(), "test-user")
     return documents
 

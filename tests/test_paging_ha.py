@@ -16,7 +16,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.ha.composition.paging_runtime import PagingRuntime
 from custom_components.voip_stack.ha.services import paging
-from custom_components.voip_stack.core import rtp
+from custom_components.voip_stack.core import rtp, sip
 from .test_automation_originate_ha import lab as lab, tts_fixture
 
 pytestmark = pytest.mark.ha
@@ -91,6 +91,8 @@ async def test_registered_account_with_saved_ha_card_receives_paging(lab, monkey
         assert target == {"endpoint_id": "bedroom0", "status": "completed"}
         assert len(stream.calls) == 1
         assert len(lab.phones[0].invites) == 1
+        assert sip.name_addr_display_name(lab.phones[0].invites[0].header("From")) == "Announcement"
+        assert sip.parse_sip_uri(sip.name_addr_uri(lab.phones[0].invites[0].header("From"))).user == "Announcement"
         assert lab.phones[0].invites[0].header("Answer-Mode") == "Auto"
         assert lab.phones[0].bye.is_set()
         received = bytearray()

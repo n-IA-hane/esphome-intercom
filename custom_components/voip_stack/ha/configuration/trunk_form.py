@@ -15,7 +15,7 @@ from homeassistant.helpers.selector import (
 )
 from .config_validation import entry_route_mappings as _entry_route_mappings
 from ...core.codec_policy import (
-    AUDIO_CODECS, DEFAULT_AUDIO_CODECS, VIDEO_CODECS, CodecPolicy, normalize_codecs,
+    AUDIO_CODECS, DEFAULT_AUDIO_CODECS, VIDEO_CODECS, normalize_codecs,
 )
 from ...core.sip_invite_size import (
     TRUNK_ALLOW_LARGE_INVITE_TCP,
@@ -54,6 +54,14 @@ TRUNK_FORM_SECTIONS = {
     "media": {"trunk_media_nat", "trunk_outbound_media_address", "trunk_audio_codecs", "trunk_video_codecs"},
     "advanced": {"trunk_options_interval", TRUNK_ALLOW_LARGE_INVITE_TCP, TRUNK_PATH_MTU},
 }
+
+
+def _trunk_codec_values(existing):
+    """Keep storage order in the editor; runtime negotiation owns its own rank."""
+    return {key: list(normalize_codecs(existing.get(key) if existing.get(key) is not None else default, supported,
+                    allow_empty=key == "trunk_video_codecs"))
+            for key, supported, default in (("trunk_audio_codecs", AUDIO_CODECS, DEFAULT_AUDIO_CODECS),
+                                           ("trunk_video_codecs", VIDEO_CODECS, VIDEO_CODECS))}
 
 
 def _trunk_target_choices(hass, entry, existing):
@@ -125,9 +133,11 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
             CONF_PHONEBOOK_CONTACTS: legacy_value(CONF_PHONEBOOK_CONTACTS, []),
         }
     )
-    codecs = CodecPolicy.from_config(existing)
-    data["trunk_audio_codecs"] = list(codecs.audio if codecs.audio is not None else DEFAULT_AUDIO_CODECS)
-    data["trunk_video_codecs"] = list(codecs.video if codecs.video is not None else VIDEO_CODECS)
+    for key, value in _trunk_codec_values(existing).items():
+        if existing.get(key) is not None:
+            data[key] = value
+        else:
+            data.pop(key, None)
     return data
 
 
@@ -162,7 +172,7 @@ class TrunkFormMixin:
 
         _current_entry, existing = self._current_entry_data()
         stored_password = self._stored_trunk_password(existing)
-        codecs = CodecPolicy.from_config(existing)
+        codecs = _trunk_codec_values(existing)
         target_choices, target_default = _trunk_target_choices(self.hass, _current_entry, existing)
         from .trunk_destination_selector import trunk_destination_projection, trunk_destination_value
         if (CONF_TRUNK_INBOUND_DEFAULT_TARGET not in existing
@@ -211,12 +221,10 @@ class TrunkFormMixin:
                     "trunk_outbound_media_address",
                     default=existing.get("trunk_outbound_media_address", ""),
                 ): TextSelector(),
-                vol.Required("trunk_audio_codecs", default=list(
-                    codecs.audio if codecs.audio is not None else DEFAULT_AUDIO_CODECS)):
+                vol.Required("trunk_audio_codecs", default=codecs["trunk_audio_codecs"]):
                     SelectSelector(SelectSelectorConfig(options=list(AUDIO_CODECS), multiple=True,
                         translation_key="trunk_audio_codecs")),
-                vol.Required("trunk_video_codecs", default=list(
-                    codecs.video if codecs.video is not None else VIDEO_CODECS)):
+                vol.Required("trunk_video_codecs", default=codecs["trunk_video_codecs"]):
                     SelectSelector(SelectSelectorConfig(options=list(VIDEO_CODECS), multiple=True,
                         translation_key="trunk_video_codecs")),
                 vol.Required(
@@ -382,9 +390,15 @@ class TrunkFormMixin:
             for key, supported, default in (("trunk_audio_codecs", AUDIO_CODECS, DEFAULT_AUDIO_CODECS),
                                              ("trunk_video_codecs", VIDEO_CODECS, VIDEO_CODECS)):
                 try:
-                    user_input[key] = list(normalize_codecs(
+                    selected = list(normalize_codecs(
                         user_input.get(key, existing.get(key, default)), supported,
                         allow_empty=key == "trunk_video_codecs"))
+                    if existing.get(key) is None and selected == list(default):
+                        # Closing an untouched form must not create an explicit
+                        # filter where the saved trunk kept automatic selection.
+                        user_input.pop(key, None)
+                    else:
+                        user_input[key] = selected
                 except ValueError:
                     errors[key] = "trunk_codecs_invalid"
                 user_input.pop(key + "_inherit", None)

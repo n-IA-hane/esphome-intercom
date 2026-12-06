@@ -1,16 +1,14 @@
 """Public call identity survives absorption without becoming a control alias."""
 
+
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_occurrence_view
-call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
-
-
 from tests.terminal_test_inputs import legacy_intent_from
-
 import pytest
 from unittest.mock import patch
-
 from tests.support.module_loader import load_voip_stack_module
+
+call_occurrence = _load_occurrence_view("ha.presentation.call_occurrence")
 
 
 runtime_module = load_voip_stack_module('pbx.runtime.registry')

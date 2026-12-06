@@ -364,12 +364,15 @@ def sip_offer_plan(
     if profile_codecs and not restricted and codec_policy is not None and codec_policy.audio is not None:
         codec_policy = replace(codec_policy,
             audio=tuple(dict.fromkeys((*codec_policy.audio, *profile_codecs))))
-    if (not restricted and (baseline or unknown_peer and compatibility.audio_preference is None
-                        and not profile_codecs)):
+    if not restricted and (baseline or unknown_peer and compatibility.audio_preference is None):
         allowed = (codec_policy.audio if codec_policy is not None and codec_policy.audio is not None
                    else DEFAULT_AUDIO_CODECS)
+        # An authorized little-endian PCM mapping also keeps its standard L16
+        # alternative; it does not authorize another sample width or codec.
+        initial_codecs = dict.fromkeys((*BASELINE_AUDIO_CODECS, *profile_codecs,
+                                       *(("L16",) if "PCM" in profile_codecs else ())))
         codec_policy = replace(codec_policy or CodecPolicy(),
-            audio=tuple(codec for codec in (*BASELINE_AUDIO_CODECS, *profile_codecs) if codec in allowed))
+            audio=tuple(codec for codec in initial_codecs if codec in allowed))
         if baseline:
             evidence = None
     send = HA_TRUNK_AUDIO_FORMATS if symmetric_preferences else HA_SIP_PCM_TX_FORMATS

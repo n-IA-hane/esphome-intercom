@@ -8,36 +8,29 @@ from custom_components.voip_stack.drivers.ws.participants import find_document_p
 
 from tests.terminal_test_inputs import legacy_intent_from
 
-from .browser_document_test_inputs import connect_browser
 import asyncio
 import hashlib
 import json
 from copy import deepcopy
 import struct
-from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 from aiohttp import WSMsgType
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
-from custom_components.voip_stack.core.media import audio_ws
-from custom_components.voip_stack.ha.web import audio_ws_view, video_ws_view
 from custom_components.voip_stack.ha.configuration.const import (
     CONF_SIP_VIDEO,
     CONF_VIDEO_CAMERA_SEND,
     CONF_VIDEO_TRANSCODING,
 )
-from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_FORMATS
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-from .test_local_video_parking_ha import Browser, until, assert_color
+from .test_local_video_parking_ha import until, assert_color
 from .native_document_test_inputs import (register_documents, connect_pair, connect_video,
     ready_audio, exchange_pcm, drain_tasks)
-from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
 pytestmark = pytest.mark.ha
@@ -155,7 +148,6 @@ async def test_public_card_dial_parking_slot_preserves_new_video_and_PCM(
     expected_directions=None,
 ):
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack.ha.services import softphone_originate
     from custom_components.voip_stack.ha.composition import endpoint_runtime
     from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from .voip_phase1_support import audio_format, sdp
+from .voip_phase1_support import audio_format
 
 FIXTURES = Path(__file__).parent / "fixtures/sdp"
 

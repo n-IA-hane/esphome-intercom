@@ -61,9 +61,12 @@ from the call history.
 
 ## Which phones may use the trunk?
 
-Every phone is allowed by default. Use **VoIP Stack: Set external call access**
-from an automation or Developer tools to restrict a selected browser phone,
-SIP account or ESPHome phone. The permission persists through restart and rename.
+Every account is allowed by default. In the account configuration, open
+**Outgoing caller ID** and change **Can call external numbers**. The account setting
+applies to its browsers, SIP phones and ESP clients. The native action
+**VoIP Stack: Set external call access** remains available from automations and
+Developer tools and changes the same saved permission. The permission persists
+through restart and rename.
 It controls new outgoing trunk legs routed through HA, including forwarding and
 transfers. Incoming and internal calls continue; changing the permission does
 not hang up a call already established.

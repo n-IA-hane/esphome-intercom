@@ -15,9 +15,9 @@ from types import TracebackType
 from typing import Any, Literal, NamedTuple, TypeAlias, TYPE_CHECKING, TypeVar, Unpack
 from weakref import ReferenceType, WeakKeyDictionary, ref
 
-from .observations import CallState, terminal_observation
+from .observations import CallState
 from .causes import TerminalReason
-from .termination import TerminationIntent, TerminationInitiator, TerminationPreparation, TerminationPreparer, TerminationObserver
+from .termination import TerminationIntent, TerminationInitiator as TerminationInitiator, TerminationPreparation, TerminationPreparer, TerminationObserver
 from .phases import SessionPhase, LegKind, LegPhase, ParticipantExitScope
 from .media import AcceptedLegMedia, MediaIdentity, MediaLeg, MediaStreamOwner
 from .operations import CallExecutor, CallOperation, ExecutorSnapshot, InitialRouteIdentity

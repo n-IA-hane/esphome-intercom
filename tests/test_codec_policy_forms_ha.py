@@ -81,7 +81,7 @@ async def test_trunk_form_rejects_empty_audio_allowlist(hass):
         "trunk_inbound_default_target": "Desk", "trunk_audio_codecs": [], "trunk_video_codecs": []})
     result = await flow.async_step_trunk(values)
     assert result["type"] == "form"
-    assert result["errors"] == {"trunk_audio_codecs": "trunk_codecs_invalid"}
+    assert result["errors"] == {"trunk_audio_codecs": "trunk_codecs_invalid", "media": "trunk_codecs_invalid"}
 
 
 def test_saved_dev_trunk_rows_keep_only_enabled_codecs_when_disabled():

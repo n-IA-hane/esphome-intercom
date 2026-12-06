@@ -9,7 +9,6 @@ import re
 
 import pytest
 
-from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media import negotiator

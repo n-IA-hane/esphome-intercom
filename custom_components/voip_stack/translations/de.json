@@ -109,67 +109,105 @@
         "title": "Optionaler SIP-Trunk",
         "description": "Home Assistant mit einem Anbieter oder einer Telefonanlage verbinden. Eingehende Anrufe folgen den konfigurierten Regeln und optionalen Automationen.",
         "data": {
-          "trunk_transport": "Trunk-SIP-Transport",
-          "trunk_server": "Trunk-Server",
-          "trunk_port": "Trunk-SIP-Port",
-          "trunk_domain": "Trunk-Domäne",
-          "trunk_username": "Trunk-Benutzername",
-          "trunk_auth_username": "Auth-Benutzername",
-          "trunk_password": "Passwort",
-          "trunk_register_expires": "REGISTER-Ablaufzeit",
-          "trunk_outbound_proxy": "Ausgehender Proxy",
-          "trunk_inbound_default_target": "Eingehendes Ziel",
-          "automation_routing_enabled": "Automatisierungen die Auswahl des eingehenden Ziels erlauben",
-          "trunk_allowed_ips": "Erlaubte eingehende IP-Adressen",
-          "trunk_audio_codecs": "Erlaubte Audiocodecs",
-          "trunk_video_codecs": "Erlaubte Videocodecs",
-          "trunk_outbound_media_address": "IPv4-Medienadresse für ausgehende Anrufe",
-          "trunk_media_nat": "Media NAT traversal",
-          "trunk_did_source": "Called number source",
-          "trunk_did_header": "Custom called-number header",
-          "trunk_did_fixed": "Fixed called number",
-          "trunk_did_fallbacks": "Alternative sources in priority order",
-          "trunk_did_prefix_rules": "Ordered prefix replacements",
-          "trunk_caller_id_policy": "Ausgehende Anruferidentität",
-          "trunk_caller_id": "Anrufernummer des Trunks",
-          "trunk_caller_name": "Anrufername des Trunks",
-          "trunk_inbound_account": "Eingehenden Peer über lokales SIP-Konto authentifizieren"
+          "trunk_server": "Server des Anbieters",
+          "trunk_username": "SIP-Benutzername",
+          "trunk_password": "SIP-Passwort",
+          "trunk_inbound_default_target": "Ziel eingehender Anrufe"
         },
         "data_description": {
-          "trunk_transport": "SIP-Transport von HA zum Anbieter verwendet.",
-          "trunk_server": "Anbieter-Registrar/Proxy-Host.",
-          "trunk_port": "SIP-Port des Anbieters, normalerweise 5060.",
-          "trunk_domain": "Optionaler SIP-Bereich/Domäne. Wenn leer, wird standardmäßig der Trunk-Server verwendet.",
-          "trunk_username": "SIP-Kontobenutzer und Standardbenutzer für eingehende Anforderungs-URI.",
-          "trunk_auth_username": "Digest-Authentifizierungsbenutzername, wenn dieser vom SIP-Benutzernamen abweicht.",
-          "trunk_password": "Digest-Authentifizierungskennwort.",
-          "trunk_register_expires": "REGISTER-Ablauf in Sekunden.",
-          "trunk_outbound_proxy": "Optionaler Proxy-Host oder sip:host:port, der als nächster Signalisierungs-Hop verwendet wird.",
-          "trunk_allowed_ips": "Jede erlaubte Quell-IP oder jedes CIDR-Netz einzeln eingeben. Diese können vom ausgehenden Server abweichen. Ohne Registrierung erforderlich.",
-          "trunk_audio_codecs": "Nur ausgewählte Audiocodecs dürfen für diesen Trunk ausgehandelt werden. Die Auswahlreihenfolge ist keine Präferenz: VoIP Stack wählt das beste gemeinsame Format anhand der gemeldeten Fähigkeiten. Mindestens einen Audiocodec auswählen.",
-          "trunk_video_codecs": "Nur ausgewählte Videocodecs dürfen für diesen Trunk ausgehandelt werden. Eine leere Liste deaktiviert Video auf dieser Leitung. Kompatible Endpunkte und eine aktivierte Videoverbindung sind weiterhin erforderlich.",
-          "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
-          "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-          "trunk_caller_id_policy": "Die Trunk-Identität ersetzt den Anrufer. Die Anruferidentität verwendet die öffentliche Kontonummer, falls konfiguriert. Der Kontobenutzername dient internen Verbindungen zwischen Telefonanlagen. Digest-Zugangsdaten und Contact bleiben getrennt. Weitergeleitete Trunk-Anrufe behalten in den beiden Anrufermodi ihren ursprünglichen From.",
-          "trunk_caller_id": "Allgemeine Nummer nur für die Trunk-Identität. Leer verwendet den Trunk-Benutzernamen. Authentifizierung und Zielnummer bleiben unverändert.",
-          "trunk_caller_name": "Allgemeiner Anzeigename für die Trunk-Identität. Leer verwendet deren Anrufernummer.",
-          "trunk_inbound_account": "Vorhandenes aktiviertes lokales Konto, mit dem eine entfernte Telefonanlage eingehende INVITEs authentifiziert und ihre Anrufer präsentieren darf. Digest ist auch bei bekannter Quell-IP erforderlich. Nur ein aktivierter Trunk pro Konto.",
-          "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
-          "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination."
+          "trunk_server": "Den vom Anbieter angegebenen Hostnamen oder die IP-Adresse eingeben.",
+          "trunk_username": "Benutzernamen des Anbieters eingeben. Bei aktivierter Registrierung ist er erforderlich.",
+          "trunk_password": "Beim Bearbeiten leer lassen, um das gespeicherte Passwort einschließlich Leerzeichen unverändert zu behalten. Eine neue registrierte Verbindung benötigt ein Passwort.",
+          "trunk_inbound_default_target": "Empfänger eingehender Anrufe auswählen, wenn keine Regel ein anderes Ziel festlegt."
         },
         "sections": {
           "advanced": {
-            "name": "Erweiterte Einstellungen",
+            "name": "Erweitert",
             "data": {
-              "trunk_options_interval": "OPTIONS interval (seconds)",
-              "trunk_allow_large_invite_tcp": "TCP für große Einladungen erlauben",
-              "trunk_path_mtu": "Bekannte Pfad-MTU für SIP (Bytes)"
+              "trunk_options_interval": "Intervall der Verbindungsprüfung",
+              "trunk_allow_large_invite_tcp": "TCP für große Rufaufbaunachrichten erlauben",
+              "trunk_path_mtu": "Bekannte Pfad-MTU"
             },
             "data_description": {
-              "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+              "trunk_options_interval": "Sekunden zwischen Verbindungsprüfungen. Mit 0 ausschalten.",
               "trunk_allow_large_invite_tcp": "Hilfreich, wenn ein Videoanruf beim Aufbau scheitert. Video-Codecbeschreibungen und Authentifizierung können den SIP-INVITE größer als ein IP-Paket machen. Unterstützt der Anbieter TCP, kann die Telefonanlage vor dem ersten Versand TCP wählen, wenn der INVITE nach der Kompaktierung noch groß ist. Die Registrierung bleibt auf UDP. Audio und Video verwenden RTP. Bei deaktivierter Option werden große INVITEs über UDP in IP-Fragmenten gesendet, die manche Netze verwerfen.",
               "trunk_path_mtu": "Bei unbekannter MTU 0 eingeben, sonst 576 bis 65535 Byte einschließlich IP- und UDP-Headern. Bei kleinerer MTU wird der INVITE früher kompaktiert und bei aktivierter Option früher TCP gewählt. Größere SIP-Nachrichten können über UDP in IP-Fragmenten übertragen werden."
-            }
+            },
+            "description": "Verbindungsprüfungen und große Rufaufbaunachrichten."
+          },
+          "connection": {
+            "name": "Verbindung",
+            "data": {
+              "trunk_transport": "Verbindungstyp",
+              "trunk_port": "Serverport",
+              "trunk_domain": "SIP-Domain",
+              "trunk_auth_username": "Benutzername zur Anmeldung",
+              "trunk_register_expires": "Registrierungsdauer",
+              "trunk_outbound_proxy": "Ausgehender Proxy"
+            },
+            "data_description": {
+              "trunk_transport": "UDP beibehalten, sofern der Anbieter nicht TCP oder TLS vorgibt. Die Erlaubnis für große Rufaufbaunachrichten steht unter Erweitert.",
+              "trunk_port": "Den vom Anbieter angegebenen Port verwenden. Standard ist 5060.",
+              "trunk_domain": "Leer lassen, um die Serveradresse zu verwenden; nur bei abweichender Vorgabe des Anbieters ausfüllen.",
+              "trunk_auth_username": "Leer lassen, um den SIP-Benutzernamen oben zu verwenden; nur bei einem separaten Anmeldenamen ausfüllen.",
+              "trunk_register_expires": "Angeforderte Gültigkeitsdauer in Sekunden. Den Anbieterwert verwenden oder den bisherigen Standard beibehalten.",
+              "trunk_outbound_proxy": "Nur ausfüllen, wenn der Anbieter einen ausgehenden Proxy vorgibt; sonst leer lassen."
+            },
+            "description": "Transport und Anmeldung beim Anbieter."
+          },
+          "incoming": {
+            "name": "Eingehende Anrufe",
+            "data": {
+              "trunk_did_source": "Quelle der angerufenen Nummer",
+              "trunk_did_header": "Benutzerdefinierter Nummern-Header",
+              "trunk_did_fixed": "Feste angerufene Nummer",
+              "trunk_did_fallbacks": "Weitere Nummernquellen",
+              "trunk_did_prefix_rules": "Regeln für Nummernpräfixe",
+              "trunk_inbound_account": "SIP-Konto der anrufenden Anlage",
+              "trunk_allowed_ips": "Vertrauenswürdige eingehende Adressen",
+              "automation_routing_enabled": "Eingehende Anrufe durch Automationen weiterleiten"
+            },
+            "data_description": {
+              "trunk_did_source": "Wo die angerufene Nummer gelesen wird. Standard beibehalten, sofern der Anbieter keine andere Quelle vorgibt.",
+              "trunk_did_header": "Nur bei benutzerdefinierter Quelle: den vom Anbieter angegebenen SIP-Headernamen eingeben.",
+              "trunk_did_fixed": "Nur bei fester Nummernquelle: diese Nummer zum Zuordnen eingehender Anrufe verwenden.",
+              "trunk_did_fallbacks": "Weitere Quellen prüfen, wenn die erste keine Nummer liefert.",
+              "trunk_did_prefix_rules": "Optionale geordnete Paare aus prefix und replacement; nur die erste passende Regel wird angewendet.",
+              "trunk_inbound_account": "Nur für eine Gegenstelle, die sich als vorhandenes SIP-Konto anmeldet; für normale Anbieteranrufe nicht setzen.",
+              "trunk_allowed_ips": "Quell-IP-Adressen oder Netze für Verbindungen ohne Registrierung oder SIP-Konto-Anmeldung. Uneingeschränkte Bereiche werden abgelehnt.",
+              "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen."
+            },
+            "description": "Angerufene Nummern und vertrauenswürdige Verbindungen."
+          },
+          "identity": {
+            "name": "Anruferkennung",
+            "data": {
+              "trunk_caller_id_policy": "Ausgehende Anruferkennung",
+              "trunk_caller_id": "Ausgehende Nummer der Verbindung",
+              "trunk_caller_name": "Ausgehender Name der Verbindung"
+            },
+            "data_description": {
+              "trunk_caller_id_policy": "Nummer und Namen wählen, die der Anbieter sieht. Die Anmeldung bleibt unverändert.",
+              "trunk_caller_id": "Für die Verbindungsidentität verwendet. Leer lassen, um deren SIP-Benutzernamen zu verwenden.",
+              "trunk_caller_name": "Für die Verbindungsidentität verwendet. Leer lassen, um die gewählte Nummer anzuzeigen."
+            },
+            "description": "Dem Anbieter übermittelte Nummer und Name."
+          },
+          "media": {
+            "name": "Medien",
+            "data": {
+              "trunk_media_nat": "Netzwerkadresse für Audio und Video",
+              "trunk_outbound_media_address": "Manuelle Audio- und Videoadresse",
+              "trunk_audio_codecs": "Erlaubte Audioformate",
+              "trunk_video_codecs": "Erlaubte Videoformate"
+            },
+            "data_description": {
+              "trunk_media_nat": "Automatisch nutzt die STUN-Server von Home Assistant. Direkt nutzt geroutete Netze. Manuell nutzt die Adresse unten.",
+              "trunk_outbound_media_address": "Nur im manuellen Modus: die IPv4-Adresse eingeben, die der Anbieter für Audio und Video verwenden soll.",
+              "trunk_audio_codecs": "Vom Anbieter unterstützte Formate auswählen. Mindestens ein Audioformat beibehalten.",
+              "trunk_video_codecs": "Vom Anbieter unterstützte Formate auswählen. Liste für reine Audioanrufe leeren."
+            },
+            "description": "Audio-/Videoformate und Netzwerkadressen."
           }
         }
       },
@@ -340,36 +378,93 @@
         }
       },
       "phone_account": {
-        "title": "Create SIP account for this line",
+        "title": "SIP-Konto",
         "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
         "data": {
-          "name": "Name",
+          "name": "Kontoname",
           "extension": "Nebenstelle",
           "username": "SIP-Benutzername",
           "password": "SIP-Passwort",
-          "enabled": "Aktiviert",
-          "dnd": "Bitte nicht stören",
-          "ring_group": "Rufgruppen",
-          "conference_group": "Konferenzgruppe",
-          "conference_ring": "Bei Telefonkonferenzen klingeln",
-          "video_enabled": "Videoverhandlung zulassen",
-          "voicemail_enabled": "Mailbox aktivieren",
-          "physical_bindings": "Zugeordnete physische Telefone",
-          "auto_answer": "Automatische Rufannahme im Browser",
-          "send_video": "Video aus dem Browser senden",
-          "queues": "Warteschlangen",
-          "ringing_timeout": "No-answer ringing limit",
-          "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
-          "forward_route": "Immer",
-          "busy_route": "Wenn besetzt",
-          "unavailable_route": "Wenn nicht verfügbar",
-          "no_answer_route": "Wenn niemand antwortet"
+          "physical_bindings": "Physische Telefone"
         },
         "data_description": {
-          "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
-          "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-          "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-          "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
+          "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
+          "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
+          "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
+          "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
+          "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+        },
+        "sections": {
+          "routing": {
+            "name": "Eingehende Anrufe",
+            "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
+            "data": {
+              "forward_route": "Immer",
+              "busy_route": "Bei besetzt",
+              "unavailable_route": "Bei Nichterreichbarkeit",
+              "no_answer_route": "Bei keiner Antwort",
+              "ringing_timeout": "Klingeldauer",
+              "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
+            },
+            "data_description": {
+              "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+              "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+              "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+              "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+              "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
+              "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
+            }
+          },
+          "membership": {
+            "name": "Gruppen und Warteschlangen",
+            "description": "Vorhandene Gruppen und Warteschlangen für dieses Konto auswählen.",
+            "data": {
+              "ring_group": "Rufgruppen",
+              "queues": "Warteschlangen",
+              "conference_group": "Konferenzgruppen",
+              "conference_ring": "Bei Konferenzen klingeln"
+            },
+            "data_description": {
+              "ring_group": "Vorhandene Rufgruppen für dieses Konto auswählen. Leer lassen, wenn es keiner Rufgruppe angehören soll.",
+              "queues": "Vorhandene Warteschlangen auswählen, aus denen dieses Konto Anrufe erhalten soll. Bei Bedarf leer lassen.",
+              "conference_group": "Vorhandene Konferenzgruppen für dieses Konto auswählen. Leer lassen, wenn keine benötigt werden.",
+              "conference_ring": "Dieses Konto klingeln lassen, wenn eine der ausgewählten Konferenzgruppen angerufen wird."
+            }
+          },
+          "identity": {
+            "name": "Ausgehende Anruferkennung",
+            "description": "Rufnummer und Name für ausgehende Anrufe festlegen.",
+            "data": {
+              "outbound_caller_id": "Ausgehende Rufnummer",
+              "outbound_caller_name": "Ausgehender Anrufername",
+              "allow_external_calls": "Kann externe Nummern anrufen"
+            },
+            "data_description": {
+              "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
+              "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
+              "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+            }
+          },
+          "settings": {
+            "name": "Kontooptionen",
+            "description": "Erreichbarkeit, automatische Annahme im Browser, Video und Anrufbeantworter einstellen.",
+            "data": {
+              "enabled": "Konto aktivieren",
+              "dnd": "Nicht stören",
+              "video_enabled": "Videoanrufe erlauben",
+              "auto_answer": "Im Browser automatisch annehmen",
+              "send_video": "Eigenes Kamerabild senden",
+              "voicemail_enabled": "Anrufbeantworter"
+            },
+            "data_description": {
+              "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
+              "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
+              "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
+              "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+              "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+              "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
+            }
+          }
         }
       },
       "esphome_enrollment": {
@@ -452,7 +547,8 @@
       "trunk_inbound_account_in_use": "Dieses Konto ist bereits einem anderen aktivierten Trunk zugeordnet.",
       "duration_invalid": "Eine Dauer im angezeigten Bereich eingeben.",
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
-      "advanced_policy_invalid": "Correct the advanced policy values."
+      "advanced_policy_invalid": "Correct the advanced policy values.",
+      "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen."
     },
     "abort": {
       "reconfigure_successful": "VoIP-Stack erfolgreich neu konfiguriert.",
@@ -470,9 +566,9 @@
   },
   "config_subentries": {
     "phone": {
-      "entry_type": "SIP-Kontokonfiguration",
+      "entry_type": "SIP-Konto",
       "initiate_flow": {
-        "user": "SIP-Konto hinzufügen",
+        "user": "SIP-Konto",
         "reconfigure": "SIP-Konto bearbeiten"
       },
       "title": "SIP-Konto",
@@ -485,75 +581,182 @@
           }
         },
         "sip_account": {
-          "title": "Standard-SIP-Konto",
+          "title": "SIP-Konto",
           "description": "Anmeldeinformationen für jedes Standard-SIP/RTP-Telefon oder Softphone erstellen. Es wird kein herstellerspezifisches Verhalten verwendet.",
           "data": {
-            "name": "Name",
+            "name": "Kontoname",
             "extension": "Nebenstelle",
             "username": "SIP-Benutzername",
             "password": "SIP-Passwort",
-            "enabled": "Aktiviert",
-            "dnd": "Bitte nicht stören",
-            "ring_group": "Rufgruppen",
-            "conference_group": "Konferenzgruppe",
-            "conference_ring": "Bei Telefonkonferenzen klingeln",
-            "video_enabled": "Videoverhandlung zulassen",
-            "voicemail_enabled": "Mailbox aktivieren",
-            "physical_bindings": "Zugeordnete physische Telefone",
-            "auto_answer": "Automatische Rufannahme im Browser",
-            "send_video": "Video aus dem Browser senden",
-            "queues": "Warteschlangen",
-            "ringing_timeout": "No-answer ringing limit",
-            "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
-            "outbound_caller_id": "Öffentliche ausgehende Anrufernummer",
-            "outbound_caller_name": "Ausgehender Anrufername",
-            "forward_route": "Immer",
-            "busy_route": "Wenn besetzt",
-            "unavailable_route": "Wenn nicht verfügbar",
-            "no_answer_route": "Wenn niemand antwortet"
+            "physical_bindings": "Physische Telefone"
           },
           "data_description": {
-            "voicemail_enabled": "Beim Deaktivieren werden Nachrichten, Dateien, PIN und Mailbox-Einstellungen dauerhaft gelöscht. Erneutes Aktivieren erstellt eine leere Mailbox.",
-            "auto_answer": "Nimmt eingehende Anrufe automatisch an, wenn ein verbundener Browser die Mikrofonberechtigung besitzt.",
-            "send_video": "Angeschlossene Browserkamera standardmäßig senden, wenn Video ausgehandelt und die Berechtigung verfügbar ist.",
-            "ring_group": "Vorhandene Rufgruppen auswählen oder Namen eingeben. Die Gruppenverwaltung verwaltet die gespeicherten Mitglieder und deren Reihenfolge.",
-            "queues": "Vorhandene Warteschlangen auswählen oder Namen eingeben. Die Warteschlangenverwaltung verwaltet den Status und die Reihenfolge ihrer Mitglieder.",
-            "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
-            "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "outbound_caller_id": "Optionale öffentliche Durchwahl für Trunks mit Anruferidentität. Kontobenutzername und gespeicherte Geräte- und Entitäts-IDs bleiben unverändert. Trunks mit Kontobenutzernamen ignorieren diese Nummer.",
-            "outbound_caller_name": "Optionaler Name für Trunks mit Anruferidentität. Leer behält den Anrufernamen des Kontos.",
-            "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
-            "busy_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
-            "unavailable_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
-            "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
+            "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
+            "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
+            "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
+            "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
+            "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+          },
+          "sections": {
+            "routing": {
+              "name": "Eingehende Anrufe",
+              "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
+              "data": {
+                "forward_route": "Immer",
+                "busy_route": "Bei besetzt",
+                "unavailable_route": "Bei Nichterreichbarkeit",
+                "no_answer_route": "Bei keiner Antwort",
+                "ringing_timeout": "Klingeldauer",
+                "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
+              },
+              "data_description": {
+                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+                "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+                "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
+                "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
+              }
+            },
+            "membership": {
+              "name": "Gruppen und Warteschlangen",
+              "description": "Vorhandene Gruppen und Warteschlangen für dieses Konto auswählen.",
+              "data": {
+                "ring_group": "Rufgruppen",
+                "queues": "Warteschlangen",
+                "conference_group": "Konferenzgruppen",
+                "conference_ring": "Bei Konferenzen klingeln"
+              },
+              "data_description": {
+                "ring_group": "Vorhandene Rufgruppen für dieses Konto auswählen. Leer lassen, wenn es keiner Rufgruppe angehören soll.",
+                "queues": "Vorhandene Warteschlangen auswählen, aus denen dieses Konto Anrufe erhalten soll. Bei Bedarf leer lassen.",
+                "conference_group": "Vorhandene Konferenzgruppen für dieses Konto auswählen. Leer lassen, wenn keine benötigt werden.",
+                "conference_ring": "Dieses Konto klingeln lassen, wenn eine der ausgewählten Konferenzgruppen angerufen wird."
+              }
+            },
+            "identity": {
+              "name": "Ausgehende Anruferkennung",
+              "description": "Rufnummer und Name für ausgehende Anrufe festlegen.",
+              "data": {
+                "outbound_caller_id": "Ausgehende Rufnummer",
+                "outbound_caller_name": "Ausgehender Anrufername",
+                "allow_external_calls": "Kann externe Nummern anrufen"
+              },
+              "data_description": {
+                "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
+                "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
+                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+              }
+            },
+            "settings": {
+              "name": "Kontooptionen",
+              "description": "Erreichbarkeit, automatische Annahme im Browser, Video und Anrufbeantworter einstellen.",
+              "data": {
+                "enabled": "Konto aktivieren",
+                "dnd": "Nicht stören",
+                "video_enabled": "Videoanrufe erlauben",
+                "auto_answer": "Im Browser automatisch annehmen",
+                "send_video": "Eigenes Kamerabild senden",
+                "voicemail_enabled": "Anrufbeantworter"
+              },
+              "data_description": {
+                "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
+                "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
+                "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
+                "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+                "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+                "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
+              }
+            }
           }
         },
         "reconfigure": {
-          "title": "Telefon neu konfigurieren",
+          "title": "SIP-Konto bearbeiten",
           "data": {
-            "queues": "Warteschlangen",
-            "ringing_timeout": "No-answer ringing limit",
-            "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
-            "outbound_caller_id": "Öffentliche ausgehende Anrufernummer",
-            "outbound_caller_name": "Ausgehender Anrufername",
-            "forward_route": "Immer",
-            "busy_route": "Wenn besetzt",
-            "unavailable_route": "Wenn nicht verfügbar",
-            "no_answer_route": "Wenn niemand antwortet"
+            "name": "Kontoname",
+            "extension": "Nebenstelle",
+            "username": "SIP-Benutzername",
+            "password": "SIP-Passwort",
+            "physical_bindings": "Physische Telefone"
           },
           "data_description": {
-            "ring_group": "Vorhandene Rufgruppen auswählen oder Namen eingeben. Die Gruppenverwaltung verwaltet die gespeicherten Mitglieder und deren Reihenfolge.",
-            "queues": "Vorhandene Warteschlangen auswählen oder Namen eingeben. Die Warteschlangenverwaltung verwaltet den Status und die Reihenfolge ihrer Mitglieder.",
-            "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
-            "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "outbound_caller_id": "Optionale öffentliche Durchwahl für Trunks mit Anruferidentität. Kontobenutzername und gespeicherte Geräte- und Entitäts-IDs bleiben unverändert. Trunks mit Kontobenutzernamen ignorieren diese Nummer.",
-            "outbound_caller_name": "Optionaler Name für Trunks mit Anruferidentität. Leer behält den Anrufernamen des Kontos.",
-            "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
-            "busy_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
-            "unavailable_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
-            "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
+            "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
+            "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
+            "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
+            "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
+            "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+          },
+          "sections": {
+            "routing": {
+              "name": "Eingehende Anrufe",
+              "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
+              "data": {
+                "forward_route": "Immer",
+                "busy_route": "Bei besetzt",
+                "unavailable_route": "Bei Nichterreichbarkeit",
+                "no_answer_route": "Bei keiner Antwort",
+                "ringing_timeout": "Klingeldauer",
+                "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
+              },
+              "data_description": {
+                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+                "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+                "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
+                "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
+              }
+            },
+            "membership": {
+              "name": "Gruppen und Warteschlangen",
+              "description": "Vorhandene Gruppen und Warteschlangen für dieses Konto auswählen.",
+              "data": {
+                "ring_group": "Rufgruppen",
+                "queues": "Warteschlangen",
+                "conference_group": "Konferenzgruppen",
+                "conference_ring": "Bei Konferenzen klingeln"
+              },
+              "data_description": {
+                "ring_group": "Vorhandene Rufgruppen für dieses Konto auswählen. Leer lassen, wenn es keiner Rufgruppe angehören soll.",
+                "queues": "Vorhandene Warteschlangen auswählen, aus denen dieses Konto Anrufe erhalten soll. Bei Bedarf leer lassen.",
+                "conference_group": "Vorhandene Konferenzgruppen für dieses Konto auswählen. Leer lassen, wenn keine benötigt werden.",
+                "conference_ring": "Dieses Konto klingeln lassen, wenn eine der ausgewählten Konferenzgruppen angerufen wird."
+              }
+            },
+            "identity": {
+              "name": "Ausgehende Anruferkennung",
+              "description": "Rufnummer und Name für ausgehende Anrufe festlegen.",
+              "data": {
+                "outbound_caller_id": "Ausgehende Rufnummer",
+                "outbound_caller_name": "Ausgehender Anrufername",
+                "allow_external_calls": "Kann externe Nummern anrufen"
+              },
+              "data_description": {
+                "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
+                "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
+                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+              }
+            },
+            "settings": {
+              "name": "Kontooptionen",
+              "description": "Erreichbarkeit, automatische Annahme im Browser, Video und Anrufbeantworter einstellen.",
+              "data": {
+                "enabled": "Konto aktivieren",
+                "dnd": "Nicht stören",
+                "video_enabled": "Videoanrufe erlauben",
+                "auto_answer": "Im Browser automatisch annehmen",
+                "send_video": "Eigenes Kamerabild senden",
+                "voicemail_enabled": "Anrufbeantworter"
+              },
+              "data_description": {
+                "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
+                "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
+                "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
+                "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+                "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+                "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
+              }
+            }
           }
         }
       },
@@ -603,16 +806,26 @@
             "number": "Externe Rufnummer",
             "sip_uri": "SIP-Adresse",
             "fallback_destination": "Ziel bei fehlender Bearbeitung",
-            "timeout": "Auf eine Automation warten",
-            "sip_profile": "SIP-Kompatibilitätsprofil",
-            "dahua_audio": "Dahua-Audiokompatibilität"
+            "timeout": "Auf eine Automation warten"
           },
           "data_description": {
             "extension": "Leer lassen, um den Kontakt über seinen Telefonbuchnamen anzurufen.",
             "fallback_destination": "Wenn keine Automation den Anruf bearbeitet, hierhin weiterleiten. Leer lassen, um den Anruf zu beenden.",
-            "timeout": "Sekunden bis zur Ersatzzielwahl, wenn keine Automation den Anruf übernimmt. Dies ist keine Klingeldauer.",
-            "sip_profile": "Auto behält die Geräteerkennung bei. Für eine statisch konfigurierte Dahua-Türstation Dahua auswählen.",
-            "dahua_audio": "Auto verwendet den tatsächlichen User-Agent. Standard schließt Dahua PCM aus; PCM fügt es dem Angebot hinzu. Symmetrisch nutzt den empfangenen Codec auch zum Senden, sofern er dafür ausgehandelt wurde."
+            "timeout": "Sekunden bis zur Ersatzzielwahl, wenn keine Automation den Anruf übernimmt. Dies ist keine Klingeldauer."
+          },
+          "sections": {
+            "compatibility": {
+              "name": "Kompatibilität",
+              "description": "Automatische Erkennung beibehalten, außer dieses Telefon benötigt ein bestimmtes SIP- oder Dahua-Audioprofil.",
+              "data": {
+                "sip_profile": "SIP-Kompatibilitätsprofil",
+                "dahua_audio": "Dahua-Audiokompatibilität"
+              },
+              "data_description": {
+                "sip_profile": "Auto behält die Geräteerkennung bei. Für eine statisch konfigurierte Dahua-Türstation Dahua auswählen.",
+                "dahua_audio": "Auto verwendet den tatsächlichen User-Agent. Standard schließt Dahua PCM aus; PCM fügt es dem Angebot hinzu. Symmetrisch nutzt den empfangenen Codec auch zum Senden, sofern er dafür ausgehandelt wurde."
+              }
+            }
           }
         }
       },
@@ -636,80 +849,121 @@
           "title": "SIP-Trunk",
           "description": "Gib der Leitung einen Namen und wähle aus, ob der Anbieter eine Registrierung verlangt.",
           "data": {
-            "name": "Name",
-            "trunk_enabled": "Diesen Trunk aktivieren",
-            "trunk_register": "Trunk registrieren",
-            "make_default": "Als Standard für ausgehende Anrufe verwenden"
+            "name": "Verbindungsname",
+            "trunk_enabled": "Verbindung aktivieren",
+            "trunk_register": "Beim Anbieter registrieren",
+            "make_default": "Standardverbindung für ausgehende Anrufe"
           },
           "data_description": {
-            "make_default": "Wird verwendet, wenn weder die Anrufaktion noch das anrufende Telefon einen Trunk auswählt. Ein nicht verfügbarer ausgewählter Trunk wird niemals automatisch durch eine andere Leitung ersetzt."
+            "make_default": "Diese Verbindung verwenden, wenn keine Regel eine andere für den ausgehenden Anruf auswählt.",
+            "name": "Name dieser Anbieter- oder Telefonanlagenverbindung in Home Assistant.",
+            "trunk_enabled": "Ausschalten, um die Einstellungen zu behalten, ohne die Verbindung zu verwenden.",
+            "trunk_register": "Aktivieren, wenn der Anbieter eine SIP-Registrierung verlangt. Nur für eine vertrauenswürdige Anlagenverbindung ausschalten."
           }
         },
         "trunk": {
           "title": "Optionaler SIP-Trunk",
           "description": "Home Assistant mit einem Anbieter oder einer Telefonanlage verbinden. Eingehende Anrufe folgen den konfigurierten Regeln und optionalen Automationen.",
           "data": {
-            "trunk_transport": "Trunk-SIP-Transport",
-            "trunk_server": "Trunk-Server",
-            "trunk_port": "Trunk-SIP-Port",
-            "trunk_domain": "Trunk-Domäne",
-            "trunk_username": "Trunk-Benutzername",
-            "trunk_auth_username": "Auth-Benutzername",
-            "trunk_password": "Passwort",
-            "trunk_register_expires": "REGISTER-Ablaufzeit",
-            "trunk_outbound_proxy": "Ausgehender Proxy",
-            "trunk_inbound_default_target": "Eingehendes Ziel",
-            "automation_routing_enabled": "Automatisierungen die Auswahl des eingehenden Ziels erlauben",
-            "trunk_allowed_ips": "Erlaubte eingehende IP-Adressen",
-            "trunk_audio_codecs": "Erlaubte Audiocodecs",
-            "trunk_video_codecs": "Erlaubte Videocodecs",
-            "trunk_outbound_media_address": "IPv4-Medienadresse für ausgehende Anrufe",
-            "trunk_media_nat": "Media NAT traversal",
-            "trunk_did_source": "Called number source",
-            "trunk_did_header": "Custom called-number header",
-            "trunk_did_fixed": "Fixed called number",
-            "trunk_did_fallbacks": "Alternative sources in priority order",
-            "trunk_did_prefix_rules": "Ordered prefix replacements",
-            "trunk_caller_id_policy": "Ausgehende Anruferidentität",
-            "trunk_caller_id": "Anrufernummer des Trunks",
-            "trunk_caller_name": "Anrufername des Trunks",
-            "trunk_inbound_account": "Eingehenden Peer über lokales SIP-Konto authentifizieren"
+            "trunk_server": "Server des Anbieters",
+            "trunk_username": "SIP-Benutzername",
+            "trunk_password": "SIP-Passwort",
+            "trunk_inbound_default_target": "Ziel eingehender Anrufe"
           },
           "data_description": {
-            "trunk_transport": "SIP-Transport von HA zum Anbieter verwendet.",
-            "trunk_server": "Anbieter-Registrar/Proxy-Host.",
-            "trunk_port": "SIP-Port des Anbieters, normalerweise 5060.",
-            "trunk_domain": "Optionaler SIP-Bereich/Domäne. Wenn leer, wird standardmäßig der Trunk-Server verwendet.",
-            "trunk_username": "SIP-Kontobenutzer und Standardbenutzer für eingehende Anforderungs-URI.",
-            "trunk_auth_username": "Digest-Authentifizierungsbenutzername, wenn dieser vom SIP-Benutzernamen abweicht.",
-            "trunk_password": "Digest-Authentifizierungskennwort.",
-            "trunk_register_expires": "REGISTER-Ablauf in Sekunden.",
-            "trunk_outbound_proxy": "Optionaler Proxy-Host oder sip:host:port, der als nächster Signalisierungs-Hop verwendet wird.",
-            "trunk_allowed_ips": "Jede erlaubte Quell-IP oder jedes CIDR-Netz einzeln eingeben. Diese können vom ausgehenden Server abweichen. Ohne Registrierung erforderlich.",
-            "trunk_audio_codecs": "Nur ausgewählte Audiocodecs dürfen für diesen Trunk ausgehandelt werden. Die Auswahlreihenfolge ist keine Präferenz: VoIP Stack wählt das beste gemeinsame Format anhand der gemeldeten Fähigkeiten. Mindestens einen Audiocodec auswählen.",
-            "trunk_video_codecs": "Nur ausgewählte Videocodecs dürfen für diesen Trunk ausgehandelt werden. Eine leere Liste deaktiviert Video auf dieser Leitung. Kompatible Endpunkte und eine aktivierte Videoverbindung sind weiterhin erforderlich.",
-            "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
-            "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-            "trunk_caller_id_policy": "Die Trunk-Identität ersetzt den Anrufer. Die Anruferidentität verwendet die öffentliche Kontonummer, falls konfiguriert. Der Kontobenutzername dient internen Verbindungen zwischen Telefonanlagen. Digest-Zugangsdaten und Contact bleiben getrennt. Weitergeleitete Trunk-Anrufe behalten in den beiden Anrufermodi ihren ursprünglichen From.",
-            "trunk_caller_id": "Allgemeine Nummer nur für die Trunk-Identität. Leer verwendet den Trunk-Benutzernamen. Authentifizierung und Zielnummer bleiben unverändert.",
-            "trunk_caller_name": "Allgemeiner Anzeigename für die Trunk-Identität. Leer verwendet deren Anrufernummer.",
-            "trunk_inbound_account": "Vorhandenes aktiviertes lokales Konto, mit dem eine entfernte Telefonanlage eingehende INVITEs authentifiziert und ihre Anrufer präsentieren darf. Digest ist auch bei bekannter Quell-IP erforderlich. Nur ein aktivierter Trunk pro Konto.",
-            "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
-            "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination."
+            "trunk_server": "Den vom Anbieter angegebenen Hostnamen oder die IP-Adresse eingeben.",
+            "trunk_username": "Benutzernamen des Anbieters eingeben. Bei aktivierter Registrierung ist er erforderlich.",
+            "trunk_password": "Beim Bearbeiten leer lassen, um das gespeicherte Passwort einschließlich Leerzeichen unverändert zu behalten. Eine neue registrierte Verbindung benötigt ein Passwort.",
+            "trunk_inbound_default_target": "Empfänger eingehender Anrufe auswählen, wenn keine Regel ein anderes Ziel festlegt."
           },
           "sections": {
             "advanced": {
-              "name": "Erweiterte Einstellungen",
+              "name": "Erweitert",
               "data": {
-                "trunk_options_interval": "OPTIONS interval (seconds)",
-                "trunk_allow_large_invite_tcp": "TCP für große Einladungen erlauben",
-                "trunk_path_mtu": "Bekannte Pfad-MTU für SIP (Bytes)"
+                "trunk_options_interval": "Intervall der Verbindungsprüfung",
+                "trunk_allow_large_invite_tcp": "TCP für große Rufaufbaunachrichten erlauben",
+                "trunk_path_mtu": "Bekannte Pfad-MTU"
               },
               "data_description": {
-                "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+                "trunk_options_interval": "Sekunden zwischen Verbindungsprüfungen. Mit 0 ausschalten.",
                 "trunk_allow_large_invite_tcp": "Hilfreich, wenn ein Videoanruf beim Aufbau scheitert. Video-Codecbeschreibungen und Authentifizierung können den SIP-INVITE größer als ein IP-Paket machen. Unterstützt der Anbieter TCP, kann die Telefonanlage vor dem ersten Versand TCP wählen, wenn der INVITE nach der Kompaktierung noch groß ist. Die Registrierung bleibt auf UDP. Audio und Video verwenden RTP. Bei deaktivierter Option werden große INVITEs über UDP in IP-Fragmenten gesendet, die manche Netze verwerfen.",
                 "trunk_path_mtu": "Bei unbekannter MTU 0 eingeben, sonst 576 bis 65535 Byte einschließlich IP- und UDP-Headern. Bei kleinerer MTU wird der INVITE früher kompaktiert und bei aktivierter Option früher TCP gewählt. Größere SIP-Nachrichten können über UDP in IP-Fragmenten übertragen werden."
-              }
+              },
+              "description": "Verbindungsprüfungen und große Rufaufbaunachrichten."
+            },
+            "connection": {
+              "name": "Verbindung",
+              "data": {
+                "trunk_transport": "Verbindungstyp",
+                "trunk_port": "Serverport",
+                "trunk_domain": "SIP-Domain",
+                "trunk_auth_username": "Benutzername zur Anmeldung",
+                "trunk_register_expires": "Registrierungsdauer",
+                "trunk_outbound_proxy": "Ausgehender Proxy"
+              },
+              "data_description": {
+                "trunk_transport": "UDP beibehalten, sofern der Anbieter nicht TCP oder TLS vorgibt. Die Erlaubnis für große Rufaufbaunachrichten steht unter Erweitert.",
+                "trunk_port": "Den vom Anbieter angegebenen Port verwenden. Standard ist 5060.",
+                "trunk_domain": "Leer lassen, um die Serveradresse zu verwenden; nur bei abweichender Vorgabe des Anbieters ausfüllen.",
+                "trunk_auth_username": "Leer lassen, um den SIP-Benutzernamen oben zu verwenden; nur bei einem separaten Anmeldenamen ausfüllen.",
+                "trunk_register_expires": "Angeforderte Gültigkeitsdauer in Sekunden. Den Anbieterwert verwenden oder den bisherigen Standard beibehalten.",
+                "trunk_outbound_proxy": "Nur ausfüllen, wenn der Anbieter einen ausgehenden Proxy vorgibt; sonst leer lassen."
+              },
+              "description": "Transport und Anmeldung beim Anbieter."
+            },
+            "incoming": {
+              "name": "Eingehende Anrufe",
+              "data": {
+                "trunk_did_source": "Quelle der angerufenen Nummer",
+                "trunk_did_header": "Benutzerdefinierter Nummern-Header",
+                "trunk_did_fixed": "Feste angerufene Nummer",
+                "trunk_did_fallbacks": "Weitere Nummernquellen",
+                "trunk_did_prefix_rules": "Regeln für Nummernpräfixe",
+                "trunk_inbound_account": "SIP-Konto der anrufenden Anlage",
+                "trunk_allowed_ips": "Vertrauenswürdige eingehende Adressen",
+                "automation_routing_enabled": "Eingehende Anrufe durch Automationen weiterleiten"
+              },
+              "data_description": {
+                "trunk_did_source": "Wo die angerufene Nummer gelesen wird. Standard beibehalten, sofern der Anbieter keine andere Quelle vorgibt.",
+                "trunk_did_header": "Nur bei benutzerdefinierter Quelle: den vom Anbieter angegebenen SIP-Headernamen eingeben.",
+                "trunk_did_fixed": "Nur bei fester Nummernquelle: diese Nummer zum Zuordnen eingehender Anrufe verwenden.",
+                "trunk_did_fallbacks": "Weitere Quellen prüfen, wenn die erste keine Nummer liefert.",
+                "trunk_did_prefix_rules": "Optionale geordnete Paare aus prefix und replacement; nur die erste passende Regel wird angewendet.",
+                "trunk_inbound_account": "Nur für eine Gegenstelle, die sich als vorhandenes SIP-Konto anmeldet; für normale Anbieteranrufe nicht setzen.",
+                "trunk_allowed_ips": "Quell-IP-Adressen oder Netze für Verbindungen ohne Registrierung oder SIP-Konto-Anmeldung. Uneingeschränkte Bereiche werden abgelehnt.",
+                "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen."
+              },
+              "description": "Angerufene Nummern und vertrauenswürdige Verbindungen."
+            },
+            "identity": {
+              "name": "Anruferkennung",
+              "data": {
+                "trunk_caller_id_policy": "Ausgehende Anruferkennung",
+                "trunk_caller_id": "Ausgehende Nummer der Verbindung",
+                "trunk_caller_name": "Ausgehender Name der Verbindung"
+              },
+              "data_description": {
+                "trunk_caller_id_policy": "Nummer und Namen wählen, die der Anbieter sieht. Die Anmeldung bleibt unverändert.",
+                "trunk_caller_id": "Für die Verbindungsidentität verwendet. Leer lassen, um deren SIP-Benutzernamen zu verwenden.",
+                "trunk_caller_name": "Für die Verbindungsidentität verwendet. Leer lassen, um die gewählte Nummer anzuzeigen."
+              },
+              "description": "Dem Anbieter übermittelte Nummer und Name."
+            },
+            "media": {
+              "name": "Medien",
+              "data": {
+                "trunk_media_nat": "Netzwerkadresse für Audio und Video",
+                "trunk_outbound_media_address": "Manuelle Audio- und Videoadresse",
+                "trunk_audio_codecs": "Erlaubte Audioformate",
+                "trunk_video_codecs": "Erlaubte Videoformate"
+              },
+              "data_description": {
+                "trunk_media_nat": "Automatisch nutzt die STUN-Server von Home Assistant. Direkt nutzt geroutete Netze. Manuell nutzt die Adresse unten.",
+                "trunk_outbound_media_address": "Nur im manuellen Modus: die IPv4-Adresse eingeben, die der Anbieter für Audio und Video verwenden soll.",
+                "trunk_audio_codecs": "Vom Anbieter unterstützte Formate auswählen. Mindestens ein Audioformat beibehalten.",
+                "trunk_video_codecs": "Vom Anbieter unterstützte Formate auswählen. Liste für reine Audioanrufe leeren."
+              },
+              "description": "Audio-/Videoformate und Netzwerkadressen."
             }
           }
         }
@@ -734,7 +988,8 @@
         "trunk_inbound_account_invalid": "Ein vorhandenes aktiviertes lokales SIP-Konto wählen.",
         "trunk_inbound_account_in_use": "Dieses Konto ist bereits einem anderen aktivierten Trunk zugeordnet.",
         "advanced_policy_invalid": "Correct the advanced policy values.",
-        "trunk_destination_invalid": "Select a current VoIP Stack destination."
+        "trunk_destination_invalid": "Select a current VoIP Stack destination.",
+        "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen."
       },
       "abort": {
         "reconfigure_successful": "Trunk-Konfiguration aktualisiert."
@@ -751,51 +1006,108 @@
         "user": {
           "title": "Gruppentyp",
           "data": {
-            "kind": "Typ"
+            "kind": "Gruppentyp"
+          },
+          "data_description": {
+            "kind": "Eine Rufgruppe oder Warteschlange wählen. Mitglieder und Einstellungen folgen im nächsten Schritt."
           }
         },
         "group": {
           "title": "Gruppe konfigurieren",
           "description": "Mitglieder zu einer Liste hinzufügen und per Drag-and-drop in die gewünschte Reihenfolge bringen. Die Telefoneinstellungen zeigen die Mitgliedschaft in dieser Gruppe an.",
           "data": {
-            "name": "Name",
-            "extension": "Nebenstelle",
-            "members": "Mitglieder in Reihenfolge",
-            "enabled": "Aktiviert",
-            "keep_empty": "Gruppe auch ohne Mitglieder behalten",
-            "max_waiting": "Maximale Anzahl wartender Anrufer",
-            "max_wait": "Maximale Wartezeit (Sekunden)",
-            "ring_timeout": "Klingeldauer je Versuch (Sekunden)",
-            "no_agent_wait": "Wartezeit ohne Agenten (Sekunden)",
-            "retry_delay": "Pause zwischen Versuchen (Sekunden)",
-            "wrap_up": "Nachbearbeitungszeit nach einem Gespräch (Sekunden)",
-            "fallback": "Ausweichziel",
-            "hold_media": "Wartemusik",
-            "strategy": "Verteilstrategie",
-            "auto_pause_after": "Nach unbeantworteten Anrufversuchen pausieren (0 deaktiviert)",
-            "fallback_full": "Ausweichziel bei voller Warteschlange",
-            "fallback_timeout": "Ausweichziel nach maximaler Wartezeit",
-            "fallback_no_agents": "Ausweichziel ohne verfügbare Agenten",
-            "fallback_disabled": "Ausweichziel bei deaktivierter Warteschlange",
-            "fallback_removed": "Ausweichziel bei entfernter Warteschlange",
-            "overall_timeout": "Maximale Klingeldauer",
-            "step_timeout": "Klingeldauer je Stufe",
-            "clear_hold_media": "Gespeicherte Wartemusik entfernen",
-            "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen"
+            "name": "Gruppenname",
+            "members": "Reihenfolge der Mitglieder"
           },
           "data_description": {
-            "auto_pause_after": "Bei 0 deaktiviert. Mit 3 wird nach drei unbeantworteten Versuchen mit Klingeln pausiert; besetzte oder nicht erreichbare Telefone und Abbrüche zählen nicht.",
-            "fallback": "Telefonbuchziel auswählen oder eine Telefonnummer bzw. SIP-Adresse eingeben. Ohne Angabe wird der Anruf beendet, sofern kein spezielles Ausweichziel festgelegt ist.",
-            "ring_timeout": "Zeit in Sekunden bis zur Aktion bei Nichtannahme, wenn keine übergeordnete Klingeldauer übernommen wird. 0 bedeutet unbegrenzt. Das Ausweichziel bei Nichtannahme lässt sich unabhängig konfigurieren. Die maximale Wartezeit der Warteschlange begrenzt weiterhin die Gesamtdauer.",
-            "max_wait": "Gesamte Wartezeit einschließlich Klingeln und Pausen zwischen Versuchen. Der letzte Versuch kann kürzer sein, um diese Grenze einzuhalten. Null bedeutet unbegrenzt.",
-            "retry_delay": "Pause vor dem nächsten Versuch für denselben wartenden Anruf. Eine geänderte Agentenverfügbarkeit kann eine frühere Prüfung auslösen.",
-            "fallback_timeout": "Ziel nach Ablauf der maximalen Wartezeit. Ein Mailboxziel zeichnet direkt auf; ein Telefonziel verwendet die normalen Klingelregeln dieses Telefons. Leer verwendet das gemeinsame Ausweichziel.",
-            "members": "Telefonkonten auswählen. Eine Rufgruppe akzeptiert zusätzlich Telefonbuchziele, Telefonnummern oder SIP-Adressen. Nicht verfügbare gespeicherte Mitglieder lassen sich entfernen oder in derselben Zeile ersetzen.",
-            "strategy": "Beim parallelen Klingeln werden alle verfügbaren Mitglieder gleichzeitig angerufen. Beim sequenziellen Klingeln werden die Mitglieder in der Listenreihenfolge angerufen. Die Warteschlange verteilt Anrufe entsprechend ihrer gewählten Strategie und verwendet dieselbe Reihenfolge.",
-            "overall_timeout": "Zeit in Sekunden bis zur Aktion bei Nichtannahme, wenn keine übergeordnete Klingeldauer übernommen wird. 0 bedeutet unbegrenzt. Das Ausweichziel bei Nichtannahme lässt sich unabhängig konfigurieren.",
-            "step_timeout": "Maximale Zeit, bevor zum nächsten Mitglied oder zur nächsten Prioritätsstufe gewechselt wird. Der Standardwert beträgt 15 Sekunden und darf die maximale Klingeldauer nicht überschreiten.",
-            "hold_media": "Audiodatei aus den Home-Assistant-Medien für wartende Anrufer auswählen.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited."
+            "members": "Konten auswählen und durch Ziehen anordnen. Rufgruppen erlauben auch Kontakte, Rufnummern und SIP-Adressen.",
+            "name": "Name im Telefonbuch, über den diese Gruppe angerufen werden kann."
+          },
+          "sections": {
+            "settings": {
+              "name": "Gruppeneinstellungen",
+              "data": {
+                "extension": "Nebenstelle",
+                "enabled": "Aktiviert",
+                "keep_empty": "Leere Gruppe behalten"
+              },
+              "data_description": {
+                "extension": "Optionale Rufnummer der Gruppe mit bis zu 32 Ziffern. Führende Nullen bleiben erhalten.",
+                "enabled": "Dieser Gruppe erlauben, Anrufe zu empfangen.",
+                "keep_empty": "Die Gruppe auch nach dem Entfernen des letzten Mitglieds in der Konfiguration behalten."
+              },
+              "description": "Nebenstelle, Aktivierung und Beibehalten einer leeren Gruppe festlegen."
+            },
+            "ringing": {
+              "name": "Klingeln und Zeitvorgaben",
+              "data": {
+                "strategy": "Anrufverteilung",
+                "inherit_ringing_timeout": "Klingelzeit der Telefonanlage verwenden",
+                "overall_timeout": "Gesamte Klingeldauer",
+                "ring_timeout": "Klingelzeit je Versuch",
+                "step_timeout": "Klingelzeit je Schritt",
+                "retry_delay": "Pause vor erneutem Versuch",
+                "no_agent_wait": "Wartezeit ohne Mitarbeiter",
+                "wrap_up": "Pause nach einem Gespräch",
+                "auto_pause_after": "Unbeantwortete Versuche vor Pause"
+              },
+              "data_description": {
+                "strategy": "Festlegen, welche Mitglieder gemeinsam klingeln oder wer den nächsten Anrufversuch erhält.",
+                "inherit_ringing_timeout": "Die maximale Klingelzeit der Telefonanlage verwenden. Ausschalten, um für diese Gruppe einen eigenen Wert festzulegen.",
+                "overall_timeout": "Gesamte Klingelzeit der Rufgruppe. 0 hebt diese Grenze auf.",
+                "ring_timeout": "Dauer eines Klingelversuchs in der Warteschlange. 0 hebt diese Grenze auf; die maximale Wartezeit gilt weiterhin.",
+                "step_timeout": "Klingelzeit bis zum nächsten Mitglied oder Schritt. Die eingestellte Gesamtgrenze gilt weiterhin.",
+                "retry_delay": "Pause vor einem weiteren Versuch für den wartenden Anruf. Eine geänderte Verfügbarkeit kann eine frühere Prüfung auslösen.",
+                "no_agent_wait": "Auf einen verfügbaren Mitarbeiter warten, bevor das Ausweichziel ohne Mitarbeiter verwendet wird. 0 reagiert sofort, wenn keiner verfügbar ist.",
+                "wrap_up": "Pause nach einem Gespräch, bevor ein Mitarbeiter den nächsten Anruf aus der Warteschlange erhält. 0 macht ihn sofort verfügbar.",
+                "auto_pause_after": "Mitarbeiter nach dieser Zahl unbeantworteter Klingelversuche pausieren. 0 deaktiviert dies; besetzte, nicht erreichbare und abgebrochene Anrufe zählen nicht."
+              },
+              "description": "Festlegen, wie Mitglieder klingeln, wie lange gewartet wird und welche Pausen zwischen Versuchen gelten."
+            },
+            "capacity": {
+              "name": "Warteschlangenbegrenzungen",
+              "data": {
+                "max_waiting": "Maximal wartende Anrufe",
+                "max_wait": "Maximale Wartezeit"
+              },
+              "data_description": {
+                "max_waiting": "Wie viele Anrufe in dieser Warteschlange warten können.",
+                "max_wait": "Maximale gesamte Wartezeit einschließlich Klingeln und Pausen. 0 hebt die Grenze auf."
+              },
+              "description": "Die maximale Zahl wartender Anrufe und die maximale Wartezeit festlegen."
+            },
+            "fallbacks": {
+              "name": "Ausweichziele",
+              "data": {
+                "fallback": "Gemeinsames Ausweichziel",
+                "fallback_full": "Ausweichziel bei voller Warteschlange",
+                "fallback_timeout": "Ausweichziel nach maximaler Wartezeit",
+                "fallback_no_agents": "Ausweichziel ohne Mitarbeiter",
+                "fallback_disabled": "Ausweichziel bei deaktivierter Warteschlange",
+                "fallback_removed": "Ausweichziel bei entfernter Warteschlange"
+              },
+              "data_description": {
+                "fallback": "Ziel, wenn die Gruppe den Anruf nicht verbinden kann und kein spezielles Ausweichziel gilt. Leer beendet den Anruf.",
+                "fallback_full": "Ziel, wenn die Warteschlange keine weiteren Anrufer aufnehmen kann. Leer verwendet das gemeinsame Ausweichziel.",
+                "fallback_timeout": "Ziel nach Ablauf der maximalen Wartezeit. Leer verwendet das gemeinsame Ausweichziel.",
+                "fallback_no_agents": "Ziel, wenn nach der Wartezeit ohne Mitarbeiter weiterhin niemand verfügbar ist. Leer verwendet das gemeinsame Ausweichziel.",
+                "fallback_disabled": "Ziel, wenn die Warteschlange deaktiviert wird. Leer verwendet das gemeinsame Ausweichziel.",
+                "fallback_removed": "Ziel für wartende Anrufer, wenn die Warteschlange entfernt wird. Leer verwendet das gemeinsame Ausweichziel."
+              },
+              "description": "Festlegen, wohin Anrufe weitergeleitet werden, wenn die Gruppe nicht antworten kann."
+            },
+            "hold_audio": {
+              "name": "Wartemusik",
+              "data": {
+                "hold_media": "Wartemusik",
+                "clear_hold_media": "Gespeicherte Wartemusik entfernen"
+              },
+              "data_description": {
+                "hold_media": "Audio auswählen, das wartende Anrufer in dieser Warteschlange hören.",
+                "clear_hold_media": "Die Audioauswahl dieser Warteschlange löschen. Die Mediendatei wird nicht gelöscht."
+              },
+              "description": "Audio für wartende Anrufer auswählen oder entfernen."
+            }
           }
         }
       },
@@ -840,15 +1152,15 @@
       }
     },
     "physical_phone": {
-      "entry_type": "Konfiguration des physischen Telefons",
+      "entry_type": "Physisches SIP-Telefon",
       "initiate_flow": {
         "user": "Add physical phone",
-        "reconfigure": "Physisches Telefon konfigurieren"
+        "reconfigure": "Physisches Telefon einrichten"
       },
-      "title": "Physical SIP phone",
+      "title": "Physisches SIP-Telefon",
       "step": {
         "user": {
-          "title": "Physical phone",
+          "title": "Physisches SIP-Telefon",
           "description": "Telefonmodell auswählen. Das erste SIP-Konto kann jetzt oder später zugeordnet werden.",
           "data": {
             "name": "Name",
@@ -926,40 +1238,97 @@
           }
         },
         "account": {
-          "title": "Create SIP account for this line",
+          "title": "SIP-Konto",
           "description": "Use the existing PBX account editor. The new account stays in this draft until the complete physical phone configuration is confirmed.",
           "data": {
-            "name": "Name",
+            "name": "Kontoname",
             "extension": "Nebenstelle",
             "username": "SIP-Benutzername",
             "password": "SIP-Passwort",
-            "enabled": "Aktiviert",
-            "dnd": "Bitte nicht stören",
-            "ring_group": "Rufgruppen",
-            "conference_group": "Konferenzgruppe",
-            "conference_ring": "Bei Telefonkonferenzen klingeln",
-            "video_enabled": "Videoverhandlung zulassen",
-            "voicemail_enabled": "Mailbox aktivieren",
-            "physical_bindings": "Zugeordnete physische Telefone",
-            "auto_answer": "Automatische Rufannahme im Browser",
-            "send_video": "Video aus dem Browser senden",
-            "queues": "Warteschlangen",
-            "ringing_timeout": "No-answer ringing limit",
-            "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
-            "forward_route": "Immer",
-            "busy_route": "Wenn besetzt",
-            "unavailable_route": "Wenn nicht verfügbar",
-            "no_answer_route": "Wenn niemand antwortet"
+            "physical_bindings": "Physische Telefone"
           },
           "data_description": {
-            "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
-            "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
+            "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
+            "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
+            "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
+            "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
+            "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+          },
+          "sections": {
+            "routing": {
+              "name": "Eingehende Anrufe",
+              "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
+              "data": {
+                "forward_route": "Immer",
+                "busy_route": "Bei besetzt",
+                "unavailable_route": "Bei Nichterreichbarkeit",
+                "no_answer_route": "Bei keiner Antwort",
+                "ringing_timeout": "Klingeldauer",
+                "inherit_ringing_timeout": "Klingeldauer der Telefonanlage nutzen"
+              },
+              "data_description": {
+                "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
+                "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
+                "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
+                "inherit_ringing_timeout": "Die Klingeldauer der Telefonanlage verwenden. Ausschalten, um sie für dieses Konto festzulegen. Eine Angabe für den einzelnen Anruf hat Vorrang."
+              }
+            },
+            "membership": {
+              "name": "Gruppen und Warteschlangen",
+              "description": "Vorhandene Gruppen und Warteschlangen für dieses Konto auswählen.",
+              "data": {
+                "ring_group": "Rufgruppen",
+                "queues": "Warteschlangen",
+                "conference_group": "Konferenzgruppen",
+                "conference_ring": "Bei Konferenzen klingeln"
+              },
+              "data_description": {
+                "ring_group": "Vorhandene Rufgruppen für dieses Konto auswählen. Leer lassen, wenn es keiner Rufgruppe angehören soll.",
+                "queues": "Vorhandene Warteschlangen auswählen, aus denen dieses Konto Anrufe erhalten soll. Bei Bedarf leer lassen.",
+                "conference_group": "Vorhandene Konferenzgruppen für dieses Konto auswählen. Leer lassen, wenn keine benötigt werden.",
+                "conference_ring": "Dieses Konto klingeln lassen, wenn eine der ausgewählten Konferenzgruppen angerufen wird."
+              }
+            },
+            "identity": {
+              "name": "Ausgehende Anruferkennung",
+              "description": "Rufnummer und Name für ausgehende Anrufe festlegen.",
+              "data": {
+                "outbound_caller_id": "Ausgehende Rufnummer",
+                "outbound_caller_name": "Ausgehender Anrufername",
+                "allow_external_calls": "Kann externe Nummern anrufen"
+              },
+              "data_description": {
+                "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
+                "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
+                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+              }
+            },
+            "settings": {
+              "name": "Kontooptionen",
+              "description": "Erreichbarkeit, automatische Annahme im Browser, Video und Anrufbeantworter einstellen.",
+              "data": {
+                "enabled": "Konto aktivieren",
+                "dnd": "Nicht stören",
+                "video_enabled": "Videoanrufe erlauben",
+                "auto_answer": "Im Browser automatisch annehmen",
+                "send_video": "Eigenes Kamerabild senden",
+                "voicemail_enabled": "Anrufbeantworter"
+              },
+              "data_description": {
+                "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
+                "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
+                "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
+                "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+                "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+                "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
+              }
+            }
           }
         },
         "reconfigure": {
-          "title": "Configure physical phone",
+          "title": "Physisches SIP-Telefon",
           "menu_options": {
             "user": "Telefoneinstellungen und Modell",
             "bindings": "Lines and key properties"
@@ -1842,9 +2211,6 @@
       },
       "service_enabled": {
         "name": "Enabled"
-      },
-      "phone_endpoint_external_call_access": {
-        "name": "Externe Anrufe"
       }
     },
     "text": {
@@ -2545,7 +2911,7 @@
   "services": {
     "set_phone_memberships": {
       "name": "Gruppenmitgliedschaften eines Telefons festlegen",
-      "description": "Ändert die Rufgruppen- und Warteschlangenzugehörigkeit eines Telefons sowie die Mitgliedschaft in vorhandenen Durchsagegruppen. Für Durchsagegruppen sind Administratorrechte erforderlich.",
+      "description": "Rufgruppen, Warteschlangen oder vorhandene Durchsagegruppen dieses Kontos ändern. Durchsagegruppen erfordern Administratorrechte.",
       "fields": {
         "phone": {
           "name": "Telefon"
@@ -2555,20 +2921,20 @@
         },
         "value": {
           "name": "Gruppen",
-          "description": "Gruppen des ausgewählten Typs auswählen. Bei leerer Auswahl wird dieses Konto aus allen Gruppen dieses Typs entfernt."
+          "description": "Gruppen des gewählten Typs auswählen. Eine leere Auswahl entfernt dieses Konto aus diesem Gruppentyp."
         }
       }
     },
     "set_phone_queues": {
       "name": "Warteschlangen eines Telefons festlegen",
-      "description": "Native Warteschlangen für dieses SIP-Konto auswählen.",
+      "description": "Warteschlangen für dieses SIP-Konto wählen.",
       "fields": {
         "phone": {
           "name": "Telefon"
         },
         "queues": {
           "name": "Warteschlangen",
-          "description": "Warteschlangen für dieses Konto auswählen. Auswahl aufheben, um das Konto aus allen Warteschlangen zu entfernen."
+          "description": "Warteschlangen für dieses Konto wählen. Eine leere Auswahl verlässt alle Warteschlangen."
         }
       }
     },
@@ -2664,7 +3030,7 @@
         },
         "ring_timeout": {
           "name": "Klingeldauer pro Versuch",
-          "description": "Sekunden pro Rufversuch; 0 hebt diese Begrenzung auf und YAML null übernimmt den Wert der Telefonanlage. Die maximale Wartezeit der Warteschlange gilt weiterhin. Weglassen, um den gespeicherten Wert beizubehalten."
+          "description": "Sekunden pro Versuch. Null Sekunden bedeutet unbegrenzt; YAML null übernimmt die PBX-Regel. Die maximale Wartezeit der Warteschlange gilt weiterhin. Ohne Angabe bleibt der aktuelle Wert."
         },
         "no_agent_wait": {
           "name": "Wartezeit ohne Agenten"
@@ -2679,7 +3045,8 @@
           "name": "Ausweichziel"
         },
         "hold_media": {
-          "name": "Wartemusik"
+          "name": "Wartemusik",
+          "description": "Audio für wartende Anrufer. Für die aktuelle Auswahl leer lassen."
         },
         "strategy": {
           "name": "Verteilstrategie"
@@ -2707,6 +3074,28 @@
         "fallback_removed": {
           "name": "Ausweichziel bei entfernter Warteschlange",
           "description": "Ersetzt für diesen Fall das allgemeine Ausweichziel. Ein leeres Feld übernimmt das allgemeine Ziel."
+        }
+      },
+      "sections": {
+        "settings": {
+          "name": "Einstellungen",
+          "description": "Dieses Ziel aktivieren oder deaktivieren. Ausgelassene Werte bleiben unverändert."
+        },
+        "ringing": {
+          "name": "Klingeln",
+          "description": "Verteilung, Klingelzeiten und Pausen zwischen Versuchen."
+        },
+        "capacity": {
+          "name": "Kapazität",
+          "description": "Anzahl wartender Anrufer und gesamte Wartezeit begrenzen."
+        },
+        "fallbacks": {
+          "name": "Ausweichziele",
+          "description": "Ziele für Anrufer wählen, die die Warteschlange nicht bedienen kann."
+        },
+        "hold_audio": {
+          "name": "Wartemusik",
+          "description": "Audio für wartende Anrufer. Für die aktuelle Auswahl leer lassen."
         }
       }
     },
@@ -2736,13 +3125,23 @@
         },
         "answer_timeout": {
           "name": "Zeitfenster zur Rufannahme",
-          "description": "Optional per-recipient ringing limit. Omit to inherit the account and PBX; zero is unlimited. The separate total announcement limit still applies."
+          "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
         },
         "timeout": {
           "name": "Maximale Gesamtdauer"
         },
         "wait": {
           "name": "Auf das Ende warten"
+        }
+      },
+      "sections": {
+        "speech": {
+          "name": "Sprachausgabe",
+          "description": "Optionale Sprache und Einstellungen des gewählten TTS-Anbieters."
+        },
+        "timing": {
+          "name": "Zeitgrenzen",
+          "description": "Optionale Grenzen für Klingeln und Abschluss dieser Aktion."
         }
       }
     },
@@ -2760,8 +3159,8 @@
       "description": "Nimmt den klingelnden Anruf am ausgewählten Telefon an. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Optionales Telefon aus Home Assistant oder ESPHome."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "send_video": {
           "name": "Video senden",
@@ -2769,25 +3168,21 @@
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Bei mehreren klingelnden Anrufen eine bestimmte Anruf-ID auswählen."
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "accept_video": {
           "name": "Video annehmen",
           "description": "Angebotenes Video auf einem Browsertelefon annehmen. Für reine Audioanrufe deaktivieren. Die Einstellung der eigenen Kamera bleibt davon unabhängig."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -2796,15 +3191,16 @@
       "description": "Lehnt den klingelnden Anruf am ausgewählten Telefon ab. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Optionales Telefon aus Home Assistant oder ESPHome."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "line_id": {
           "name": "Leitung des Tischtelefons",
           "description": "Optionaler konfigurierter Leitungsplatz bei Auswahl eines verwalteten SIP-Telefons."
         },
         "call_id": {
-          "name": "Anruf-ID"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "status": {
           "name": "SIP-Status"
@@ -2815,23 +3211,19 @@
         "decline_reason": {
           "name": "Begründung der Automation"
         },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
-        },
         "media_client_id": {
           "name": "Browserdokument",
           "description": "Identität des Browserdokuments. Wenn angegeben, wird nur das ausstehende Angebot dieses Dokuments abgelehnt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -2853,7 +3245,7 @@
         },
         "answer_timeout": {
           "name": "Auf Antwort warten",
-          "description": "Optional ringing limit for the initial Automation-originated destination. Omit to inherit the account and PBX policy; 0 is unlimited. A later forwarding action selects its own destination budget. A final SIP answer ends ringing before media preparation."
+          "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
         },
         "destination": {
           "name": "Ziel",
@@ -2872,9 +3264,9 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
         }
       }
     },
@@ -2883,8 +3275,8 @@
       "description": "Leitet den aktuellen klingelnden oder bereits angenommenen Anruf an ein anderes Ziel weiter.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Optional das Home-Assistant-Telefon, zu dem der Anruf gehört."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "destination": {
           "name": "Ziel",
@@ -2899,11 +3291,8 @@
           "description": "Optionale Leitung für eine externe Weiterleitung. Ohne Auswahl bleibt der Trunk des Anrufs oder die bevorzugte Leitung des Telefons erhalten."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Wird von nativen VoIP-Auslösern automatisch angegeben. Nur bei älteren Automationen eintragen, die den Anruf ausdrücklich auswählen."
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "expected_state": {
           "name": "Erwarteter Status"
@@ -2913,7 +3302,7 @@
         },
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
-          "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+          "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
         },
         "use_collected_digits": {
           "name": "Gesammelte Ziffern verwenden",
@@ -2925,9 +3314,13 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -2940,30 +3333,26 @@
           "description": "Telefonbuchname, Nebenstelle oder SIP-Adresse für die Vermittlung."
         },
         "device_id": {
-          "name": "Telefon",
-          "description": "Optional das lokale Telefon, wenn ein Anruf explizit ausgewählt wird."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Nur erforderlich, wenn kein nativer VoIP-Anrufauslöser verwendet wird."
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "replaces_call_id": {
           "name": "Anruf-ID des Rückfragegesprächs",
           "description": "Verwendet das bestehende Rückfragegespräch zum Vermitteln mit Rückfrage."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -2972,7 +3361,8 @@
       "description": "Setzt ein Zeitlimit für den Rufaufbau oder das Klingeln. Der Ablauf löst ein Automationsereignis aus. Eine Weiterleitung erfolgt erst durch eine entsprechende Automation.",
       "fields": {
         "call_id": {
-          "name": "Anruf-ID"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "phase": {
           "name": "Anrufphase"
@@ -2988,20 +3378,12 @@
         "expected_sequence": {
           "name": "Erwartete Sequenznummer",
           "description": "Optionale Absicherung gegen veraltete Automationsaktionen. Den Wert aus dem Anrufereignis übernehmen."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3010,21 +3392,14 @@
       "description": "Hebt ein zuvor gesetztes Zeitlimit auf. Der Anruf läuft weiter.",
       "fields": {
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3034,7 +3409,7 @@
       "fields": {
         "call_id": {
           "name": "Anruf-ID",
-          "description": "SIP-Call-ID des wartenden Anrufs aus dem Ereignis route_requested der Ereignisentität."
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "action": {
           "name": "Aktion"
@@ -3057,25 +3432,17 @@
         },
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
-          "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+          "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
         },
         "trunk_id": {
           "name": "Abgehender SIP-Trunk",
           "description": "Optionale konfigurierte abgehende Leitung für dieses Ziel."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3088,7 +3455,8 @@
           "description": "Telefonbuchname, Gruppe, Nebenstelle, registriertes Telefon, Assist-Nebenstelle, SIP-URI oder erreichbare Rufnummer."
         },
         "call_id": {
-          "name": "Anruf-ID"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "expected_state": {
           "name": "Erwarteter Status"
@@ -3102,21 +3470,17 @@
         },
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
-          "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Beim Start dieses Befehls erfasste Anrufgeneration. Befehle für einen früheren Anrufzustand werden abgewiesen."
-        },
-        "dial_id": {
-          "name": "Anrufversuch",
-          "description": "Beim Start dieses Befehls erfasster Anrufversuch. Ein verspäteter Befehl kann keinen nachfolgenden Versuch beeinflussen."
+          "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3125,25 +3489,22 @@
       "description": "Beendet den Anruf am ausgewählten Telefon. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Optionales Telefon aus Home Assistant oder ESPHome."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "line_id": {
           "name": "Leitung des Tischtelefons",
           "description": "Optionaler konfigurierter Leitungsplatz bei Auswahl eines verwalteten SIP-Telefons."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Optionale erweiterte Auswahl in Verbindung mit call_id. Ein einzelner ausgehender Anruf einer Automation wird automatisch ausgewählt."
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3238,8 +3599,30 @@
           "description": "Lässt diesen Kontakt klingeln, wenn ein anderer Teilnehmer die Konferenz seiner Gruppe startet. Bei ausgeschalteter Option kann der Kontakt der Konferenz weiterhin manuell beitreten."
         },
         "ring_group": {
-          "name": "Optionale Rufgruppen",
-          "description": "Fügt dieses öffentliche Ziel den nativen Rufgruppen hinzu. Die Gruppenverwaltung verwaltet die gespeicherten Mitglieder und deren Reihenfolge."
+          "name": "Rufgruppen",
+          "description": "Dieses Ziel zu vorhandenen Rufgruppen hinzufügen. Die Reihenfolge der Mitglieder bleibt im Gruppeneditor verwaltet."
+        }
+      },
+      "sections": {
+        "automation": {
+          "name": "Automation",
+          "description": "Ausweichziel und Wartezeit für einen Automationskontakt."
+        },
+        "connection": {
+          "name": "Verbindung",
+          "description": "Direkte SIP-Adresse und Verbindung. Für die normale Telefonbuchroute leer lassen."
+        },
+        "compatibility": {
+          "name": "Kompatibilität",
+          "description": "Automatische Erkennung beibehalten, außer dieses Telefon benötigt ein bestimmtes SIP- oder Dahua-Audioprofil."
+        },
+        "membership": {
+          "name": "Gruppenzugehörigkeit",
+          "description": "Vorhandene Gruppen wählen und festlegen, ob dieses Ziel beim Konferenzstart klingelt."
+        },
+        "media": {
+          "name": "Medien",
+          "description": "Manuelle Audioformate und Paketgrenzen. Für automatische Aushandlung leer lassen."
         }
       }
     },
@@ -3254,7 +3637,7 @@
     },
     "set_contacts": {
       "name": "Telefonbuchkontakte festlegen",
-      "description": "Ersetzt manuelle Kontakte über den administrativen JSON-Import. Explizite Felder `ring_group` aktualisieren die native Rufgruppenmitgliedschaft.",
+      "description": "Manuelle Kontakte per JSON-Import für Administratoren ersetzen. Ausdrückliche ring_group-Felder aktualisieren dieselben nativen Gruppen.",
       "fields": {
         "roster_json": {
           "name": "Telefonbuch im JSON-Format"
@@ -3270,8 +3653,8 @@
       "description": "Gibt das aktuelle zentrale JSON-Telefonbuch ausschließlich an den Administrator zurück."
     },
     "push_phonebook": {
-      "name": "Refresh phone directory",
-      "description": "Refresh the canonical Home Assistant phone directory and request an LDAP refresh on configured phones."
+      "name": "Telefonbuch aktualisieren",
+      "description": "Das gemeinsame Home-Assistant-Telefonbuch aktualisieren und eine LDAP-Aktualisierung auf konfigurierten physischen Telefonen anfordern."
     },
     "set_external_call_access": {
       "name": "Zugriff auf externe Anrufe festlegen",
@@ -3325,11 +3708,8 @@
           "name": "Video senden"
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Wendet die Kameraeinstellung nur auf diese Generation des ausgewählten Anrufs an."
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "media_client_id": {
           "name": "Browserdokument",
@@ -3337,8 +3717,9 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Erweiterte Anrufauswahl"
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3367,21 +3748,27 @@
         },
         "ringing_timeout": {
           "name": "Klingeldauer bis zur Aktion",
-          "description": "Seconds before the no-answer action. Zero is unlimited. Use YAML null to inherit the PBX setting; omit the field to keep the current value."
+          "description": "Sekunden bis zur Aktion bei Nichtannahme. Null Sekunden bedeutet unbegrenzt; YAML null übernimmt die PBX-Regel. Ohne Angabe bleibt der aktuelle Wert."
         },
         "no_answer_action": {
           "name": "Wenn niemand abnimmt",
-          "description": "Independent fallback: none, hangup, forward or voicemail. none clears the explicit fallback; expiration then ends with no_answer."
+          "description": "Keine Regel, Auflegen, Weiterleiten oder Mailbox wählen. Keine Regel entfernt das ausdrückliche Ausweichziel; nach Ablauf endet der Anruf mit no_answer."
         },
         "no_answer_to": {
           "name": "Ziel bei ausbleibender Antwort",
           "description": "Zum Weiterleiten sind ein Telefonbuchziel oder eine SIP-URI erforderlich. Für die Voicemail einen Telefonnamen oder eine Nebenstelle auswählen. Ein leeres Feld verwendet die Mailbox dieses Telefons."
         }
+      },
+      "sections": {
+        "routing": {
+          "name": "Weiterleitung",
+          "description": "Weiterleitungsregeln für künftige Anrufe. Ausgelassene Felder bleiben unverändert."
+        }
       }
     },
     "set_account_settings": {
       "name": "Kontoeinstellungen konfigurieren",
-      "description": "Legt dauerhafte Kontoeinstellungen fest. Änderungen an Rufgruppenmitgliedschaften aktualisieren dieselben nativen Gruppendatensätze wie der Gruppen-Editor.",
+      "description": "Gespeicherte Kontoeinstellungen ändern. Rufgruppen werden in denselben nativen Gruppen wie im Gruppeneditor aktualisiert.",
       "fields": {
         "device_id": {
           "name": "Telefon",
@@ -3393,7 +3780,7 @@
         },
         "ring_group": {
           "name": "Rufgruppen",
-          "description": "Rufgruppen, denen dieses Konto zugeordnet ist. Die Gruppen-Editoren verwalten die gespeicherten Mitgliederlisten und deren Reihenfolge."
+          "description": "Rufgruppen dieses Kontos. Es sind dieselben Gruppen wie im nativen Gruppeneditor."
         },
         "conference_group": {
           "name": "Konferenzgruppe",
@@ -3412,11 +3799,8 @@
           "description": "Speichert die Kameraeinstellung des Telefons und wendet sie bei einem laufenden Anruf auf den zuständigen Browser an."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Wendet die Kameraeinstellung nur auf diese Generation des ausgewählten Anrufs an."
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "media_client_id": {
           "name": "Browserdokument",
@@ -3424,8 +3808,9 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Erweiterte Anrufauswahl"
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3466,6 +3851,16 @@
         "ring_group": {
           "name": "Optionale Rufgruppen",
           "description": "Fügt das registrierte SIP-Konto einer oder mehreren Rufgruppen hinzu. Mehrere Gruppennamen durch Kommas trennen."
+        }
+      },
+      "sections": {
+        "settings": {
+          "name": "Einstellungen",
+          "description": "Das Konto aktivieren oder das Ersetzen eines vorhandenen Benutzernamens ausdrücklich erlauben."
+        },
+        "membership": {
+          "name": "Gruppenzugehörigkeit",
+          "description": "Vorhandene Gruppen wählen und festlegen, ob dieses Ziel beim Konferenzstart klingelt."
         }
       }
     },
@@ -3535,21 +3930,17 @@
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Optionale erweiterte Anrufauswahl. Native Auslöser und ein einzelner ausgehender Automationsanruf wählen ihren jeweiligen Anruf automatisch."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Nur bei einer expliziten call_id erforderlich. Die von der Aktion \"Anruf\" zurückgegebene Generation verwenden."
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "device_id": {
-          "name": "Telefon für die manuelle Ausführung",
-          "description": "Beim manuellen Testen das Telefon mit dem Automationsanruf auswählen."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3576,21 +3967,25 @@
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Optionale erweiterte Auswahl bei mehreren Anrufen. Native Auslöser und ein einzelner ausgehender Automationsanruf wählen ihren jeweiligen Anruf automatisch."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Nur bei einer ausdrücklich angegebenen Anruf-ID erforderlich. Native Auslöser und ein einzelner ausgehender Automationsanruf liefern den Wert automatisch."
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "device_id": {
-          "name": "Telefon für die manuelle Ausführung",
-          "description": "Das Telefon mit dem Automationsanruf auswählen, wenn diese Aktion ohne VoIP-Auslöser getestet wird."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "speech": {
+          "name": "Sprachausgabe",
+          "description": "Optionale Sprache und Einstellungen des gewählten TTS-Anbieters."
+        },
+        "timing": {
+          "name": "Zeitgrenzen",
+          "description": "Optionale Grenzen für Klingeln und Abschluss dieser Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3603,60 +3998,58 @@
           "description": "Wartezeit bis zur nächsten Aktion ohne Rufannahme, in Sekunden von 1 bis 3600. Standardwert ist 60. Für die Rufumleitung des Anbieters bei ausbleibender Antwort muss diese Wartezeit länger als dessen Umleitungsfrist sein."
         },
         "device_id": {
-          "name": "Telefon für die manuelle Ausführung",
-          "description": "Nur außerhalb eines nativen VoIP-Auslösers erforderlich. Am Telefon muss ein unbeantworteter Anruf vorliegen, für den ein Automationskontakt zuständig ist."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Für ältere Aktionen außerhalb eines nativen VoIP-Auslösers."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
     "wait_for_dtmf": {
       "name": "Auf Tasteneingabe warten",
-      "description": "Wartet bei diesem Automationsanruf auf Ziffern des Anrufers. Die folgende Bedingung kann die empfangenen Ziffern auswerten oder prüfen, ob die Wartezeit abgelaufen ist.",
+      "description": "Sammelt die Ziffern des Anrufers. Eine Pause von 3 Sekunden beendet die Eingabe; # ist nicht nötig. Danach Tasteneingabe der anrufenden Person stimmt überein mit Zifferneingabe abgeschlossen oder Anruf weiterleiten mit gesammelten Ziffern verwenden. Keine Vorlage oder Antwortvariable nötig.",
       "fields": {
         "timeout": {
-          "name": "Auf Ziffern warten",
-          "description": "Wartezeit nach der Rufannahme in Sekunden. Standardwert ist 10 Sekunden."
+          "name": "Gesamte Wartezeit",
+          "description": "Maximale Wartezeit nach der Annahme, einschließlich Ziffernpausen. Ohne Angabe gilt die PBX-Grenze für die Tastatureingabe."
         },
         "max_digits": {
-          "name": "Anzahl der Ziffern",
-          "description": "Beendet die Eingabe nach dieser Anzahl von Ziffern. Standardwert ist eine Ziffer."
+          "name": "Maximale Ziffernzahl",
+          "description": "Beendet die Eingabe nach dieser Ziffernzahl. Standard ist 32; eine Pause kann sie früher beenden."
         },
         "terminator": {
-          "name": "Taste zum Beenden der Eingabe",
-          "description": "Standardmäßig #. Ein leeres Feld deaktiviert die Abschlusstaste."
+          "name": "Optionale Abschlusstaste",
+          "description": "Optional # oder * zum sofortigen Abschluss wählen. Standardmäßig leer. Unabhängig von der Pause zwischen Ziffern; die Taste gehört nicht zu den gesammelten Ziffern."
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Für ältere Aktionen außerhalb eines nativen Anrufauslösers."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "device_id": {
-          "name": "Telefon für die manuelle Ausführung",
-          "description": "Das Telefon mit dem Automationsanruf auswählen, wenn diese Aktion ohne VoIP-Auslöser getestet wird."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "inter_digit_timeout": {
-          "name": "Time between digits",
-          "description": "Optional seconds to wait after each digit. A gap returns the digits collected so far with timeout status. The total wait limit still applies."
+          "name": "Pause zwischen Ziffern",
+          "description": "Nach der ersten Ziffer beendet diese Pause die gesammelte Eingabe. Standard ist 3 Sekunden. Keine Abschlusstaste nötig; die gesamte Wartezeit gilt weiterhin."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3738,19 +4131,18 @@
           "description": "Beginnt mit dem Aufnahmesignal, beispielsweise nach einer Aktion tts_say."
         },
         "device_id": {
-          "name": "Zum Anruf gehörendes Telefon"
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3759,8 +4151,8 @@
       "description": "Parkt ein bestehendes Audiogespräch auf einem Parkplatz der Telefonanlage. Ein anderes Telefon kann das Gespräch übernehmen, indem es die Parkplatznummer wählt.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Das Telefon, das das Gespräch verlässt. Ein nativer Anrufauslöser kann es automatisch auswählen."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "slot": {
           "name": "Parkplatz",
@@ -3768,16 +4160,13 @@
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Optional die ID eines ausdrücklich ausgewählten Anrufs, der zum angegebenen Telefon gehört."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3786,23 +4175,22 @@
       "description": "Zeichnet beide Seiten eines bestehenden Gesprächs mit den Audiodaten auf, die bereits durch Home Assistant fließen. Die Aufzeichnung endet beim Auflegen, bei der Übergabe der Medienverbindung oder nach Ablauf der festgelegten Höchstdauer.",
       "fields": {
         "device_id": {
-          "name": "Telefon"
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "max_seconds": {
           "name": "Maximale Dauer",
           "description": "Null zeichnet bis zum Stoppen, Auflegen oder Medienwechsel auf. Ohne Angabe gilt das PBX-Aufnahmelimit."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3811,19 +4199,18 @@
       "description": "Beendet die Aufzeichnung auf diesem Telefon und gibt die vorhandene Audiodatei zurück. Das Gespräch läuft weiter.",
       "fields": {
         "device_id": {
-          "name": "Telefon"
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3877,30 +4264,32 @@
         },
         "answer_timeout": {
           "name": "Auf Antwort warten",
-          "description": "Optional callback ringing limit. Omit to inherit the recovering account and PBX; zero is unlimited."
+          "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
         },
         "call_id": {
-          "name": "Anruf-ID"
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration"
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "leg_id": {
           "name": "Anrufzweig"
         },
         "send_video": {
           "name": "Video senden",
-          "description": "For a browser retrieving a parking slot, send its camera when video is accepted. Omit to keep the existing pickup behavior."
+          "description": "Beim Zurückholen eines geparkten Anrufs im Browser die Kamera senden, wenn Video angenommen wird. Ohne Angabe bleibt die Kamerapräferenz erhalten."
         },
         "accept_video": {
           "name": "Video annehmen",
-          "description": "For a browser retrieving a parking slot, turn off to continue with audio only. Omit to keep the existing pickup behavior."
+          "description": "Beim Zurückholen eines geparkten Anrufs im Browser ausschalten, um nur Audio fortzusetzen. Ohne Angabe wird angebotenes Fernvideo angenommen."
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Advanced call selection",
-          "description": "Use explicit concurrent-call selection or optional video overrides for browser parking-slot retrieval."
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     },
@@ -3957,8 +4346,8 @@
       "description": "Sendet Ziffern im aktuellen Automation-Anruf oder im bestehenden Anruf des ausgewählten Telefons über den vorhandenen RTP- oder SIP-INFO-Sender. Automation-Anrufe verwenden denselben Anrufkontext wie Text-to-Speech ohne Telefonauswahl.",
       "fields": {
         "device_id": {
-          "name": "Telefon",
-          "description": "Für einen normalen Anruf oder eine manuelle Ausführung ein Telefon wählen. Bei einem nativen VoIP-Auslöser oder nach einem Anruf mit Automation-Kontakt in derselben Ausführung weglassen."
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
         },
         "digits": {
           "name": "Ziffern",
@@ -3966,11 +4355,7 @@
         },
         "call_id": {
           "name": "Anruf-ID",
-          "description": "Einen von mehreren Anrufen auswählen. Bei einer expliziten Automation-Anruf-ID auch die Generation angeben. Native Auslöser und ein einzelner ausgehender Automation-Anruf wählen beides automatisch."
-        },
-        "expected_generation": {
-          "name": "Anrufgeneration",
-          "description": "Eine geänderte Generation ablehnen. Bei einer expliziten Automation-Anruf-ID erforderlich."
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "duration_ms": {
           "name": "Tastendauer",
@@ -3986,8 +4371,13 @@
         }
       },
       "sections": {
-        "advanced": {
-          "name": "Erweiterte Optionen"
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     }

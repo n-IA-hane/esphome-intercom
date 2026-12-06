@@ -1,6 +1,5 @@
 """Encoded frame attachments preserve document grants and audio independence."""
 
-import asyncio
 import struct
 import unittest
 

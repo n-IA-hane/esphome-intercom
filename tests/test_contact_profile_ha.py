@@ -76,7 +76,7 @@ async def test_gui_create_edit_and_reset_profile_persists_in_one_contact(hass, e
 async def test_gui_rejects_inconsistent_profile_with_actionable_error(hass, entry):
     result = await create_contact(hass, entry, sip_profile="auto", dahua_audio="pcm")
     assert result["type"] == "form"
-    assert result["errors"] == {"base": "invalid_sip_profile"}
+    assert result["errors"] == {"base": "invalid_sip_profile", "compatibility": "invalid_sip_profile"}
     assert not entry.subentries
 
 
@@ -252,3 +252,22 @@ async def test_contact_flow_reserves_offline_account_extension_before_runtime_se
         "name": "Door", "extension": "306", "sip_uri": "sip:8001@192.0.2.20",
     })
     assert saved["type"] == "create_entry"
+
+
+async def test_contact_compatibility_is_collapsed_and_roundtrips_saved_values(hass, entry):
+    from copy import deepcopy
+    from homeassistant.data_entry_flow import section
+
+    result = await create_contact(hass, entry, sip_profile="dahua", dahua_audio="symmetric")
+    assert result["type"] == "create_entry"
+    child = next(iter(entry.subentries.values()))
+    before = deepcopy(dict(child.data))
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "contact"), context={"source": "reconfigure", "subentry_id": child.subentry_id})
+    fields = {key.schema: value for key, value in form["data_schema"].schema.items()}
+    assert "sip_profile" not in fields and "dahua_audio" not in fields
+    assert isinstance(fields["compatibility"], section)
+    assert fields["compatibility"].options["collapsed"]
+    result = await hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"]({}))
+    assert result["type"] == "abort"
+    assert dict(entry.subentries[child.subentry_id].data) == before

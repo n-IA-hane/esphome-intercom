@@ -132,11 +132,11 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         step = strings["config"]["step"]["trunk"]
         self.assertEqual(
             step["data"]["trunk_inbound_default_target"],
-            "Incoming destination",
+            "Incoming call destination",
         )
         self.assertNotIn("trunk_inbound_mode", strings["selector"])
         self.assertNotIn("trunk_dtmf_timeout_ms", step["data"])
-        self.assertIn("routing automation", step["data_description"]["automation_routing_enabled"].lower())
+        self.assertIn("automation", step["sections"]["incoming"]["data_description"]["automation_routing_enabled"].lower())
 
     def test_group_routes_are_classified_by_the_common_plan(self):
         self.assertEqual(_plan_step("group", group_type="ring").kind.value, "dial")
@@ -160,7 +160,10 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         fields = {'conference_ring', 'conference_group', 'ring_group'}
         self.assertTrue(fields <= schema_fields(load_service_schemas()["add_contact"]))
         description = yaml.safe_load((COMPONENT / "services.yaml").read_text())
-        self.assertTrue(fields <= description["add_contact"]["fields"].keys())
+        described = description["add_contact"]["fields"]
+        metadata = {key for name, value in described.items()
+                    for key in (value["fields"] if "fields" in value else [name])}
+        self.assertTrue(fields <= metadata)
 
     def test_registered_sip_endpoint_accounts_accept_group_membership_metadata(
         self,
@@ -168,7 +171,10 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         fields = {'conference_ring', 'extension', 'conference_group', 'ring_group'}
         self.assertTrue(fields <= schema_fields(load_service_schemas()["create_account"]))
         description = yaml.safe_load((COMPONENT / "services.yaml").read_text())
-        self.assertTrue(fields <= description["create_account"]["fields"].keys())
+        described = description["create_account"]["fields"]
+        metadata = {key for name, value in described.items()
+                    for key in (value["fields"] if "fields" in value else [name])}
+        self.assertTrue(fields <= metadata)
 
     def test_ring_group_ha_winner_publishes_connected_party_to_esp_mirrors(
         self,

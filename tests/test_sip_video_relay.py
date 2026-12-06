@@ -1059,7 +1059,6 @@ def test_changed_video_contract_stops_old_before_start_and_restores_exclusively(
 
 @pytest.mark.parametrize("phase", ["preparing", "ready", "cancel"])
 async def test_owner_joins_provisional_generation(phase):
-    from custom_components.voip_stack.drivers.ws import video_transcoder
     from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
 
     runtime = types.SimpleNamespace(media=BrowserMediaRuntime())

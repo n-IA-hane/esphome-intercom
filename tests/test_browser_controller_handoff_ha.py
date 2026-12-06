@@ -255,7 +255,8 @@ async def test_failed_group_pickup_releases_only_attempt_user_for_another_user_r
             raise ServiceValidationError("injected pickup preparation failure")
         monkeypatch.setattr(pickup_offers, "prepare_browser_pickup_offer", refuse_selection)
         for index, user in enumerate(users):
-            entered.clear(); release.clear()
+            entered.clear()
+            release.clear()
             call = ServiceCall(lab.hass, "voip_stack", "pickup", {
                 "device_id": phones[2].device_id, "media_client_id": f"pickup-document-{index}",
                 "answer_timeout": .5}, context=Context(user_id=user.id))

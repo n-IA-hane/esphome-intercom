@@ -5,7 +5,7 @@ an admitted identity, a claim or a protocol rejection; they do not choose a
 parking/forwarding algorithm from the phone's configured kind.
 """
 
-from ...pbx.account.phone_endpoint import EndpointAvailability, EndpointKind
+from ...pbx.account.phone_endpoint import EndpointKind
 
 
 def native_phone(endpoint):

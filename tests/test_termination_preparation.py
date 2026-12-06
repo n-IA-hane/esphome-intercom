@@ -1,6 +1,5 @@
 """Capture, revocation and terminal transport work have one deterministic order."""
 
-import asyncio
 from dataclasses import dataclass
 
 import pytest

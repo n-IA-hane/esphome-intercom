@@ -1,6 +1,5 @@
 """Rewrite only public fields that hold a typed account reference; retain other saved data."""
 
-from collections.abc import Mapping
 from copy import deepcopy
 
 

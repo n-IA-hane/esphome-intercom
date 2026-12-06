@@ -6,12 +6,10 @@ from .ha.configuration.device_identifiers import device_identifier_values
 from .ha.runtime.entry import integration_services as _integration_services
 
 
-from builtins import BaseExceptionGroup
 from collections.abc import Mapping
 from copy import deepcopy
 import logging
 import math
-from pathlib import Path
 import voluptuous as vol
 
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow

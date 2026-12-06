@@ -549,6 +549,161 @@ async def test_ivr_selection_finishes_on_digit_gap_without_end_key(application, 
         await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
 
 
+@pytest.mark.parametrize("digits", ["1", "111"])
+@pytest.mark.parametrize("transport", ["sip_info", "rtp_event"])
+async def test_native_keypad_defaults_collect_the_sequence_until_pause(application, digits, transport):
+    from custom_components.voip_stack.core.media import negotiator
+    from custom_components.voip_stack.ha.services import services
+    from custom_components.voip_stack.ha.sip.in_dialog import call_digits
+
+    app, registry, peer, _released = application
+    if transport == "rtp_event":
+        offer = (app.invite.remote_sdp.replace(b"RTP/AVP 96", b"RTP/AVP 96 100")
+                 + b"a=rtpmap:100 telephone-event/8000\r\na=fmtp:100 0-15\r\n")
+        events = negotiator.negotiate_dtmf(offer,
+            send_clock_rate=app.invite.send_format.rtp_clock_rate,
+            receive_clock_rate=app.invite.recv_format.rtp_clock_rate)
+        app.invite = replace(app.invite, remote_sdp=offer, dtmf_direction=events)
+        registry.set_pending_invite(app.session.call_id, app.invite)
+    await services.async_register_services(app.hass, {"wait_for_dtmf": module.async_wait_for_dtmf})
+    task = asyncio.create_task(app.hass.services.async_call("voip_stack", "wait_for_dtmf", {
+        "call_id": app.session.call_id,
+        "expected_generation": app.session.generation,
+    }, blocking=True, return_response=True))
+    try:
+        async with asyncio.timeout(2):
+            while not app.answered or app.session.dtmf_input.active is None:
+                await asyncio.sleep(0)
+        started = app.hass.loop.time()
+        for index, digit in enumerate(digits):
+            if transport == "sip_info":
+                request = sip.parse_message(sip.build_request("INFO", "sip:666@127.0.0.1", [
+                    ("Call-ID", app.session.call_id),
+                    ("Content-Type", "application/dtmf-relay"),
+                ], f"Signal={digit}\r\nDuration=160\r\n".encode()))
+                await call_digits(app.hass).handle_sip_info(request, ("127.0.0.1", 5060), "udp")
+            else:
+                from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
+
+                packet = rtp.build_packet(rtp.RtpPacket(payload_type=100, sequence=index + 1,
+                    timestamp=1000 + index * 1600, ssrc=123,
+                    payload=build_telephone_event_payload(digit, duration=160, end=True)))
+                await app.hass.loop.sock_sendto(peer, packet, ("127.0.0.1", app.media.local_rtp_port))
+            await asyncio.sleep(0.05)
+            assert not task.done(), "A menu prefix must not consume a longer extension"
+        async with asyncio.timeout(4):
+            result = await task
+        assert result == {"status": "timeout", "digits": digits}
+        assert app.hass.loop.time() - started >= 3
+        assert app.session.dtmf_input.active is None
+        assert app.session.live
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+
+
+async def test_direct_keypad_defaults_treat_hash_as_a_digit_until_pause(application):
+    app, registry, _peer, _released = application
+    task = asyncio.create_task(app.wait_for_dtmf(service(app)))
+    try:
+        async with asyncio.timeout(2):
+            while not app.answered or app.session.dtmf_input.active is None:
+                await asyncio.sleep(0)
+        for digit in "1#1":
+            app.handle_dtmf("left", digit, "sip_info")
+            await asyncio.sleep(0)
+            assert not task.done()
+        async with asyncio.timeout(4):
+            assert await task == {"status": "timeout", "digits": "1#1"}
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+
+
+@pytest.mark.parametrize("options,digits,expected", [
+    ({"max_digits": 1}, "12", {"status": "received", "digits": "1"}),
+    ({"max_digits": 8, "terminator": "#"}, "12#", {"status": "received", "digits": "12"}),
+    ({"max_digits": 8, "terminator": "*"}, "12*", {"status": "received", "digits": "12"}),
+    ({"max_digits": 8, "inter_digit_timeout": .1, "terminator": ""}, "12",
+     {"status": "timeout", "digits": "12"}),
+    ({"max_digits": 8, "timeout": .1, "inter_digit_timeout": 1, "terminator": ""}, "1",
+     {"status": "timeout", "digits": "1"}),
+])
+async def test_native_keypad_explicit_options_keep_their_response(application, options, digits, expected):
+    from custom_components.voip_stack.ha.services import services
+
+    app, registry, _peer, _released = application
+    await services.async_register_services(app.hass, {"wait_for_dtmf": module.async_wait_for_dtmf})
+    task = asyncio.create_task(app.hass.services.async_call("voip_stack", "wait_for_dtmf", {
+        "call_id": app.session.call_id,
+        "expected_generation": app.session.generation,
+        **options,
+    }, blocking=True, return_response=True))
+    try:
+        async with asyncio.timeout(2):
+            while not app.answered or app.session.dtmf_input.active is None:
+                await asyncio.sleep(0)
+        for digit in digits:
+            if task.done():
+                break
+            app.handle_dtmf("left", digit, "sip_info")
+            await asyncio.sleep(0)
+        async with asyncio.timeout(1):
+            assert await task == expected
+        assert app.session.dtmf_input.active is None
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+
+
+async def test_direct_keypad_default_limit_collects_thirty_two_digits(application):
+    app, registry, _peer, _released = application
+    task = asyncio.create_task(app.wait_for_dtmf(service(app)))
+    digits = "1" * 31 + "2"
+    try:
+        async with asyncio.timeout(2):
+            while not app.answered or app.session.dtmf_input.active is None:
+                await asyncio.sleep(0)
+        for index, digit in enumerate(digits):
+            app.handle_dtmf("left", digit, "sip_info")
+            await asyncio.sleep(0)
+            if index < 31:
+                assert not task.done()
+        async with asyncio.timeout(1):
+            assert await task == {"status": "received", "digits": digits}
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+
+
+async def test_keypad_omitted_total_timeout_still_reads_the_live_pbx_policy(application):
+    from custom_components.voip_stack.pbx.plan.durations import CONF_SERVICE_TIMEOUTS
+    from custom_components.voip_stack.ha.services import services
+
+    app, registry, _peer, _released = application
+    entry = app.hass.config_entries.async_entries("voip_stack")[0]
+    data = {**entry.data, CONF_SERVICE_TIMEOUTS: {
+        **entry.data[CONF_SERVICE_TIMEOUTS], "dtmf_timeout": .1}}
+    app.hass.config_entries.async_update_entry(entry, data=data)
+    await services.async_register_services(app.hass, {"wait_for_dtmf": module.async_wait_for_dtmf})
+    task = asyncio.create_task(app.hass.services.async_call("voip_stack", "wait_for_dtmf", {
+        "call_id": app.session.call_id,
+        "expected_generation": app.session.generation,
+    }, blocking=True, return_response=True))
+    try:
+        async with asyncio.timeout(1):
+            assert await task == {"status": "timeout", "digits": ""}
+        assert app.session.dtmf_input.active is None
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+
+
 @pytest.mark.parametrize("failure_stage", ["source", "readiness"])
 async def test_browser_forward_preparation_failure_preserves_original_playback(application, monkeypatch, failure_stage):
     from custom_components.voip_stack.ha.media.document import prepare_document_endpoint

@@ -12,7 +12,6 @@ import asyncio
 import pytest
 
 from custom_components.voip_stack.pbx.dial.dial_fork import DialDisposition
-from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
 from custom_components.voip_stack.drivers.sip.endpoint_admission import native_phone
 from custom_components.voip_stack.pbx.call.observations import TERMINAL_STATES
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
@@ -300,7 +299,8 @@ async def test_forward_group_settlement_preserves_same_account_after_control_cha
     attempt = OutboundLeg(member="test", uri=parse_sip_uri("sip:test@127.0.0.1"),
         client=client, ports=ports, endpoint_id="test", candidate_id="old-sip-offer")
     group.candidates.attempts.append(attempt)
-    unsubscribe = lambda: None
+    def unsubscribe():
+        return None
     try:
         successor = registry.add_leg(session.call_id, "sip:successor-test", kind=LegKind.SIP, role="callee",
             endpoint_id="test", state="in_call")

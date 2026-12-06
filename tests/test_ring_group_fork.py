@@ -26,7 +26,7 @@ def _load_module():
 
     # Use the actual pure fork types and reducer; only transport adapters below
     # remain controlled boundaries for this software test.
-    dial_fork = importlib.import_module(f"{PACKAGE}.pbx.dial.dial_fork")
+    _retained_dial_fork = importlib.import_module(f"{PACKAGE}.pbx.dial.dial_fork")
 
     close_calls: list[tuple[object, bool]] = []
 

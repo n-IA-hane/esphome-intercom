@@ -16,11 +16,13 @@ from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.bridge.pcm_connection import PcmDuplexConnection
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
-from .test_browser_phone_policy_ha import browser_lab as native_lab, lab as lab
+from . import test_browser_phone_policy_ha as browser_policy_inputs
+from .test_browser_phone_policy_ha import lab as lab
 from .test_local_source_runtime import document_call, microphone
 from .test_forwarded_local_redirect_ha import _add_group
 
 pytestmark = pytest.mark.ha
+native_lab = browser_policy_inputs.browser_lab
 
 
 @pytest.mark.parametrize("route", ["application", "assist", "sip", "group"])

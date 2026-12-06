@@ -1,7 +1,6 @@
 """Adapter profiles reach the actual SDP writer without independent codec choices."""
 
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
-from types import SimpleNamespace
 
 import pytest
 

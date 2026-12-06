@@ -396,12 +396,12 @@ options:
   state: in_call
 ```
 
-After a single-key wait, or input confirmed with `#`, match a received choice:
+After the default wait, match a complete choice, including one ended by a pause:
 
 ```yaml
 condition: voip_stack.is_dtmf_result
 options:
-  status: received
+  status: completed
   digits: "1"
 ```
 
@@ -1217,13 +1217,15 @@ caller, receiving phone, key and source side.
 | Dial an extension after a trunk greeting | Route to an Automation contact, then use the [keypad-menu recipe](#build-a-small-keypad-menu) |
 
 **Wait for keypad input** accepts the caller's input on its Automation contact.
-Its usual result is one key. Under Advanced options you can request multiple
-keys; the terminator ends input and is not included in the collected digits.
-For example, with a three-digit limit, `1`, `0`, `0` produces `100`. If the
-caller presses the terminator first, the received digits can be empty. A timeout
-is a separate result even if some digits were collected before it expired.
-Optional **Time between digits** (`inter_digit_timeout`, in seconds) restarts
-following each digit. The total `timeout` remains an absolute limit. For an
+By default it collects a complete sequence, up to 32 digits, and finishes after
+a three-second pause. No `#` is required: `1` followed by a pause is `1`, and
+`111` followed by a pause is `111`. **Input options** lets you change the pause
+or maximum length and optionally select an end key. Setting the maximum to one
+makes a single-key choice immediate. An explicitly selected end key is excluded
+from the result; pressing it before any digits produces an empty string.
+The pause returns the existing timeout result with any collected digits.
+**Time between digits** (`inter_digit_timeout`, in seconds) restarts following
+each digit. The total `timeout` remains an absolute limit. For an
 extension menu, use the [complete Welcome recipe](#build-a-small-keypad-menu).
 It forwards collected digits even when the wait ends with `timeout`, so an
 inter-digit gap does not discard a valid extension.
@@ -1418,14 +1420,14 @@ For a simple menu, use the normal automation editor from start to finish:
 
 1. Choose **VoIP call received**, with `Welcome` as its Automation contact.
 2. Add **Speak to the caller** and enter the greeting.
-3. Add **Wait for keypad input**. Its default collects one key.
+3. Add **Wait for keypad input**. Its default collects the entered sequence until a three-second pause.
 4. Add **Choose**. For the first option, select **Caller keypad input matches**,
-   choose **Digits received**, and enter `1` under **Expected digits**.
+   choose **Input collection completed**, and enter `1` under **Expected digits**.
 5. Add **Forward call** to that option and select `Home`.
 6. Add another option for digit `2`, forwarding to `Support`.
 
-The first key selects its option immediately. Leave response variables empty.
-The actions and conditions already share this call and its collected input.
+A pause completes the choice. Leave response variables empty: the native
+condition reads this execution's complete keypad result. No template is needed.
 The same configuration in YAML contains no templates:
 
 ```yaml
@@ -1439,7 +1441,7 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
-      message: "Welcome. Press one for Home or two for Support."
+      message: "Welcome. Press one for Home or two for Support, then pause."
   - action: voip_stack.wait_for_dtmf
     data:
       timeout: 15
@@ -1447,7 +1449,7 @@ actions:
       - conditions:
           - condition: voip_stack.is_dtmf_result
             options:
-              status: received
+              status: completed
               digits: "1"
         sequence:
           - action: voip_stack.forward
@@ -1457,7 +1459,7 @@ actions:
       - conditions:
           - condition: voip_stack.is_dtmf_result
             options:
-              status: received
+              status: completed
               digits: "2"
         sequence:
           - action: voip_stack.forward
@@ -1679,7 +1681,7 @@ actions:
           - action: voip_stack.tts_say
             data:
               tts_entity_id: tts.piper
-              message: "Enter your PIN. Press hash to confirm, or pause for three seconds."
+              message: "Enter your PIN, then pause for three seconds. You may also press hash if you prefer."
           - action: voip_stack.wait_for_dtmf
             data:
               timeout: 15

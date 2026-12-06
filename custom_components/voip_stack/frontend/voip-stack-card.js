@@ -29,8 +29,6 @@ const [
   { voipStackEngine },
   {
     audioModeLabel,
-    availableQueueNames,
-    queueDeclarationText,
     isPagingAutoAnswer,
     isEstablishedCallState,
     hasAttachableCallMedia,
@@ -2171,7 +2169,7 @@ class VoipStackCard extends HTMLElement {
         softphoneMode ||
         !!this._ringGroupsTextEntityId ||
         !!this._queuesTextEntityId ||
-        !!this._pagingMembershipSnapshot() ||
+        !!this._membershipSnapshot() ||
         !!this._conferenceGroupsTextEntityId ||
         !!this._conferenceRingSwitchEntityId
       );
@@ -2459,11 +2457,13 @@ class VoipStackCard extends HTMLElement {
         }
       };
     }
-    if (els.ringGroupInput) els.ringGroupInput.onchange = (event) => this._setGroupSetting("ring_group", event.target.value);
-    if (els.queuesInput) els.queuesInput.onchange = (event) => this._setGroupSetting("queues", event.target.value);
-    if (els.pagingGroupSelect) els.pagingGroupSelect.onchange = () => this._setGroupSetting("paging_groups",
-      Array.from(els.pagingGroupSelect.selectedOptions, option => option.value).filter(Boolean));
-    if (els.pagingGroupClear) els.pagingGroupClear.onclick = () => this._setGroupSetting("paging_groups", []);
+    for (const [field, controls] of Object.entries(els.membershipControls || {})) {
+      controls.options.onclick = event => {
+        if (this._routingSettingsBusy) event.preventDefault();
+      };
+      controls.options.onchange = () => this._setGroupSetting(field,
+        Array.from(controls.options.querySelectorAll("input:checked"), input => input.value));
+    }
     if (els.conferenceGroupInput) els.conferenceGroupInput.onchange = (event) => this._setGroupSetting("conference_group", event.target.value);
     if (els.conferenceRingCheckbox) els.conferenceRingCheckbox.onchange = (event) => this._setGroupSetting("conference_ring", event.target.checked);
     els.callBtn.onclick = () => this._transferDraft ? this._submitTransfer()
@@ -3706,14 +3706,9 @@ class VoipStackCard extends HTMLElement {
 
   _renderGroupControls() {
     const els = this._els || {};
-    const ringGroups = this._availableSoftphoneGroups("ring");
     const conferenceGroups = this._availableSoftphoneGroups("conference");
     const softphoneMode = this._isHaSoftphoneMode();
-    const mirror = softphoneMode ? null : voipStackEngine.phoneStateFor("", this._getConfigDeviceId());
     const extension = softphoneMode ? this._softphoneExtension : this._entityState(this._extensionTextEntityId);
-    const ringGroup = softphoneMode ? this._softphoneGroups.ring_group : mirror?.ring_group ?? this._entityState(this._ringGroupsTextEntityId);
-    const queues = softphoneMode ? queueDeclarationText(this._softphoneSnapshot?.queues)
-      : mirror?.queues != null ? queueDeclarationText(mirror.queues) : this._entityState(this._queuesTextEntityId);
     const conferenceGroup = softphoneMode ? this._softphoneGroups.conference_group : this._entityState(this._conferenceGroupsTextEntityId);
     const conferenceRing = softphoneMode
       ? !!this._softphoneGroups.conference_ring
@@ -3723,13 +3718,9 @@ class VoipStackCard extends HTMLElement {
       els.extensionInput.disabled = !softphoneMode && !this._extensionTextEntityId;
       if (els.extensionInput.value !== extension) els.extensionInput.value = extension;
     }
-    if (els.ringGroupInput) els.ringGroupInput.disabled = !softphoneMode && !this._ringGroupsTextEntityId;
-    if (els.queuesInput) els.queuesInput.disabled = !softphoneMode && !this._queuesTextEntityId;
     if (els.conferenceGroupInput) els.conferenceGroupInput.disabled = !softphoneMode && !this._conferenceGroupsTextEntityId;
-    this._populateGroupSuggestions(els.ringGroupInput, els.ringGroupOptions, ringGroups, ringGroup);
-    this._populateGroupSuggestions(els.queuesInput, els.queuesOptions, availableQueueNames(this._rosterEntries || []), queues);
     this._renderQueueStates();
-    this._renderPagingGroups();
+    this._renderMembershipChoices();
     this._populateGroupSuggestions(els.conferenceGroupInput, els.conferenceGroupOptions, conferenceGroups, conferenceGroup);
     if (els.conferenceRingCheckbox) {
       els.conferenceRingCheckbox.checked = conferenceRing;
@@ -3738,46 +3729,55 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
-  _pagingMembershipSnapshot() {
-    const phone = voipStackEngine.phoneStateFor(
-      this._isHaSoftphoneMode() ? this._getSoftphoneEndpointId() : "", this._getConfigDeviceId());
-    if (Array.isArray(phone?.paging_groups)) return phone;
-    return this._isHaSoftphoneMode() && Array.isArray(this._softphoneSnapshot?.paging_groups)
-      ? this._softphoneSnapshot : null;
+  _membershipSnapshot() {
+    return this._isHaSoftphoneMode() ? this._softphoneSnapshot
+      : voipStackEngine.phoneStateFor("", this._getConfigDeviceId());
   }
 
-  _renderPagingGroups() {
-    const { pagingGroupRow: row, pagingGroupSelect: select, pagingGroupClear: clear } = this._els || {};
-    if (!row || !select) return;
-    const snapshot = this._pagingMembershipSnapshot();
-    row.hidden = this._hass?.user?.is_admin !== true || !snapshot ||
-      !this._hass?.services?.voip_stack?.set_phone_memberships;
-    if (row.hidden) return;
-    const choices = (this._rosterEntries || []).filter(entry => entry.metadata?.virtual_endpoint === "paging" && entry.metadata?.paging_group_id)
-      .map(entry => ({ id: String(entry.metadata.paging_group_id), name: publicDisplayName(entry), enabled: entry.enabled !== false }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const signature = JSON.stringify(choices);
-    if (select.dataset.options !== signature) {
-      const options = choices.map(choice => {
-        const option = document.createElement("option");
-        option.value = choice.id;
-        option.textContent = choice.name + (choice.enabled ? "" : ` (${this._t("Unavailable")})`);
-        return option;
-      });
-      if (!options.length) {
-        const option = document.createElement("option");
-        option.textContent = this._t("No paging groups configured.");
-        option.disabled = true;
-        options.push(option);
+  _renderMembershipChoices() {
+    const snapshot = this._membershipSnapshot();
+    for (const [field, controls] of Object.entries(this._els?.membershipControls || {})) {
+      const paging = field === "paging_groups";
+      const service = field === "queues" ? "set_phone_queues" : "set_phone_memberships";
+      controls.row.hidden = !snapshot || !this._hass?.services?.voip_stack?.[service]
+        || (paging && this._hass?.user?.is_admin !== true);
+      if (controls.row.hidden) continue;
+      const value = field === "ring_group" ? snapshot.groups?.ring_group ?? snapshot.ring_group : snapshot[field];
+      const saved = Array.isArray(value) ? value : String(value || "").split(",").map(name => name.trim()).filter(Boolean);
+      const choices = new Map();
+      for (const entry of this._rosterEntries || []) {
+        const metadata = entry.metadata || {};
+        if (paging ? metadata.virtual_endpoint !== "paging" || !metadata.paging_group_id
+          : field === "queues" ? metadata.virtual_endpoint !== "queue" && metadata.group_type !== "queue"
+            : metadata.group_type !== "ring") continue;
+        const name = publicDisplayName(entry);
+        const id = paging ? String(metadata.paging_group_id)
+          : field === "ring_group" && metadata.group_id ? String(metadata.group_id) : name;
+        if (id) choices.set(id, { id, name });
       }
-      select.replaceChildren(...options);
-      select.dataset.options = signature;
+      const byName = new Map([...choices.values()].map(choice => [choice.name, choice.id]));
+      const selected = new Set(saved.map(value => choices.has(value) ? value : byName.get(value) || value));
+      for (const id of selected) if (!choices.has(id)) choices.set(id, { id, name: id });
+      const sorted = [...choices.values()].sort((a, b) => a.name.localeCompare(b.name));
+      const signature = JSON.stringify(sorted);
+      if (controls.options.dataset.options !== signature) {
+        controls.options.replaceChildren(...sorted.map(choice => {
+          const label = document.createElement("label");
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.value = choice.id;
+          label.append(checkbox, document.createTextNode(choice.name));
+          return label;
+        }));
+        controls.options.dataset.options = signature;
+      }
+      for (const checkbox of controls.options.querySelectorAll("input")) {
+        if (!this._routingSettingsBusy) checkbox.checked = selected.has(checkbox.value);
+      }
+      controls.root.setAttribute("aria-busy", this._routingSettingsBusy ? "true" : "false");
+      controls.summary.textContent = sorted.filter(choice => selected.has(choice.id)).map(choice => choice.name).join(", ")
+        || this._t("Choose groups");
     }
-    if (!this._routingSettingsBusy) {
-      for (const option of select.options) option.selected = snapshot.paging_groups.includes(option.value);
-    }
-    select.disabled = !!this._routingSettingsBusy || !choices.length;
-    if (clear) clear.disabled = !!this._routingSettingsBusy || !snapshot.paging_groups.length;
   }
 
   _renderQueueStates() {
@@ -3831,29 +3831,20 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _setGroupSetting(key, value) {
-    if (key === "paging_groups") {
-      if (this._routingSettingsBusy || this._hass?.user?.is_admin !== true || !this._pagingMembershipSnapshot()) return;
+    if (["queues", "ring_group", "paging_groups"].includes(key)) {
+      if (this._routingSettingsBusy || (key === "paging_groups" &&
+          (this._hass?.user?.is_admin !== true || !this._membershipSnapshot()))) return;
       const phone = this._isHaSoftphoneMode() ? this._getSoftphoneEndpointId() : this._getConfigDeviceId();
       if (!phone) return;
       this._routingSettingsBusy = true;
       this._settingsOpen = true;
       this._render();
       try {
-        await this._hass.callService("voip_stack", "set_phone_memberships", { phone, field: key, value });
-        if (this._isHaSoftphoneMode()) await this._loadSoftphoneState();
-      } catch (err) { this._showError(err.message || String(err)); }
-      finally { this._routingSettingsBusy = false; this._render(); }
-      return;
-    }
-    if (key === "queues" || key === "ring_group") {
-      this._settingsOpen = true;
-      try {
-        const phone = this._isHaSoftphoneMode() ? this._getSoftphoneEndpointId() : this._getConfigDeviceId();
         await this._hass.callService("voip_stack", key === "queues" ? "set_phone_queues" : "set_phone_memberships",
           key === "queues" ? { phone, queues: value } : { phone, field: key, value });
         if (this._isHaSoftphoneMode()) await this._loadSoftphoneState();
       } catch (err) { this._showError(err.message || String(err)); }
-      this._render();
+      finally { this._routingSettingsBusy = false; this._render(); }
       return;
     }
     if (this._isHaSoftphoneMode()) {
@@ -3862,9 +3853,7 @@ class VoipStackCard extends HTMLElement {
     }
     this._settingsOpen = true;
     try {
-      if (key === "ring_group") {
-        await this._setTextEntity(this._ringGroupsTextEntityId, value);
-      } else if (key === "conference_group") {
+      if (key === "conference_group") {
         await this._setTextEntity(this._conferenceGroupsTextEntityId, value);
         if (!String(value || "").trim() && this._conferenceRingSwitchEntityId) {
           await this._setSwitchEntity(this._conferenceRingSwitchEntityId, false);

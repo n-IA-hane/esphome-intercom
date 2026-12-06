@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+
 from dataclasses import fields
 import importlib.util
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 import types
 import unittest
 from unittest.mock import AsyncMock, patch
+from tests.support.module_loader import load_voip_stack_module
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +35,6 @@ class ServiceValidationError(ValueError):
         self.translation_key = translation_key
         self.translation_placeholders = translation_placeholders
 
-
-from tests.support.module_loader import load_voip_stack_module
 
 _ENDPOINT_CONTRACT = load_voip_stack_module("pbx.account.phone_endpoint")
 EndpointKind = _ENDPOINT_CONTRACT.EndpointKind

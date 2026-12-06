@@ -4,22 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
-from ..call.activity import CallActivityKind
-from ..call.causes import TerminalReason
+from typing import Generic, TypeVar
 from ..call.claims import EndpointClaimReceipt
-from ..call.session import CallLeg, CallSession, CallToken, SessionHandoff
+from ..call.session import CallSession, CallToken, SessionHandoff
 from .dial_attempt import DialAttempt
 from .offers import DialCandidate, LegCloseMode
-from .pickup_admission import PickupAdmission, PickupError, pickup_driver_for
+from .pickup_admission import PickupAdmission, PickupError
 from ..call.route_selection import DestinationSelection, RouteChoice
 from ..call.registry import CallRegistryOperations
-
-
-if TYPE_CHECKING:
-    from ..call.control import CallControl
-    from ..call.facts import CallControllers, CallDocumentControllerGrant
-    from ..call.leg_driver import CapturedParticipantResources
 
 
 Payload = TypeVar("Payload")

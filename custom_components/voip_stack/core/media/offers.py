@@ -110,6 +110,13 @@ def _catalog(formats, explicit, *, receive, common, capabilities, policy,
     values.sort(key=lambda fmt: DEFAULT_AUDIO_CODECS.index(fmt.encoding)
                 if fmt.encoding in DEFAULT_AUDIO_CODECS else len(DEFAULT_AUDIO_CODECS))
     allowed = policy.encodings if policy.encodings is not None else frozenset(DEFAULT_AUDIO_CODECS)
+    if explicit is None and (codec_policy is None or codec_policy.audio is None):
+        # Installed adapters do not declare a peer's optional encodings.
+        # Partial evidence may add an encoding without narrowing the catalog.
+        evidence = policy.evidence
+        declared_encodings = ({item.mapping[0] for item in (*evidence.sends, *evidence.receives)}
+                              if evidence is not None else set())
+        allowed = frozenset(allowed).intersection((*DEFAULT_AUDIO_CODECS, *declared_encodings))
     backend = capabilities or HA_AUDIO_CAPABILITIES
     return [fmt for fmt in values if fmt.encoding in allowed and fmt.encoding in CODECS
             and not CODECS[fmt.encoding].auxiliary and codec_available(fmt.encoding, receive=receive)
@@ -165,9 +172,11 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         # A vendor PCM permission alone never expands a complete RTP catalog.
         known = {_key(fmt) for fmt in (*sends, *receives)}
         extra_send = (_catalog(send_formats, None, receive=False, common=common,
-                              capabilities=capabilities, policy=policy) if direction != "recvonly" else [])
+                              capabilities=capabilities, policy=policy, codec_policy=codec_policy)
+                      if direction != "recvonly" else [])
         extra_receive = (_catalog(receive_formats, None, receive=True, common=common,
-                                 capabilities=capabilities, policy=policy) if direction != "sendonly" else [])
+                                 capabilities=capabilities, policy=policy, codec_policy=codec_policy)
+                         if direction != "sendonly" else [])
         extra_keys = ({_key(fmt) for fmt in extra_send} & {_key(fmt) for fmt in extra_receive}
                       if direction not in {"sendonly", "recvonly"} else
                       {_key(fmt) for fmt in (*extra_send, *extra_receive)})

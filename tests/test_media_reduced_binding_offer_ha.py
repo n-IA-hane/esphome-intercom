@@ -1,7 +1,6 @@
 """OPTIONS ranks formats; explicit account policy bounds a real SIP offer."""
 
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
-from types import SimpleNamespace
 
 import pytest
 

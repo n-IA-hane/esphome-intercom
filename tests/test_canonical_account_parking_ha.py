@@ -46,7 +46,6 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_c"}], indirect=True)
 async def test_explicit_card_directed_pickup_uses_account_ha_leg(trunks, registered_phones, tmp_path, hass_admin_user):
-    from custom_components.voip_stack.ha.web import audio_ws_view
     from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
     from custom_components.voip_stack.ha.configuration.store import config_entry

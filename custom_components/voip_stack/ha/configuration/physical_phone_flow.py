@@ -123,6 +123,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self._draft = {}
         self._accounts = {}
         self._account_records = {}
+        self._account_external_call_access = {}
         self._inventory_draft = None
         self._inventory_mac = ""
         self._account_flow = None
@@ -260,7 +261,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             if "advanced" in user_input:
                 advanced = user_input["advanced"]
                 if not isinstance(advanced, dict):
-                    return self.async_show_form(step_id="user", errors={"base": "invalid_phone_host"})
+                    return self.async_show_form(step_id="user", errors={"base": "invalid_phone_host"}, last_step=False)
                 self._draft["host"] = advanced.get("host", self._draft.get("host", ""))
                 self._draft.update({key: advanced[key] for key in ("area_id", "person", "follow_ha_language", "enabled") if key in advanced})
                 if "admin_username" in advanced:
@@ -360,7 +361,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             if others:
                 fields[visible_optional("account_id", visible={"field": "account_device", "operator": "not_exists"},
                     **({"default": selected} if selected in {row["value"] for row in others} else {}))] = SelectSelector({"options": others, "mode": "dropdown"})
-        return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema(fields))
+        return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema(fields), last_step=False)
 
     async def async_step_language(self, user_input=None):
         if not provisioning_enabled(self._get_entry()):
@@ -658,8 +659,14 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 errors["base"] = self._error(error)
             else:
                 for account in drafts:
-                    _add_phone_subentry(self.hass, self._get_entry(), data=account, title=account["name"],
+                    record = _add_phone_subentry(self.hass, self._get_entry(), data=account, title=account["name"],
                         draft=self._account_records.get(account["endpoint_id"]))
+                    allowed = self._account_external_call_access.pop(account["endpoint_id"], None)
+                    if allowed is not None:
+                        from .account_records import phone_endpoint_id
+                        from .account_policy import async_update_external_call_access
+
+                        async_update_external_call_access(self.hass, self._get_entry(), phone_endpoint_id(record), allowed)
                 return self._store_inventory(data)
         try:
             await self._load_selector_labels()
@@ -668,7 +675,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         except ValueError as error:
             errors["base"] = self._error(error)
             schema = vol.Schema({})
-        return self.async_show_form(step_id="bindings", errors=errors, data_schema=schema,
+        return self.async_show_form(step_id="bindings", errors=errors, data_schema=schema, last_step=False,
             description_placeholders={"max_lines": str(self._profile["capabilities"]["max_lines"]),
                                       "max_keys": str(len(self._profile["capabilities"].get("key_slots", [])))})
 
@@ -696,13 +703,14 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             if not errors:
                 self._accounts[data["endpoint_id"]] = data
                 self._account_records[data["endpoint_id"]] = self._account_flow.account_draft
+                self._account_external_call_access[data["endpoint_id"]] = self._account_flow._allow_external_calls
                 pending = next(line for line in self._draft["lines"] if line.get("endpoint_id") == CREATE_ACCOUNT)
                 pending["endpoint_id"] = data["endpoint_id"]
                 self._account_flow = None
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in self._draft["lines"]):
                     return await self.async_step_account()
                 return await self.async_step_bindings()
-        return self.async_show_form(step_id="account", errors=errors,
+        return self.async_show_form(step_id="account", errors=errors, last_step=False,
             data_schema=await self._account_flow._common_schema(errors))
 
 

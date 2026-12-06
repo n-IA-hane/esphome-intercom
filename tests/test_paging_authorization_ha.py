@@ -8,6 +8,7 @@ from tests.terminal_test_inputs import legacy_intent_for
 
 from types import SimpleNamespace
 import asyncio
+import json
 
 import pytest
 from homeassistant.core import callback
@@ -92,6 +93,98 @@ async def test_verified_static_phone_can_page_without_changing_autoanswer(queue_
     await client.terminate()
     await asyncio.wait_for(session.terminated.wait(), 3)
     assert not owner.jobs and not lab.calls.sessions
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("group_name", ["Pagingtest", 'Paging "test" \\ Upstairs'])
+async def test_named_live_paging_preserves_group_display_and_caller_identity(queue_lab, group_name, tmp_path):
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, paging_group_entries
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.web import audio_ws_view
+    from custom_components.voip_stack.pbx.plan.directory import DirectoryService
+    from .browser_document_test_inputs import connect_browser
+    from .test_browser_paging_ha import Browser, _answer
+    from .test_automation_originate_ha import assert_call_resources_released
+
+    lab = queue_lab
+    owner = await prepare_paging(lab)
+    record = next(iter(owner.entry.subentries.values()))
+    record.data = normalize_paging_group({**record.data, "name": group_name}, identity=record.subentry_id)
+    lab.roster[:] = [row for row in lab.roster if row.id != "paging:" + record.subentry_id]
+    lab.roster.extend(paging_group_entries(owner.entry))
+    lab.runtime.directory.replace(lab.roster)
+    entry = lab.hass.config_entries.async_entries("voip_stack")[0]
+    phone_record = next(row for row in entry.subentries.values()
+        if row.subentry_type == "phone" and row.data.get("username") == "bedroom0")
+    lab.hass.config_entries.async_update_subentry(entry, phone_record, data={**phone_record.data,
+        "ha_bindings": [{"source": "migration", "reference": "legacy_ha_phone:paging-display"}]})
+    bindings = lab.runtime.ha_bindings = HaCardBindings(lab.hass, entry, lab.runtime, lambda _changed: None)
+    await bindings.async_start()
+    connect_browser(lab.runtime, "bedroom0", document_id="paging-display-browser")
+    recompute_account_availability(lab.hass)
+    lab.runtime.endpoints.update("source", name="Casa")
+    for phone in lab.phones:
+        phone.auto_answer = False
+    client, _audio = await lab.caller()
+    client.local_name = "Casa"
+    browser, worker, parent = Browser(), None, None
+    evidence = {"group_name": group_name, "parent_caller": "Casa", "recipients": []}
+    try:
+        progress = await client.invite(target="402", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3, audio_direction="sendonly")
+        assert progress == "ringing"
+        await wait_until(lambda: bool(_ha_softphone_state(lab.hass, "bedroom0").get("call_id")))
+        offered = _ha_softphone_state(lab.hass, "bedroom0")
+        parent = lab.calls.get_session(client.dialog_ids.call_id)
+        recipient = lab.calls.get_session(offered["call_id"])
+        output = await _answer(lab, lab.runtime.endpoints.require("bedroom0"), recipient,
+            document_id="paging-display-browser")
+        media = audio_ws_view._active_softphone_media_session(lab.hass, "bedroom0",
+            document_id="paging-display-browser")
+        output.playback.attach(browser)
+        worker = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, media,
+            endpoint_id="bedroom0", playback=output.playback))
+        browser.ready()
+        await asyncio.wait_for(output.answer_task, 2)
+        for phone in lab.phones:
+            await asyncio.wait_for(phone.invited.wait(), 2)
+            phone.answer()
+        assert await client.wait_for_final(timeout=3) == "in_call"
+        job = next(iter(owner.jobs.values()))
+        assert parent.caller == "Casa" and parent.callee == group_name
+        assert job.live_application.contact.service_identity(DirectoryService.PAGING) == record.subentry_id
+        assert recipient.metadata["announcement_id"] == job.identity
+        assert offered["audio_direction"] == "recvonly" and offered["answer_mode"] == "auto"
+        assert client.local_uri_user == "source"
+        for phone in lab.phones:
+            request = phone.invites[-1]
+            wire_identity = sip.parse_sip_uri(sip.name_addr_uri(request.header("From")))
+            assert wire_identity.user == "Announcement"
+            assert request.header("Answer-Mode") == "Auto"
+            assert sip.parse_sip_uri(request.uri).user in {"bedroom0", "bedroom1"}
+            evidence["recipients"].append({"from": request.header("From"), "uri": request.uri,
+                "display_name": sip.name_addr_display_name(request.header("From"))})
+        evidence.update(ha_caller=offered["caller"], application_name=output.application.contact.display_name,
+                        child_caller=recipient.caller, parent_caller=parent.caller, parent_callee=parent.callee)
+        assert offered["caller"] == recipient.caller == output.application.contact.display_name == group_name
+        escaped = group_name.replace("\\", "\\\\").replace('"', '\\"')
+        for item in evidence["recipients"]:
+            assert item["display_name"] == group_name
+            assert item["from"].startswith(f'"{escaped}" <sip:Announcement@')
+    finally:
+        await client.terminate()
+        if parent is not None:
+            await asyncio.wait_for(parent.terminated.wait(), 3)
+        await owner.close()
+        browser.force_close()
+        if worker is not None:
+            await asyncio.wait_for(worker, 3)
+        await bindings.async_close()
+        lab.runtime.ha_bindings = None
+        assert_call_resources_released(lab)
+        (tmp_path / "paging-display-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

@@ -14,6 +14,7 @@ from ..web.authorization import async_require_service_admin
 from .service_dispatch import ActionHandlerFactory, ServiceHandlers, bind_service_handlers
 from ..configuration.const import DOMAIN
 from ...pbx.plan.durations import validate_duration
+from ...pbx.call.dtmf import DEFAULT_MENU_INPUT
 from ..configuration.mailbox_config import MAILBOX_MAX_SECONDS_LIMITS
 from ...apps.queue.policy import QUEUE_DURATION_LIMITS
 
@@ -291,9 +292,9 @@ def _register_prompt_and_keypad_services(hass: HomeAssistant, handler_for: Actio
         vol.Optional("call_id", default=""): SHORT_TEXT,
         vol.Optional("expected_generation"): SEQUENCE,
         vol.Optional("timeout"): _duration("dtmf_timeout"),
-        vol.Optional("max_digits", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=32)),
-        vol.Optional("inter_digit_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=300)),
-        vol.Optional("terminator", default="#"): vol.In(["", "#", "*"]),
+        vol.Optional("max_digits", default=DEFAULT_MENU_INPUT.maximum): vol.All(vol.Coerce(int), vol.Range(min=1, max=32)),
+        vol.Optional("inter_digit_timeout", default=DEFAULT_MENU_INPUT.inter_digit_timeout): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=300)),
+        vol.Optional("terminator", default=DEFAULT_MENU_INPUT.terminator): vol.In(["", "#", "*"]),
     }, extra=vol.PREVENT_EXTRA)
     dtmf_send_schema = vol.Schema({
         **phone_selector_fields,

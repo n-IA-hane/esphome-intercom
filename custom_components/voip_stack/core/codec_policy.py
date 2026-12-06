@@ -14,7 +14,7 @@ def normalize_codecs(value, supported, *, allow_empty=False):
     """Read an unordered allowlist, including legacy enabled/disabled rows."""
     if not isinstance(value, (list, tuple)):
         raise ValueError("Select codecs from the supported list")
-    enabled_codecs, seen = set(), set()
+    enabled_codecs, seen = [], set()
     for item in value:
         legacy = isinstance(item, str)
         if legacy:
@@ -31,8 +31,8 @@ def normalize_codecs(value, supported, *, allow_empty=False):
             raise ValueError("Select each codec only once")
         seen.add(codec)
         if enabled:
-            enabled_codecs.add(codec)
-    result = tuple(codec for codec in supported if codec in enabled_codecs)
+            enabled_codecs.append(codec)
+    result = tuple(enabled_codecs)
     if not result and not allow_empty:
         raise ValueError("Select at least one supported audio codec" if not allow_empty else "Select supported video codecs")
     if not allow_empty and all(CODECS.get(item) is not None and CODECS[item].auxiliary for item in result):
@@ -70,6 +70,11 @@ class CodecPolicy:
         values = {}
         for media, supported in (("audio", AUDIO_CODECS), ("video", VIDEO_CODECS)):
             raw = config.get("trunk_" + media + "_codecs")
-            values[media] = (normalize_codecs(raw, supported, allow_empty=media == "video")
-                             if raw is not None else DEFAULT_AUDIO_CODECS if media == "audio" else None)
+            if raw is None:
+                values[media] = DEFAULT_AUDIO_CODECS if media == "audio" else None
+            else:
+                allowed = normalize_codecs(raw, supported, allow_empty=media == "video")
+                # Runtime filters have canonical equality. Stored selections
+                # retain their original order without assigning a preference.
+                values[media] = tuple(codec for codec in supported if codec in allowed)
         return cls(**values)

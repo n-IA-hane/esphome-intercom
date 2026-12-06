@@ -11,7 +11,6 @@ from xml.etree import ElementTree as E
 
 import pytest
 
-from custom_components.voip_stack.ha.composition.routing import endpoint_routing
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from custom_components.voip_stack.drivers.sip.dialog_info import DialogState, document

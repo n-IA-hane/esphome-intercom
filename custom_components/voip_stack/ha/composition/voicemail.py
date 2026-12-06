@@ -125,13 +125,15 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
         policy_settings = DepositSettings(settings["max_seconds"],
             resolve_service_timeout(hass, "voicemail_greeting_timeout"),
             str(settings.get("greeting_media") or ""))
-        factory = lambda call: VoicemailDeposit(call, services, identity, policy_settings,
-            recorded_caller=recorded_caller, skip_greeting=skip_greeting)
+        def factory(call):
+            return VoicemailDeposit(call, services, identity, policy_settings,
+                recorded_caller=recorded_caller, skip_greeting=skip_greeting)
     else:
         policy_settings = MenuSettings(voice["language"], *(
             resolve_service_timeout(hass, key) for key in ("voicemail_menu_setup_timeout",
                 "ivr_prompt_timeout", "ivr_digit_timeout", "ivr_interdigit_timeout")))
-        factory = lambda call: VoicemailMenu(call, services, identity, caller_endpoint_id, policy_settings)
+        def factory(call):
+            return VoicemailMenu(call, services, identity, caller_endpoint_id, policy_settings)
     voicemail = attach_application_policy("voicemail", factory,
         hass, session, invite, RosterEntry(identity or "mailbox", name=label), local_ip,
         previous=previous, local_source=local_source, source_driver=source_driver,

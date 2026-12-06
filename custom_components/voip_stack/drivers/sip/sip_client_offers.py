@@ -18,7 +18,6 @@ from ...core.sip_invite_size import InviteSizeError
 import logging
 
 from .sip_client_types import SipDialog, dialog_audio_fields
-from ...pbx.plan.peer_media_profile import legacy_pcm_compatibility
 from .media_address import MediaAddressError, async_normalize_media_contract
 from .reinvite_request import finalize_reinvite
 

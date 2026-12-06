@@ -89,7 +89,7 @@ async def test_cancelled_waiter_never_cancels_owned_work_or_loses_its_failure(ca
         if cancel_at_completion:
             # The local future has received the exception, then cancellation
             # wins before its waiting command resumes.
-            task.add_done_callback(lambda _task: waiter.cancel())
+            task.add_done_callback(lambda _task, owned_waiter=waiter: owned_waiter.cancel())
             release.set()
         else:
             waiter.cancel()

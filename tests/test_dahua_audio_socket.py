@@ -56,10 +56,15 @@ def test_dahua_answer_order_yields_to_explicit_policy_and_established_binding():
     assert selected is not None
     assert selected.send.payload_type == 0
     assert selected.recv.payload_type == 0
-    explicit = apply(codec_policy=codec_policy.CodecPolicy(audio=("PCM", "PCMU")))
+    explicit = apply(codec_policy=codec_policy.CodecPolicy(audio=("PCM",)))
     assert explicit is not None and explicit.send.payload_type == 97
     established = apply(established=replace(explicit, send=explicit.recv))
     assert established is not None and established.send.payload_type == 97
+    for allowed in (("PCM", "PCMU"), ("PCMU", "PCM")):
+        filtered = apply(codec_policy=codec_policy.CodecPolicy(audio=allowed))
+        assert filtered is not None
+        assert filtered.send.payload_type == 0
+        assert filtered.recv.payload_type == 0
 
 
 def test_browser_codec_follow_keeps_pending_48k_capture_and_six_khz_content():

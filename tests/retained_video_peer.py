@@ -9,7 +9,6 @@ from custom_components.voip_stack.drivers.ws.participants import find_document_p
 from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
 
 
-from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 from tests.terminal_test_inputs import legacy_intent_from
@@ -19,17 +18,14 @@ import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import fields
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack.ha.web import audio_ws_view, video_ws_view
-from custom_components.voip_stack.ha.services import softphone_originate
+from custom_components.voip_stack.ha.web import video_ws_view
 from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
-from custom_components.voip_stack.ha.web.media_ws_session import async_media_websocket_session
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient

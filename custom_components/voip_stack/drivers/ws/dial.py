@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.termination import TerminationIntent
 from ...pbx.call.phases import LegPhase
-from ...pbx.call.observations import CallState
 from ...pbx.dial.offers import CommandDialOutcome
 from ...pbx.dial.offers import DialCandidate, DialDisposition, DialOutcome, LegCloseMode
 from ...pbx.dial.participations import AdmittedCandidate, DialOffers

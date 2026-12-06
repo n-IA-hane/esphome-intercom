@@ -8,16 +8,11 @@ from __future__ import annotations
 
 
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
-sip_calls = _load_sip_adapter("drivers.sip.calls")
-
-
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-
 import pytest
-
 from .permanent_media_support import publish_relay_strategies, registered_relay, make_relay, close_relay
 from custom_components.voip_stack.ha.media import bridge_media_updates as updates
 from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_TRANSCODING
@@ -28,6 +23,10 @@ from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 from .test_assist_media_renegotiation import (
     AUDIO_SEND as AUDIO_SEND, JPEG, SDP, AcceptedDialogPeer, _bridge, _dialog, _invite, _video, _video_stream,
 )
+
+
+sip_calls = _load_sip_adapter("drivers.sip.calls")
+
 
 pytestmark = pytest.mark.asyncio
 

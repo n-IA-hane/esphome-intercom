@@ -19,7 +19,7 @@ from .account_registry_migration import (
 from .account_records import PhoneIdentityConflict, ha_reference_origins, legacy_account_source, phone_endpoint_id
 from .account_migration_settings import planned_entry_settings
 from .legacy_phone_inputs import referenced_native_phones, stage_account_inputs
-from .account_migration_records import account_reference, rewrite_account_policy, rewrite_account_record
+from .account_migration_records import account_reference, rewrite_account_record
 from ...drivers.sip.sip_registrar import normalize_username
 from ...pbx.account.phone_endpoint import EndpointKind
 

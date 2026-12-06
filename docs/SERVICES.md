@@ -906,19 +906,27 @@ answered if needed. `timeout` is the time to wait for input after answering,
 in seconds (default 10, range 0.1-300). A timeout returns a result and lets the
 next HA action run; it is not a SIP failure or a ringing timeout.
 
-Advanced options are `max_digits` (default 1, range 1-32) and `terminator`
-(default `#`, or `*`, or an empty string to disable it). The terminator ends
-input and is not included in the result. Use the native condition
-`voip_stack.is_dtmf_result` to check `status: received` with optional `digits`,
-or `status: timeout`, without templates. An optional HA response variable
-receives `{status: received|timeout, digits: "..."}` for advanced scripts.
+By default, the caller enters a complete sequence and pauses for three seconds.
+No end key is required. `1` followed by a pause produces `"1"`; `111` followed
+by a pause produces `"111"`, rather than selecting on its first digit.
 
-Optional `inter_digit_timeout` (seconds, range 0.1-300) restarts after each
-accepted digit. A gap returns `status: timeout` with the digits collected so
-far. The original `timeout` remains the total limit, including the first-digit
-wait; incoming digits never extend it. Omit `inter_digit_timeout` to retain
-the total-timeout behavior. A terminator or `max_digits` still finishes with
-`status: received`.
+**Input options** contains `max_digits` (default 32, range 1-32), the pause
+between digits (`inter_digit_timeout`, default 3 seconds, range 0.1-300), and
+an optional end key (`terminator`, empty by default). Set `max_digits: 1` for
+an immediate single-key choice. An explicitly configured `#` or `*` ends input
+and is excluded from the result. Existing explicit values keep their meaning.
+
+Use the native **Caller keypad input matches** condition
+(`voip_stack.is_dtmf_result`) with **Input collection completed**
+(`status: completed`) and the expected digits to choose a branch without a
+template or response variable. A pause still returns the existing
+`status: timeout` with the complete collected string; reaching the digit limit
+or pressing an explicitly selected end key returns `status: received`.
+An optional HA response variable retains `{status: received|timeout, digits: "..."}`.
+
+The pause restarts after each accepted digit. The total `timeout` still follows
+the saved PBX wait policy unless overridden and includes the first-digit wait;
+incoming digits never extend that deadline.
 
 The wait belongs to the current call and accepts only its caller's digits.
 Ending the call cancels the wait. Digits entered before this action starts

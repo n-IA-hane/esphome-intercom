@@ -2,10 +2,12 @@
 
 from ..runtime.version import INTEGRATION_VERSION as INTEGRATION_VERSION
 
-from ...core.media.ports import DEFAULT_RTP_PORT as VOIP_STACK_RTP_PORT
+from ...core.media.ports import DEFAULT_RTP_PORT
 from ...pbx.plan.trunk_policy import CONF_TRUNK_INBOUND_DEFAULT_TARGET as CONF_TRUNK_INBOUND_DEFAULT_TARGET
 
 from .. import DOMAIN as DOMAIN
+
+VOIP_STACK_RTP_PORT = DEFAULT_RTP_PORT
 EVENT_SIP_MESSAGE = f"{DOMAIN}_sip_message"
 EVENT_SIP_PRESENCE = f"{DOMAIN}_sip_presence"
 SIP_CALL_ENDED_EVENT = "voip_stack.call_ended"

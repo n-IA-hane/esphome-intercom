@@ -95,7 +95,8 @@ async def test_manual_requires_explicit_unicast_ipv4_before_store(hass):
     values = form["data_schema"](_required_values(trunk_media_nat="manual"))
     result = await flow.async_step_trunk(values)
     assert result["type"] == "form"
-    assert result["errors"] == {"trunk_outbound_media_address": "trunk_media_address_invalid"}
+    assert result["errors"] == {"trunk_outbound_media_address": "trunk_media_address_invalid",
+                                "media": "trunk_media_address_invalid"}
     flow._store_entry.assert_not_called()
 
 
@@ -119,7 +120,7 @@ async def test_unknown_mode_rejected_by_selector_and_handler(hass):
     values = form["data_schema"](_required_values())
     values["trunk_media_nat"] = "invented"
     result = await flow.async_step_trunk(values)
-    assert result["errors"] == {"trunk_media_nat": "trunk_media_nat_invalid"}
+    assert result["errors"] == {"trunk_media_nat": "trunk_media_nat_invalid", "media": "trunk_media_nat_invalid"}
     flow._store_entry.assert_not_called()
 
 

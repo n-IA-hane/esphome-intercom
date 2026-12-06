@@ -161,8 +161,9 @@ def _ha_softphone_stores(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
 def _ha_softphone_groups(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
     store = _ha_softphone_store(hass, endpoint_id)
     groups = store.setdefault("groups", {})
+    endpoint = endpoint_directory(hass).get(endpoint_id)
     return {
-        "ring_group": _clean_group_name(groups.get("ring_group")),
+        "ring_group": endpoint.ring_group if endpoint is not None else _clean_group_name(groups.get("ring_group")),
         "conference_group": _clean_group_name(groups.get("conference_group")),
         "conference_ring": bool(groups.get("conference_ring", False)),
     }

@@ -11,7 +11,7 @@ from custom_components.voip_stack.pbx.application import ApplicationCall, instal
 from custom_components.voip_stack.pbx.call.session import CleanupStage
 from custom_components.voip_stack.pbx.call.application_receipt import ApplicationCommitReceipt
 from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
-from .reference_driver import PortDriver, Gate
+from .reference_driver import PortDriver, Gate as Gate
 
 
 class MemoryApplicationMedia:

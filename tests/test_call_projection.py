@@ -220,7 +220,8 @@ async def test_media_route_queued_notification_cannot_outlive_relay_owner(monkey
     runtime = _runtime(monkeypatch)
     sink = AsyncMock()
     monkeypatch.setattr(esphome_actions, "async_call_action", sink)
-    fmt = RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    # Both synthetic peers declare this direct-route fixture's 20 ms envelope.
+    fmt = RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)
     relay = make_memory_relay(
         left=RtpPeer("192.0.2.10", 40000, fmt.payload_type, fmt.audio_format,
                      rtp_format=fmt, send_rtp_format=fmt),

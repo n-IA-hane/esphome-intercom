@@ -473,7 +473,6 @@ async def test_setup_retry_closes_old_discovery_before_the_entry_is_visible(phon
 async def test_provisioning_opt_in_after_real_http_start_serves_only_current_owner(phone_lab, monkeypatch, socket_enabled, unused_tcp_port, disable_http_server):
     from aiohttp import ClientSession
     from homeassistant.setup import async_setup_component
-    from custom_components.voip_stack.ha.device import physical_phone_provisioning as module
     from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
     from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog
     lab = phone_lab

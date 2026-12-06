@@ -11,7 +11,6 @@ from ...pbx.account.endpoint_registry import EndpointBusyError
 from .endpoint_termination import EndpointTerminationHandler
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.termination import TerminationInitiator
-from ...drivers.sip.sip_listener import SipInviteResult
 
 
 async def claim_sip_source(*, hass, registry, invite, source_endpoint, state, route_kind):

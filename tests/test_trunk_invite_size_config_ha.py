@@ -66,9 +66,7 @@ async def test_invite_budget_omitted_advanced_keeps_existing_values_and_media(ha
     assert normalized["trunk_allow_large_invite_tcp"] is True
     assert normalized["trunk_path_mtu"] == 1280
     assert normalized["trunk_media_nat"] == "direct"
-    assert normalized["trunk_audio_codecs"] == [
-        {"codec": "G722", "enabled": True}, {"codec": "OPUS", "enabled": True},
-    ]
+    assert normalized["trunk_audio_codecs"] == ["G722", "OPUS"]
 
 
 @pytest.mark.parametrize("mtu", [1, 575, 1200.5])
@@ -79,7 +77,7 @@ async def test_invalid_nonzero_mtu_is_rejected_without_storing(hass, mtu):
     data["advanced"] = {"trunk_path_mtu": mtu}
     result = await form.async_step_trunk(data)
     assert result["type"] == "form"
-    assert result["errors"] == {"advanced": "advanced_policy_invalid"}
+    assert result["errors"] == {"trunk_path_mtu": "advanced_policy_invalid", "advanced": "advanced_policy_invalid"}
     form._store_entry.assert_not_called()
 
 

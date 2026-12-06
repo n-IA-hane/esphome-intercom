@@ -78,6 +78,9 @@ class DigitPolicy:
                 raise ValueError("A digit timeout must be positive or explicitly unlimited")
 
 
+DEFAULT_MENU_INPUT = DigitPolicy(maximum=32, inter_digit_timeout=3.0, terminator="")
+
+
 class DtmfInputClosed(RuntimeError):
     """The captured input acquisition no longer belongs to the application."""
 

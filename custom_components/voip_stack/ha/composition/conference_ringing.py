@@ -8,7 +8,7 @@ remaining offers does not withdraw memberships already committed to the room.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..directory.directory_runtime import roster_from_peers

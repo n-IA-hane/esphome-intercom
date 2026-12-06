@@ -4,7 +4,6 @@ import asyncio
 
 import pytest
 
-from custom_components.voip_stack.ha.web import video_ws_view
 from custom_components.voip_stack.drivers.sip import media_leg_updates
 from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
 from custom_components.voip_stack.drivers.sip.sip_local_media import apply_endpoint_local_offer, local_offer_is_admitted

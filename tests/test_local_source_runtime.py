@@ -19,11 +19,12 @@ from custom_components.voip_stack.core.media import audio_ws
 from custom_components.voip_stack.ha.services import softphone_originate
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
-from custom_components.voip_stack.pbx.call.termination import TerminationIntent
-from .test_browser_phone_policy_ha import browser_lab as local_source_lab, lab as lab
+from . import test_browser_phone_policy_ha as browser_policy_inputs
+from .test_browser_phone_policy_ha import lab as lab
 from .document_media_test_inputs import connected_document
 
 pytestmark = pytest.mark.ha
+local_source_lab = browser_policy_inputs.browser_lab
 
 
 async def document_call(lab, *, answered=False, ready=True, send=False, receive=False,

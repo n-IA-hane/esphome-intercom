@@ -322,7 +322,6 @@ def test_inverse_rate_conversion_preserves_duration_and_passband(source_rate, ta
 
 
 def test_standard_options_geometry_constrains_a_contact_without_inventing_transmit_quanta():
-    from types import SimpleNamespace
     from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 
     capabilities = sdp.options_capabilities(standard_offer().replace("m=audio 40000", "m=audio 0"))
@@ -343,7 +342,6 @@ def test_standard_options_geometry_constrains_a_contact_without_inventing_transm
 
 
 def test_unobserved_hardware_hints_cannot_grant_or_remove_a_sip_codec():
-    from types import SimpleNamespace
     from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
 

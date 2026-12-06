@@ -391,7 +391,6 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
     from custom_components.voip_stack.drivers.sip.bridge_contract import dialog_rtp_peer, dialog_video_rtp_peer
     from custom_components.voip_stack.drivers.sip.sip_video_relay import SipVideoRtpRelay
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
-    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
     from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
     from .permanent_media_support import attach_runtime
 

@@ -11,6 +11,8 @@ from custom_components.voip_stack.core.audio_format import HA_SIP_PCM_RX_FORMATS
 from custom_components.voip_stack.core.codec_capabilities import codec_available
 from custom_components.voip_stack.core.codec_policy import BASELINE_AUDIO_CODECS, CodecPolicy, DEFAULT_AUDIO_CODECS
 from custom_components.voip_stack.core.media import negotiator
+from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
+from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
 from custom_components.voip_stack.core.sip_contacts import ContactLease
 from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
@@ -135,3 +137,72 @@ def test_cn_remains_auxiliary_and_default_trunk_filter_keeps_it_disabled():
     filtered = select(body, CodecPolicy.from_config({}))
     assert isinstance(filtered, negotiator.LegContract)
     assert not any(fmt.encoding == "CN" for fmt in filtered.receive_accept)
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["unknown", "partial-linear-evidence"])
+def test_automatic_offer_never_adds_undeclared_optional_encodings(partial):
+    evidence = (PeerEvidence.from_tokens(["L16/16000/1"],
+        ["L16/48000/1", "L16/16000/1"], complete=False) if partial else None)
+    plan = negotiator.create_offer(HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        evidence, capabilities=HA_AUDIO_CAPABILITIES, common=True)
+    assert {fmt.encoding for fmt in plan.formats} <= set(DEFAULT_AUDIO_CODECS)
+    assert {("L16", 48000, 1), ("L16", 16000, 1)} <= set(plan.audio)
+    assert plan.packet_ms == 20
+
+
+@pytest.mark.parametrize("complete", [False, True], ids=["partial", "complete"])
+@pytest.mark.parametrize("codec", ["G726-16", "G726-24", "G726-32", "G726-40", "G723"])
+def test_declared_optional_encoding_can_expand_the_automatic_offer(codec, complete):
+    if not codec_available(codec) or not codec_available(codec, receive=True):
+        pytest.skip(f"{codec} backend is not installed")
+    duration = 30 if codec == "G723" else 20
+    tokens = [f"{codec}/8000/1/{duration}"]
+    plan = negotiator.create_offer(HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        PeerEvidence.from_tokens(tokens, tokens, complete=complete),
+        capabilities=HA_AUDIO_CAPABILITIES, common=True)
+    encodings = {fmt.encoding for fmt in plan.formats}
+    assert encodings - set(DEFAULT_AUDIO_CODECS) == {codec}
+    assert plan.packet_ms == duration
+
+
+def test_explicit_optional_trunk_filter_keeps_its_real_initial_catalog():
+    if not codec_available("G723") or not codec_available("G723", receive=True):
+        pytest.skip("G723 backend is not installed")
+    policy = CodecPolicy.from_config({"trunk_audio_codecs": ["G723"]})
+    plan = negotiator.sip_offer_plan(codec_policy=policy, baseline=True)
+    assert {fmt.encoding for fmt in plan.formats} == {"G723"}
+    assert plan.packet_ms == 30
+
+
+def test_explicit_trunk_filter_can_add_optional_common_codec_to_supplied_rtp_rows():
+    if not codec_available("G723") or not codec_available("G723", receive=True):
+        pytest.skip("G723 backend is not installed")
+    pcmu = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
+    policy = CodecPolicy.from_config({"trunk_audio_codecs": ["PCMU", "G723"]})
+    plan = negotiator.create_offer(HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS,
+        codec_policy=policy, capabilities=HA_AUDIO_CAPABILITIES, common=True,
+        send_rtp_formats=(pcmu,), recv_rtp_formats=(pcmu,))
+    assert {fmt.encoding for fmt in plan.formats} == {"PCMU", "G723"}
+    assert plan.packet_ms == 30
+
+
+@pytest.mark.parametrize("default_filter", [False, True], ids=["automatic", "default-trunk-filter"])
+@pytest.mark.parametrize("baseline", [False, True], ids=["initial", "fallback"])
+def test_unknown_pcm_compatibility_adds_only_its_codec_and_standard_equivalent(default_filter, baseline):
+    compatibility = MediaCompatibility(optional_mappings=(("PCM", 16000, 1),),
+        payload_preferences=((("PCM", 16000, 1), 97),),
+        answer_order=AnswerOrder.PEER_IF_UNCONFIGURED)
+    policy = CodecPolicy.from_config({}) if default_filter else None
+    plan = negotiator.sip_offer_plan(codec_policy=policy, compatibility=compatibility,
+        symmetric_preferences=True, baseline=baseline)
+    assert {fmt.encoding for fmt in plan.formats} == set(BASELINE_AUDIO_CODECS) | {"PCM", "L16"}
+    assert plan.packet_ms == 20
+    pcm = [fmt for fmt in plan.formats if fmt.encoding == "PCM"]
+    assert [(fmt.payload_type, fmt.sample_rate, fmt.channels) for fmt in pcm] == [(97, 16000, 1)]
+
+
+def test_complete_standard_l24_declaration_remains_available_to_automatic_offers():
+    evidence = PeerEvidence.from_tokens(["L24/16000/1/20"], ["L24/16000/1/20"], complete=True)
+    plan = negotiator.sip_offer_plan(evidence)
+    assert plan.audio == (("L24", 16000, 1),)
+    assert plan.packet_ms == 20

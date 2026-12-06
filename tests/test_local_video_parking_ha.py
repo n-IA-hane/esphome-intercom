@@ -1,22 +1,16 @@
 """Public local video parking retains its browser source for ordinary pickup."""
 
+
 from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port, document_video_port
-
-
 from custom_components.voip_stack.drivers.ws.participants import find_document_participant
-
-
 import asyncio
 import json
 import socket
 import struct
 from types import SimpleNamespace
-
 from aiohttp import WSMsgType
 from custom_components.voip_stack.pbx.bridge import pickup_connection as pickup_owner
-
 import pytest
-
 from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND, CONF_VIDEO_TRANSCODING
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
@@ -27,6 +21,7 @@ from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 
+
 pytestmark = pytest.mark.ha
 
 
@@ -34,9 +29,6 @@ async def until(predicate):
     async with asyncio.timeout(3):
         while not predicate():
             await asyncio.sleep(.005)
-
-
-from .native_document_test_inputs import DocumentBoundary as Browser
 
 
 async def encoded_vp8():

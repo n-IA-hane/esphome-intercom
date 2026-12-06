@@ -4,11 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
-
-INITIAL_MAILBOX_MAX_SECONDS = 180
-MAILBOX_MAX_SECONDS_LIMITS = (0, 3600)
-
-
 from typing import TYPE_CHECKING
 
 from .account_records import phone_subentry_by_endpoint_id
@@ -16,6 +11,10 @@ from .entry import config_entry
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+
+INITIAL_MAILBOX_MAX_SECONDS = 180
+MAILBOX_MAX_SECONDS_LIMITS = (0, 3600)
 
 
 def mailbox_settings(hass: HomeAssistant, endpoint_id: str) -> dict[str, object]:

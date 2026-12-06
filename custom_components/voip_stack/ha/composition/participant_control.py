@@ -13,8 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ...pbx.call.session import SessionHandoff
-from ..runtime.entry import require_runtime_data
-from ...pbx.call.causes import TerminalReason
 from ...pbx.call.application_receipt import ApplicationCommitReceipt
 
 

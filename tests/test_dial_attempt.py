@@ -130,7 +130,7 @@ class DialFixture:
 @pytest.mark.asyncio
 async def test_expired_dial_does_not_adopt_an_answer_during_application_preflight():
     from tests.support.virtual_clock import VirtualClock
-    ring = load_voip_stack_module("ha.composition.routing.ring_group_fork")
+    _retained_ring = load_voip_stack_module("ha.composition.routing.ring_group_fork")
     clock = VirtualClock()
     fixture = DialFixture(clock=clock)
     answer, entered, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -186,7 +186,7 @@ async def test_expired_dial_does_not_adopt_an_answer_during_application_prefligh
 @pytest.mark.parametrize("replacement", ["leg", "grant"])
 async def test_application_retirement_cannot_consume_replaced_document_identity(replacement):
     from types import SimpleNamespace
-    executor = load_voip_stack_module("pbx.call.operations")
+    _retained_executor = load_voip_stack_module("pbx.call.operations")
     application_receipt = load_voip_stack_module("pbx.call.application_receipt")
     endpoint_types = load_voip_stack_module("pbx.account.phone_endpoint")
     endpoints = load_voip_stack_module("pbx.account.endpoint_registry").EndpointRegistry()
@@ -242,7 +242,7 @@ async def test_application_retirement_cannot_consume_replaced_document_identity(
 @pytest.mark.parametrize("rollback", [False, True])
 async def test_application_retirement_releases_only_departed_account_at_commit(other_live, rollback):
     from types import SimpleNamespace
-    executor = load_voip_stack_module("pbx.call.operations")
+    _retained_executor_245 = load_voip_stack_module("pbx.call.operations")
     application_receipt = load_voip_stack_module("pbx.call.application_receipt")
     session_types = load_voip_stack_module("pbx.call.session")
     endpoint_types = load_voip_stack_module("pbx.account.phone_endpoint")
@@ -618,7 +618,7 @@ async def test_late_answer_completion_cannot_claim_successor_application():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("completion_pending", [False, True], ids=["offer-cleanup", "answer-completion"])
 async def test_successor_fork_commits_while_previous_offer_cleanup_is_pending(monkeypatch, completion_pending):
-    fork_module = load_voip_stack_module("ha.composition.routing.ring_group_fork")
+    _retained_fork_module = load_voip_stack_module("ha.composition.routing.ring_group_fork")
     fixture = DialFixture()
     session = fixture.session
     previous = fixture.dial

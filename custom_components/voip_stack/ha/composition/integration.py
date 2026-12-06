@@ -136,6 +136,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         raise ConfigEntryError("Correct the saved duration policy through Repairs")
     from ..configuration.codec_settings import async_remove_retired_codec_preferences
     async_remove_retired_codec_preferences(hass, entry)
+    from ..entities.phone_entity import async_remove_retired_external_call_switches
+    async_remove_retired_external_call_switches(hass, entry)
     from ..entities.pbx_device import async_ensure_pbx_device
     async_ensure_pbx_device(hass, entry)
     from ..configuration.trunk_config import async_complete_trunk_menu_notices

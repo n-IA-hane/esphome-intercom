@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import asyncio
 import logging
 
 from homeassistant.core import HomeAssistant

@@ -19,7 +19,6 @@ from ...apps.paging import PagingStatus
 from ...core.sip import make_call_id
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.transactions import after_commit
-from ...pbx.plan.dial_plan import RingPolicy
 from ..configuration.duration_policy import resolve_service_timeout
 from .routing.endpoint_dialing import EndpointDialer, OutboundLegPolicy
 from .routing.endpoint_routing import EndpointRouteResolver
@@ -107,6 +106,7 @@ class PagingAccountDial:
     delivery: PagingDelivery
     status: PagingStatus
     answer_timeout: float | None
+    display_name: str
     candidates: GroupCandidates = field(default_factory=GroupCandidates, init=False)
     contacts: dict[str, SipPagingContact] = field(default_factory=dict, init=False)
     session: CallSession = field(init=False)
@@ -116,7 +116,7 @@ class PagingAccountDial:
     def __post_init__(self):
         # Capture the initial control before any application attachment can fail.
         self.session = call_runtime_artifacts(self.hass).upsert(make_call_id("ha"),
-            state="ringing", owner="paging", caller="Announcement", callee=self.endpoint.name,
+            state="ringing", owner="paging", caller=self.display_name, callee=self.endpoint.name,
             route_kind="paging", endpoint_id=self.endpoint.endpoint_id, dest_endpoint_id=self.endpoint.endpoint_id,
             session_device_id=self.endpoint.device_id, application_ringing_owned=True,
             announcement_id=self.announcement_id, answer_mode="auto", audio_direction="recvonly", application="paging")
@@ -125,7 +125,7 @@ class PagingAccountDial:
     def attach_application(self) -> BrowserPagingApplication:
         session = self.session
         application = BrowserPagingApplication(self.hass, session, None,
-            RosterEntry(f"paging:{self.announcement_id}", name="Announcement"), self.preparation.local_ip,
+            RosterEntry(f"paging:{self.announcement_id}", name=self.display_name), self.preparation.local_ip,
             endpoint_id=self.endpoint.endpoint_id, outgoing=True, resource_key=f"automation:{session.call_id}")
         session.add_resource(application.resource_key, application, application.close, stage=CleanupStage.MEDIA)
         session.control.bind_application(application)
@@ -156,7 +156,7 @@ class PagingAccountDial:
             logical_endpoint_for_member=lambda _member, _peers, _entries: self.endpoint,
             prepare_outbound_leg=prepare), call_id=self.session.call_id,
             members=[self.endpoint.username or self.endpoint.endpoint_id], peers=peers,
-            roster_entries=entries, local_name="Announcement", ring_policy=policy,
+            roster_entries=entries, local_name=self.display_name, ring_policy=policy,
             group_name=self.endpoint.name, source=GroupOfferSource(rtp_port_index=0))
 
     def stage_sip(self) -> None:

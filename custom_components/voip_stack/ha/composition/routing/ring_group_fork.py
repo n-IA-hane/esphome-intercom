@@ -7,7 +7,6 @@ from ....drivers.ws.dial import DocumentOffers
 from functools import partial
 
 import asyncio
-from dataclasses import replace
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
