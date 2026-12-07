@@ -192,6 +192,7 @@ class VoipCallTrigger(Trigger):
                 destination = str(payload.get("callee") or "")
                 namespace = ""
                 if (self._kind == "call_received" and payload.get("route_kind") != "automation"
+                        and automation_event_type(payload) != "automation_requested"
                         and payload.get("dest_account_username")):
                     # Several presentation updates describe the same account
                     # offer. Forwarding advances the Call's existing route hop;
@@ -235,12 +236,18 @@ class VoipCallTrigger(Trigger):
         @callback
         def receive(event):
             payload = deepcopy(dict(event.data))
+            kind = (
+                "dtmf"
+                if event.event_type == SIP_DTMF_EVENT
+                else automation_event_type(payload)
+            )
             if self._kind == "call_received" and payload.get("direction") == "outgoing":
                 # A caller observing the remote party ring has received no
                 # offer. The application's own incoming projection remains
                 # available for a local automation destination on this call.
                 return
-            if self._kind == "call_received" and payload.get("route_kind") != "automation":
+            if (self._kind == "call_received" and payload.get("route_kind") != "automation"
+                    and kind != "automation_requested"):
                 from .ha.presentation.account_fields import automation_account_fields
 
                 payload = automation_account_fields(self._hass, payload)
@@ -250,11 +257,6 @@ class VoipCallTrigger(Trigger):
                     return
                 if payload.get("dest_account_username"):
                     payload["endpoint_id"] = payload["dest_account_username"]
-            kind = (
-                "dtmf"
-                if event.event_type == SIP_DTMF_EVENT
-                else automation_event_type(payload)
-            )
             if payload.get("scope") == "phone_policy":
                 if (self._kind == "call_unanswered" and self._options.get("for") is None
                         and matches_call(payload, self._options, hass=self._hass)):

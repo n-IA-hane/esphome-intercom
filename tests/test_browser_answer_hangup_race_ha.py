@@ -101,7 +101,7 @@ async def test_public_hangup_retires_browser_answer_during_connection_preparatio
 
 async def test_pending_shared_fanout_hangup_cannot_end_another_adopted_output(command_runtime):
     from custom_components.voip_stack.ha.services import browser_termination
-    from tests.test_account_termination_ha import command
+    from tests.test_browser_termination_ha import command
 
     lab = command_runtime
     session, winner = lab.create("shared-output", state="in_call")

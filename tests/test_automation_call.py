@@ -1222,7 +1222,10 @@ async def test_wait_then_forward_does_not_answer_early(application, monkeypatch)
 
 
 @pytest.mark.parametrize("source_kind", ["browser", "sip_account"])
-async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(application, monkeypatch, source_kind):
+@pytest.mark.parametrize("route_kind", ["direct", "transfer", "automation"])
+async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(
+    application, monkeypatch, source_kind, route_kind,
+):
     from homeassistant.helpers.script import Script
     from homeassistant.helpers.trigger import TriggerConfig
     from custom_components.voip_stack.ha.automation import automation_context
@@ -1232,6 +1235,7 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
     from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
 
     app, registry, _peer, _released = application
+    registry.transition(app.session.call_id, route_kind=route_kind)
     directory = require_runtime_data(app.hass).endpoints
     directory.register(PhoneEndpoint("caller-account", "Caller account", kind=source_kind,
         username="caller-account", availability="available"))
@@ -1256,6 +1260,8 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
     finished = asyncio.Event()
     tasks = []
     def runner(payload, description, context):
+        assert payload["call"]["callee"] == "Welcome"
+        assert payload["call"]["event_type"] == "automation_requested"
         task = app.hass.async_create_task(script.async_run({'trigger':payload}, context))
         tasks.append(task)
         task.add_done_callback(lambda _: finished.set())
@@ -1271,6 +1277,7 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
         await asyncio.sleep(0)
         assert len(requests) == 1
         assert requests[0]["direction"] == "incoming"
+        assert requests[0]["route_kind"] == route_kind
         assert requests[0]["call_id"] == app.session.call_id
         assert requests[0]["generation"] == app.session.generation
         assert (app.session.routing_origin, app.session.routing_permissions) == (origin, permissions)

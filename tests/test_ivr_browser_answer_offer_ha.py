@@ -1,7 +1,6 @@
 """An answered IVR source can offer a distinct browser participation."""
 
 import asyncio
-import base64
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,7 +111,7 @@ async def test_answered_application_exposes_only_its_current_browser_dial_offer(
             source_control_retained=session.control is control,
             source_audio_retained=audio_identity(app.media.audio_leg) == original_audio)
         model = Path(__file__).parents[1] / "custom_components/voip_stack/frontend/voip-stack-card-model.js"
-        model_url = "data:text/javascript;base64," + base64.b64encode(model.read_bytes()).decode()
+        model_url = model.resolve().as_uri()
         node = await asyncio.create_subprocess_exec("node", "--input-type=module", "-e",
             "import {phoneCallPresentation} from " + json.dumps(model_url)
             + ";let input='';for await(const chunk of process.stdin)input+=chunk;"

@@ -53,7 +53,8 @@ def contact_selection(hass, entry, subentry, field):
 
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
-async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(hass, field):
+@pytest.mark.parametrize("route_kind", ["direct", "transfer", "automation"])
+async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(hass, field, route_kind):
     from custom_components.voip_stack.ha.configuration.contact_devices import automation_contact_records
     from custom_components.voip_stack.ha.automation.automation_routing import matches_call
     from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
@@ -71,9 +72,9 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
     compose_call_runtime(hass, entry.runtime_data)
     contact = automation_contact_records(entry)["welcome-id"]
     session = calls.upsert("welcome-forward-reentry", state="ringing", owner="automation",
-        caller="Caller", callee="Welcome", route_kind="automation")
+        caller="Caller", callee="Welcome", route_kind=route_kind)
     payload = {"call_id": session.call_id, "generation": session.generation, "direction": "incoming",
-        "state": "ringing", "event_type": "automation_requested", "callee": "Welcome", "route_kind": "automation"}
+        "state": "ringing", "event_type": "automation_requested", "callee": "Welcome", "route_kind": route_kind}
     options = {field: selected}
     assert not matches_call(payload, options, hass=hass)
     assert not matches_call(payload, {"destination": "Welcome"}, hass=hass)
@@ -110,6 +111,7 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
         calls.transition(session.call_id, owner="router", state="ringing", callee="Test", route_kind="transfer")
         forwarded = {**payload, "callee": "Test", "event_type": "ringing", "route_kind": "transfer"}
         assert not matches_call(forwarded, options, hass=hass)
+        assert not matches_call(payload, {"destination": "Welcome"}, hass=hass)
         await hass.async_block_till_done()
         assert len(runs) == 1
         # Observation triggers retain their existing contract during handoff.
@@ -119,7 +121,7 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
         # A failed forward may resume Welcome; another actual route may enter
         # it again without changing the call's generation.
         forwarding.finish()
-        calls.transition(session.call_id, control=application_control, state="ringing", callee="Welcome", route_kind="automation")
+        calls.transition(session.call_id, control=application_control, state="ringing", callee="Welcome", route_kind=route_kind)
         application.require_current(session.generation)
         assert matches_call(payload, options, hass=hass)
         automation_call.queue_automation_request(application)
@@ -128,6 +130,7 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
             and run["generation"] == session.generation for run in runs)
         application.outgoing = True
         assert not matches_call(payload, options, hass=hass)
+        assert not matches_call(payload, {"destination": "Welcome"}, hass=hass)
     finally:
         remove()
         await calls.shutdown()

@@ -122,8 +122,10 @@ def _matches_value(actual, wanted, mode, upper=""):
 
 def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
     """Match the event snapshot rather than mutable Event Entity attributes."""
-    if (hass is not None and payload.get("route_kind") == "automation"
-            and automation_event_type(payload) in {"ringing", "automation_requested"}):
+    event_kind = automation_event_type(payload)
+    if (hass is not None
+            and (payload.get("route_kind") == "automation" or event_kind == "automation_requested")
+            and event_kind in {"ringing", "automation_requested"}):
         from .automation_contact_device import automation_request_is_admitted
         if not automation_request_is_admitted(hass, payload):
             return False
