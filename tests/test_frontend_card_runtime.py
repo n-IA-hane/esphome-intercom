@@ -70,6 +70,9 @@ let cameraPermissionChecks = 0;
 let audioPermissionChecks = 0;
 const engine = {{
   configure() {{}},
+  registerSoftphoneView() {{}},
+  unregisterSoftphoneView() {{}},
+  requestAnswerFromUrl() {{}},
   _maybeAutoAnswer() {{}},
   phoneStateFor(endpointId, deviceId) {{
     return destinationPhones.get(endpointId) || [...destinationPhones.values()].find(phone => phone.device_id === deviceId) || null;
