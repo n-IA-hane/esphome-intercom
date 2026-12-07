@@ -511,7 +511,10 @@ if (scenario === "presence") {
   assert.equal(engine.softphoneStateFor(owner).state, "in_call");
 } else if (scenario === "optional_camera") {
   rejectVideo = true;
-  ring({video_offered: true, video_camera_send_enabled: true, send_video: true});
+  // Camera intent belongs to this client; the retired account field cannot
+  // authorize it or gate the required audio answer.
+  engine.setCameraSendPreference(true);
+  ring({video_offered: true, video_camera_send_enabled: true, send_video: false});
   await engine.answerPhone(owner, {...state});
   assert.equal(services.filter(row => row.service === "answer").length, 1);
   assert.equal(services[0].data.send_video, true,

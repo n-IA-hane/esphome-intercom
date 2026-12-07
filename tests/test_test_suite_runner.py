@@ -134,6 +134,8 @@ def test_browser_suite_selects_all_real_browser_regressions(tmp_path: Path) -> N
     assert "tests/test_frontend_card_browser_layout.py" in arguments
     assert "tests/test_frontend_video_browser.py" in arguments
     assert "tests/test_frontend_document_presence_browser.py" in arguments
+    assert "tests/test_esp_mirror_editor_browser.py" in arguments
+    assert "tests/test_esp_mirror_native_controls_browser.py" in arguments
     # New Playwright tests must be assigned to this same executable CI suite.
     playwright_files = set()
     for path in (ROOT / "tests").glob("test_*.py"):

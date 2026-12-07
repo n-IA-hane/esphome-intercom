@@ -237,15 +237,17 @@ async def test_native_account_editor_has_one_kind_and_preserves_browser_preferen
         (lab.entry.entry_id, "phone"), context={"source": SOURCE_USER})
     assert result["type"] == "form" and result["step_id"] == "sip_account"
     fields = {key.schema for key in native_form_fields(result["data_schema"])}
-    assert {"username", "password", "auto_answer", "send_video", "physical_bindings"} <= fields
+    assert {"username", "password", "auto_answer", "physical_bindings"} <= fields
+    assert "send_video" not in fields
     assert "kind" not in fields
     created = await lab.hass.config_entries.subentries.async_configure(result["flow_id"], {
         "name": "New account", "username": username, "password": "fixture-long-account-password",
-        "enabled": True, "dnd": False, "auto_answer": True, "send_video": True, "physical_bindings": []})
+        "enabled": True, "dnd": False, "auto_answer": True, "physical_bindings": []})
     assert created["type"] == "create_entry"
     account = next(sub for sub in lab.entry.subentries.values() if sub.data.get("username") == login)
     assert account.unique_id == "phone:" + login
-    assert account.data["kind"] == "sip_account" and account.data["auto_answer"] and account.data["send_video"]
+    assert account.data["kind"] == "sip_account" and account.data["auto_answer"]
+    assert account.data.get("send_video", False) is False
     assert "physical_bindings" not in account.data
 
 
@@ -431,7 +433,8 @@ async def test_conditional_account_fields_preserve_omitted_preferences_and_targe
     form = await lab.hass.config_entries.subentries.async_init((lab.entry.entry_id, "phone"),
         context={"source": SOURCE_RECONFIGURE, "subentry_id": sub.subentry_id})
     markers = {marker.schema: marker for marker in native_form_fields(form["data_schema"])}
-    assert markers["send_video"].visible == {"field": "video_enabled", "value": True}
+    # The retired camera field is absent; the stored legacy value below stays lossless.
+    assert "send_video" not in markers
     assert "offline_forward_target" not in markers and "offline_policy" not in markers
     assert "unavailable_route" in markers
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], {

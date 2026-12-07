@@ -19,7 +19,7 @@ from custom_components.voip_stack.ha.composition.phonebook import entry_phoneboo
 from custom_components.voip_stack.ha.runtime.phonebook import async_refresh_directory as refresh_directory
 from custom_components.voip_stack.ha.services import softphone_video_intent
 from custom_components.voip_stack.ha.presentation import browser_phone_data
-from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
+from custom_components.voip_stack.ha.presentation import browser_phone_runtime
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.test_phone_settings_ha import phones as phones
 
@@ -29,7 +29,9 @@ pytestmark = pytest.mark.ha
 def establish_browser(calls, call_id):
     calls.observe_leg(call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone",
         projects_account=True, endpoint_id="kitchen", state="in_call")
-    return calls.get_session(call_id).legs["browser:kitchen"]
+    participant = calls.get_session(call_id).legs["browser:kitchen"]
+    participant.media_client_id = "camera-directory-client"
+    return participant
 
 
 @pytest.fixture
@@ -71,6 +73,11 @@ async def setup_camera(hass, monkeypatch, enable_custom_integrations, socket_ena
     setup_running = False
     await hass.async_block_till_done(wait_background_tasks=True)
     runtime = entry.runtime_data
+    runtime.sip.activate()
+    runtime.sip.upsert("setup-camera-call", state="in_call", owner="bridge",
+        endpoint_id="kitchen", source_endpoint_id="kitchen")
+    runtime.sip.claim_endpoint("setup-camera-call", "kitchen", role="source")
+    establish_browser(runtime.sip, "setup-camera-call")
     intent = AsyncMock(return_value=True)
     monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", intent)
     try:
@@ -88,7 +95,6 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
     endpoint = lab.runtime.endpoints.require("kitchen")
     other = lab.runtime.endpoints.require("bedroom")
     owner = lab.runtime.sip
-    owner.activate()
     owner.upsert("setup-camera-call", state="in_call", owner="bridge", endpoint_id="kitchen",
         source_endpoint_id="kitchen")
     owner.claim_endpoint("setup-camera-call", "kitchen", role="source")
@@ -102,6 +108,7 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
     monkeypatch.setattr(phone_config, "validate_phone_subentry_data", validate)
     monkeypatch.setattr(updates, "sync_registry_from_entry", sync)
     monkeypatch.setattr(updates, "_publish_ha_softphone_state", publish)
+    monkeypatch.setattr(browser_phone_runtime, "_publish_ha_softphone_state", publish)
     monkeypatch.setattr(trunk_runtime, "async_reconcile_trunks", trunks)
     monkeypatch.setattr(phone_services, "async_reconcile_phone_services", services)
     monkeypatch.setattr(mailbox, "async_refresh_mailbox_state", mailboxes)
@@ -110,13 +117,13 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
         "device_id": endpoint.device_id, "send_video": True}, blocking=True)
     await hass.async_block_till_done(wait_background_tasks=True)
     saved = phone_config.phone_subentry_by_endpoint_id(lab.entry, "kitchen")
-    assert saved.data["send_video"] is True
-    assert lab.runtime.endpoints.require("kitchen").send_video is True
+    assert saved.data["send_video"] is False
+    assert lab.runtime.endpoints.require("kitchen").send_video is False
     assert lab.runtime.endpoints.require("kitchen").active_call_id == "setup-camera-call"
     assert lab.runtime.endpoints.require("bedroom") == other
     assert owner.endpoint_claims_snapshot() == before_claims
-    assert browser_phone_data._ha_softphone_store(hass, "kitchen")["send_video"] is True
-    validate.assert_called_once()
+    assert "send_video" not in browser_phone_data._ha_softphone_store(hass, "kitchen")
+    validate.assert_not_called()
     sync.assert_not_called()
     trunks.assert_not_awaited()
     services.assert_not_awaited()
@@ -155,8 +162,8 @@ async def test_camera_with_complete_entry_delta_keeps_normal_reconciliation(hass
     await hass.services.async_call("voip_stack", "set_send_video", {
         "device_id": endpoint.device_id, "send_video": True}, blocking=True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert lab.runtime.endpoints.require("kitchen").send_video is True
-    assert phone_config.phone_subentry_by_endpoint_id(lab.entry, "kitchen").data["send_video"] is True
+    assert lab.runtime.endpoints.require("kitchen").send_video is False
+    assert phone_config.phone_subentry_by_endpoint_id(lab.entry, "kitchen").data["send_video"] is False
     trunks.assert_awaited()
     services.assert_awaited()
     mailboxes.assert_awaited()
@@ -212,7 +219,7 @@ async def test_failed_or_cancelled_config_apply_retries_before_camera_selection(
     await hass.services.async_call("voip_stack", "set_send_video", {
         "device_id": endpoint.device_id, "send_video": True}, blocking=True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert lab.runtime.endpoints.require("kitchen").send_video is True
+    assert lab.runtime.endpoints.require("kitchen").send_video is False
     sync.assert_not_called()
     physical.assert_not_awaited()
 
@@ -252,7 +259,7 @@ async def test_config_aba_while_owner_waits_does_not_confirm_camera_early(hass, 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert lab.entry.options == old_options
     assert lab.runtime.endpoints.require("kitchen").send_video is True
-    assert browser_phone_data._ha_softphone_store(hass, "kitchen")["send_video"] is True
+    assert "send_video" not in browser_phone_data._ha_softphone_store(hass, "kitchen")
     sync.reset_mock()
     physical.reset_mock()
     endpoint = lab.runtime.endpoints.require("kitchen")
@@ -281,17 +288,18 @@ async def test_camera_callback_never_publishes_old_preference_after_await(hass, 
 
     def published(_hass, *, endpoint_id):
         saved = phone_config.phone_subentry_by_endpoint_id(lab.entry, endpoint_id)
-        observed.append((endpoint_id, browser_phone_data._ha_softphone_store(hass, endpoint_id)['send_video'],
-            saved.data['send_video']))
+        observed.append((endpoint_id, browser_phone_data._ha_softphone_store(hass, endpoint_id).get('send_video', False),
+            saved.data.get('send_video', False)))
         original_publish(_hass, endpoint_id=endpoint_id)
 
     monkeypatch.setattr(updates, '_async_load_ha_softphone_store', delayed)
     monkeypatch.setattr(updates, '_publish_ha_softphone_state', published)
     endpoint = lab.runtime.endpoints.require('kitchen')
     try:
+        phone_config.update_phone_subentry(hass, lab.entry, 'kitchen', {'extension': '573'})
+        await asyncio.wait_for(entered.wait(), 1)
         await hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': endpoint.device_id, 'send_video': True}, blocking=True)
-        await asyncio.wait_for(entered.wait(), 1)
         await hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': endpoint.device_id, 'send_video': False}, blocking=True)
     finally:
@@ -299,7 +307,7 @@ async def test_camera_callback_never_publishes_old_preference_after_await(hass, 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert observed and all(projected == saved for _endpoint_id, projected, saved in observed)
     assert lab.runtime.endpoints.require('kitchen').send_video is False
-    assert browser_phone_data._ha_softphone_store(hass, 'kitchen')['send_video'] is False
+    assert 'send_video' not in browser_phone_data._ha_softphone_store(hass, 'kitchen')
 
 
 async def test_camera_with_other_stored_json_type_change_keeps_normal_writer(hass, setup_camera, monkeypatch):
@@ -334,16 +342,11 @@ async def camera(hass, phones, monkeypatch):
     owner.upsert("camera-call", state="in_call", owner="bridge", endpoint_id="kitchen",
         source_endpoint_id="kitchen")
     owner.claim_endpoint("camera-call", "kitchen", role="source")
-    # The minimal shared fixture omits persisted preference defaults. Populate
-    # them before taking the baseline; adding defaults is a mixed change.
-    await async_set_account_settings(
-        hass, endpoint_id="kitchen", send_video=False
-    )
     monkeypatch.setattr(updates, "async_refresh_directory", refresh_directory)
     await updates.async_refresh_directory(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    runtime.entry_runtime_signature = updates.entry_runtime_signature(phones.entry)
-    runtime.entry_phone_signature = updates.entry_phone_signature(phones.entry)
+    from .test_account_settings_transactions_ha import capture_applied_signatures
+    capture_applied_signatures(SimpleNamespace(runtime=runtime, entry=phones.entry))
     runtime.entry_contacts_signature = tuple(contact_dicts(phones.entry))
     completed = asyncio.Event()
     directory = runtime.directory
@@ -362,6 +365,7 @@ async def camera(hass, phones, monkeypatch):
     intent = AsyncMock(return_value=True)
     monkeypatch.setattr(updates, "async_refresh_directory", refresh)
     monkeypatch.setattr(updates, "_publish_ha_softphone_state", publish)
+    monkeypatch.setattr(browser_phone_runtime, "_publish_ha_softphone_state", publish)
     monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", intent)
 
     async def send(enabled, context=None):
@@ -375,7 +379,6 @@ async def camera(hass, phones, monkeypatch):
                 context=context or Context(),
             )
         )
-        await asyncio.wait_for(completed.wait(), 1)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     yield SimpleNamespace(
@@ -403,17 +406,17 @@ async def test_camera_service_persists_publishes_and_keeps_live_intent_without_d
     for enabled in (True, False):
         await camera.send(enabled)
         saved = phone_config.phone_subentry_by_endpoint_id(camera.entry, "kitchen")
-        assert saved.data["send_video"] is enabled
-        assert camera.registry.require("kitchen").send_video is enabled
+        assert saved.data.get("send_video", False) is False
+        assert camera.registry.require("kitchen").send_video is False
         assert camera.registry.require("kitchen").active_call_id == "camera-call"
-        assert camera.store["send_video"] is enabled
+        assert "send_video" not in camera.store
         assert camera.store["call_id"] == "camera-call"
         assert camera.store["state"] == "in_call"
-        assert camera.runtime.entry_phone_records["kitchen"]["send_video"] is enabled
+        assert camera.runtime.entry_phone_records["kitchen"].get("send_video", False) is False
         assert camera.runtime.entry_phone_signature == updates.entry_phone_signature(
             camera.entry
         )
-        camera.publish.assert_any_call(hass, endpoint_id="kitchen")
+        assert camera.publish.call_args.kwargs["endpoint_id"] == "kitchen"
         assert camera.intent.await_args.args == (hass, "kitchen", enabled)
         assert camera.intent.await_args.kwargs["target"].participant is participant
     assert camera.intent.await_count == 2
@@ -492,6 +495,7 @@ async def test_directory_structure_changes_with_camera_still_refresh(
 ):
     from homeassistant.config_entries import ConfigSubentry
 
+    establish_browser(camera.runtime.sip, "camera-call")
     if mutation == "title":
         child = phone_config.phone_subentry_by_endpoint_id(camera.entry, "kitchen")
         hass.config_entries.async_update_subentry(
@@ -611,7 +615,7 @@ async def test_camera_change_keeps_parent_reconciliations(hass, camera, monkeypa
     from custom_components.voip_stack.ha.configuration.parking_config import parking_settings
 
     assert parking_settings(hass)["slots"] == ["701", "702"]
-    assert camera.runtime.entry_phone_records["kitchen"]["send_video"] is True
+    assert camera.runtime.entry_phone_records["kitchen"].get("send_video", False) is False
     assert camera.intent.await_count == 1 and camera.intent.await_args.args == (hass, "kitchen", True)
     assert camera.intent.await_args.kwargs["target"].participant is participant
 

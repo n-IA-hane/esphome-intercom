@@ -280,10 +280,12 @@ async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_gen
                 # This receive-only SIP peer has no video to send back, so two
                 # receive-only offers yield no active video media session.
                 assert effective is None
-            # A per-call outgoing intent is consumed by the Source, without
-            # silently rewriting the saved camera preference.
+            # Generic account state has no client camera choice. The admitted
+            # document retains the per-call intent proven by the real SIP offer.
             if cycle == 0:
-                assert _ha_softphone_state(lab.hass, source.endpoint_id)["send_video"] is initial_send
+                assert _ha_softphone_state(lab.hass, source.endpoint_id)["send_video"] is False
+                document_video = document_video_port(find_document_participant(session, source.endpoint_id))
+                assert bool(document_video and document_video.document_can_send) is initial_send
             assert client.dialog.send_format.sample_rate == 48000 and client.dialog.recv_format.sample_rate == 16000
             assert client.dialog.send_format.frame_ms == 10
             assert client.dialog.recv_format.frame_ms == 20

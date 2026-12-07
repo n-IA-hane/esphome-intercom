@@ -727,8 +727,11 @@ class FrontendCardContractTest(unittest.TestCase):
 
     def test_editor_lists_mirrors_and_logical_softphones_and_cleans_retry_timer(self) -> None:
         editor = self.editor_source
-        self.assertIn("const selectableDevices = this._devices.filter", editor)
-        self.assertIn("this._isSoftphoneDevice(device)", editor)
+        # Shared SIP accounts can back native ESP phones. The owner-approved
+        # physical catalog selects mirrors independently of account capability.
+        self.assertIn("Array.isArray(result.physical_devices)", editor)
+        self.assertIn("this._physicalDevices.filter", editor)
+        self.assertIn("this._devices.filter(device => this._isSoftphoneDevice(device)", editor)
         self.assertNotIn("newConfig.endpoint_id = selected.endpoint_id", editor)
         self.assertIn("Preferred SIP account", editor)
         self.assertIn("normaliseCardConfig(config)", editor)

@@ -133,7 +133,7 @@ async def test_pickup_camera_off_on_retains_current_wire_and_media(source_call, 
             'device_id': picker.device_id, 'send_video': enabled}, blocking=True)
         await asyncio.sleep(0)
         store = _ha_softphone_store(state.lab.hass, picker.endpoint_id)
-        assert store['send_video'] is enabled
+        assert 'send_video' not in store
         session = state.lab.calls.get_session(state.call_id)
         assert session.control.application is None
         assert document_participant(state).driver.current()
@@ -586,14 +586,15 @@ async def test_committed_parking_rejects_old_browser_camera_before_browser_relea
         assert not state.lab.runtime.endpoints.require(picker.endpoint_id).active_call_id
         assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['state'] == 'idle'
         before = len(state.peer.events)
-        await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
-            'device_id': picker.device_id, 'send_video': False}, blocking=True)
+        with pytest.raises(ServiceValidationError, match='active browser client'):
+            await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
+                'device_id': picker.device_id, 'send_video': False}, blocking=True)
         assert len(state.peer.events) == before
         assert state.client._prepared_reinvite is None
         assert application.media.video_hold is hold and hold.current
         assert audio_identity(state) == identity and not identity[-1].released
-        # An idle card may change its next-call preference, but its stale
-        # camera command must leave the parked caller and accepted media live.
+        # Idle camera preference is client-local. The rejected stale command
+        # must leave the parked caller and its accepted media live.
         from custom_components.voip_stack.core.audio_format import AudioFormat
         while not state.peer.phone.audio.empty():
             state.peer.phone.audio.get_nowait()

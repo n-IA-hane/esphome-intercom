@@ -97,7 +97,7 @@ let state = { endpoint_id: endpoint, device_id: device, state: answering ? "ring
   direction: "incoming", dial_id: 17,
   generation: 7, sequence: 10, revision: 20, can_attach_media: false, can_control: true,
   ...(optionalCamera ? {video_offered: true, video_camera_send_enabled: true,
-    send_video: true, capabilities: ["audio", "video"]} : {}) };
+    send_video: false, capabilities: ["audio", "video"]} : {}) };
 const prepared = { ...state, state: "connecting", media_prepared: true, sequence: 11, revision: 24,
   dial_id: pickingUp ? 18 : state.dial_id,
   direction: "incoming", can_attach_media: true, last_sip_event: "INVITE",
@@ -165,6 +165,9 @@ class MediaSocket {
 globalThis.WebSocket = MediaSocket;
 installAudioWorkerPlatform();
 const { voipStackEngine: engine } = await import("../custom_components/voip_stack/frontend/voip-stack-engine.js");
+// Set the production client preference, independently of the retired account
+// value, while preserving all required-audio/admission and optional-camera gates.
+if (optionalCamera) engine.setCameraSendPreference(true);
 const hass = {
   connection,
   async callWS(request) {

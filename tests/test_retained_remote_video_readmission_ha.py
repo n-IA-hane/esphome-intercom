@@ -5,6 +5,7 @@ import json
 from io import BytesIO
 import pytest
 from PIL import Image
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.core import sip, sdp, rtp, video_rtp
 from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
@@ -97,7 +98,7 @@ async def test_remote_camera_resume_readmits_receive_only_video_after_both_off(s
     assert accepted.remote_target_uri == f"sip:resumed-peer@{media_host}:{state.peer.phone.transport.get_extra_info('sockname')[1]}"
     assert identity[0].contract.remote_rtp_port == accepted.remote_rtp_port
     assert media['camera_send_authorized'] is False
-    assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] is False
+    assert 'send_video' not in _ha_softphone_store(state.lab.hass, picker.endpoint_id)
     active = native_relation(state).component.codec
     assert active.media_stream is source_video
     assert active.can_receive and not active.can_send
@@ -340,9 +341,12 @@ async def test_initial_audio_only_policy_never_gains_video_from_remote_offer(sou
         subentry_type='phone', title=state.endpoint.name, unique_id='phone:' + state.endpoint.endpoint_id,
         data={'kind': 'browser', 'name': state.endpoint.name, 'username': state.endpoint.endpoint_id,
               'video_enabled': policy != 'account_disabled'}))
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    sync_registry_from_entry(state.lab.hass, entry)
     state.lab.hass.services.async_register('voip_stack', 'set_send_video', voip_stack._handle_set_send_video_service)
-    await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
-        'device_id': state.endpoint.device_id, 'send_video': False}, blocking=True)
+    with pytest.raises(ServiceValidationError, match='active browser client'):
+        await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
+            'device_id': state.endpoint.device_id, 'send_video': False}, blocking=True)
     # A fresh UA dialog has no previous video endpoint to retarget.
     state.peer.video_port, state.peer.direction = 0, 'inactive'
     native_respond = state.peer.phone.respond

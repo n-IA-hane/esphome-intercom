@@ -225,9 +225,11 @@ control changes the operator state separately from membership. See
 The operator-state selectors also work when an ESP mirror is the only phone
 card on that page. In ESP mirror mode these controls operate the selected
 ESP's existing queue membership, and audio remains on that physical device.
-**Send Camera** controls the camera of this card or popup; it does not prevent
-receiving video. For example, a dashboard phone with Send Camera off can call a Companion
-phone and receive its camera when that phone answers with Send Camera on.
+For an HA phone, **Send Camera** controls the camera of that card or popup.
+In ESP mirror mode it uses the physical phone's native camera control.
+Receiving video remains independent. For example, a dashboard phone with Send
+Camera off can call a Companion phone and receive its camera when that phone
+answers with Send Camera on.
 Disabling **Enable this phone's mailbox** deletes its messages and settings.
 
 For a browser phone, Options also selects the microphone, speaker and camera.

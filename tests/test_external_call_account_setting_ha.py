@@ -51,17 +51,26 @@ async def test_retirement_only_removes_owned_dev_switch_registry_rows(hass, phon
     retired = entities.async_get_or_create("switch", "voip_stack", unique, config_entry=entry)
     retired = entities.async_update_entity(retired.entity_id, new_entity_id="switch.renamed_permission",
         disabled_by=er.RegistryEntryDisabler.USER)
-    kept = entities.async_get_or_create("switch", "voip_stack", "phone_endpoint_phone-sip_account_send_video", config_entry=entry)
+    # DND/Auto answer remain account entities; camera belongs to the client.
+    kept = entities.async_get_or_create("switch", "voip_stack", "phone_endpoint_phone-sip_account_auto_answer", config_entry=entry)
+    retired_camera = entities.async_get_or_create("switch", "voip_stack",
+        "phone_endpoint_phone-sip_account_send_video", config_entry=entry)
+    native = MockConfigEntry(domain="esphome", data={})
+    native.add_to_hass(hass)
+    physical_camera = entities.async_get_or_create("switch", "esphome",
+        "phone_endpoint_phone-sip_account_send_video", config_entry=native)
     sensor = entities.async_get_or_create("sensor", "voip_stack", unique, config_entry=entry)
     foreign = MockConfigEntry(domain="other", data={})
     foreign.add_to_hass(hass)
     other = entities.async_get_or_create("switch", "other", unique, config_entry=foreign)
     endpoint = endpoints.require("phone-sip_account")
-    endpoints.update(endpoint.endpoint_id, entity_ids=endpoint.entity_ids | {retired.entity_id, kept.entity_id})
+    endpoints.update(endpoint.endpoint_id, entity_ids=endpoint.entity_ids | {retired.entity_id, retired_camera.entity_id, kept.entity_id})
     async_remove_retired_account_entities(hass, entry)
     assert entities.async_get(retired.entity_id) is None
-    assert all(entities.async_get(row.entity_id) is row for row in (kept, sensor, other))
+    assert entities.async_get(retired_camera.entity_id) is None
+    assert all(entities.async_get(row.entity_id) is row for row in (kept, physical_camera, sensor, other))
     assert retired.entity_id not in endpoints.require(endpoint.endpoint_id).entity_ids
+    assert retired_camera.entity_id not in endpoints.require(endpoint.endpoint_id).entity_ids
     assert kept.entity_id in endpoints.require(endpoint.endpoint_id).entity_ids
     assert entry.data == before
     async_remove_retired_account_entities(hass, entry)

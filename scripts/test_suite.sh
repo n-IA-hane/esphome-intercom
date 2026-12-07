@@ -662,6 +662,8 @@ PY
       tests/test_dashboard_transfer_surface_browser.py
       tests/test_frontend_card_browser_layout.py
       tests/test_frontend_card_ux_browser.py
+      tests/test_esp_mirror_editor_browser.py
+      tests/test_esp_mirror_native_controls_browser.py
       tests/test_frontend_video_browser.py
       tests/test_frontend_video_geometry_browser.py
       tests/test_frontend_video_runtime.py

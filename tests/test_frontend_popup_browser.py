@@ -277,6 +277,8 @@ def retire_camera_media(page, peer, call_id):
     page.evaluate("""async()=>{
       push({state:'idle',media_prepared:false,can_attach_media:false,media_owner:'other',video_active:false});
       await __voipStackEngine.close('camera-test-peer-terminal');
+      // The document ringtone drains on native ended events, separately from call media.
+      await __voipStackEngine._ringtoneDrain;
     }""")
     page.wait_for_function("!__voipStackEngine.mediaCleanupPending&&!__voipStackEngine._ws&&!__voipStackEngine._audioSession.audioContext")
     # Complete the peer side of the close handshake. Observe the actual native

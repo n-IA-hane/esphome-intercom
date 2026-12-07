@@ -7,6 +7,7 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from dataclasses import replace
@@ -16,6 +17,7 @@ from urllib.parse import quote
 from aioesphomeapi import DeviceInfo, UserService, UserServiceArg, UserServiceArgType
 from homeassistant.components.esphome.entry_data import RuntimeEntryData
 from homeassistant.core import callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 import pytest
@@ -223,7 +225,7 @@ def account_service_device(lab):
     return service
 
 
-async def test_camera_only_entry_update_does_not_repeat_managed_enrollment(managed, monkeypatch):
+async def test_idle_camera_action_does_not_write_or_repeat_managed_enrollment(managed, monkeypatch):
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
     from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
     from custom_components.voip_stack.ha.device import esphome_provisioning
@@ -240,23 +242,30 @@ async def test_camera_only_entry_update_does_not_repeat_managed_enrollment(manag
     monkeypatch.setattr(esphome_provisioning, "sync_registry_from_entry", sync)
     monkeypatch.setattr(lab.controller, "async_sync", enrollment)
     lab.sent.clear()
+    before = {key: deepcopy(row.as_dict()) for key, row in lab.entry.subentries.items()}
+    endpoint_before = lab.runtime.endpoints.require("camera")
+    store_before = deepcopy(lab.runtime.softphones.get("camera"))
     for enabled in (True, False):
-        await async_set_account_settings(lab.hass, endpoint_id="camera", send_video=enabled)
+        # Camera actions require an admitted active client, even when setting OFF.
+        with pytest.raises(ServiceValidationError, match="active browser client"):
+            await async_set_account_settings(lab.hass, endpoint_id="camera", send_video=enabled,
+                auto_answer=True)
         await lab.hass.async_block_till_done(wait_background_tasks=True)
-        assert lab.runtime.endpoints.require("camera").send_video is enabled
-        assert lab.runtime.softphones["camera"]["send_video"] is enabled
+        assert {key: row.as_dict() for key, row in lab.entry.subentries.items()} == before
+        assert lab.runtime.endpoints.require("camera") == endpoint_before
+        assert lab.runtime.softphones.get("camera") == store_before
     enrollment.assert_not_awaited()
     sync.assert_not_called()
     assert lab.sent == []
     account_service_device(lab)
 
 
-async def test_origin_reconnect_pending_enrollment_survives_same_signature_camera_update(managed, monkeypatch):
+async def test_origin_reconnect_pending_enrollment_survives_rejected_idle_camera_action(managed, monkeypatch):
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
     from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = managed
-    _add_phone_subentry(lab.hass, lab.entry, title="Camera", data={"kind": "sip_account",
+    camera = _add_phone_subentry(lab.hass, lab.entry, title="Camera", data={"kind": "sip_account",
         "username": "camera", "name": "Camera", "password": "fixture-camera-password", "send_video": False})
     sync_registry_from_entry(lab.hass, lab.entry)
     lab.controller.start()
@@ -273,8 +282,11 @@ async def test_origin_reconnect_pending_enrollment_survives_same_signature_camer
     lab.hass.config_entries.async_update_entry(lab.native, title="Reconnected origin")
     await asyncio.wait_for(lab.gate.entered.wait(), 1)
     pending = lab.controller._task
+    before_camera = deepcopy(lab.entry.subentries[camera.subentry_id].as_dict())
     try:
-        await async_set_account_settings(lab.hass, endpoint_id="camera", send_video=True)
+        with pytest.raises(ServiceValidationError, match="active browser client"):
+            await async_set_account_settings(lab.hass, endpoint_id="camera", send_video=True)
+        assert lab.entry.subentries[camera.subentry_id].as_dict() == before_camera
         assert not pending.done()
     finally:
         lab.gate.release.set()
@@ -284,7 +296,8 @@ async def test_origin_reconnect_pending_enrollment_survives_same_signature_camer
     assert not pending.cancelled()
     assert phone_record(lab) == account and account_service_device(lab).id == service_id
     assert [name for name, _data in lab.sent] == ["set_ha_display_name", "set_account", "register_ha_account"]
-    assert lab.runtime.endpoints.require("camera").send_video is True
+    assert lab.runtime.endpoints.require("camera").send_video is False
+    assert lab.entry.subentries[camera.subentry_id].as_dict() == before_camera
 
 
 async def test_provisioning_state_listener_is_indexed_and_tracks_registry_changes(managed, monkeypatch):
