@@ -198,13 +198,13 @@ async def test_shared_account_codec_winner_media_and_reuse(
             observer is not None and observer._committed in lab.calls._state_listeners
         )
         from custom_components.voip_stack.ha.presentation.browser_phone_projection import (
-            _ha_softphone_state,
+            _account_state,
         )
 
         commits = []
 
         def observe_commit(snapshot):
-            view = _ha_softphone_state(lab.hass, endpoint_id)
+            view = _account_state(lab.hass, endpoint_id)
             commits.append(
                 {
                     "call_id": snapshot.call_id,

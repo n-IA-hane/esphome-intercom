@@ -58,7 +58,7 @@ def _load_runtime_dependencies() -> None:
         from playwright.sync_api import sync_playwright as playwright_factory
         from ha_playwright_auth import context_kwargs as browser_context_kwargs
         from inbound_routing_qualification import HomeAssistantApi as ApiClient
-        from ha_softphone_matrix import (
+        from browser_phone_matrix import (
             BareSip as BareSipClient,
             CLICK as click_script,
             HA_BASE as matrix_ha_base,

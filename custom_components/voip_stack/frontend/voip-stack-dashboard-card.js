@@ -39,7 +39,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._engineListener = () => {
       this._render();
       const owner = this._owner();
-      if (owner?.softphone && voipStackEngine.videoVisible && voipStackEngine.endpointId === owner.endpoint_id &&
+      if (owner?.browser_client && voipStackEngine.videoVisible && voipStackEngine.endpointId === owner.endpoint_id &&
           this._videoFocusCallId !== voipStackEngine.callId) {
         this._videoFocusCallId = voipStackEngine.callId;
         const otherDashboard = voipStackEngine.videoCanvasOwner?.hasAttribute?.("data-dashboard-phone") &&
@@ -155,7 +155,7 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _bindOwner() {
     const owner = this._owner();
-    const selector = owner?.softphone ? owner.device_id : "";
+    const selector = owner?.browser_client ? owner.device_id : "";
     if (selector === this._ownerSelector && owner?.endpoint_id === this._ownerEndpointId) return;
     this._releaseOwner();
     this._ownerSnapshot = null;
@@ -172,11 +172,11 @@ class VoipStackDashboardCard extends HTMLElement {
       this._ownerSnapshot = state;
       this._render();
     };
-    this._unsubOwner = voipStackEngine.subscribeSoftphoneState((state) => {
+    this._unsubOwner = voipStackEngine.subscribeAccountState((state) => {
       if (this._ownerBinding !== binding) return;
       deliver(state);
     }, accountSelector);
-    voipStackEngine.readSoftphoneState(accountSelector).then((state) => {
+    voipStackEngine.readAccountState(accountSelector).then((state) => {
       deliver(state);
     }).catch((error) => {
       if (epoch === this._epoch && this._ownerBinding === binding) {
@@ -261,7 +261,7 @@ class VoipStackDashboardCard extends HTMLElement {
   _configurePhoneView() {
     if (!this._phoneView) return;
     const owner = this._owner();
-    const config = {...this._config, type:"custom:voip-stack-card", mode:owner?.softphone ? "ha_softphone" : "esp_mirror"};
+    const config = {...this._config, type:"custom:voip-stack-card", mode:owner?.browser_client ? "sip_account": "esp_mirror"};
     const key = JSON.stringify(config);
     if (key !== this._phoneConfigKey) { this._phoneConfigKey = key; this._phoneView.setConfig(config); }
     if (this._hass) this._phoneView.hass = this._hass;
@@ -328,7 +328,7 @@ class VoipStackDashboardCard extends HTMLElement {
     const caller = snapshot.caller || "";
     e.callNumber.textContent = peer?.extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
     e.callNumber.hidden = !e.callNumber.textContent;
-    const offeredVideo = !!owner?.softphone && !!snapshot.video_offered;
+    const offeredVideo = !!owner?.browser_client && !!snapshot.video_offered;
     e.answerVideo.hidden = !incoming || !offeredVideo;
     e.answer.querySelector("span").textContent = this._t(offeredVideo ? "Answer audio only" : "Answer");
     e.answer.hidden = !incoming; e.decline.hidden = !incoming; e.hangup.hidden = incoming;
@@ -429,7 +429,7 @@ class VoipStackDashboardCard extends HTMLElement {
       });
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {
-        if (owner.softphone && this._phoneView?.answerPhoneCall) {
+        if (owner.browser_client && this._phoneView?.answerPhoneCall) {
           await this._phoneView.answerPhoneCall({video:action === "answer_video"});
         } else {
           await voipStackEngine.dashboardAnswer(owner, this._callSnapshot(owner, call));
@@ -474,7 +474,7 @@ class VoipStackDashboardCard extends HTMLElement {
       if (phone.owner) {
         const snapshot = this._callSnapshot(owner, call);
         if (phoneCallPresentation(snapshot).incoming) {
-          const offeredVideo = owner?.softphone && snapshot.video_offered;
+          const offeredVideo = owner?.browser_client && snapshot.video_offered;
           if (offeredVideo) addAction("Answer with video", "mdi:video", () => this._ownerCommand("answer_video", call));
           addAction(offeredVideo ? "Answer audio only" : "Answer", "mdi:phone", () => this._ownerCommand("answer", call));
           addAction("Decline", "mdi:phone-hangup", () => this._ownerCommand("decline", call));

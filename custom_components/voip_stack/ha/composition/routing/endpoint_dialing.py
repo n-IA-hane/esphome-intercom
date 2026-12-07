@@ -114,7 +114,7 @@ class EndpointDialer:
         """Offer live documents and one pending receiver for enabled call popups."""
         from ...runtime.entry import require_runtime_data
 
-        if endpoint is None or not (endpoint.kind.is_softphone or endpoint.supports_ha_client):
+        if endpoint is None or not (endpoint.kind.is_legacy_browser or endpoint.supports_ha_client):
             return ()
         runtime = require_runtime_data(self.hass)
         documents = runtime.browser_documents

@@ -61,7 +61,7 @@ def test_legacy_cause_parser_is_confined_to_identified_input_adapters():
         ("ha/sip/endpoint_termination.py", "_EndpointTerminationHandler.handle"),
         ("ha/services/phone_control.py", "SipAccountPhoneAdapter.control"),
         ("ha/services/phone_control.py", "EspHomePhoneAdapter.control"),
-        ("ha/services/softphone_commands.py", "async_decline_browser_call"),
+        ("ha/services/browser_commands.py", "async_decline_browser_call"),
     }
     offenders = []
     for path in sorted(PRODUCTION.rglob("*.py")):

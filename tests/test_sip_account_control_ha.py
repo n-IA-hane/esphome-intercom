@@ -146,7 +146,7 @@ async def test_initial_invite_challenges_before_session_or_media(trunks, transpo
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("from_display", ["Mario Rossi", ""])
 async def test_local_account_can_authenticate_on_an_ambiguous_provider_address(trunks, from_display):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from .test_inbound_did_identity import wire_invite
@@ -176,7 +176,7 @@ async def test_local_account_can_authenticate_on_an_ambiguous_provider_address(t
         session = lab.calls.get_session(origin.dialog_ids.call_id)
         assert session is not None and session.metadata["source_endpoint_id"] == "bedroom1"
         assert session.caller == (from_display or "Office phone")
-        incoming = _ha_softphone_state(lab.hass, "bedroom0")
+        incoming = _account_state(lab.hass, "bedroom0")
         assert incoming["direction"] == "incoming"
         assert incoming["peer_name"] == (from_display or "Office phone")
         assert not session.metadata.get("inbound_trunk_id")

@@ -118,7 +118,7 @@ async def run_symmetric_video_keepalive(
             now = loop.time()
             if now - last_warning_at >= refresh_interval:
                 _LOGGER.warning(
-                    "HA softphone video RTP keepalive failed call_id=%s error=%s",
+                    "Browser phone video RTP keepalive failed call_id=%s error=%s",
                     session.call_id,
                     err,
                 )

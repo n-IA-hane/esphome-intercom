@@ -21,7 +21,7 @@ DestinationSelection = load_voip_stack_module("pbx.plan.routing").DestinationSel
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "voip_stack"
-MODULE = ROOT / "custom_components" / "voip_stack" / "ha/services/softphone_forward.py"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/services/browser_forward.py"
 
 
 class _ServiceValidationError(Exception):
@@ -76,7 +76,7 @@ def forwarding(monkeypatch):
             setattr(dependency, key, value)
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
 
-    module_name = f"{package_name}.ha.services.softphone_forward"
+    module_name = f"{package_name}.ha.services.browser_forward"
     spec = importlib.util.spec_from_file_location(module_name, MODULE)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

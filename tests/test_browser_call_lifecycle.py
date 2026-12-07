@@ -153,7 +153,7 @@ class SoftwareCallPeer:
     async def broadcast(self, state):
         self.state = {**self.state, "state": state, "sequence": self.state["sequence"] + 1}
         for (socket, ident), request in tuple(self.subscriptions.items()):
-            if request["type"] == "voip_stack/subscribe_ha_softphone_state":
+            if request["type"] == "voip_stack/subscribe_account_state":
                 await socket.send_json({"id": ident, "event": self.snapshot(request.get("media_client_id", ""))})
 
     async def rpc(self, request):
@@ -164,7 +164,7 @@ class SoftwareCallPeer:
             return web.json_response({"path": message["path"]})
         if kind == "voip_stack/renew_browser_terminal":
             return web.json_response({"endpoint_ids": [self.state["endpoint_id"]], "renew_after": 60})
-        if kind == "voip_stack/ha_softphone_state":
+        if kind == "voip_stack/account_state":
             self.pending_state_queries += 1
             try:
                 await self.state_reply.wait()
@@ -172,7 +172,7 @@ class SoftwareCallPeer:
                 self.pending_state_queries -= 1
             return web.json_response(self.snapshot(message.get("media_client_id", "")))
         if kind == "voip_stack/list_devices":
-            return web.json_response({"devices": [{**self.state, "softphone": True}],
+            return web.json_response({"devices": [{**self.state, "browser_client": True}],
                                       "entity_ids": {"phonebook": "sensor.voip_phonebook"}})
         if kind == "call_service":
             service, data = message["service"], message["service_data"]
@@ -207,7 +207,7 @@ class SoftwareCallPeer:
                 key = (socket, value["id"])
                 if value["type"] == "subscribe":
                     self.subscriptions[key] = value["request"]
-                    if value["request"]["type"] == "voip_stack/subscribe_ha_softphone_state":
+                    if value["request"]["type"] == "voip_stack/subscribe_account_state":
                         await socket.send_json({"id": value["id"], "event": self.snapshot(value["request"].get("media_client_id", ""))})
                     elif value["request"]["type"] == "voip_stack/subscribe_browser_terminal":
                         await socket.send_json({"id": value["id"], "event": {"endpoint_id": self.state["endpoint_id"], "renew_after": 60}})
@@ -221,7 +221,7 @@ class SoftwareCallPeer:
         return socket
 
     def phone_subscriptions(self):
-        return sum(value["type"] == "voip_stack/subscribe_ha_softphone_state"
+        return sum(value["type"] == "voip_stack/subscribe_account_state"
                    for value in self.subscriptions.values())
 
     async def media(self, request):
@@ -305,7 +305,7 @@ HARNESS = r'''async () => {
   window.mountCard=async()=>{
     const card=document.createElement('voip-stack-card');window.card=card;
     card.style.cssText='display:block;width:400px';
-    card.setConfig({mode:'ha_softphone',device_id:'desk-device'});
+    card.setConfig({mode:'sip_account',device_id:'desk-device'});
     card.hass=testHass;document.body.append(card);return card;
   };
   await mountCard();
@@ -351,7 +351,7 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.evaluate(HARNESS)
-        await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+        await page.wait_for_function("card._accountSnapshot?.endpoint_id === 'desk'")
         await wait_until(lambda: peer.phone_subscriptions() == 1)
         if unmount_phase == "permission":
             await page.evaluate("window.holdMicrophone=true")
@@ -361,7 +361,7 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
         await page.get_by_role("button", name="Call", exact=True).click()
         if unmount_phase == "permission":
             await page.wait_for_function("typeof window.releaseMicrophone === 'function' || !!card._errorMsg")
-            assert await page.evaluate("!!window.releaseMicrophone"), await page.evaluate("({error:card._errorMsg,scope:card._softphoneRequestScope(),targets:card._softphoneTargets(),intent:engine.mediaIntent,secure:isSecureContext,worklet:typeof AudioWorkletNode,gum:gumCalls.length})")
+            assert await page.evaluate("!!window.releaseMicrophone"), await page.evaluate("({error:card._errorMsg,scope:card._accountRequestScope(),targets:card._accountTargets(),intent:engine.mediaIntent,secure:isSecureContext,worklet:typeof AudioWorkletNode,gum:gumCalls.length})")
         else:
             await wait_until(lambda: bool(peer.attempts))
         await page.evaluate("card.remove()")
@@ -418,7 +418,7 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
             clone = await opening.value
             await clone.wait_for_function("window.engine")
             await clone.evaluate(HARNESS)
-            await clone.wait_for_function("card._softphoneSnapshot?.state === 'in_call'")
+            await clone.wait_for_function("card._accountSnapshot?.state === 'in_call'")
             await clone.wait_for_function("!card._audioAttachTask && !engine._sessionAttachPromise")
             clone_probe = {"owner_id": original_id,
                            "clone_id": await clone.evaluate("engine.mediaClientId"),
@@ -440,7 +440,7 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
         assert len(peer.connections) == 1
         assert await page.evaluate("gumStreams[0].getTracks().every(track=>track.readyState==='live')")
         await page.evaluate("mountCard()")
-        await page.wait_for_function("card._softphoneSnapshot?.state === 'in_call'")
+        await page.wait_for_function("card._accountSnapshot?.state === 'in_call'")
         assert await page.evaluate("gumCalls.length") == 1
         await page.reload()
         await page.wait_for_function("window.engine")
@@ -470,10 +470,10 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
 @pytest.mark.timeout(45)
 def test_preferred_phone_call_retains_one_stream_after_last_view(monkeypatch, tmp_path):
     """Use the same real lifecycle witness with the native preferred selector."""
-    configured = "card.setConfig({mode:'ha_softphone',device_id:'desk-device'});"
+    configured = "card.setConfig({mode:'sip_account',device_id:'desk-device'});"
     assert HARNESS.count(configured) == 1
     monkeypatch.setitem(globals(), "HARNESS", HARNESS.replace(
-        configured, "card.setConfig({mode:'ha_softphone'});",
+        configured, "card.setConfig({mode:'sip_account'});",
     ))
     test_pcm_call_survives_last_view_and_restores_after_reload("service_reply", tmp_path)
 
@@ -493,7 +493,7 @@ def test_terminal_state_clears_call_identity_after_media_socket_closes(tmp_path)
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             await page.evaluate(HARNESS)
-            await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+            await page.wait_for_function("card._accountSnapshot?.endpoint_id === 'desk'")
             await page.get_by_role("button", name="Call", exact=True).click()
             await wait_until(lambda: bool(peer.attempts))
             await peer.broadcast("in_call")
@@ -512,14 +512,14 @@ def test_terminal_state_clears_call_identity_after_media_socket_closes(tmp_path)
             observation["before_terminal_projection"] = await page.evaluate("""() => ({
               callId:engine.callId, localMediaCallId:engine.localMediaCallIdFor('desk'),
               active:engine.active, socket:!!engine._ws, context:!!engine._audioSession.audioContext,
-              cardState:card._softphoneSnapshot?.state
+              cardState:card._accountSnapshot?.state
             })""")
             assert observation["before_terminal_projection"]["callId"] == call_id
             assert observation["before_terminal_projection"]["cardState"] == "in_call"
 
             # The admitted query must use the same publication path as push.
             peer.state_reply.set()
-            await page.wait_for_function("card._softphoneSnapshot?.state === 'idle'")
+            await page.wait_for_function("card._accountSnapshot?.state === 'idle'")
             await page.wait_for_function("!engine._sessionAttachPromise && !engine.mediaCleanupPending")
             observation["after_terminal_projection"] = await page.evaluate("""async () => {
               await card._cleanupTask;
@@ -535,7 +535,7 @@ def test_terminal_state_clears_call_identity_after_media_socket_closes(tmp_path)
             assert len(peer.connections) == 1, peer.connections
             assert peer.connections[0]["audio_ready"] == 1
             await peer.broadcast("idle")
-            assert await page.evaluate("card._softphoneSnapshot.state === 'idle' && !engine.callId")
+            assert await page.evaluate("card._accountSnapshot.state === 'idle' && !engine.callId")
             assert not errors, errors
         finally:
             peer.state_reply.set()
@@ -556,10 +556,10 @@ def test_failed_start_keeps_phone_and_redials_with_fresh_browser_media(tmp_path)
     async def check(context, base):
         page = await open_engine(context, base)
         await page.evaluate(HARNESS)
-        await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+        await page.wait_for_function("card._accountSnapshot?.endpoint_id === 'desk'")
         await page.get_by_role("button", name="Call", exact=True).click()
         await page.wait_for_function("card._errorMsg.includes('controlled call service refusal') && !card._starting")
-        assert await page.evaluate("card._getSoftphoneEndpointId()") == "desk"
+        assert await page.evaluate("card._getAccountEndpointId()") == "desk"
         assert await page.evaluate("card._getConfigDeviceId()") == "desk-device"
         assert await page.evaluate("!engine._mediaIntent && !engine._audioSession.prepared && !engine._localMediaResources.size")
         assert await page.evaluate("gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
@@ -599,7 +599,7 @@ def test_microphone_mute_is_shared_and_survives_media_changes_without_muting_pla
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.evaluate(HARNESS)
-        await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+        await page.wait_for_function("card._accountSnapshot?.endpoint_id === 'desk'")
         await page.get_by_role("button", name="Call", exact=True).click()
         await wait_until(lambda: bool(peer.attempts))
         peer.state.update(connected_at=time.time() - 12, peer_name="Peer", callee="Peer", direction="outgoing")
@@ -636,7 +636,7 @@ def test_microphone_mute_is_shared_and_survives_media_changes_without_muting_pla
         assert not await page.evaluate("engine.setMicrophoneMuted(false,{call_id:'wrong-call',endpoint_id:'desk'})")
         assert await page.evaluate("engine.microphoneMuted")
         await page.evaluate("window.firstCard=card;mountCard()")
-        await page.wait_for_function("card._softphoneSnapshot?.state === 'in_call'")
+        await page.wait_for_function("card._accountSnapshot?.state === 'in_call'")
         assert await page.get_by_role("button", name="Unmute microphone", exact=True).count() == 2
         await page.get_by_role("button", name="Unmute microphone", exact=True).last.click()
         assert await page.get_by_role("button", name="Mute microphone", exact=True).count() == 2
@@ -667,7 +667,7 @@ def test_microphone_mute_is_shared_and_survives_media_changes_without_muting_pla
         await page.wait_for_function("engine._audioSession.ready && engine.callId")
         assert await page.evaluate("engine.microphoneMuted"), "Recovering the exact authorized media unexpectedly enabled its microphone"
         assert await page.evaluate("engine.mediaClientId") == original_media_client
-        assert await page.evaluate("engine.localMediaCallIdFor('desk') === card._softphoneSnapshot.call_id && engine.documentMediaAuthorized(card._softphoneSnapshot.call_id,'desk')")
+        assert await page.evaluate("engine.localMediaCallIdFor('desk') === card._accountSnapshot.call_id && engine.documentMediaAuthorized(card._accountSnapshot.call_id,'desk')")
         assert await page.evaluate("!engine._audioSession.mediaStream.getAudioTracks()[0].enabled")
         await wait_until(lambda: len(peer.connections) == 3 and all(item["closed"] for item in peer.connections[:-1]))
         await assert_silent_frames()
@@ -676,9 +676,9 @@ def test_microphone_mute_is_shared_and_survives_media_changes_without_muting_pla
         observer = await opening.value
         await observer.wait_for_function("window.engine")
         await observer.evaluate(HARNESS)
-        await observer.wait_for_function("card._softphoneSnapshot?.state === 'in_call'")
+        await observer.wait_for_function("card._accountSnapshot?.state === 'in_call'")
         assert await observer.get_by_role("button", name="Mute microphone", exact=True).count() == 0
-        assert not await observer.evaluate("engine.setMicrophoneMuted(false,{call_id:card._softphoneSnapshot.call_id,endpoint_id:'desk'})")
+        assert not await observer.evaluate("engine.setMicrophoneMuted(false,{call_id:card._accountSnapshot.call_id,endpoint_id:'desk'})")
         assert await observer.evaluate("gumCalls.length") == 0
         await observer.close()
         duration = page.locator(".audio-call-summary .call-duration")
@@ -814,7 +814,7 @@ def test_retired_output_chooser_cannot_route_a_replacement_call(tmp_path):
     async def check(context, base):
         page = await open_engine(context, base)
         await page.evaluate(HARNESS)
-        await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+        await page.wait_for_function("card._accountSnapshot?.endpoint_id === 'desk'")
         receipt = {}
         try:
             await page.get_by_role("button", name="Call", exact=True).click()
@@ -931,13 +931,13 @@ def test_card_camera_intent_preserves_unknown_destination_video_contract(tmp_pat
                         video_camera_send_enabled:true,send_video:cameraIntent};
                     const hass={language:'en',user:{is_admin:true},config:{location_name:'Home'},states:{},
                         connection:{subscribeMessage:async(listener,request)=>{
-                            if(request.type==='voip_stack/subscribe_ha_softphone_state')
+                            if(request.type==='voip_stack/subscribe_account_state')
                                 queueMicrotask(()=>listener({...idle}));
                             return ()=>{};
                         }},
                         callWS:async request=>{
-                            if(request.type==='voip_stack/ha_softphone_state')return {...idle};
-                            if(request.type==='voip_stack/list_devices')return {devices:[{...idle,softphone:true}]};
+                            if(request.type==='voip_stack/account_state')return {...idle};
+                            if(request.type==='voip_stack/list_devices')return {devices:[{...idle,browser_client:true}]};
                             if(request.type!=='call_service'||request.domain!=='voip_stack'||request.service!=='call')
                                 throw new Error('Unexpected RPC '+JSON.stringify(request));
                             rpcCalls.push(request);
@@ -946,10 +946,10 @@ def test_card_camera_intent_preserves_unknown_destination_video_contract(tmp_pat
                     engine.configure(hass);
                     engine.setCameraSendPreference(cameraIntent);
                     const card=document.createElement('voip-stack-card');window.card=card;
-                    card.setConfig({mode:'ha_softphone',device_id:'browser-device',name:'Browser'});
+                    card.setConfig({mode:'sip_account',device_id:'browser-device',name:'Browser'});
                     card.style.cssText='display:block;width:420px;height:600px';
-                    card._hass=hass;card._softphoneStateLoaded=true;
-                    card._softphoneSnapshot={...idle};
+                    card._hass=hass;card._accountStateLoaded=true;
+                    card._accountSnapshot={...idle};
                     card._rosterEntries=[{id:'registered-target',name:'Registered phone',enabled:true,
                         metadata:{endpoint_id:'sip:target',device_id:'target-device',endpoint_kind:'sip_account',
                             username:'registered-target',registered:true,capabilities,
@@ -1023,7 +1023,7 @@ def test_popup_minicard_after_park_preserves_browser_media_ownership(pickup):
         page = await open_engine(context, base)
         page.set_default_timeout(5000)
         await page.evaluate(HARNESS)
-        await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+        await page.wait_for_function("card._accountSnapshot?.endpoint_id === 'desk'")
         await page.evaluate("""async () => {
           card.remove();window.contextCount=0;
           const Context=window.AudioContext;
@@ -1066,7 +1066,7 @@ def test_popup_minicard_after_park_preserves_browser_media_ownership(pickup):
                 assert await page.get_by_role("button", name="Reopen call", exact=True).is_visible()
             else:
                 await page.evaluate("mountCard()")
-                await page.wait_for_function("card._softphoneSnapshot?.state==='idle'")
+                await page.wait_for_function("card._accountSnapshot?.state==='idle'")
                 view = page.locator("body > voip-stack-card")
                 await view.get_by_role("button", name="Keypad", exact=True).click()
                 await view.get_by_role("textbox", name="Number, name or SIP URI").fill("701")

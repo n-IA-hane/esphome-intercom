@@ -128,7 +128,7 @@ class CallStatePublisher:
                 continue
             leg = _browser_snapshot_leg(snapshot, endpoint_id)
             if (("phone", endpoint_id) not in deliveries and leg is None
-                    and (not endpoint.kind.is_softphone
+                    and (not endpoint.kind.is_legacy_browser
                          or dict(snapshot.endpoint_roles).get(endpoint_id) == "group_candidate")):
                 # Reserving a Dial candidate does not admit a participation.
                 # In a transfer the retained Call is already established; its
@@ -279,10 +279,10 @@ def publish_call_projection(
         if key in metadata:
             details.setdefault(key, metadata[key])
     if event.scope == "phone":
-        from .browser_phone_runtime import _set_ha_softphone_call_state
+        from .browser_phone_runtime import _set_browser_phone_call_state
 
         endpoint = runtime_data.endpoints.get(event.endpoint_id)
-        _set_ha_softphone_call_state(
+        _set_browser_phone_call_state(
             hass,
             state,
             endpoint_id=event.endpoint_id,
@@ -364,8 +364,8 @@ def publish_phone_departure(hass, session, endpoint_id, *, snapshot=None, **deta
         # a released view ringing or connected, but a committed participant
         # outcome (busy/declined/etc.) must retain its own public state.
         state = CallState.CANCELLED
-    from .browser_phone_runtime import _set_ha_softphone_call_state
-    _set_ha_softphone_call_state(hass, state, endpoint_id=endpoint_id,
+    from .browser_phone_runtime import _set_browser_phone_call_state
+    _set_browser_phone_call_state(hass, state, endpoint_id=endpoint_id,
         call_id=session.call_id,
         caller=snapshot.caller if snapshot is not None else session.caller,
         callee=snapshot.callee if snapshot is not None else session.callee,

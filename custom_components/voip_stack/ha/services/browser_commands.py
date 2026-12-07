@@ -31,7 +31,7 @@ from .service_endpoints import (
 from ...pbx.call.causes import TerminalReason
 from ..automation.route_decisions import set_pending_route_decision
 from ..runtime.errors import service_error
-from ..presentation.browser_phone_data import _ha_softphone_store
+from ..presentation.browser_phone_data import _browser_phone_store
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ async def async_resolve_browser_call_command(
     )
     if call_id and not already_terminated and not call_belongs_to_endpoint(registry, call_id, endpoint_id):
         if getattr(call, "service", "") == "answer":
-            projection = _ha_softphone_store(hass, endpoint_id)
+            projection = _browser_phone_store(hass, endpoint_id)
             projected_call_id = str(
                 projection.get("call_id") or projection.get("last_terminal_call_id") or ""
             ).strip()

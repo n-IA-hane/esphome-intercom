@@ -41,7 +41,7 @@ async def test_failed_pickup_publication_restores_the_original_dial_authority(
     try:
         session, caller_audio, command = await begin_call(lab, phones[0], "callee",
             "caller-document", context, tasks, receive_video=False)
-        await until(lambda: lab.runtime.softphones.get("callee", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("callee", {}).get("state") == "ringing",
             command=command)
         await command
         gate = session.artifacts.dial_attempt
@@ -108,7 +108,7 @@ async def test_failed_pickup_publication_restores_the_original_dial_authority(
         assert replace(after_failure, legs=tuple(
             replace(leg, accepted_media=None) if leg is picker else leg
             for leg in after_failure.legs)) == before_commit
-        assert lab.runtime.softphones["callee"]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states["callee"]["state"] == "ringing"
         await result.rollback()
         assert session.endpoint_claims == claims
         assert session.legs == legs

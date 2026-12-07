@@ -74,7 +74,7 @@ class VoipStackPhoneDialog extends HTMLElement {
         this._phone = document.createElement("voip-stack-card");
         this._phone.setIncomingPopupMode(true);
         this._phone.setDashboardMode(true);
-        this._phone.setConfig({ mode: "ha_softphone", device_id: presenter.phone.device_id });
+        this._phone.setConfig({ mode: "sip_account", device_id: presenter.phone.device_id });
         this._phone.hass = this._hass;
         this._view.append(this._phone);
       }
@@ -291,7 +291,7 @@ export class VoipStackPopup extends HTMLElement {
       this.phone = phone;
       if (this._unsubscribe) return;
       engine.configure(this._hass);
-      this._unsubscribe = engine.subscribeSoftphoneState(state => this.onState(state), { device_id: phone.device_id });
+      this._unsubscribe = engine.subscribeAccountState(state => this.onState(state), { device_id: phone.device_id });
     } catch (error) { this.error = error?.message || String(error); }
   }
   async bindPhone(phone, enabled) {
@@ -449,7 +449,7 @@ export class VoipStackPopupSettings extends HTMLElement {
   set hass(value) {
     this._hass = value;
     this._title.textContent = translate(value, "Call popups");
-    this._selectText.textContent = translate(value, "Home Assistant phone");
+    this._selectText.textContent = translate(value, "SIP account");
     this._enabledText.textContent = ` ${translate(value, "Receive call popups on this device")}`;
     this._notice.textContent = translate(value, "When enabled, this account can receive calls with the app or dashboard closed. A Home Assistant notification automation can open the call on your phone. Answer needs microphone permission and prepares audio before connecting. X, Esc and Back minimize the popup.");
     this._save.textContent = translate(value, "Save");

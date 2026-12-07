@@ -157,7 +157,7 @@ def document_page():
             contactCount=await presenceRpc({action:'count'});
             return result;
           };
-          window.phone={endpoint_id:'account',device_id:'device',softphone:true};
+          window.phone={endpoint_id:'account',device_id:'device',browser_client:true};
           window.snapshot={...phone,state:'idle',call_id:'',can_control:false,
             can_attach_media:false,sequence:1,revision:1};
           class Connection extends EventTarget {
@@ -168,7 +168,7 @@ def document_page():
                 const result=await sendPresence({action:'subscribe',connection_id:this.identity,
                   subscription_id:++this.subscriptions,...request});
                 row.handle=result.handle; callback(result);
-              } else if(request.type==='voip_stack/subscribe_ha_softphone_state') callback({...snapshot});
+              } else if(request.type==='voip_stack/subscribe_account_state') callback({...snapshot});
               return ()=>{row.active=false;if(row.handle)void sendPresence({action:'unsubscribe',
                 connection_id:this.identity,handle:row.handle});};
             }
@@ -182,9 +182,9 @@ def document_page():
             callWS:async()=>({...snapshot}),callService:async(...args)=>services.push(args)};
           window.engine=(await import('/voip-stack-engine.js')).voipStackEngine;
           engine.configure(hass);
-          window.views=[engine.subscribeSoftphoneState(()=>{},{device_id:'device'}),
-            engine.subscribeSoftphoneState(()=>{},{endpoint_id:'account'}),
-            engine.subscribeSoftphoneState(()=>{},{device_id:'device'})];
+          window.views=[engine.subscribeAccountState(()=>{},{device_id:'device'}),
+            engine.subscribeAccountState(()=>{},{endpoint_id:'account'}),
+            engine.subscribeAccountState(()=>{},{device_id:'device'})];
         }""")
         page.wait_for_function("contactCount===1 && [...engine._documentContacts.records()].every(row=>row.endpointId==='account'&&!row.pending)")
         try:

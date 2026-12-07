@@ -16,12 +16,12 @@ from ..runtime.entry import require_runtime_data
 
 def _publish_recording_state(hass, session):
     from ...pbx.call.call_scope import call_endpoint_ids
-    from ..presentation.browser_phone_runtime import _publish_ha_softphone_state
+    from ..presentation.browser_phone_runtime import _publish_account_state
     runtime = require_runtime_data(hass)
     for identity in call_endpoint_ids(runtime.sip, session.call_id):
         endpoint = runtime.endpoints.get(identity)
         if endpoint is not None and endpoint.supports_ha_client:
-            _publish_ha_softphone_state(hass, endpoint_id=identity)
+            _publish_account_state(hass, endpoint_id=identity)
 
 
 def _recording_finished(hass, session, recording: CallRecording) -> None:

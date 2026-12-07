@@ -151,7 +151,7 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
         tasks.append(transfer)
         await wait_until(
             lambda: (
-                runtime.runtime.softphones.get(recipient.endpoint_id, {}).get("state")
+                runtime.runtime.browser_phone_states.get(recipient.endpoint_id, {}).get("state")
                 == "ringing"
             )
         )

@@ -88,7 +88,7 @@ async def test_terminal_provenance_keeps_each_generation_of_a_reused_call_id(has
                 registry.bind_controller(session.call_id, context=context)
                 for endpoint, role in (("office", "source"), ("kitchen", "destination")):
                     assert registry.claim_endpoint(session.call_id, endpoint, role=role)
-                    registry.observe_leg(session.call_id, f"browser:{endpoint}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+                    registry.observe_leg(session.call_id, f"browser:{endpoint}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                         endpoint_id=endpoint, state="in_call")
             if sessions:
                 # A delayed projection cannot borrow the successor's Context
@@ -222,7 +222,7 @@ async def test_application_direction_uses_the_admitted_source_transport(
         if kind is not None:
             registry.claim_endpoint(session.call_id, "source", role="source")
         registry.observe_leg(session.call_id, "browser:source" if browser else "native-source",
-            kind=LegKind.BROWSER if browser else LegKind.SIP if kind else LegKind.TRUNK, role="ha_softphone" if browser else "caller" if kind else "trunk",
+            kind=LegKind.BROWSER if browser else LegKind.SIP if kind else LegKind.TRUNK, role='browser_phone' if browser else "caller" if kind else "trunk",
             endpoint_id="source" if kind else "", state="in_call")
         registry.add_leg(session.call_id, "assist-leg", kind=LegKind.ASSIST, role="assist", state="in_call")
         registry.set_bridge_link(session.call_id, "assist-leg")
@@ -254,12 +254,12 @@ async def test_native_group_source_observes_the_actual_browser_winner(hass, proj
         registry.observe_leg(session.call_id, "native-source", kind=LegKind.TRUNK if source_role == "trunk" else LegKind.SIP, role=source_role,
             endpoint_id="source" if source_kind else "", state="ringing")
         registry.claim_endpoint(session.call_id, "kitchen", role="group_candidate")
-        registry.observe_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="kitchen", state="ringing")
     await hass.async_block_till_done()
     events.clear()
     with registry.state_operation():
-        registry.transition(session.call_id, state="in_call", owner="ha_softphone",
+        registry.transition(session.call_id, state="in_call", owner='browser_phone',
             dest_endpoint_id="kitchen")
         for leg in tuple(session.legs.values()):
             registry.observe_leg(session.call_id, leg.leg_id, kind=leg.kind, role=leg.role,
@@ -271,19 +271,19 @@ async def test_native_group_source_observes_the_actual_browser_winner(hass, proj
     assert aggregate[0]["dialed_target"] == "RG Casa"
     assert aggregate[0]["connected_party"] == aggregate[0]["answered_by"] == "Kitchen"
     assert aggregate[0]["peer_name"] == "Kitchen"
-    assert runtime.softphones["kitchen"]["direction"] == "incoming"
-    assert runtime.softphones["kitchen"]["peer_name"] == "Native source"
+    assert runtime.browser_phone_states["kitchen"]["direction"] == "incoming"
+    assert runtime.browser_phone_states["kitchen"]["peer_name"] == "Native source"
 
 
 async def test_native_destination_does_not_duplicate_the_browser_source_view(hass, projection):
     runtime, events = projection
     registry = runtime.sip
     with registry.state_operation():
-        session = registry.upsert("browser-to-native", owner="ha_softphone", state="ringing",
+        session = registry.upsert("browser-to-native", owner='browser_phone', state="ringing",
             caller="Office", callee="Native destination", source_endpoint_id="office",
             endpoint_id="office")
         registry.claim_endpoint(session.call_id, "office", role="source")
-        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="office", state="ringing")
         registry.observe_leg(session.call_id, "native-destination", kind=LegKind.SIP, role="callee", state="ringing")
     await hass.async_block_till_done()
@@ -307,25 +307,25 @@ async def test_participant_release_uses_current_ownership_even_with_a_stale_phon
     runtime, events = projection
     registry = runtime.sip
     with registry.state_operation():
-        session = registry.upsert("release", owner="ha_softphone", state="in_call",
+        session = registry.upsert("release", owner='browser_phone', state="in_call",
             caller="Office", callee="Kitchen", source_endpoint_id="office")
         for endpoint_id in ("office", "kitchen"):
             registry.claim_endpoint(session.call_id, endpoint_id)
-            registry.observe_leg(session.call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            registry.observe_leg(session.call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id=endpoint_id, state="in_call")
     await hass.async_block_till_done()
     events.clear()
-    runtime.softphones["office"].update(call_id="unrelated-old-view", state="idle")
+    runtime.browser_phone_states["office"].update(call_id="unrelated-old-view", state="idle")
     assert DocumentRelease.capture(session.state_runtime.endpoint_claim_receipt(session.call_id, "office")).release(TerminalReason.FORWARDED, destination="Parking 701")
     await hass.async_block_till_done()
     assert set(session.endpoint_claims) == {"kitchen"}
     assert session.legs["browser:office"].state == "cancelled"
-    assert runtime.softphones["office"]["state"] == "idle"
+    assert runtime.browser_phone_states["office"]["state"] == "idle"
     terminal = [event for event in events if event.get("endpoint_id") == "office"]
     assert len(terminal) == 1
     assert terminal[0]["reason"] == terminal[0]["terminal_reason"] == "forwarded"
     assert terminal[0]["dialed_target"] == "Parking 701"
-    assert runtime.softphones["kitchen"]["state"] == "in_call"
+    assert runtime.browser_phone_states["kitchen"]["state"] == "in_call"
     events.clear()
     registry.observe_leg(session.call_id, "peer", kind=LegKind.SIP, role="callee", state="in_call")
     await hass.async_block_till_done()
@@ -374,7 +374,7 @@ async def test_local_terminal_has_one_cause_and_opposite_participant_actors(
     try:
         session, _document, command = await begin_call(lab, phones[0], phones[1].name,
             "office-tab", context, tasks, receive_video=False)
-        await until(lambda: runtime.softphones.get("kitchen", {}).get("state") == "ringing",
+        await until(lambda: runtime.browser_phone_states.get("kitchen", {}).get("state") == "ringing",
             command=command)
         await command
         call_id, generation = session.call_id, session.generation
@@ -415,8 +415,8 @@ async def test_local_terminal_has_one_cause_and_opposite_participant_actors(
             # HA origin remains the call ingress; actor expresses who performed
             # the occurrence relative to this participant's control surface.
             assert event["actor"] == ("self" if endpoint_id == actor else "remote")
-            assert runtime.softphones[endpoint_id]["last_terminal_call_id"] == call_id
-            assert runtime.softphones[endpoint_id]["state"] == "idle"
+            assert runtime.browser_phone_states[endpoint_id]["last_terminal_call_id"] == call_id
+            assert runtime.browser_phone_states[endpoint_id]["state"] == "idle"
     finally:
         unsub()
         unsubscribe_records()
@@ -436,7 +436,7 @@ async def test_terminal_observation_uses_participation_at_the_decision(hass, pro
             source_endpoint_id="office", endpoint_id="kitchen", dest_endpoint_id="kitchen")
         for endpoint_id in ("office", "kitchen"):
             registry.claim_endpoint(session.call_id, endpoint_id)
-            registry.observe_leg(session.call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            registry.observe_leg(session.call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id=endpoint_id, state="in_call")
     assert DocumentRelease.capture(session.state_runtime.endpoint_claim_receipt(session.call_id, "kitchen")).release(TerminalReason.NO_ANSWER)
     if removed:
@@ -444,7 +444,7 @@ async def test_terminal_observation_uses_participation_at_the_decision(hass, pro
     if readmitted:
         with registry.state_operation():
             registry.claim_endpoint(session.call_id, "kitchen")
-            registry.observe_leg(session.call_id, "readmitted:kitchen", kind=LegKind.BROWSER, role="ha_softphone",
+            registry.observe_leg(session.call_id, "readmitted:kitchen", kind=LegKind.BROWSER, role='browser_phone',
                 endpoint_id="kitchen", state="in_call")
     await hass.async_block_till_done()
     events.clear()
@@ -490,7 +490,7 @@ async def test_descriptor_installation_reaches_phone_before_ready_without_phase_
     session = registry.upsert("ready", owner="parking", state="in_call",
                               source_endpoint_id="office", caller="Office", callee="701")
     registry.claim_endpoint(session.call_id, "office", role="source")
-    registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, state="in_call", endpoint_id="office")
+    registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True, state="in_call", endpoint_id="office")
     await hass.async_block_till_done()
     events.clear()
     playback = BrowserPlayback()
@@ -504,12 +504,12 @@ async def test_descriptor_installation_reaches_phone_before_ready_without_phase_
         await hass.async_block_till_done(wait_background_tasks=False)
         assert not waiter.done()
         assert session.state == "in_call"
-        assert runtime.softphones["office"]["selected_tx_format"] == "48000:s16le:1:10"
+        assert runtime.browser_phone_states["office"]["selected_tx_format"] == "48000:s16le:1:10"
         # WebAudio's speaker contract is 48 kHz. The independently negotiated
         # receive leg remains 16 kHz/20 ms; microphone TX remains 48 kHz/10 ms.
-        assert runtime.softphones["office"]["selected_rx_format"] == "48000:s16le:1:20"
-        assert runtime.softphones["office"]["selected_tx_rtp_format"] == tx.wire_token()
-        assert runtime.softphones["office"]["selected_rx_rtp_format"] == rx.wire_token()
+        assert runtime.browser_phone_states["office"]["selected_rx_format"] == "48000:s16le:1:20"
+        assert runtime.browser_phone_states["office"]["selected_tx_rtp_format"] == tx.wire_token()
+        assert runtime.browser_phone_states["office"]["selected_rx_rtp_format"] == rx.wire_token()
         assert any(event.get("endpoint_id") == "office" and event.get("call_id") == "ready" for event in events)
         connection = object()
         playback.attach(connection)
@@ -525,16 +525,16 @@ async def test_provisional_then_answer_in_one_loop_turn_remain_ordered(hass, pro
     runtime, events = projection
     registry = runtime.sip
     with registry.state_operation():
-        session = registry.upsert("fast-peer", owner="ha_softphone", state="connecting",
+        session = registry.upsert("fast-peer", owner='browser_phone', state="connecting",
             source_endpoint_id="office", caller="Office", callee="Peer")
         registry.claim_endpoint(session.call_id, "office", role="source")
-        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="office", state="connecting")
     await hass.async_block_till_done()
     events.clear()
     for state in ("remote_ringing", "in_call"):
         with registry.state_operation():
-            registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id="office", state=state)
             registry.transition(session.call_id, state=state)
     await hass.async_block_till_done()
@@ -554,16 +554,16 @@ async def test_answered_identity_uses_participants_and_preserves_logical_dial_ta
     peer = runtime.endpoints.require("kitchen")
     runtime.endpoints.update(peer.endpoint_id, device_id="physical-peer-device")
     with registry.state_operation():
-        session = registry.upsert("identity", state="in_call", owner="ha_softphone",
+        session = registry.upsert("identity", state="in_call", owner='browser_phone',
             caller="Portone" if incoming else "Office",
             callee="Office PBX" if incoming else "Kitchen",
-            route_kind="ha_softphone" if incoming else "direct",
+            route_kind='browser_phone' if incoming else "direct",
             source_endpoint_id="" if incoming else "office",
             dest_endpoint_id="office" if incoming else "kitchen",
             target_device_id="office-device" if incoming else "physical-peer-device",
             dialed_target="original-221")
         registry.claim_endpoint(session.call_id, "office", role="destination" if incoming else "source")
-        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="office", state="in_call")
         registry.observe_leg(session.call_id, "peer", kind=LegKind.SIP, role="caller" if incoming else "callee", state="in_call")
         fmt = RtpPcmFormat(96, "L16", 16000, 1, 20)
@@ -572,7 +572,7 @@ async def test_answered_identity_uses_participants_and_preserves_logical_dial_ta
             caller="Portone", target="redirected-555")
         registry.attach_media(session.call_id, {"endpoint_id": "office", "invite": accepted})
     await hass.async_block_till_done()
-    view = runtime.softphones["office"]
+    view = runtime.browser_phone_states["office"]
     assert view["call_id"] == session.call_id
     assert session.callee == ("Office PBX" if incoming else "Kitchen")
     assert view["local_name"] == runtime.endpoints.require("office").name

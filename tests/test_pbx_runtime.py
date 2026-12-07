@@ -127,7 +127,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
                 unsubscribe = registry.subscribe_state(changed)
                 try:
-                    registry.observe_leg(session.call_id, "browser:desk", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+                    registry.observe_leg(session.call_id, "browser:desk", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                         endpoint_id="desk", state=state, selection=selection, cause=cause)
                     self.assertEqual(observed, [(state, phase, selection,
                         () if cause is None else (cause,))])

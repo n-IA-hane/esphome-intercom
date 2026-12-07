@@ -244,7 +244,7 @@ async def test_idle_camera_action_does_not_write_or_repeat_managed_enrollment(ma
     lab.sent.clear()
     before = {key: deepcopy(row.as_dict()) for key, row in lab.entry.subentries.items()}
     endpoint_before = lab.runtime.endpoints.require("camera")
-    store_before = deepcopy(lab.runtime.softphones.get("camera"))
+    store_before = deepcopy(lab.runtime.browser_phone_states.get("camera"))
     for enabled in (True, False):
         # Camera actions require an admitted active client, even when setting OFF.
         with pytest.raises(ServiceValidationError, match="active browser client"):
@@ -253,7 +253,7 @@ async def test_idle_camera_action_does_not_write_or_repeat_managed_enrollment(ma
         await lab.hass.async_block_till_done(wait_background_tasks=True)
         assert {key: row.as_dict() for key, row in lab.entry.subentries.items()} == before
         assert lab.runtime.endpoints.require("camera") == endpoint_before
-        assert lab.runtime.softphones.get("camera") == store_before
+        assert lab.runtime.browser_phone_states.get("camera") == store_before
     enrollment.assert_not_awaited()
     sync.assert_not_called()
     assert lab.sent == []
@@ -500,7 +500,7 @@ async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(ma
     from homeassistant.config_entries import ConfigEntryState
     from custom_components.voip_stack.ha.device.esphome_actions import async_resolve_source_device
     from custom_components.voip_stack.ha.directory.esphome_phone_inventory import _get_voip_devices
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_devices
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_devices
 
     lab = managed
     from .support.ha_frontend import prepare_frontend_dependency
@@ -525,7 +525,7 @@ async def test_managed_line_entities_follow_the_pbx_and_keep_native_selectors(ma
         assert all(e.platform == "voip_stack" and e.config_subentry_id == service.config_subentry_id
                    for e in account_rows)
         assert all(e.platform == "esphome" for e in er.async_entries_for_device(entities, lab.device.id))
-        assert [row['endpoint_id'] for row in _ha_softphone_devices(lab.hass)] == [phone.endpoint_id]
+        assert [row['endpoint_id'] for row in _account_devices(lab.hass)] == [phone.endpoint_id]
         assert lab.hass.states.get(account_entities["binary_sensor"].entity_id).state == "off"
         await bind_account(lab, phone)
         hardware, = await _get_voip_devices(lab.hass)

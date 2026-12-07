@@ -32,8 +32,8 @@ from custom_components.voip_stack.ha.composition.paging_runtime import async_set
 from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, paging_group_entries
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
-from custom_components.voip_stack.ha.web.websocket_api import HA_SOFTPHONE_STATE_EVENT
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.web.websocket_api import ACCOUNT_STATE_EVENT
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from tests.test_automation_originate_ha import lab as lab, assert_call_resources_released
 from tests.test_browser_paging_ha import Browser, _answer, _ringing, browser_lab as browser_lab
 
@@ -85,7 +85,7 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
         if data.get("endpoint_id") == accounts[0].endpoint_id and data.get("state") == "in_call":
             caller_connected.set()
 
-    remove = lab.hass.bus.async_listen(HA_SOFTPHONE_STATE_EVENT, observe)
+    remove = lab.hass.bus.async_listen(ACCOUNT_STATE_EVENT, observe)
     workers, browsers = [], []
     seen_ids = set()
     try:
@@ -102,7 +102,7 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             # command result. No SIP client, REGISTER or RTP port is synthesized.
             async with asyncio.timeout(2):
                 while True:
-                    state = _ha_softphone_state(lab.hass, accounts[0].endpoint_id)
+                    state = _account_state(lab.hass, accounts[0].endpoint_id)
                     source_view = audio_ws_view._active_softphone_media_session(lab.hass,
                         accounts[0].endpoint_id, document_id="paging-caller-browser")
                     if source_view is not None:
@@ -138,7 +138,7 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             workers.append(source_worker)
             microphone.ready()
             await asyncio.wait_for(receiver_offered.wait(), 2)
-            offered = _ha_softphone_state(lab.hass, accounts[1].endpoint_id)
+            offered = _account_state(lab.hass, accounts[1].endpoint_id)
             assert state["call_id"] not in seen_ids and offered["call_id"] not in seen_ids
             seen_ids.update((state["call_id"], offered["call_id"]))
             assert state["direction"] == "outgoing" and not state["can_answer"]

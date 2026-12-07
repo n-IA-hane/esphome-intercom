@@ -126,7 +126,7 @@ async def test_retained_live_document_socket_survives_park_pickup_and_audio_reco
             command=originate)
         call_id = lab.runtime.endpoints.require("local-a").active_call_id
         first = {"local-a": await open_channel("local-a", "audio", call_id, pending=originate)}
-        await until(lambda: lab.runtime.softphones.get("local-b", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("local-b", {}).get("state") == "ringing",
             command=originate)
         answer = command("answer", {"device_id": "device-local-b", "call_id": call_id,
             "media_client_id": clients["local-b"], "accept_video": with_video, "send_video": with_video})
@@ -317,14 +317,14 @@ async def test_legacy_public_endpoint_keeps_canonical_media_lifetime(hass, phone
             "legacy_phone_references": {"browser:office": "office"},
         },
     )
-    phones.runtime.softphones["office"] = {
+    phones.runtime.browser_phone_states["office"] = {
         "call_id": "canonical-media-call",
         "state": "in_call",
     }
-    session = phones.calls.upsert("canonical-media-call", state="in_call", owner="ha_softphone",
+    session = phones.calls.upsert("canonical-media-call", state="in_call", owner='browser_phone',
         endpoint_id="office")
     phones.calls.claim_endpoint(session.call_id, "office", role="destination")
-    phones.calls.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+    phones.calls.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         state="in_call", endpoint_id="office")
     ended, remove = media_call_lifetime.listen_for_media_call_end(
         hass, "canonical-media-call", "office"

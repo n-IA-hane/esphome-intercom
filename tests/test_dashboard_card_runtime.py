@@ -92,7 +92,7 @@ def test_dashboard_semantic_icons_follow_actual_metadata_and_keep_availability_a
     script = f"""
 import assert from 'node:assert/strict';
 import {{dashboardIconFor,dashboardTypeFor,dashboardSections,dashboardCanCall}} from {json.dumps(MODEL.as_uri())};
-for(const [kind,icon] of [['browser','mdi:home-assistant'],['ha_softphone','mdi:home-assistant'],['esphome','mdi:deskphone'],['sip_account','mdi:phone-classic'],['contact','mdi:contacts']]){{
+for(const [kind,icon] of [['browser','mdi:home-assistant'],['sip_account','mdi:phone-classic'],['esphome','mdi:deskphone'],['sip_account','mdi:phone-classic'],['contact','mdi:contacts']]){{
   for(const state of ['idle','ringing','in_call','unavailable']) assert.equal(dashboardIconFor({{kind,state}}),icon);
 }}
 assert.equal(dashboardIconFor({{metadata:{{virtual_endpoint:'automation'}}}}),'mdi:robot');
@@ -224,7 +224,7 @@ window.host = {
   pushOwner(event) {
     window.ownerState = structuredClone(event);
     for (const stream of [...this.streams]) {
-      if (stream.active && stream.request.type === 'voip_stack/subscribe_ha_softphone_state' &&
+      if (stream.active && stream.request.type === 'voip_stack/subscribe_account_state' &&
           (stream.request.endpoint_id ? stream.request.endpoint_id === event.endpoint_id
             : stream.request.device_id === event.device_id)) stream.callback(structuredClone(event));
     }
@@ -247,7 +247,7 @@ window.HostConnection = class extends EventTarget {
     queueMicrotask(() => {
       if (!stream.active) return;
       if (request.type === 'voip_stack/subscribe_phone_states') callback(structuredClone(window.fixture));
-      else if (request.type === 'voip_stack/subscribe_ha_softphone_state') callback(host.stateFor(request));
+      else if (request.type === 'voip_stack/subscribe_account_state') callback(host.stateFor(request));
       else if (request.type === 'voip_stack/subscribe_browser_terminal') {
         const phone = host.phoneFor(request);
         if (phone) callback({endpoint_id: phone.endpoint_id, document_id: request.document_id,
@@ -261,7 +261,7 @@ window.HostConnection = class extends EventTarget {
       return {devices: window.fixtureDevices, entity_ids: {phonebook: 'sensor.renamed_phonebook'}};
     }
     if (request.type === 'voip_stack/renew_browser_terminal') {
-      return {endpoint_ids: window.fixtureDevices.filter(phone => phone.softphone)
+      return {endpoint_ids: window.fixtureDevices.filter(phone => phone.browser_client)
         .map(phone => phone.endpoint_id), renew_after: 60};
     }
     throw new Error('Unexpected HA host request: ' + request.type);
@@ -271,7 +271,7 @@ window.observeEngine = engine => {
   window.engine = engine;
   engine.actions = host.actions;
   // Observe view lifetime while preserving the original subscriptions and reducer.
-  for (const [method, kind] of [['subscribePhoneStates', 'phone'], ['subscribeSoftphoneState', 'owner']]) {
+  for (const [method, kind] of [['subscribePhoneStates', 'phone'], ['subscribeAccountState', 'owner']]) {
     const subscribe = engine[method].bind(engine);
     engine[method] = (callback, selector) => {
       host.views[kind].add(callback);
@@ -341,7 +341,7 @@ def dashboard_page(request):
             call_id:'mario-call',generation:2,dial_id:17,sequence:1,revision:1,caller:'+1 202-555-0184',
             can_control:true,can_attach_media:false,media_owner:'other',auto_answer:false};
           window.fixtureDevices=fixture.phones.filter(p=>['browser','esphome'].includes(p.kind))
-            .map(p=>({...p,softphone:p.kind==='browser'}));
+            .map(p=>({...p,browser_client:p.kind==='browser'}));
           const roster=[{id:'support',name:'Support desk',number:'+1 202-555-0108'},{id:'mobile',name:'Mobile contact',number:'+1 202-555-0142'},
             {id:'gate',name:'Open gate',extension:'301',metadata:{virtual_endpoint:'automation'}}];
           window.hass={language:'en',states:{'sensor.renamed_phonebook':{attributes:{roster_json:JSON.stringify({contacts:roster})}}},entities:{},
@@ -379,7 +379,7 @@ def test_dashboard_real_dom_header_details_and_shared_command_routing(dashboard_
     assert page.evaluate("engine.actions.at(-1)") == ["answer", "studio-device", "mario-call"]
     page.get_by_role("button", name="Decline", exact=True).click()
     assert page.evaluate("engine.actions.at(-1)") == ["decline", "studio-device", "mario-call"]
-    page.get_by_role("button", name="Office, 101. SIP phone. In call with Support. Call details", exact=True).click()
+    page.get_by_role("button", name="Office, 101. SIP account. In call with Support. Call details", exact=True).click()
     assert page.get_by_role("dialog").is_visible()
     assert page.locator(".details-row").count() == 2
     page.get_by_role("button", name="Close", exact=True).click()
@@ -529,7 +529,7 @@ def test_dashboard_call_pickup_and_revision_changes_keep_identity(dashboard_page
         stream.request.type==='voip_stack/subscribe_phone_states');
       const read=hass.callWS;
       hass.callWS=()=>new Promise(resolve=>window.finishPreviousOwner=resolve);
-      window.previousOwnerRead=engine.readSoftphoneState({endpoint_id:'studio',device_id:'studio-device'})
+      window.previousOwnerRead=engine.readAccountState({endpoint_id:'studio',device_id:'studio-device'})
         .then(value=>({value}),error=>({error:error.message}));
       hass.callWS=read;
     }""")
@@ -554,7 +554,7 @@ def test_dashboard_call_pickup_and_revision_changes_keep_identity(dashboard_page
     }""")
     assert page.evaluate("previousOwnerOutcome.error") == "The phone state request was superseded."
     assert page.evaluate("card._store.phones.get('kitchen').calls[0].id") == "current-door-call"
-    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'}).state") == "idle"
+    assert page.evaluate("engine.accountStateFor({endpoint_id:'studio'}).state") == "idle"
     assert page.locator(".owner-call").is_hidden()
     assert page.get_by_role("button", name="Pick up: Kitchen", exact=True).is_enabled()
     assert page.get_by_text("Connection interrupted", exact=True).count() == 0
@@ -672,14 +672,14 @@ def test_dashboard_media_conflict_keeps_other_owner_call_and_shows_error(dashboa
     page = dashboard_page
     page.evaluate("""()=>{
       host.pushOwner({...ownerState,state:'in_call',call_id:'other-call',generation:3,sequence:2,revision:2});
-      window.retainedState=engine.softphoneStateFor({endpoint_id:'studio'});
+      window.retainedState=engine.accountStateFor({endpoint_id:'studio'});
       engine.dashboardStartCall=async()=>{throw new Error('This browser is already handling another phone call.')};
       const owner={...fixture.phones.find(p=>p.endpoint_id==='studio'),state:'idle',calls:[]};
       host.push({kind:'delta',revision:1,phones:[owner],removed:[]});
     }""")
     page.get_by_role("button", name="Reception, 100. ESPHome phone. Available. Voicemail: 2. Call", exact=True).click()
     assert page.get_by_text("This browser is already handling another phone call.", exact=True).is_visible()
-    assert page.evaluate("[engine.softphoneStateFor({endpoint_id:'studio'})===retainedState,retainedState.call_id,host.closes]") == [True, "other-call", 0]
+    assert page.evaluate("[engine.accountStateFor({endpoint_id:'studio'})===retainedState,retainedState.call_id,host.closes]") == [True, "other-call", 0]
     assert page.evaluate("Number(engine.hasLocalMedia('other-call','studio'))") == 0
     assert page.evaluate("card._store.phones.get('studio').state") == "idle"
 
@@ -781,7 +781,7 @@ def test_dashboard_selected_held_call_preserves_its_state_and_clock(dashboard_pa
       return [selected.call_id,selected.state,selected.connected_at,selected.can_attach_media];
     }""") == ["held-selected", "held", 12345, False]
     assert page.evaluate("""() => {
-      const snapshot=engine.softphoneStateFor({endpoint_id:'studio'});
+      const snapshot=engine.accountStateFor({endpoint_id:'studio'});
       const monitor=engine.phoneStateFor('studio');
       return [card._ownerSnapshot===snapshot,snapshot.generation,monitor.state,
         monitor.calls.find(call=>call.id==='held-selected').generation,
@@ -790,25 +790,25 @@ def test_dashboard_selected_held_call_preserves_its_state_and_clock(dashboard_pa
 
 
 def install_native_phone_contract(page):
-    """Probe the dashboard's public child API without duplicating a softphone."""
+    """Probe the dashboard's public child API without duplicating a accountMode."""
     page.evaluate("""()=>{
       class NativePhone extends HTMLElement {
         connectedCallback(){
           this.textContent='Native phone controls';
-          engine.claimSoftphoneController(this,this.controllerKey);
+          engine.claimAccountController(this,this.controllerKey);
         }
         disconnectedCallback(){
           engine.releaseVideoCanvas(this);
-          engine.releaseSoftphoneController(this,this.controllerKey);
+          engine.releaseAccountController(this,this.controllerKey);
         }
         setConfig(value){
           const previous=this.controllerKey;
           this.config=value;this.controllerKey='device:'+value.device_id;
           if(previous&&previous!==this.controllerKey){
             engine.releaseVideoCanvas(this);
-            engine.releaseSoftphoneController(this,previous);
+            engine.releaseAccountController(this,previous);
           }
-          if(this.isConnected)engine.claimSoftphoneController(this,this.controllerKey);
+          if(this.isConnected)engine.claimAccountController(this,this.controllerKey);
           this.presentation={video:false,settings:false,keypad:false,keypadAvailable:true,optionsAvailable:true};this.notify();
         }
         setDashboardMode(value){this.embedded=value;}
@@ -816,7 +816,7 @@ def install_native_phone_contract(page):
         focusPhoneView(){
           this.focused=true;this.focusCalls=(this.focusCalls||0)+1;
           const endpoint=host.phoneFor({device_id:this.config.device_id})?.endpoint_id;
-          if(!engine.focusSoftphoneView(this,this.controllerKey,endpoint))return false;
+          if(!engine.focusAccountView(this,this.controllerKey,endpoint))return false;
           this.canvas ||= document.createElement('canvas');
           return engine.claimVideoCanvas(this,this.canvas,endpoint);
         }
@@ -836,7 +836,7 @@ def test_dashboard_reuses_native_phone_options_and_preserves_the_owner(dashboard
     install_native_phone_contract(page)
     assert page.evaluate("card._phoneView.embedded") is True
     assert page.evaluate("card._phoneView.config.device_id") == "studio-device"
-    assert page.evaluate("card._phoneView.config.mode") == "ha_softphone"
+    assert page.evaluate("card._phoneView.config.mode") == "sip_account"
     options = page.get_by_role("button", name="Options", exact=True)
     assert options.inner_text() == ""
     assert options.locator("ha-icon").get_attribute("icon") == "mdi:cog"
@@ -884,7 +884,7 @@ def test_dashboard_keeps_its_options_toggle_reachable_over_live_video(dashboard_
     page.get_by_role("button", name="Options", exact=True).click()
     assert page.locator(".dashboard-header").is_hidden()
     assert page.locator(".phone-view").is_visible()
-    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'}).call_id") == "retained-video"
+    assert page.evaluate("engine.accountStateFor({endpoint_id:'studio'}).call_id") == "retained-video"
     assert page.evaluate("host.closes") == 0
 
 
@@ -971,23 +971,23 @@ def test_dashboard_portrait_video_answers_stay_inside_the_call_panel(dashboard_p
 
 def test_dashboard_view_handoff_never_changes_the_media_session():
     source = (FRONTEND / "voip-stack-engine.js").read_text()
-    body = source.split("  focusSoftphoneView(owner, controllerKey, endpointId) {", 1)[1]
-    body = body.split("\n  releaseSoftphoneController(", 1)[0].rsplit("\n  }", 1)[0]
+    body = source.split("  focusAccountView(owner, controllerKey, endpointId) {", 1)[1]
+    body = body.split("\n  releaseAccountController(", 1)[0].rsplit("\n  }", 1)[0]
     script = """
 const assert=require('node:assert/strict');
 const focus=new Function('owner','controllerKey','endpointId',BODY);
 const old={isConnected:true}, next={isConnected:true};
-const session={_callId:'call-A',_endpointId:'studio',_softphoneControllers:new Map([['device:studio',old]]),
+const session={_callId:'call-A',_endpointId:'studio',_accountControllers:new Map([['device:studio',old]]),
  _videoCanvasOwner:old,_videoCanvas:{name:'old'},mic:{identity:'unchanged'},events:0,
  releaseVideoCanvas(owner){assert.equal(owner,old);this._videoCanvasOwner=null;this._videoCanvas=null;},_emit(){this.events++;}};
 const mic=session.mic;
 assert.equal(focus.call(session,next,'device:studio','studio'),true);
-assert.equal(session._softphoneControllers.get('device:studio'),next);
+assert.equal(session._accountControllers.get('device:studio'),next);
 assert.equal(session.mic,mic);assert.equal(session._callId,'call-A');assert.equal(session._endpointId,'studio');
 assert.equal(session._videoCanvas,null);assert.equal(session.events,1);
 assert.equal(focus.call(session,next,'device:studio','studio'),true);assert.equal(session.events,1);
 assert.equal(focus.call(session,old,'device:kitchen','kitchen'),false);
-assert.equal(session._softphoneControllers.has('device:kitchen'),false);
+assert.equal(session._accountControllers.has('device:kitchen'),false);
 assert.equal(focus.call(session,{isConnected:false},'device:studio','studio'),false);
 """.replace("BODY", json.dumps(body))
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
@@ -1009,8 +1009,8 @@ def test_two_dashboards_do_not_fight_for_the_video_canvas(dashboard_page):
       // Its correlation comes from the actual accepted server snapshot.
       Object.defineProperties(engine,{
         videoVisible:{configurable:true,get:()=>true},
-        callId:{configurable:true,get:()=>engine.softphoneStateFor({endpoint_id:'studio'}).call_id},
-        endpointId:{configurable:true,get:()=>engine.softphoneStateFor({endpoint_id:'studio'}).endpoint_id},
+        callId:{configurable:true,get:()=>engine.accountStateFor({endpoint_id:'studio'}).call_id},
+        endpointId:{configurable:true,get:()=>engine.accountStateFor({endpoint_id:'studio'}).endpoint_id},
       });
       engine.dispatchEvent(new Event('state'));engine.dispatchEvent(new Event('state'));
     }""")
@@ -1021,22 +1021,22 @@ def test_two_dashboards_do_not_fight_for_the_video_canvas(dashboard_page):
     assert page.evaluate("card._phoneView.focusCalls") == 1
     page.evaluate("""()=>{
       window.focusSuccessor=second._phoneView;
-      window.beforeViewRetirement={closeCount:host.closes,snapshot:engine.softphoneStateFor({endpoint_id:'studio'})};
+      window.beforeViewRetirement={closeCount:host.closes,snapshot:engine.accountStateFor({endpoint_id:'studio'})};
       card.remove();
     }""")
     assert page.evaluate("engine.videoCanvasOwner===focusSuccessor") is True
-    assert page.evaluate("engine.claimSoftphoneController(focusSuccessor,'device:studio-device')") is True
-    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'})===beforeViewRetirement.snapshot") is True
+    assert page.evaluate("engine.claimAccountController(focusSuccessor,'device:studio-device')") is True
+    assert page.evaluate("engine.accountStateFor({endpoint_id:'studio'})===beforeViewRetirement.snapshot") is True
     page.evaluate("second.remove()")
     assert page.evaluate("engine.videoCanvasOwner===null") is True
     assert page.evaluate("""()=>{
       const next=document.createElement('div');document.body.append(next);
-      const claimed=engine.claimSoftphoneController(next,'device:studio-device');
-      const released=engine.releaseSoftphoneController(next,'device:studio-device');
+      const claimed=engine.claimAccountController(next,'device:studio-device');
+      const released=engine.releaseAccountController(next,'device:studio-device');
       next.remove();return claimed&&released;
     }""") is True
     assert page.evaluate("host.closes===beforeViewRetirement.closeCount") is True
-    assert page.evaluate("engine.softphoneStateFor({endpoint_id:'studio'}).call_id") == "video-A"
+    assert page.evaluate("engine.accountStateFor({endpoint_id:'studio'}).call_id") == "video-A"
 
 
 def test_dashboard_video_answer_respects_the_global_camera_policy():
@@ -1060,7 +1060,7 @@ const cases = [
   {global: true, preference: true, options: {videoPermission: false}, expected: false},
 ];
 for (const test of cases) {
-  const owner = {endpoint_id: 'desk', device_id: 'desk-device', softphone: true};
+  const owner = {endpoint_id: 'desk', device_id: 'desk-device', browser_client: true};
   let current = {...owner, state: 'ringing', direction: 'incoming', call_id: 'incoming',
     generation: 7, dial_id: 12, can_control: true, can_answer: true,
     audio_direction: 'sendrecv', video_camera_send_enabled: !test.global,

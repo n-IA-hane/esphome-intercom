@@ -173,12 +173,12 @@ async def test_legacy_account_store_is_imported_before_account_entities_retire(h
     from homeassistant.helpers.storage import Store
     from custom_components.voip_stack import async_migrate_entry
     from custom_components.voip_stack.ha.configuration.phone_config import (
-        LEGACY_HA_SOFTPHONE_STORE_KEY, LEGACY_HA_SOFTPHONE_STORE_VERSION,
+        LEGACY_INITIAL_ACCOUNT_STORE_KEY, LEGACY_INITIAL_ACCOUNT_STORE_VERSION,
     )
 
     entry = MockConfigEntry(domain="voip_stack", version=2, data={})
     entry.add_to_hass(hass)
-    await Store(hass, LEGACY_HA_SOFTPHONE_STORE_VERSION, LEGACY_HA_SOFTPHONE_STORE_KEY).async_save({
+    await Store(hass, LEGACY_INITIAL_ACCOUNT_STORE_VERSION, LEGACY_INITIAL_ACCOUNT_STORE_KEY).async_save({
         "extension": "0201", "groups": {"ring_group": "Saved ring", "conference_group": "Saved room",
                                          "conference_ring": True}})
     entities = er.async_get(hass)

@@ -115,7 +115,7 @@ async def dial_participation(runtime, session, member, peers, entries, *,
 
         def browser_candidate(candidate):
             registry.observe_leg(session.call_id, f"browser:{candidate.endpoint_id}",
-                kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, state="ringing", endpoint_id=candidate.endpoint_id,
+                kind=LegKind.BROWSER, role='browser_phone', projects_account=True, state="ringing", endpoint_id=candidate.endpoint_id,
                 generation=session.generation, selection=candidate.selection)
             return dial.offers.candidate(candidate)
 

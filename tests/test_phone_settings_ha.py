@@ -425,7 +425,7 @@ async def test_paging_membership_requires_admin_even_for_own_phone(hass, phones,
 
 async def test_paging_memberships_are_projected_from_canonical_groups(hass, phones):
     from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_dto
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     first = add_paging(hass, phones, "first", ["kitchen", "esp"])
     add_paging(hass, phones, "second", ["kitchen"])
@@ -437,9 +437,9 @@ async def test_paging_memberships_are_projected_from_canonical_groups(hass, phon
     assert dto["paging_groups"] == ["first"]
     dto["paging_groups"].clear()
     assert first.data["members"] == ["kitchen", "esp"]
-    assert _ha_softphone_state(hass, "kitchen")["paging_groups"] == ["first", "second"]
+    assert _account_state(hass, "kitchen")["paging_groups"] == ["first", "second"]
     await paging_memberships(hass, [])
-    assert _ha_softphone_state(hass, "kitchen")["paging_groups"] == []
+    assert _account_state(hass, "kitchen")["paging_groups"] == []
 
 
 async def test_paging_batch_uses_one_native_directory_refresh(hass, phones, monkeypatch):

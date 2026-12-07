@@ -13,22 +13,22 @@ from ..runtime.entry import require_runtime_data
 def bind_web_phone_views(hass, services):
     from functools import partial
     from ..directory.esphome_phone_inventory import _get_voip_devices
-    from ..presentation.browser_phone_data import _ha_softphone_store
-    from ..presentation.browser_phone_projection import _ha_softphone_state, _ha_softphone_device, _ha_softphone_devices
-    from ..presentation.browser_phone_runtime import _publish_ha_softphone_state
+    from ..presentation.browser_phone_data import _browser_phone_store
+    from ..presentation.browser_phone_projection import _account_state, _account_device, _account_devices
+    from ..presentation.browser_phone_runtime import _publish_account_state
     from ..presentation.phone_state import phone_state_dto, phone_state_observer
     from ..web.phone_views import WebPhoneViews
 
     if services.get("web_phone_views") is None:
         services.adopt("web_phone_views", WebPhoneViews(
-            account_state=partial(_ha_softphone_state, hass),
-            account_device=partial(_ha_softphone_device, hass),
-            account_devices=partial(_ha_softphone_devices, hass),
+            account_state=partial(_account_state, hass),
+            account_device=partial(_account_device, hass),
+            account_devices=partial(_account_devices, hass),
             physical_devices=partial(_get_voip_devices, hass),
             observe=partial(phone_state_observer, hass),
             monitor_row=phone_state_dto,
-            diagnostics=partial(_ha_softphone_store, hass),
-            publish=partial(_publish_ha_softphone_state, hass),
+            diagnostics=partial(_browser_phone_store, hass),
+            publish=partial(_publish_account_state, hass),
         ))
 
 

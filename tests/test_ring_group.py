@@ -132,7 +132,7 @@ async def test_browser_ringing_projects_each_canonical_candidate_and_its_selecti
         assert projected[-1]["generation"] == session.generation
         assert projected[-1]["sip_status_code"] == 180
         assert not projected[-1].get("selected_tx_rtp_format"), "A native document has no RTP negotiation"
-        assert runtime.softphones[leg.endpoint_id]["state"] == "ringing"
+        assert runtime.browser_phone_states[leg.endpoint_id]["state"] == "ringing"
 
 
 async def test_settlement_keeps_the_first_document_outcome_and_releases_other_offers(hass, routing):
@@ -181,7 +181,7 @@ async def test_settlement_cannot_retire_a_successor_of_its_captured_offer(hass, 
     elif replacement == "leg":
         registry.remove_leg(session.call_id, old.leg_id)
     if replacement in {"leg", "generation"}:
-        successor = registry.add_leg(session.call_id, old.leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+        successor = registry.add_leg(session.call_id, old.leg_id, kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id="test", state="ringing")
     else:
         successor = old

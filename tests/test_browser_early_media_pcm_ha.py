@@ -31,7 +31,7 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
     from custom_components.voip_stack.ha.web import audio_ws_view
     from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     endpoint = PhoneEndpoint(
         endpoint_id="early-pcm", name="Early PCM", username="EarlyPCM",
@@ -112,7 +112,7 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
             call_id=call_id, media=prepared_document,
         )
         ws = document.socket
-        await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("early_media"))
+        await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id).get("early_media"))
         # The service returns admission, not the eventual Dial answer.
         assert not session.answer_committed
         assert not session.committed_state.answer_committed
@@ -168,7 +168,7 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
         assert sum(abs(value - 32256) <= 32 for value in samples) > 500
         assert sum(abs(value + 32256) <= 32 for value in samples) > 500
         assert client.dialog is None, "The decoded audio must arrive before any final answer"
-        state = _ha_softphone_state(lab.hass, endpoint.endpoint_id)
+        state = _account_state(lab.hass, endpoint.endpoint_id)
         assert state["state"] == "remote_ringing" and state["connected_elapsed"] == 0
         assert not session.answer_committed
 
@@ -186,9 +186,9 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
 
         if final_answer:
             response(200, direction="sendrecv")
-            await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id)["state"] == "in_call")
+            await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id)["state"] == "in_call")
             await asyncio.wait_for(asyncio.shield(command), 3)
-            final = _ha_softphone_state(lab.hass, endpoint.endpoint_id)
+            final = _account_state(lab.hass, endpoint.endpoint_id)
             assert final["state"] == "in_call" and session.answer_committed
             assert audio_leg.contract.local_audio_direction == "sendrecv"
             assert document_audio_port(source_leg) is frame_audio

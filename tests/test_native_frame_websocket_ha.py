@@ -19,7 +19,7 @@ from custom_components.voip_stack.ha.configuration.const import (
 )
 from custom_components.voip_stack.core.audio_format import parse_audio_format_token
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
 from custom_components.voip_stack.drivers.ws.video_ws_frames import _VIDEO_ACCESS_UNIT, _VIDEO_HEADER
 from .native_document_test_inputs import (
     DocumentBoundary, answer_call, begin_call, connect_video, drain_tasks,
@@ -44,7 +44,7 @@ async def native_pair(lab, hass_admin_user, request):
     try:
         session, source, command = await begin_call(lab, phones[0], phones[1].name,
             documents[0], context, tasks, send_video=True, boundary=boundaries[0])
-        await until(lambda: lab.runtime.softphones.get(phones[1].endpoint_id, {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get(phones[1].endpoint_id, {}).get("state") == "ringing",
             command=command)
         destination = await answer_call(lab, session, phones[1], documents[1], context, tasks,
             send_video=getattr(request, "param", True), boundary=boundaries[1])
@@ -116,7 +116,7 @@ async def test_local_audio_websocket_relays_pcm_without_rtp_and_isolates_bad_fra
         assert not pair.lab.runtime.rtp_port_pool.snapshot().used_ports
         source.force_close()
         await asyncio.wait_for(pair.media[0].worker, 1)
-        counters = pair.lab.runtime.softphones[pair.phones[0].endpoint_id]
+        counters = pair.lab.runtime.browser_phone_states[pair.phones[0].endpoint_id]
         assert counters["tx_error"] == 3 and counters["ws_rx"] == 2
         assert counters["ws_tx"] >= 1
         assert pair.session.live and not ports[0].closed and ports[0].attachment.current

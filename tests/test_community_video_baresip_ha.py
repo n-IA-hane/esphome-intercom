@@ -30,8 +30,8 @@ pytestmark = [pytest.mark.ha, pytest.mark.live, pytest.mark.skipif(not os.enviro
 
 @pytest.fixture
 def isolated_peer_output(tmp_path, monkeypatch):
-    from tools import ha_softphone_matrix
-    monkeypatch.setattr(ha_softphone_matrix, "TEST_CAPTURE_DIR", tmp_path / "peer-runtime")
+    from tools import browser_phone_matrix
+    monkeypatch.setattr(browser_phone_matrix, "TEST_CAPTURE_DIR", tmp_path / "peer-runtime")
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

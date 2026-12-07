@@ -35,7 +35,7 @@ async def test_local_answer_uses_explicit_directional_intent(lab, hass_admin_use
     try:
         session, _audio, command = await begin_call(lab, phones[0], "callee", "caller-doc", context,
             tasks, send_video=send, receive_video=receive)
-        await until(lambda: lab.runtime.softphones.get("callee", {}).get("state") == "ringing", command=command)
+        await until(lambda: lab.runtime.browser_phone_states.get("callee", {}).get("state") == "ringing", command=command)
         await answer_call(lab, session, phones[1], "callee-doc", context, tasks,
             send_video=True, accept_video=True)
         await command

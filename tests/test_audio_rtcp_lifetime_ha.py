@@ -17,7 +17,7 @@ from custom_components.voip_stack.core.media import audio_ws
 from custom_components.voip_stack.ha.web import audio_ws_view
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from .http_document_test_inputs import open_document_audio, wait_document_media
 from .native_document_test_inputs import drain_tasks, register_documents
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
@@ -128,8 +128,8 @@ async def test_rtcp_precedes_browser_connection_and_reuses_same_call_resource(
             call_id=call_id, media=prepared,
         )
         ws = document.socket
-        await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("early_media")
-            if provisional else _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
+        await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id).get("early_media")
+            if provisional else _account_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
         if provisional:
             assert not session.answer_committed
             assert not session.committed_state.answer_committed

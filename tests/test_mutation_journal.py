@@ -151,7 +151,7 @@ async def test_participant_move_preserves_driver_task_document_grant_and_media_i
     target = registry.upsert("C1", state="in_call")
     assert registry.claim_endpoint(source.call_id, "web", role="source")
     observe = registry.add_leg if indexed else registry.observe_leg
-    observe(source.call_id, "browser:web:document", kind=sessions.LegKind.BROWSER, role="ha_softphone",
+    observe(source.call_id, "browser:web:document", kind=sessions.LegKind.BROWSER, role='browser_phone',
         endpoint_id="web", state="in_call")
     leg = source.legs["browser:web:document"]
     original_index = registry.leg_index.get(leg.leg_id)

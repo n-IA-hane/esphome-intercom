@@ -99,7 +99,7 @@ async def _handle_set_dnd_service(call: ServiceCall) -> None:
 
     await async_set_endpoint_dnd(hass, endpoint_id, enabled)
     _LOGGER.info(
-        "HA softphone endpoint=%s DND set to %s via service",
+        "Browser phone endpoint=%s DND set to %s via service",
         endpoint_id,
         enabled,
     )
@@ -132,7 +132,7 @@ async def _handle_browser_preference_service(
         **_camera_selectors(call),
     )
     _LOGGER.info(
-        "HA softphone endpoint=%s %s set to %s via service",
+        "Browser phone endpoint=%s %s set to %s via service",
         endpoint_id,
         preference,
         enabled,

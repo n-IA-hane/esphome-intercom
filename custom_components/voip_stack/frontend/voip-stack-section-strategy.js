@@ -32,7 +32,7 @@ class VoipStackSectionStrategy extends HTMLElement {
     for (const id of new Set(ids)) {
       const phone = byId.get(id);
       if (!phone) { missing = true; continue; }
-      cards.push({ type: "custom:voip-stack-card", mode: "ha_softphone", device_id: phone.device_id });
+      cards.push({ type: "custom:voip-stack-card", mode: "sip_account", device_id: phone.device_id });
     }
     if (!ids.length || missing) cards.push({ type: "markdown", content: voipStackTranslate(hass,
       !ids.length ? "Choose existing SIP accounts to display in this section."

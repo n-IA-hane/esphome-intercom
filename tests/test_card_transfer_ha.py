@@ -18,7 +18,7 @@ from aiohttp import WSMsgType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.voip_stack.ha.services import softphone_originate
+from custom_components.voip_stack.ha.services import browser_originate
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
@@ -298,7 +298,7 @@ async def test_browser_transfer_service_moves_peer_to_registered_phone(
         runtime.hass.states.async_remove("sensor.voip_phonebook")
         assert runtime.hass.states.get("sensor.voip_phonebook") is None
     monkeypatch.setattr(
-        softphone_originate, "_resolve_target_device", AsyncMock(return_value=None)
+        browser_originate, "_resolve_target_device", AsyncMock(return_value=None)
     )
     tasks = []
     session = None
@@ -479,7 +479,7 @@ async def test_local_pair_transfer_to_sip_keeps_the_retained_phone(
     from custom_components.voip_stack.ha.web import audio_ws_view
     from custom_components.voip_stack.ha.automation.automation_routing import automation_event_type
     from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     runtime = trunks
     phones = tuple(
@@ -571,7 +571,7 @@ async def test_local_pair_transfer_to_sip_keeps_the_retained_phone(
                 blocking=True, return_response=True, context=context,
             )
             assert len(state["calls"]) == 1, "Media and signaling legs must not appear as two calls"
-            assert _ha_softphone_state(runtime.hass, retained)["target_device_id"] == runtime.runtime.endpoints.get("transfer_c").device_id
+            assert _account_state(runtime.hass, retained)["target_device_id"] == runtime.runtime.endpoints.get("transfer_c").device_id
             retained_document = documents[retained]
             media = audio_ws_view._active_softphone_media_session(
                 runtime.hass, retained, document_id=original[retained][3].document_id,
@@ -608,7 +608,7 @@ async def test_cancel_local_transfer_resumes_the_original_conversation(
     """Cancel preserves the old pair; optional camera changes preserve valid audio."""
     from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
     from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-    from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+    from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
     from custom_components.voip_stack.drivers.ws.video_ws_frames import _VIDEO_ACCESS_UNIT, _VIDEO_HEADER
 
     runtime = trunks

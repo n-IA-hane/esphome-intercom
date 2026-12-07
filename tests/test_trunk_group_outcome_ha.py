@@ -63,7 +63,7 @@ async def test_initial_dtmf_automation_group_rejection_finishes_caller(lab):
                 [(session.owner, session.state) for session in lab.calls.sessions.values()],
             )
             assert not initial.active_call_id
-            assert lab.runtime.softphones.get(initial.endpoint_id, {}).get("state") != "ringing"
+            assert lab.runtime.browser_phone_states.get(initial.endpoint_id, {}).get("state") != "ringing"
     finally:
         detach()
         await asyncio.gather(*tasks, return_exceptions=True)

@@ -7,7 +7,7 @@ from custom_components.voip_stack.pbx.call.phases import LegKind
 import pytest
 
 from .camera_intent_lab import camera_context
-from .test_softphone_video_intent import owner_snapshot, assert_owner, pending_choice
+from .test_browser_video_intent import owner_snapshot, assert_owner, pending_choice
 
 pytestmark = pytest.mark.ha
 
@@ -65,14 +65,14 @@ async def test_queued_camera_choice_cannot_mutate_a_stale_or_cancelled_owner(has
             elif change == "replacement_call":
                 with lab.registry.state_operation():
                     successor = lab.registry.upsert(
-                        "camera-successor", owner="ha_softphone", state="in_call",
+                        "camera-successor", owner='browser_phone', state="in_call",
                         endpoint_id="phone", source_endpoint_id="phone",
                     )
                     lab.registry.transfer_endpoint_claim(
                         lab.call_id, successor.call_id, "phone"
                     )
                     lab.registry.observe_leg(
-                        successor.call_id, "browser:phone", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+                        successor.call_id, "browser:phone", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                         endpoint_id="phone", state="in_call",
                     )
             elif change == "control":

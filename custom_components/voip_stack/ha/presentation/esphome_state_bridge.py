@@ -12,7 +12,7 @@ from ..runtime.esphome_inventory import entity_role
 from ..runtime.tasks import create_runtime_task
 from ...pbx.call.observations import CallState
 from ...drivers.sip.outcomes import sip_public_state
-from ..sip.outbound_lifecycle import HA_SOFTPHONE_ACTIVE_STATES
+from ..sip.outbound_lifecycle import BROWSER_PHONE_ACTIVE_STATES
 from ..directory.peer_snapshot import device_entity_state
 from ...pbx.account.phone_endpoint import EndpointKind
 from ..runtime.entry import runtime_data
@@ -102,10 +102,10 @@ async def async_emit_state_event(
             else sip_public_state(raw_state)
         )
         if endpoint is not None and (
-            canonical_state in HA_SOFTPHONE_ACTIVE_STATES
+            canonical_state in BROWSER_PHONE_ACTIVE_STATES
             or raw_state in _TERMINAL_ESP_STATES
         ):
-            active = canonical_state in HA_SOFTPHONE_ACTIVE_STATES
+            active = canonical_state in BROWSER_PHONE_ACTIVE_STATES
             transport_call_id = (
                 expected_call_id
                 or endpoint.active_call_id

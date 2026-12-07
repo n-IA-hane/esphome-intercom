@@ -28,7 +28,7 @@ from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoin
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
-from tools.ha_softphone_matrix import BareSip
+from tools.browser_phone_matrix import BareSip
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
 pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None, reason="baresip is not installed")]

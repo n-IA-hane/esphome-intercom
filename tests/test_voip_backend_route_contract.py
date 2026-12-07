@@ -36,7 +36,7 @@ def _projection_case(*, state="ringing", caller="Door", callee="Desk", **metadat
     session = registry.upsert("route-contract", state=state, owner="router",
         caller=caller, callee=callee, **metadata)
     registry.claim_endpoint(session.call_id, "receiver", role="destination")
-    registry.observe_leg(session.call_id, "browser:receiver", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+    registry.observe_leg(session.call_id, "browser:receiver", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         endpoint_id="receiver", state=state)
     services = _load_intercom_module("ha.runtime.services").RuntimeServices()
     runtime = SimpleNamespace(sip=registry, endpoints=endpoints, directory=None, services=services)
@@ -100,7 +100,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
                 self.assertEqual((rejected.status, rejected.decline_reason), (486, "busy"))
                 self.assertIsNone(admission.phone_refusal_response(endpoint, "existing-call"))
 
-    def test_ha_softphone_dnd_declines_with_dnd_reason(self) -> None:
+    def test_account_dnd_declines_with_dnd_reason(self) -> None:
         from tests.voip_phase1_support import _load_intercom_module
         model = _load_intercom_module("pbx.account.phone_endpoint")
         admission = _load_intercom_module("drivers.sip.admission")
@@ -264,7 +264,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
                     runtime.endpoints.register(phone("source", "Source", kind, availability="available"))
                     runtime.sip.claim_endpoint(session.call_id, "source", role="source")
                 runtime.sip.observe_leg(session.call_id, "browser:source" if kind == "browser" else "source-wire",
-                    kind=LegKind.BROWSER if kind == 'browser' else LegKind.TRUNK if kind == 'trunk' else LegKind.SIP, role="ha_softphone" if kind == "browser" else "trunk" if kind == "trunk" else "caller",
+                    kind=LegKind.BROWSER if kind == 'browser' else LegKind.TRUNK if kind == 'trunk' else LegKind.SIP, role='browser_phone' if kind == "browser" else "trunk" if kind == "trunk" else "caller",
                     endpoint_id="source" if kind != "trunk" else "", state="in_call")
                 runtime.sip.add_leg(session.call_id, "assist-leg", kind=LegKind.ASSIST, role="assist", state="in_call")
                 self.assertEqual(presentation.projection_details(runtime, session)["direction"], expected)

@@ -56,7 +56,7 @@ class Element {
 class Observer { observe() {} disconnect() {} }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const phone = identity => ({endpoint_id: identity, device_id: 'retained-device',
-  name: identity, kind: 'sip_account', softphone: true, calls: [], availability: 'available'});
+  name: identity, kind: 'sip_account', browser_client: true, calls: [], availability: 'available'});
 const snapshot = (identity, sequence = 1, callId = `${identity}-call`) => ({
   endpoint_id: identity, device_id: 'retained-device', state: 'in_call', call_id: callId,
   generation: sequence, sequence, revision: sequence,
@@ -87,7 +87,7 @@ class Connection extends EventTarget {
 const connection = new Connection();
 let hass = {language: 'en', states: {}, entities: {}, connection,
   callWS: request => {
-    assert.equal(request.type, 'voip_stack/ha_softphone_state');
+    assert.equal(request.type, 'voip_stack/account_state');
     assert.equal(request.device_id, 'retained-device');
     const identity = current;
     return new Promise((resolve, reject) => reads.push({identity, resolve, reject}));
@@ -105,7 +105,7 @@ await settle();
 assert.deepEqual(reads.map(read => read.identity), ['account-A']);
 const push = state => {
   for (const stream of streams) {
-    if (stream.active && stream.request.type === 'voip_stack/subscribe_ha_softphone_state') {
+    if (stream.active && stream.request.type === 'voip_stack/subscribe_account_state') {
       stream.callback(state);
     }
   }
@@ -154,7 +154,7 @@ if (scenario === 'late_reject' || scenario === 'late_success') {
   await settle();
   assert.equal(card._ownerSnapshot.call_id, 'successor',
     'A late query cannot bypass the engine reducer and replace a newer push');
-  assert.equal(engine.softphoneStateFor({endpoint_id: 'account-A'}).generation, 2);
+  assert.equal(engine.accountStateFor({endpoint_id: 'account-A'}).generation, 2);
   assert.equal(card._error, '');
 } else if (scenario === 'current_failure') {
   reads[0].reject(new Error('Current A read failed'));
@@ -199,7 +199,7 @@ card.disconnectedCallback();
 push(snapshot(current, 4, 'after-unmount'));
 await settle();
 assert.equal(card._ownerSnapshot, rendered, 'The retired view receives no further callbacks');
-assert.equal(engine.softphoneStateFor({endpoint_id: current}).call_id, 'after-unmount',
+assert.equal(engine.accountStateFor({endpoint_id: current}).call_id, 'after-unmount',
   'The document replica continues without a mounted dashboard');
 connection.dispatchEvent(new Event('disconnected'));
 await settle();

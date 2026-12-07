@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from custom_components.voip_stack.pbx.call.phases import LegKind
-from custom_components.voip_stack.ha.services import softphone_commands, softphone_termination
+from custom_components.voip_stack.ha.services import browser_commands, browser_termination
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.ha
 
 def command(lab, session, endpoint_id="kitchen"):
     endpoint = lab.endpoints.require(endpoint_id)
-    return softphone_commands.BrowserCallCommand(endpoint_id, endpoint, endpoint.name,
+    return browser_commands.BrowserCallCommand(endpoint_id, endpoint, endpoint.name,
         endpoint.device_id, session.call_id, lab.calls)
 
 
@@ -29,7 +29,7 @@ async def test_pending_ring_group_hangup_cancels_only_its_leg(command_runtime):
     dial = lab.offer(session, "kitchen", "bedroom")
     future = asyncio.get_running_loop().create_future()
     PendingRoute(future=future, ring_group_endpoint_ids=("kitchen", "bedroom")).publish(lab.calls, session.call_id)
-    await softphone_termination.async_hangup_browser_call(lab.hass, command(lab, session))
+    await browser_termination.async_hangup_browser_call(lab.hass, command(lab, session))
     offer = dial.offers.pending["browser:kitchen:document-kitchen"]
     assert offer.response.done() and offer.choice.action == "cancel"
     assert offer.choice.decline_reason == "local_hangup"
@@ -45,7 +45,7 @@ async def test_hangup_after_adoption_uses_participation_not_the_undrained_dial(
     session, driver = lab.create(endpoint_id=winner, state="in_call")
     if winner != "kitchen":
         lab.calls.claim_endpoint(session.call_id, "kitchen", role="group_candidate")
-        lab.calls.observe_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        lab.calls.observe_leg(session.call_id, "browser:kitchen", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             state="ringing", endpoint_id="kitchen")
         leg = session.legs["browser:kitchen"]
         leg.bind_driver(PortDriver(lab.calls, session, leg))
@@ -55,7 +55,7 @@ async def test_hangup_after_adoption_uses_participation_not_the_undrained_dial(
     payload = dial.offers.pending[f"browser:{winner}:document-{winner}"].leg
     receipt = dial.adopt(payload, driver.leg)
     assert receipt.current and not dial.accepting and not future.done()
-    await softphone_termination.async_hangup_browser_call(lab.hass, command(lab, session))
+    await browser_termination.async_hangup_browser_call(lab.hass, command(lab, session))
     if winner == "kitchen":
         assert session.terminated.is_set() and not receipt.current
         assert session.termination_intent.reason is TerminalReason.LOCAL_HANGUP
@@ -75,7 +75,7 @@ async def test_source_hangup_preserves_local_intent_with_a_candidate_claim(comma
     future = asyncio.get_running_loop().create_future()
     PendingRoute(future=future, ring_group_endpoint_ids=("bedroom",)).publish(lab.calls, session.call_id)
     assert session.endpoint_claims["kitchen"] == "candidate"
-    await softphone_termination.async_hangup_browser_call(lab.hass, command(lab, session))
+    await browser_termination.async_hangup_browser_call(lab.hass, command(lab, session))
     assert session.terminated.is_set() and driver.port.closes == 1
     assert session.termination_intent.reason is TerminalReason.LOCAL_HANGUP
     assert session.termination_intent.actor_endpoint_id == "kitchen"
@@ -84,7 +84,7 @@ async def test_source_hangup_preserves_local_intent_with_a_candidate_claim(comma
 async def test_outbound_hangup_delegates_to_session_cleanup_owner(command_runtime):
     lab = command_runtime
     session, driver = lab.create(role="source", state="in_call")
-    await softphone_termination.async_hangup_browser_call(lab.hass, command(lab, session))
+    await browser_termination.async_hangup_browser_call(lab.hass, command(lab, session))
     assert session.terminated.is_set()
     assert session.terminal_reason is TerminalReason.LOCAL_HANGUP
     closed = await session.terminate(session.termination_intent)
@@ -92,7 +92,7 @@ async def test_outbound_hangup_delegates_to_session_cleanup_owner(command_runtim
     assert all(resource.name in closed.closed_resources for resource in session.resources)
     assert not session.endpoint_claims
     assert not lab.endpoints.require("kitchen").active_call_id
-    await softphone_termination.async_hangup_browser_call(lab.hass, command(lab, session))
+    await browser_termination.async_hangup_browser_call(lab.hass, command(lab, session))
     assert driver.port.closes == 1
 
 
@@ -108,7 +108,7 @@ def bridge(lab):
 async def test_bridge_termination_delegates_projection_to_session_owner(command_runtime):
     lab = command_runtime
     session, driver, client = bridge(lab)
-    result = await softphone_termination.async_terminate_sip_bridge_session(lab.hass, session.call_id)
+    result = await browser_termination.async_terminate_sip_bridge_session(lab.hass, session.call_id)
     assert result == (True, "source-call", "dest-call", True, True)
     assert session.terminated.is_set() and session.terminal_reason is TerminalReason.LOCAL_HANGUP
     await asyncio.wait_for(client.wait_media_closed(), 1)
@@ -124,7 +124,7 @@ async def test_bridge_termination_rejects_stale_generation(command_runtime):
     session, driver, client = bridge(lab)
     control = session.control
     resource_ids = tuple(id(resource) for resource in session.resources)
-    result = await softphone_termination.async_terminate_sip_bridge_session(lab.hass,
+    result = await browser_termination.async_terminate_sip_bridge_session(lab.hass,
         session.call_id, expected_generation=session.generation + 1)
     assert result == (False, "", "", False, False)
     assert session.live and session.control is control and driver.port.closes == 0

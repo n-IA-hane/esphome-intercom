@@ -15,7 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from ha_softphone_matrix import BareSip  # noqa: E402
+from browser_phone_matrix import BareSip  # noqa: E402
 from ha_voip_lab.auth import lab_token  # noqa: E402
 from qualification_paths import lab_path  # noqa: E402
 from live_voip_qualification import HaWs, candidate_revision  # noqa: E402
@@ -27,7 +27,7 @@ async def runtime_quiescence(base_url: str, token: str) -> dict[str, object]:
     resources: dict = {}
     async with HaWs(base_url, token) as websocket:
         while time.monotonic() < deadline:
-            snapshot = await websocket.softphone_state()
+            snapshot = await websocket.account_state()
             resources = dict(
                 snapshot.get("runtime_resources")
                 or (snapshot.get("media_debug") or {}).get("runtime_resources")

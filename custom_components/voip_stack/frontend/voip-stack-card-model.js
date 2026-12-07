@@ -16,7 +16,7 @@ export function formatListFromMetadata(value) {
 export function publicDialTarget(entry) {
   if (typeof entry === "string") return entry.trim();
   const kind = String(entry?.metadata?.endpoint_kind || entry?.endpoint_kind || entry?.kind || "").trim().toLowerCase();
-  const phone = ["esphome", "sip_account", "browser", "ha_softphone"].includes(kind);
+  const phone = ["esphome", "sip_account", "browser", "sip_account"].includes(kind);
   const id = String(entry?.id || "").trim();
   const deviceId = String(entry?.device_id || entry?.metadata?.device_id || "").trim();
   const username = id !== deviceId && /^[a-zA-Z0-9_.-]+$/.test(id) ? id : "";
@@ -131,7 +131,7 @@ const TERMINAL_CALL_STATES = new Set([
   "transport_unreachable", "auth_required_unsupported", "protocol_error", "error",
 ]);
 
-export function softphoneSnapshotSupersedes(current, next) {
+export function accountSnapshotSupersedes(current, next) {
   if (!current) return true;
   if (next?.kind === "closed") return true;
   if (current.kind === "closed") return false;
@@ -293,8 +293,8 @@ export function formatVideoFailureReason(reason) {
 }
 export function supportsHaClient(device = {}) {
   const kind = String(device.kind || device.endpoint_type || device.type || "").toLowerCase();
-  return device.ha_client_supported === true || device.softphone === true ||
-    ["sip_account", "browser", "ha_softphone", "home_assistant", "softphone"].includes(kind);
+  return device.ha_client_supported === true || device.browser_client === true ||
+    ["sip_account", "browser"].includes(kind);
 }
 
 export function normaliseCardConfig(rawConfig = {}) {
@@ -329,7 +329,7 @@ function targetSupportsVideo(target = {}) {
 }
 
 /** Local outgoing camera intent; remote reception remains independent. */
-export function softphoneOutgoingVideoIntent(snapshot = {}, target = {}, options = {}) {
+export function browserOutgoingVideoIntent(snapshot = {}, target = {}, options = {}) {
   const accountVideo = Array.isArray(snapshot?.capabilities) &&
     snapshot.capabilities.some((item) => String(item).toLowerCase() === "video");
   const videoCapable = accountVideo && targetSupportsVideo(target);

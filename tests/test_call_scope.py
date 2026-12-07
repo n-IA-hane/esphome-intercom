@@ -93,7 +93,7 @@ class CallScopeTest(unittest.TestCase):
             if self.endpoints.get(endpoint_id) is None:
                 self.endpoints.register(self.phone_type(endpoint_id=endpoint_id, name=endpoint_id, kind=kind))
             self.registry.claim_endpoint(call_id, endpoint_id, role=claim_role)
-            self.registry.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            self.registry.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id=endpoint_id, state=state)
 
     def test_unscoped_call_does_not_invent_a_master_endpoint(self) -> None:

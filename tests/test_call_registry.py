@@ -389,7 +389,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
             client.terminate = mock.AsyncMock(side_effect=peer_acknowledges_bye)
             client.close = mock.AsyncMock(wraps=client.close)
             client.wait_for_dialog_termination = mock.AsyncMock(side_effect=asyncio.Event().wait)
-            sip_calls.attach_sip_client(registry, session.call_id, "uac:self-call", client, role="ha_softphone")
+            sip_calls.attach_sip_client(registry, session.call_id, "uac:self-call", client, role='browser_phone')
             outgoing = sip_calls.client_leg_for(registry, client)
             driver = outgoing.bind_driver(SipLegDriver(sip_leg_ports(registry), registry, session, outgoing,
                 local_ip=lambda: "127.0.0.1", incoming_invite=lambda _identity: None))
@@ -409,7 +409,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
             self.assertIsNone(sip_calls.client_leg_for(registry, types.SimpleNamespace(dialog_ids=client.dialog_ids)))
             # A watcher reattachment carries the wire ID, retaining the exact
             # UAC object and never assigning its client to the incoming leg.
-            sip_calls.attach_sip_client(registry, session.call_id, "self-call", client, role="ha_softphone")
+            sip_calls.attach_sip_client(registry, session.call_id, "self-call", client, role='browser_phone')
             self.assertIs(sip_calls.client_leg_for(registry, client), outgoing)
             self.assertIsNone(incoming.dialog)
             from custom_components.voip_stack.pbx.call.session import SessionHandoff
@@ -526,33 +526,33 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         asyncio.run(exercise())
 
-    def test_active_count_filters_terminal_and_ha_softphone_sessions(self) -> None:
+    def test_active_count_filters_terminal_and_browser_phone_sessions(self) -> None:
         registry = _registry()
 
         terminal_first = registry.upsert("terminal-first", state="ringing", owner="bridge")
         terminal_first.claim_termination(legacy_intent_from(pbx_runtime.TerminationIntent, "idle"))
         registry.upsert("active-physical", state="in_call", owner="bridge")
         registry.upsert("active-physical-2", state="calling", owner="router")
-        registry.upsert("active-browser", state="ringing", owner="ha_softphone")
+        registry.upsert("active-browser", state="ringing", owner='browser_phone')
         browser = registry.add_leg(
             "active-browser",
             "browser-leg",
-            kind=LegKind.BROWSER, role="ha_softphone",
+            kind=LegKind.BROWSER, role='browser_phone',
             state="ringing",
         )
         terminal_last = registry.upsert("terminal-last", state="ringing", owner="bridge")
         terminal_last.claim_termination(legacy_intent_from(pbx_runtime.TerminationIntent, "busy"))
 
         self.assertEqual(registry.active_count(), 3)
-        self.assertEqual(registry.active_count(include_ha_softphone=False), 2)
+        self.assertEqual(registry.active_count(include_browser_phone=False), 2)
         registry.observe_leg("active-browser", browser, role="callee", state="in_call")
         self.assertIs(browser.kind, LegKind.BROWSER)
         self.assertEqual(browser.sip_call_id, "")
         with self.assertRaisesRegex(ValueError, "cannot change kind"):
             registry.observe_leg("active-browser", browser.leg_id, kind=LegKind.SIP, role="callee")
-        self.assertEqual(registry.active_count(include_ha_softphone=False), 2)
+        self.assertEqual(registry.active_count(include_browser_phone=False), 2)
         registry.remove_leg("active-browser", "browser-leg")
-        self.assertEqual(registry.active_count(include_ha_softphone=False), 3)
+        self.assertEqual(registry.active_count(include_browser_phone=False), 3)
 
     def test_event_v2_origin_is_transport_stable(self) -> None:
         self.assertEqual(
@@ -709,7 +709,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         session = registry.upsert(
             "call-1",
             state="ringing",
-            owner="ha_softphone",
+            owner='browser_phone',
         )
         _observed_event_fields(registry, "call-1", "cancelled")
 
@@ -906,7 +906,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
     ) -> None:
         registry = _registry()
         session = registry.upsert(
-            "call-1", state="connecting", callee="Home Assistant", owner="ha_softphone"
+            "call-1", state="connecting", callee="Home Assistant", owner='browser_phone'
         )
         initial = session.revision
 
@@ -952,7 +952,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_stale_revision_or_control_cannot_mutate_session(self) -> None:
         registry = _registry()
-        session = registry.upsert("call-1", state="ringing", owner="ha_softphone")
+        session = registry.upsert("call-1", state="ringing", owner='browser_phone')
 
         self.assertIsNone(
             registry.transition(
@@ -970,11 +970,11 @@ class CallRegistryEventContextTest(unittest.TestCase):
                 expected_control=object(),
             )
         )
-        self.assertEqual(session.owner, "ha_softphone")
+        self.assertEqual(session.owner, 'browser_phone')
 
     def test_queued_ringing_callback_cannot_resurrect_released_ha_owner(self) -> None:
         registry = _registry()
-        session = registry.upsert("call-1", state="ringing", owner="ha_softphone")
+        session = registry.upsert("call-1", state="ringing", owner='browser_phone')
         queued_revision = session.revision
         queued_control = session.control
         published: list[str] = []
@@ -1004,21 +1004,21 @@ class CallRegistryEventContextTest(unittest.TestCase):
         resumed = registry.transition(
             "call-1",
             state="ringing",
-            owner="ha_softphone",
+            owner='browser_phone',
             expected_revision=session.revision,
             expected_control=session.control,
         )
         duplicate = registry.transition(
             "call-1",
             state="ringing",
-            owner="ha_softphone",
+            owner='browser_phone',
             expected_revision=session.revision - 1,
             expected_control=session.control,
         )
 
         self.assertIsNotNone(resumed)
         self.assertIsNone(duplicate)
-        self.assertEqual(session.owner, "ha_softphone")
+        self.assertEqual(session.owner, 'browser_phone')
 
     def test_leg_add_replace_remove_and_finish_advance_control_revision(self) -> None:
         registry = _registry()
@@ -1081,7 +1081,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         self.assertFalse(registry.is_terminated_for_endpoint("unknown", "kitchen"))
         # A reused logical ID must use the new generation's owner.
         current = registry.upsert(
-            "retry-call", state="ringing", owner="ha_softphone",
+            "retry-call", state="ringing", owner='browser_phone',
             endpoint_id="bedroom",
         )
         self.assertGreater(current.generation, generation)
@@ -1089,7 +1089,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_generation_guards_async_transition_and_terminal_tombstone(self) -> None:
         registry = _registry()
-        session = registry.upsert("call-1", state="ringing", owner="ha_softphone")
+        session = registry.upsert("call-1", state="ringing", owner='browser_phone')
 
         self.assertIsNone(
             registry.transition(
@@ -1135,7 +1135,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_terminal_pop_removes_event_context_and_pending_indexes(self) -> None:
         registry = _registry()
-        registry.upsert("call-1", state="ringing", owner="ha_softphone")
+        registry.upsert("call-1", state="ringing", owner='browser_phone')
         _observed_event_fields(registry, "call-1", "ringing")
         registry.set_pending_invite("call-1", object())
         PendingRoute().publish(registry, "call-1")
@@ -1239,7 +1239,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_controller_identity_is_sticky_and_preserves_first_ha_context(self) -> None:
         registry = _registry()
-        registry.upsert("call-1", state="calling", owner="ha_softphone")
+        registry.upsert("call-1", state="calling", owner='browser_phone')
         first_context = types.SimpleNamespace(user_id="user-a", id="context-a")
         duplicate_context = types.SimpleNamespace(user_id="user-a", id="context-b")
 
@@ -1252,7 +1252,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_controller_identity_cannot_be_reassigned_to_another_user(self) -> None:
         registry = _registry()
-        registry.upsert("call-1", state="ringing", owner="ha_softphone")
+        registry.upsert("call-1", state="ringing", owner='browser_phone')
         registry.bind_controller("call-1", user_id="user-a")
 
         with self.assertRaisesRegex(ValueError, "already controlled"):
@@ -1286,7 +1286,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_existing_controller_transfers_to_endpoint_scope(self) -> None:
         registry = _registry()
-        registry.upsert("call-1", state="ringing", owner="ha_softphone")
+        registry.upsert("call-1", state="ringing", owner='browser_phone')
         registry.bind_controller("call-1", user_id="user-a")
 
         session = registry.scope_controllers_by_endpoint("call-1", "kitchen")
@@ -1301,7 +1301,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
     def test_internal_context_survives_later_admin_media_binding(self) -> None:
         registry = _registry()
-        registry.upsert("call-1", state="in_call", owner="ha_softphone")
+        registry.upsert("call-1", state="in_call", owner='browser_phone')
         automation_context = types.SimpleNamespace(user_id=None, id="automation")
 
         registry.bind_controller("call-1", context=automation_context)
@@ -1415,12 +1415,12 @@ class CanonicalCallStateTest(unittest.TestCase):
                 ))
                 calls.bind_endpoint_registry(endpoints)
                 session = calls.upsert(
-                    'application-call', state='calling', owner='ha_softphone',
+                    'application-call', state='calling', owner='browser_phone',
                     endpoint_id='caller', source_endpoint_id='caller',
                     dest_endpoint_id='mailbox-phone',
                 )
                 calls.claim_endpoint(session.call_id, 'caller', role='source')
-                calls.observe_leg(session.call_id, 'browser:caller', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+                calls.observe_leg(session.call_id, 'browser:caller', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                     endpoint_id='caller', state='calling', generation=session.generation)
                 caller_leg = session.legs['browser:caller']
                 token = session.token
@@ -1448,10 +1448,10 @@ class CanonicalCallStateTest(unittest.TestCase):
         calls = _registry()
         calls.bind_endpoint_registry(_EndpointRegistryStub())
         session = calls.upsert('retained-application-caller', state='in_call',
-                               owner='ha_softphone', endpoint_id='caller',
+                               owner='browser_phone', endpoint_id='caller',
                                source_endpoint_id='caller')
         calls.claim_endpoint(session.call_id, 'caller', role='source')
-        calls.observe_leg(session.call_id, 'browser:caller', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+        calls.observe_leg(session.call_id, 'browser:caller', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id='caller', state='in_call', generation=session.generation)
         leg = session.legs['browser:caller']
         for state in ('connecting', 'calling', 'remote_ringing'):
@@ -1468,16 +1468,16 @@ class CanonicalCallStateTest(unittest.TestCase):
                 calls = _registry()
                 calls.bind_endpoint_registry(_EndpointRegistryStub())
                 session = calls.upsert('retired-caller', state='calling',
-                                       owner='ha_softphone', endpoint_id='caller',
+                                       owner='browser_phone', endpoint_id='caller',
                                        source_endpoint_id='caller')
                 calls.claim_endpoint(session.call_id, 'caller', role='source')
-                calls.observe_leg(session.call_id, 'browser:caller', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+                calls.observe_leg(session.call_id, 'browser:caller', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                     endpoint_id='caller', state='calling', generation=session.generation)
                 if released:
                     calls.release_endpoint_claim(session.call_id, 'caller')
                 else:
                     calls.observe_leg(session.call_id, 'browser:caller',
-                                      kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='caller',
+                                      kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id='caller',
                                       state='cancelled', generation=session.generation)
                 calls.transition(session.call_id, state='in_call', owner='voicemail',
                                  expected_generation=session.generation)
@@ -1498,7 +1498,7 @@ class CanonicalCallStateTest(unittest.TestCase):
 
     def test_publishing_other_endpoint_state_cannot_change_control_context(self):
         calls = _registry()
-        session = calls.upsert('canonical', state='ringing', owner='ha_softphone')
+        session = calls.upsert('canonical', state='ringing', owner='browser_phone')
         call_occurrence.event_fields(calls, session.call_id, 'ringing')
         before = (session.event_context.state, session.event_context.sequence)
         call_occurrence.event_fields(calls, session.call_id, 'remote_ringing')
@@ -1507,34 +1507,34 @@ class CanonicalCallStateTest(unittest.TestCase):
     def test_driver_answer_confirms_only_its_exact_browser_leg(self):
         calls = _registry()
         calls.bind_endpoint_registry(_EndpointRegistryStub(browser_endpoints={"browser-b", "unrelated"}))
-        session = calls.upsert('canonical', state='ringing', owner='ha_softphone',
+        session = calls.upsert('canonical', state='ringing', owner='browser_phone',
                                endpoint_id='browser-b', dest_endpoint_id='browser-b')
-        calls.observe_leg(session.call_id, 'browser:browser-b', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+        calls.observe_leg(session.call_id, 'browser:browser-b', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                           endpoint_id='browser-b', state='ringing')
-        calls.observe_leg(session.call_id, 'browser:unrelated', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+        calls.observe_leg(session.call_id, 'browser:unrelated', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                           endpoint_id='unrelated', state='ringing')
         calls.claim_endpoint(session.call_id, 'browser-b', role='destination')
-        calls.transition(session.call_id, state='in_call', owner='ha_softphone',
+        calls.transition(session.call_id, state='in_call', owner='browser_phone',
                          expected_generation=session.generation)
         self.assertEqual(session.legs['browser:browser-b'].state, 'ringing')
-        _answer_web_leg(calls, session, session.legs['browser:browser-b'], owner='ha_softphone')
+        _answer_web_leg(calls, session, session.legs['browser:browser-b'], owner='browser_phone')
         self.assertEqual(session.legs['browser:browser-b'].state, 'in_call')
         self.assertEqual(session.legs['browser:unrelated'].state, 'ringing')
 
     def test_owner_label_never_creates_a_browser_participant(self):
         calls = _registry()
         calls.bind_endpoint_registry(_EndpointRegistryStub())
-        session = calls.upsert('unadmitted-browser', state='ringing', owner='ha_softphone',
+        session = calls.upsert('unadmitted-browser', state='ringing', owner='browser_phone',
             endpoint_id='caller', source_endpoint_id='caller')
         calls.claim_endpoint(session.call_id, 'caller', role='source')
-        calls.transition(session.call_id, state='in_call', owner='ha_softphone')
+        calls.transition(session.call_id, state='in_call', owner='browser_phone')
         self.assertFalse(session.legs)
 
     def test_adoption_never_replaces_materialised_control_context(self):
         calls = _registry()
         calls.observe_external_state('physical:esp', 'calling')
         calls.observe_external_state('physical:esp', 'remote_ringing')
-        session = calls.upsert('sip-call', state='in_call', owner='ha_softphone')
+        session = calls.upsert('sip-call', state='in_call', owner='browser_phone')
         original = session.event_context
         calls.adopt_event_observation('physical:esp', session.call_id)
         self.assertIs(session.event_context, original)

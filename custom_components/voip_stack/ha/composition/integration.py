@@ -16,13 +16,13 @@ from ..presentation.esphome_state_bridge import register_state_event_bridge as _
 from ..configuration.config import async_advertise_host as _ha_advertise_host
 from ..services.phone_control import PhoneAdapterRegistry
 from ...drivers.sip.streams import PermanentMediaStreams
-from ..configuration.phone_config import async_bootstrap_browser_phone, async_setup_endpoint_registry
+from ..configuration.phone_config import async_bootstrap_initial_account, async_setup_endpoint_registry
 from ..configuration.account_records import phone_subentries
 from ..entities.endpoint_device import async_ensure_endpoint_device
 from ..runtime.entry import VoipStackConfigEntry, VoipStackRuntime, registration_data, runtime_data as _runtime_data
 from ..configuration.contact_config import contact_dicts
 from ..web.websocket_api import async_register_websocket_api
-from ..presentation.browser_phone_runtime import _async_load_ha_softphone_store
+from ..presentation.browser_phone_runtime import _async_load_browser_phone_store
 from ..configuration.migrations import async_ensure_duration_policies
 from .native_services import register_native_services as _async_register_services
 
@@ -145,7 +145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         await _async_stop_runtime(hass, previous_entry_runtime)
     await hass.async_add_executor_job(preload_codec_capabilities)
     if CONF_INITIAL_PHONE_CREATED not in entry.data:
-        async_bootstrap_browser_phone(hass, entry)
+        async_bootstrap_initial_account(hass, entry)
         data = dict(entry.data)
         data[CONF_INITIAL_PHONE_CREATED] = True
         hass.config_entries.async_update_entry(entry, data=data)
@@ -214,8 +214,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             for subentry in phone_subentries(entry)
         },
         entry_contacts_signature=tuple(contact_dicts(entry)),
-        softphones=(
-            previous_runtime.softphones if previous_runtime is not None else {}
+        browser_phone_states=(
+            previous_runtime.browser_phone_states if previous_runtime is not None else {}
         ),
     )
     # HA invokes these callbacks when setup fails too. Capture this instance
@@ -244,7 +244,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         endpoint = endpoint_registry.get(phone_endpoint_id(subentry))
         if endpoint is None or not endpoint.supports_ha_client:
             continue
-        await _async_load_ha_softphone_store(
+        await _async_load_browser_phone_store(
             hass,
             entry,
             endpoint_id=endpoint.endpoint_id,

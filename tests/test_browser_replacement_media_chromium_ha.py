@@ -199,8 +199,8 @@ async def test_real_card_adopts_replaces_successor_with_duplex_pcm_and_reuse(
             operator_leg.sip_call_id} for row in protocol[transfer_start:])
         assert capture.dropped == 0
         evidence['protocol'] = protocol
-        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-        assert _ha_softphone_state(runtime.hass, 'transfer_b').get('media_handoff') is None
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+        assert _account_state(runtime.hass, 'transfer_b').get('media_handoff') is None
         assert after['card']['localMediaCallId'] == successor.call_id
         assert after['card']['mediaClientId'] == expected_client
         assert after['media_connections'] == 2 and not after['errors']
@@ -253,10 +253,10 @@ async def test_real_card_adopts_replaces_successor_with_duplex_pcm_and_reuse(
         evidence['protocol'] = protocol
         evidence['observation_scope'] = 'Original messages at production SIP transport I/O; not a kernel packet capture'
         evidence['http_errors'] = getattr(card, 'http_errors', [])
-        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-        from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
-        evidence['native_snapshot'] = _ha_softphone_state(runtime.hass, endpoint_id)
-        evidence['raw_store'] = dict(_ha_softphone_store(runtime.hass, endpoint_id))
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+        from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
+        evidence['native_snapshot'] = _account_state(runtime.hass, endpoint_id)
+        evidence['raw_store'] = dict(_browser_phone_store(runtime.hass, endpoint_id))
         evidence['remaining_call_tasks'] = {session.call_id: [task.get_name()
             for task in session.tasks if not task.done()] for session in runtime.calls.sessions.values()}
         (tmp_path / 'REPLACES_CHROMIUM.json').write_text(json.dumps(evidence, indent=2))

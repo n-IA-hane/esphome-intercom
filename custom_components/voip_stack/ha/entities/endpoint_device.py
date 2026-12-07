@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 
 MANAGED_ENDPOINT_KINDS = frozenset({"browser", "sip_account"})
-BROWSER_PHONE_DEVICE_MODEL = "Home Assistant softphone"
 
 
 def enum_value(value: object) -> str:

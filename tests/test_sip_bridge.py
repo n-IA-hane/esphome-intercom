@@ -393,12 +393,12 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
         hass = types.SimpleNamespace(data={}, loop=asyncio.get_running_loop(),
             async_create_task=lambda coro, **_: asyncio.create_task(coro))
         attach_runtime(hass, registry)
-        session = registry.upsert(dialog.call_id, owner="ha_softphone", state="in_call", endpoint_id="browser")
+        session = registry.upsert(dialog.call_id, owner='browser_phone', state="in_call", endpoint_id="browser")
         registry.add_leg(dialog.call_id, dialog.call_id, kind=LegKind.SIP, role="caller", state="in_call")
         registry.attach_leg_media(dialog.call_id, dialog.call_id, "audio", leg)
         browser = FrameAudioPort(input_format=relay_to_local.audio_format,
             output_format=relay_to_local.audio_format)
-        registry.add_leg(dialog.call_id, "browser:document", kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+        registry.add_leg(dialog.call_id, "browser:document", kind=LegKind.BROWSER, role='browser_phone', state="in_call")
         registry.attach_leg_media(dialog.call_id, "browser:document", "audio", browser)
         connection = PcmDuplexConnection(session, browser, leg)
         sockets = leg.stream.rtp_socket, leg.stream.rtcp_socket

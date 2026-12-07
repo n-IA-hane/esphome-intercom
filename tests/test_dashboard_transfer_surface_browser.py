@@ -39,14 +39,14 @@ def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embe
       };
       await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
       window.host=document.createElement(embedded?'voip-stack-dashboard-card':'voip-stack-card');
-      host.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+      host.setConfig({mode:'sip_account',device_id:phone.device_id});
       document.body.append(host);root.provideHass(host);
       window.embedded=embedded;
     }""", embedded)
-    page.wait_for_function("(embedded?host._phoneView:host)?._softphoneSnapshot?.call_id==='active-call'")
+    page.wait_for_function("(embedded?host._phoneView:host)?._accountSnapshot?.call_id==='active-call'")
     page.evaluate("""() => {
       window.card=embedded?host._phoneView:host;
-      card._softphoneTargets=()=>[{id:'other',username:'other',endpoint_kind:'sip_account',
+      card._accountTargets=()=>[{id:'other',username:'other',endpoint_kind:'sip_account',
         device_id:'other-device',name:'Other'}];card._render();
     }""")
     card = page.locator("voip-stack-card")

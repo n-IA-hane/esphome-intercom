@@ -20,8 +20,8 @@ from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame,
 from .browser_paging_inputs import PagingOutputHandle, offer_browser_outputs
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.ha.services.softphone_answer import async_answer_browser_call
-from custom_components.voip_stack.ha.services.softphone_commands import BrowserCallCommand
+from custom_components.voip_stack.ha.services.browser_answer import async_answer_browser_call
+from custom_components.voip_stack.ha.services.browser_commands import BrowserCallCommand
 
 from .test_automation_originate_ha import lab as lab
 
@@ -98,14 +98,14 @@ async def _answer(lab, phone, session, *, document_id="browser-client-identity")
 
 
 async def test_browser_waits_for_answer_and_ready_then_receives_exact_pcm_without_rtp_or_capture(browser_lab):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     lab, phone, job = browser_lab
     task, session = await _ringing(lab, phone, job)
     browser, worker = Browser(), None
     try:
         assert not task.done() and session.state == "ringing"
-        assert _ha_softphone_state(lab.hass, phone.endpoint_id)["can_answer"] is True
+        assert _account_state(lab.hass, phone.endpoint_id)["can_answer"] is True
         assert lab.runtime.endpoints.get(phone.endpoint_id).active_call_id == session.call_id
         assert session.metadata["announcement_id"] == job.identity
         application = await _answer(lab, phone, session)
@@ -210,19 +210,19 @@ async def test_browser_pcm_queue_backpressure_and_disconnect_wake_producer(brows
 
 
 async def test_browser_announcement_fields_are_call_scoped_and_not_sticky(browser_lab):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_ha_softphone_call_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_browser_phone_call_state
 
     lab, phone, job = browser_lab
     task, session = await _ringing(lab, phone, job)
-    snapshot = _ha_softphone_state(lab.hass, phone.endpoint_id)
+    snapshot = _account_state(lab.hass, phone.endpoint_id)
     assert snapshot["announcement_id"] == job.identity
     assert (snapshot["answer_mode"], snapshot["audio_direction"]) == ("auto", "recvonly")
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    _set_ha_softphone_call_state(lab.hass, "ringing", endpoint_id=phone.endpoint_id,
+    _set_browser_phone_call_state(lab.hass, "ringing", endpoint_id=phone.endpoint_id,
                                 call_id="ordinary-next-call", caller="Ordinary", callee=phone.name)
-    snapshot = _ha_softphone_state(lab.hass, phone.endpoint_id)
+    snapshot = _account_state(lab.hass, phone.endpoint_id)
     assert not snapshot["announcement_id"] and not snapshot["answer_mode"]
 
 
@@ -454,33 +454,33 @@ async def test_failed_browser_contract_send_immediately_closes_pending_media(bro
 async def test_terminal_state_keeps_the_name_of_the_peer_the_call_already_had(browser_lab):
     """The card showed "Call with 54da57...06 has ended": after answer the callee of an outgoing
     call is the internal id of the dialed endpoint, and the terminal update carried no name."""
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_ha_softphone_call_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_browser_phone_call_state
 
     lab, phone, _job = browser_lab
     endpoint_id, name = "54da57478a40e69420df7586730f6706", "Waveshare P4 Touch"
     common = {"endpoint_id": phone.endpoint_id, "call_id": "ha-outgoing", "direction": "outgoing", "caller": phone.name}
-    _set_ha_softphone_call_state(lab.hass, "calling", callee=name, peer_name=name, **common)
-    _set_ha_softphone_call_state(lab.hass, "in_call", callee=endpoint_id, peer_name=name, **common)
-    _set_ha_softphone_call_state(lab.hass, "idle", callee=endpoint_id, reason="local_hangup", **common)
-    snapshot = _ha_softphone_state(lab.hass, phone.endpoint_id)
+    _set_browser_phone_call_state(lab.hass, "calling", callee=name, peer_name=name, **common)
+    _set_browser_phone_call_state(lab.hass, "in_call", callee=endpoint_id, peer_name=name, **common)
+    _set_browser_phone_call_state(lab.hass, "idle", callee=endpoint_id, reason="local_hangup", **common)
+    snapshot = _account_state(lab.hass, phone.endpoint_id)
     assert (snapshot["state"], snapshot["peer_name"]) == ("idle", name)
     # A different call must not inherit that name.
-    _set_ha_softphone_call_state(lab.hass, "idle", endpoint_id=phone.endpoint_id, call_id="ha-other",
+    _set_browser_phone_call_state(lab.hass, "idle", endpoint_id=phone.endpoint_id, call_id="ha-other",
                                 direction="outgoing", caller=phone.name, callee="unknown-target", reason="busy")
-    assert _ha_softphone_state(lab.hass, phone.endpoint_id)["peer_name"] == "unknown-target"
+    assert _account_state(lab.hass, phone.endpoint_id)["peer_name"] == "unknown-target"
 
 
 async def test_partial_phone_updates_accept_new_identity_and_isolate_a_replacement_call(browser_lab):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_ha_softphone_call_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_browser_phone_call_state
 
     lab, phone, _job = browser_lab
     scope = {"endpoint_id": phone.endpoint_id, "direction": "outgoing", "caller": phone.name}
 
     def update(identity, state, **values):
-        _set_ha_softphone_call_state(lab.hass, state, call_id=identity, **scope, **values)
-        return _ha_softphone_state(lab.hass, phone.endpoint_id)
+        _set_browser_phone_call_state(lab.hass, state, call_id=identity, **scope, **values)
+        return _account_state(lab.hass, phone.endpoint_id)
 
     update("first", "calling", callee="Casa")
     assert update("first", "in_call", connected_party="Mario Rossi")["peer_name"] == "Mario Rossi"

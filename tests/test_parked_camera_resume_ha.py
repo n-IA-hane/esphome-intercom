@@ -25,7 +25,7 @@ from custom_components.voip_stack.ha.web.websocket_owner import MediaWebSocketOw
 from .browser_pcm_probe import verify_pcm_only
 from .native_video_test_inputs import originate_document, replace_document_media, document_media, document_participant, native_relation, current_audio, current_video
 from .test_owned_video_hold_sequence_ha import BrowserBoundary as BrowserBoundary, verify_browser_media, wait_until
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
 from custom_components.voip_stack.core import sdp
 from .test_parked_browser_video_retarget_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations, park_and_picker, pickup,
@@ -132,7 +132,7 @@ async def test_pickup_camera_off_on_retains_current_wire_and_media(source_call, 
         await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': picker.device_id, 'send_video': enabled}, blocking=True)
         await asyncio.sleep(0)
-        store = _ha_softphone_store(state.lab.hass, picker.endpoint_id)
+        store = _browser_phone_store(state.lab.hass, picker.endpoint_id)
         assert 'send_video' not in store
         session = state.lab.calls.get_session(state.call_id)
         assert session.control.application is None
@@ -215,7 +215,7 @@ async def test_pcm_probe_rejects_replayed_samples_from_previous_invocation(sourc
 @pytest.mark.parametrize('change', ['cancel', 'cancel_twice', 'owner', 'descriptor', 'dialog'])
 async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancellation(source_call, monkeypatch, change):
     from custom_components.voip_stack.ha.media import document_sip_video
-    from custom_components.voip_stack.ha.services import softphone_video_intent as module
+    from custom_components.voip_stack.ha.services import browser_video_intent as module
     state = source_call
     picker = await configured_picker(state)
     await remote_video_contract(state, monkeypatch)
@@ -233,7 +233,7 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
         await release.wait()
         return candidate
     monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', pause)
-    _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
+    _browser_phone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
     task = asyncio.create_task(module.async_apply_send_video_intent(state.lab.hass, picker.endpoint_id, True))
     try:
         await asyncio.wait_for(prepared.wait(), 2)
@@ -316,7 +316,7 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
 
 async def test_failed_current_camera_restore_terminates_only_its_call(source_call, monkeypatch):
     from custom_components.voip_stack.ha.media import document_sip_video
-    from custom_components.voip_stack.ha.services import softphone_video_intent as module
+    from custom_components.voip_stack.ha.services import browser_video_intent as module
     state = source_call
     picker = await configured_picker(state)
     await remote_video_contract(state, monkeypatch)
@@ -335,7 +335,7 @@ async def test_failed_current_camera_restore_terminates_only_its_call(source_cal
     async def invalid(*args, **kwargs):
         raise ValueError('candidate connection rejected')
     monkeypatch.setattr(document_sip_video, 'prepare_accepted_leg_update', invalid)
-    _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
+    _browser_phone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
     with pytest.raises(ValueError, match='candidate connection rejected'):
         await module.async_apply_send_video_intent(state.lab.hass, picker.endpoint_id, True)
     assert restore_rejected
@@ -380,7 +380,7 @@ async def test_camera_offer_keeps_peer_audio_delta_on_existing_browser_owner(sou
 @pytest.mark.parametrize('failure', ['cancel', 'commit'])
 async def test_camera_failure_discards_only_unapplied_audio_before_full_compensation(source_call, monkeypatch, failure):
     from custom_components.voip_stack.ha.media import document_sip_video
-    from custom_components.voip_stack.ha.services import softphone_video_intent as module
+    from custom_components.voip_stack.ha.services import browser_video_intent as module
     from custom_components.voip_stack.drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
     state = source_call
     picker = await configured_picker(state)
@@ -423,7 +423,7 @@ async def test_camera_failure_discards_only_unapplied_audio_before_full_compensa
         return native_commit(prepared)
     if failure == 'commit':
         monkeypatch.setattr(PreparedEndpointVideoReinvite, 'commit', reject)
-    _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
+    _browser_phone_store(state.lab.hass, picker.endpoint_id)['send_video'] = True
     task = asyncio.create_task(module.async_apply_send_video_intent(state.lab.hass, picker.endpoint_id, True))
     try:
         if failure == 'cancel':
@@ -584,7 +584,7 @@ async def test_committed_parking_rejects_old_browser_camera_before_browser_relea
         hold = application.media.video_hold
         assert picker.endpoint_id not in session.endpoint_claims
         assert not state.lab.runtime.endpoints.require(picker.endpoint_id).active_call_id
-        assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['state'] == 'idle'
+        assert _browser_phone_store(state.lab.hass, picker.endpoint_id)['state'] == 'idle'
         before = len(state.peer.events)
         with pytest.raises(ServiceValidationError, match='active browser client'):
             await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
@@ -667,7 +667,7 @@ async def test_hangup_retires_pending_source_before_new_browser_generation(sourc
             await asyncio.wait_for(camera, 3)
         assert state.source_leg.driver.client is successor
         assert successor.dialog is successor_dialog
-        assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['call_id'] == successor_id
+        assert _browser_phone_store(state.lab.hass, picker.endpoint_id)['call_id'] == successor_id
         assert old_client.dialog is None
         assert old_client.prepared_reinvite_identity(candidates[0]) is None
         await state.lab.hass.services.async_call('voip_stack', 'hangup', {

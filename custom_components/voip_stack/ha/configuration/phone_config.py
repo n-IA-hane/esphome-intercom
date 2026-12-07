@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from ...core.legacy_identifiers import (
+    LEGACY_INITIAL_ACCOUNT_STORE_KEY,
+    LEGACY_INITIAL_ACCOUNT_STORE_VERSION,
+)
+
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import replace
@@ -17,13 +22,12 @@ from .registration_policy import async_enable_registrar_for_new_account
 from .config_validation import conflicting_route, mailbox_route_aliases
 from .const import (
     CONF_SIP_VIDEO,
-    CONF_HA_SOFTPHONE_CONFERENCE_GROUP,
-    CONF_HA_SOFTPHONE_CONFERENCE_RING,
-    CONF_HA_SOFTPHONE_DND,
-    CONF_HA_SOFTPHONE_EXTENSION,
-    CONF_HA_SOFTPHONE_RING_GROUP,
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_RING_KEY,
+    LEGACY_INITIAL_ACCOUNT_DND_KEY,
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+    LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
     CONF_SIP_ACCOUNTS,
-    DOMAIN,
 )
 from ...pbx.account.endpoint_registry import EndpointRegistry
 from ...pbx.account.phone_endpoint import (
@@ -61,8 +65,6 @@ CONF_PHONE_OFFLINE_POLICY = "offline_policy"
 CONF_PHONE_OFFLINE_FORWARD_TARGET = "offline_forward_target"
 CONF_PHONE_POLICY = "call_policy"
 CONF_ESPHOME_PHONE_POLICIES = "esphome_phone_policies"
-LEGACY_HA_SOFTPHONE_STORE_KEY = f"{DOMAIN}_ha_softphone"
-LEGACY_HA_SOFTPHONE_STORE_VERSION = 1
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,40 +91,40 @@ def draft_phone_subentry(
                    unique_id=f"phone:{identity}")
 
 
-def browser_phone_data(
+def initial_account_data(
     hass: HomeAssistant,
     entry: ConfigEntry,
     *,
     endpoint_id: str,
 ) -> dict[str, Any]:
-    """Build the initial Home Assistant browser-phone definition."""
+    """Read the historical initial-account definition before SIP conversion."""
     options = entry.options
     return {
         CONF_PHONE_ENDPOINT_ID: endpoint_id,
         CONF_PHONE_KIND: EndpointKind.BROWSER.value,
         CONF_PHONE_NAME: home_phone_name(hass),
         CONF_PHONE_EXTENSION: str(
-            options.get(CONF_HA_SOFTPHONE_EXTENSION) or ""
+            options.get(LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY) or ""
         ).strip(),
-        CONF_PHONE_DND: bool(options.get(CONF_HA_SOFTPHONE_DND, False)),
+        CONF_PHONE_DND: bool(options.get(LEGACY_INITIAL_ACCOUNT_DND_KEY, False)),
         CONF_PHONE_AUTO_ANSWER: False,
         CONF_PHONE_SEND_VIDEO: False,
         CONF_PHONE_RING_GROUP: str(
-            options.get(CONF_HA_SOFTPHONE_RING_GROUP) or ""
+            options.get(LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY) or ""
         ).strip(),
         CONF_PHONE_QUEUES: [],
         CONF_PHONE_CONFERENCE_GROUP: str(
-            options.get(CONF_HA_SOFTPHONE_CONFERENCE_GROUP) or ""
+            options.get(LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY) or ""
         ).strip(),
         CONF_PHONE_CONFERENCE_RING: bool(
-            options.get(CONF_HA_SOFTPHONE_CONFERENCE_RING, False)
+            options.get(LEGACY_INITIAL_ACCOUNT_CONFERENCE_RING_KEY, False)
         ),
         CONF_PHONE_VIDEO_ENABLED: True,
         CONF_PHONE_ENABLED: True,
     }
 
 
-def async_bootstrap_browser_phone(
+def async_bootstrap_initial_account(
     hass: HomeAssistant,
     entry: ConfigEntry,
 ) -> ConfigSubentry | None:
@@ -132,13 +134,13 @@ def async_bootstrap_browser_phone(
         for item in phone_subentries(entry)
     ):
         return None
-    data = browser_phone_data(
+    data = initial_account_data(
         hass,
         entry,
         endpoint_id="",
     )
     data[CONF_PHONE_KIND] = EndpointKind.SIP_ACCOUNT.value
-    data[CONF_PHONE_USERNAME] = _browser_account_username(data)
+    data[CONF_PHONE_USERNAME] = _initial_account_username(data)
     data['username_source'] = 'ha_name'
     data[CONF_PHONE_ENDPOINT_ID] = data[CONF_PHONE_USERNAME]
     validate_sip_account_namespace(entry, [*map(phone_subentry_data, phone_subentries(entry)), data])
@@ -160,7 +162,7 @@ def migrate_browser_accounts(hass, entry):
         if data.get(CONF_PHONE_KIND) == EndpointKind.BROWSER.value:
             data[CONF_PHONE_KIND] = EndpointKind.SIP_ACCOUNT.value
             data[CONF_PHONE_NAME] = data.get(CONF_PHONE_NAME) or subentry.title
-            data[CONF_PHONE_USERNAME] = _browser_account_username(data)
+            data[CONF_PHONE_USERNAME] = _initial_account_username(data)
             raw_bindings = data.get("ha_bindings") or []
             if not isinstance(raw_bindings, (list, tuple)):
                 raise ValueError("Invalid configured HA associations")
@@ -184,8 +186,8 @@ def migrate_browser_accounts(hass, entry):
             data=phone_subentry_storage_data(subentry, data))
 
 
-def _browser_account_username(data: Mapping[str, Any]) -> str:
-    """Keep a saved SIP login. Derive a new one from the softphone name."""
+def _initial_account_username(data: Mapping[str, Any]) -> str:
+    """Keep a saved SIP login. Derive a new one from the account name."""
     username = str(data.get(CONF_PHONE_USERNAME) or "").strip()
     return normalize_username(username or data[CONF_PHONE_NAME])
 
@@ -202,7 +204,7 @@ def missing_sip_account_login_updates(entry):
         data = deepcopy(phone_subentry_data(subentry))
         if (data.get(CONF_PHONE_KIND) == EndpointKind.SIP_ACCOUNT.value
                 and not str(data.get(CONF_PHONE_USERNAME) or "").strip()):
-            data[CONF_PHONE_USERNAME] = _browser_account_username(data)
+            data[CONF_PHONE_USERNAME] = _initial_account_username(data)
             updates.append((subentry, data))
         future.append(data)
     if not updates:
@@ -316,23 +318,23 @@ def legacy_default_phone_overrides(
     data = raw if isinstance(raw, Mapping) else {}
     groups = data.get("groups") if isinstance(data.get("groups"), Mapping) else {}
     candidates = {
-        CONF_HA_SOFTPHONE_DND: (
+        LEGACY_INITIAL_ACCOUNT_DND_KEY: (
             CONF_PHONE_DND,
             bool(data.get("dnd", False)),
         ),
-        CONF_HA_SOFTPHONE_EXTENSION: (
+        LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY: (
             CONF_PHONE_EXTENSION,
             str(data.get("extension") or "").strip(),
         ),
-        CONF_HA_SOFTPHONE_RING_GROUP: (
+        LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY: (
             CONF_PHONE_RING_GROUP,
             str(groups.get("ring_group") or "").strip(),
         ),
-        CONF_HA_SOFTPHONE_CONFERENCE_GROUP: (
+        LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY: (
             CONF_PHONE_CONFERENCE_GROUP,
             str(groups.get("conference_group") or "").strip(),
         ),
-        CONF_HA_SOFTPHONE_CONFERENCE_RING: (
+        LEGACY_INITIAL_ACCOUNT_CONFERENCE_RING_KEY: (
             CONF_PHONE_CONFERENCE_RING,
             bool(groups.get("conference_ring", False)),
         ),
@@ -348,17 +350,17 @@ async def async_load_legacy_default_phone_overrides(
     hass: HomeAssistant,
     entry: ConfigEntry,
 ) -> dict[str, Any]:
-    """Read the v1 master-softphone Store before v3 makes subentries canonical."""
+    """Read the historical initial-account Store before subentries become canonical."""
     from homeassistant.helpers.storage import Store
 
     try:
         raw = await Store(
             hass,
-            LEGACY_HA_SOFTPHONE_STORE_VERSION,
-            LEGACY_HA_SOFTPHONE_STORE_KEY,
+            LEGACY_INITIAL_ACCOUNT_STORE_VERSION,
+            LEGACY_INITIAL_ACCOUNT_STORE_KEY,
         ).async_load()
     except (OSError, TypeError, ValueError) as err:
-        _LOGGER.warning("Could not read legacy HA softphone settings: %s", err)
+        _LOGGER.warning("Could not read legacy Browser phone settings: %s", err)
         raw = None
     return legacy_default_phone_overrides(raw, options=entry.options)
 
@@ -372,7 +374,7 @@ def async_ensure_phone_subentries(
     """Create the master and migrate legacy registrar accounts once."""
     pending = []
     if phone_subentry_by_endpoint_id(entry, DEFAULT_ENDPOINT_ID) is None:
-        data = browser_phone_data(
+        data = initial_account_data(
             hass,
             entry,
             endpoint_id=DEFAULT_ENDPOINT_ID,
@@ -417,7 +419,7 @@ def async_ensure_phone_subentries(
     projected = [phone_subentry_data(subentry) for subentry in phone_subentries(entry)]
     for data in (*projected, *pending):
         if data.get(CONF_PHONE_KIND) == EndpointKind.BROWSER.value:
-            data[CONF_PHONE_USERNAME] = _browser_account_username(data)
+            data[CONF_PHONE_USERNAME] = _initial_account_username(data)
     validate_sip_account_namespace(entry, [*projected, *pending])
     for data in pending:
         _add_phone_subentry(hass, entry, data=data, title=str(data[CONF_PHONE_NAME]), activate_registrar=False)
@@ -571,7 +573,7 @@ def async_setup_endpoint_registry(
     presence = (
         previous_runtime.browser_documents if previous_runtime is not None else None
     )
-    stores = previous_runtime.softphones if previous_runtime is not None else {}
+    stores = previous_runtime.browser_phone_states if previous_runtime is not None else {}
     for subentry in phone_subentries(entry):
         endpoint = _project_hardware_entity_ids(hass, endpoint_from_subentry(entry, subentry))
         registry.register(endpoint)
@@ -691,7 +693,7 @@ def sync_registry_from_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 removed = registry.remove(endpoint.endpoint_id)
                 if removed.supports_ha_client:
                     _clear_browser_runtime(
-                        presence, runtime.softphones, removed.endpoint_id
+                        presence, runtime.browser_phone_states, removed.endpoint_id
                     )
     from ..runtime.account_availability import project_account_availability
     project_account_availability(runtime, {phone_endpoint_id(row): row.data for row in subentries})

@@ -160,11 +160,11 @@ def _load_audio_ws_runtime_module():
     _alias_canonical_media_core(package_name)
 
     browser_phone_data = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_data")
-    browser_phone_data._ha_softphone_store = (
+    browser_phone_data._browser_phone_store = (
         lambda hass, _endpoint_id="default": hass.store
     )
     browser_phone_runtime = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_runtime")
-    browser_phone_runtime._publish_ha_softphone_state = (
+    browser_phone_runtime._publish_account_state = (
         lambda _hass, endpoint_id="default": None  # noqa: ARG005
     )
     sys.modules[browser_phone_data.__name__] = browser_phone_data
@@ -226,11 +226,11 @@ def _load_video_ws_runtime_module():
     sys.modules[package_name] = package
     _alias_canonical_media_core(package_name)
     browser_phone_data = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_data")
-    browser_phone_data._ha_softphone_store = (
+    browser_phone_data._browser_phone_store = (
         lambda hass, _endpoint_id="default": hass.store
     )
     browser_phone_runtime = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_runtime")
-    browser_phone_runtime._publish_ha_softphone_state = (
+    browser_phone_runtime._publish_account_state = (
         lambda _hass, endpoint_id="default": None  # noqa: ARG005
     )
     sys.modules[browser_phone_data.__name__] = browser_phone_data

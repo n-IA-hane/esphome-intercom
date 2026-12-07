@@ -556,7 +556,7 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
     from custom_components.voip_stack.pbx.call.causes import TerminalReason
     from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
     from custom_components.voip_stack.ha.configuration.store import config_entry
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from .native_document_test_inputs import (register_documents, begin_call, answer_call,
         ready_audio, connect_video, drain_tasks)
 
@@ -634,7 +634,7 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
         relation = media['native_video']
         assert relation.current and video.port is document_video_port(document_leg)
         assert video.port.document_can_send is camera_enabled and video.port.document_can_receive
-        assert _ha_softphone_state(runtime.hass, endpoint.endpoint_id)['parking']['video_supported']
+        assert _account_state(runtime.hass, endpoint.endpoint_id)['parking']['video_supported']
         await require_audio(audio.socket)
         await require_picture(video_browser)
         source_owner = sip_leg.media
@@ -770,7 +770,7 @@ async def test_local_browser_video_snapshot_supports_shared_video_parking(trunks
     from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
     from custom_components.voip_stack.pbx.call.causes import TerminalReason
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from .native_document_test_inputs import register_documents, connect_pair, drain_tasks, exchange_pcm, until
 
     runtime = trunks
@@ -785,10 +785,10 @@ async def test_local_browser_video_snapshot_supports_shared_video_parking(trunks
     try:
         session, audio = await connect_pair(runtime, phones, documents, context, tasks,
             caller_send=True, callee_send=True)
-        await until(lambda: all(_ha_softphone_state(runtime.hass, phone.endpoint_id)['video_active']
+        await until(lambda: all(_account_state(runtime.hass, phone.endpoint_id)['video_active']
             for phone in phones))
         for phone in phones:
-            snapshot = _ha_softphone_state(runtime.hass, phone.endpoint_id)
+            snapshot = _account_state(runtime.hass, phone.endpoint_id)
             assert snapshot['video_active'] is True
             assert snapshot['parking']['video_supported'] is True
             participant = find_document_participant(session, phone.endpoint_id)

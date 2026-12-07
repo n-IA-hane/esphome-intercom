@@ -96,11 +96,11 @@ async def test_v7_upgrade_preserves_every_id_field_preference_and_existing_crede
     assert legacy.data["username"] == "Casa"
     assert phone_subentry_data(existing) == {**sip_before, 'endpoint_id': sip_before['username'], 'username_source': 'user'}
     assert all("endpoint_id" not in sub.data for sub in (legacy, opaque, existing))
-    from custom_components.voip_stack.ha.configuration.const import CONF_REGISTRAR_ENABLED, HA_SOFTPHONE_DEVICE_ID
+    from custom_components.voip_stack.ha.configuration.const import CONF_REGISTRAR_ENABLED, LEGACY_INITIAL_ACCOUNT_DEVICE_ID
     from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     assert dict(entry.data) == initialize_duration_config({**parent_before, CONF_REGISTRAR_ENABLED: True,
         "default_ringing_timeout": 120, "max_dialog_subscription_expires": 60, 'legacy_phone_references': {
-        'default': 'Casa', HA_SOFTPHONE_DEVICE_ID: 'Casa', 'browser:opaque': 'existing-browser-user', 'sip:480': 'ha_phone_default'}})
+        'default': 'Casa', LEGACY_INITIAL_ACCOUNT_DEVICE_ID: 'Casa', 'browser:opaque': 'existing-browser-user', 'sip:480': 'ha_phone_default'}})
     assert dict(entry.options) == options_before
     assert devices.async_get(device.id).identifiers == {('voip_stack', 'phone_endpoint:Casa')}
     assert er.async_get(hass).async_get(entity.entity_id).id == entity.id
@@ -205,7 +205,7 @@ def test_ha_adapter_is_ephemeral_and_does_not_change_canonical_kind():
         username="phone", offline_policy=OfflinePolicy.FORWARD, offline_forward_target="backup")
     registry = EndpointRegistry()
     registry.register(endpoint)
-    assert endpoint.supports_ha_client and not endpoint.kind.is_softphone
+    assert endpoint.supports_ha_client and not endpoint.kind.is_legacy_browser
     view = ha_client_endpoint(endpoint)
     assert view.kind is EndpointKind.BROWSER and view.endpoint_id == endpoint.endpoint_id
     assert view.policy == endpoint.policy and view.availability == endpoint.availability

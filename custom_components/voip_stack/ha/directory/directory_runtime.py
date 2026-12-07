@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
+
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -53,7 +55,7 @@ def routing_snapshot(runtime, *, entries=None):
             row = replace(row, metadata={**row.metadata, 'configured_video_enabled': False, 'sip_video_codec': ''})
         if endpoint is not None and endpoint.supports_ha_client:
             bindings = runtime.ha_bindings
-            bound = endpoint.kind.is_softphone or bool(bindings and bindings.has_binding(endpoint.endpoint_id))
+            bound = endpoint.kind.is_legacy_browser or bool(bindings and bindings.has_binding(endpoint.endpoint_id))
             row = replace(row, metadata={**row.metadata, "ha_client_supported": True, "ha_binding": bound,
                                         "local_ha": bound and not bool(row.sip_contacts.declared)})
         result.append(row)
@@ -61,7 +63,7 @@ def routing_snapshot(runtime, *, entries=None):
 
 
 def _endpoint_entry(endpoint):
-    browser = endpoint.kind.is_softphone
+    browser = endpoint.kind.is_legacy_browser
     return RosterEntry(id=endpoint.username or endpoint.sip_uri_user, name=endpoint.name,
         account_username=endpoint.username or endpoint.sip_uri_user,
         reference=DirectoryReference(endpoint.endpoint_id, endpoint.kind.value, endpoint.device_id or ""),
@@ -140,7 +142,7 @@ def compose_directory_entries(hass, peers, registered):
             if account is not None and account.data.get('video_enabled') is False:
                 metadata.update(configured_video_enabled=False, sip_video_codec='')
             if endpoint.supports_ha_client:
-                bound = endpoint.kind.is_softphone or account_has_ha_binding(hass, identity)
+                bound = endpoint.kind.is_legacy_browser or account_has_ha_binding(hass, identity)
                 # A bare account routes to the deferred HA offer; one with
                 # Contacts is composed by the common fork instead.
                 metadata.update(ha_client_supported=True, ha_binding=bound,
@@ -155,7 +157,7 @@ def compose_directory_entries(hass, peers, registered):
             identity = row.reference.endpoint_id or f"contact:{row.id}"
         reference = replace(row.reference, endpoint_id=str(identity), endpoint_kind=kind)
         result.append(replace(row, metadata=metadata, reference=reference,
-            account_username=row.id if kind in {"esphome", "browser", "ha_softphone", "sip_account"} else ""))
+            account_username=row.id if kind in {"esphome", "browser", LEGACY_ACCOUNT_CARD_MODE, "sip_account"} else ""))
     return result
 
 
@@ -221,7 +223,7 @@ def application_routing_snapshot(runtime, saved_peers, saved_entries):
     directory = runtime.directory
     entries = (routing_snapshot(runtime, entries=saved_entries)
                if directory is not None and not directory.closed else list(saved_entries))
-    phone_kinds = {"sip_account", "esphome", "browser", "ha_softphone"}
+    phone_kinds = {"sip_account", "esphome", "browser", LEGACY_ACCOUNT_CARD_MODE}
     retired = {entry.id.casefold() for entry in saved_entries
                if entry.addressing.managed_account
                and runtime.endpoints.get(entry.reference.endpoint_id) is None}

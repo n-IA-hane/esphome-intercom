@@ -134,7 +134,7 @@ const hass = {
   async callWS(request) {
     queries.push(request);
     if (request.type === "auth/sign_path") return {path: request.path};
-    assert.equal(request.type, "voip_stack/ha_softphone_state");
+    assert.equal(request.type, "voip_stack/account_state");
     const state = states.get(request.endpoint_id) || [...states.values()].find(
       candidate => candidate.device_id === request.device_id,
     );
@@ -144,7 +144,7 @@ const hass = {
   async callService(...args) { services.push(args); },
 };
 engine.configure(hass);
-const observe = endpoint => engine.readSoftphoneState({endpoint_id: endpoint}, {forMedia: true});
+const observe = endpoint => engine.readAccountState({endpoint_id: endpoint}, {forMedia: true});
 const replace = async (endpoint, patch) => {
   const old = states.get(endpoint);
   states.set(endpoint, {...old, ...patch, sequence: old.sequence + 1, revision: old.revision + 1});
@@ -155,7 +155,7 @@ await observe("account-b");
 const attach = async () => {
   const state = await observe("account-b");
   assert.equal(engine.tryRetainAuthorizedMedia(state.call_id, state.endpoint_id), true);
-  await engine.resumeSession({softphone: true, audio_mode: "full_duplex"}, state.device_id, state);
+  await engine.resumeSession({browser_client: true, audio_mode: "full_duplex"}, state.device_id, state);
   assert.equal(engine._audioSession.ready, true);
   const socket = sockets.at(-1);
   assert.equal(socketForTransport(engine._ws), socket);
@@ -167,9 +167,9 @@ let currentSocket = await attach();
 const Card = elements.get("voip-stack-card");
 const makeCard = endpoint => {
   const card = new Card();
-  card.config = {mode: "ha_softphone", device_id: states.get(endpoint).device_id};
+  card.config = {mode: "sip_account", device_id: states.get(endpoint).device_id};
   card._hass = hass;
-  assert.equal(card._applySoftphoneSnapshot(engine.softphoneStateFor({endpoint_id: endpoint})), true);
+  assert.equal(card._applyAccountSnapshot(engine.accountStateFor({endpoint_id: endpoint})), true);
   // These are browser host buttons. The production method installs each
   // visible key's actual click handler; there is no substitute keypad policy.
   card._els = Object.fromEntries([
@@ -214,7 +214,7 @@ if (scenario === "missing_generation" || scenario === "zero_generation") {
   const oldScope = scope();
   await replace("account-b", {generation: 12});
   if (scenario === "generation_pending") {
-    assert.equal(card._applySoftphoneSnapshot(engine.softphoneStateFor(scope())), true);
+    assert.equal(card._applyAccountSnapshot(engine.accountStateFor(scope())), true);
     card._els.keypadKeys["5"].click();
     await flushAudioWorker();
     assert.deepEqual(digits(predecessor), [], "A new accepted generation cannot write to the still-open old socket");
@@ -227,7 +227,7 @@ if (scenario === "missing_generation" || scenario === "zero_generation") {
     assert.deepEqual(digits(currentSocket), [], "A delayed old view cannot send to the same Call-ID's successor");
   }
   assert.equal(engine.sendDtmf("4", oldScope), false);
-  assert.equal(card._applySoftphoneSnapshot(engine.softphoneStateFor(scope())), true);
+  assert.equal(card._applyAccountSnapshot(engine.accountStateFor(scope())), true);
   card._els.keypadKeys["6"].click();
   await flushAudioWorker();
   assert.deepEqual(digits(currentSocket), [{type: "dtmf", digit: "6", duration_ms: 160}]);
@@ -275,5 +275,5 @@ assert.ok(sockets.every(socket => socket.closed === 1));
 assert.equal(engine._ws, null);
 assert.equal(engine._audioSession.audioContext, null);
 assert.equal(engine.mediaCleanupPending, false);
-assert.equal(engine.softphoneStateFor({endpoint_id: "account-b"}).call_id, "call-b",
+assert.equal(engine.accountStateFor({endpoint_id: "account-b"}).call_id, "call-b",
   "Retiring local media does not terminate the accepted Call");

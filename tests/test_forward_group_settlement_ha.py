@@ -77,7 +77,7 @@ async def test_shared_account_settlement_has_one_committed_cause(application, si
             claim = registry.endpoint_claim_receipt(session.call_id, endpoint.endpoint_id)
             assert claim is not None
             group.candidates.claims[endpoint.endpoint_id] = claim
-            registry.observe_leg(session.call_id, f"browser:{endpoint.endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            registry.observe_leg(session.call_id, f"browser:{endpoint.endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id=endpoint.endpoint_id, state="ringing", generation=session.generation)
             for index in range(sip_offers):
                 ports = reserve_rtp_ports(app.hass)

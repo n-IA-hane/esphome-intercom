@@ -29,7 +29,7 @@ from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from .native_document_test_inputs import (
     answer_call, begin_call, drain_tasks, ready_audio, register_documents, until,
 )
@@ -312,9 +312,9 @@ async def test_three_browser_accounts_finish_concurrent_conference_hangups_and_c
     try:
         for cycle in range(2):
             host = await command("call", accounts[0], document_ids[0], destination=room_name)
-            await until(lambda: all(_ha_softphone_state(lab.hass, account.endpoint_id)["state"] == "ringing"
+            await until(lambda: all(_account_state(lab.hass, account.endpoint_id)["state"] == "ringing"
                 for account in accounts[1:]), timeout=2)
-            states = [_ha_softphone_state(lab.hass, account.endpoint_id) for account in accounts]
+            states = [_account_state(lab.hass, account.endpoint_id) for account in accounts]
             assert states[0]["state"] == "in_call" and states[0]["direction"] == "outgoing"
             assert all(state["direction"] == "incoming" and state["can_answer"] for state in states[1:])
             call_ids = [state["call_id"] for state in states]
@@ -322,7 +322,7 @@ async def test_three_browser_accounts_finish_concurrent_conference_hangups_and_c
             seen_call_ids.update(call_ids)
             channels = [host, *await asyncio.gather(*(command("answer", account, document_id, call_id=call_id)
                 for account, document_id, call_id in zip(accounts[1:], document_ids[1:], call_ids[1:], strict=True)))]
-            assert all(_ha_softphone_state(lab.hass, account.endpoint_id)["state"] == "in_call" for account in accounts)
+            assert all(_account_state(lab.hass, account.endpoint_id)["state"] == "in_call" for account in accounts)
             room = manager.rooms[room_name]
             mixer = room._task
             assert set(room.legs) == set(call_ids) and mixer is not None and not mixer.done()
@@ -387,7 +387,7 @@ async def test_three_browser_accounts_finish_concurrent_conference_hangups_and_c
             assert all(count == 0 for count in resources["resource_counts"].values()), resources
             assert not resources["allocated_rtp_ports"]
             assert all(not identities for identities in resources["call_ids"].values()), resources
-            assert all(_ha_softphone_state(lab.hass, account.endpoint_id)["state"] == "idle" for account in accounts)
+            assert all(_account_state(lab.hass, account.endpoint_id)["state"] == "idle" for account in accounts)
             async with asyncio.timeout(2):
                 await asyncio.gather(*(lab.hass.services.async_call("voip_stack", "hangup", {
                     "device_id": account.device_id, "call_id": call_id,
@@ -397,7 +397,7 @@ async def test_three_browser_accounts_finish_concurrent_conference_hangups_and_c
         host = await command("call", accounts[0], document_ids[0], destination=accounts[1].name)
         ordinary_session = lab.calls.get_session(host.media.call_id)
         assert ordinary_session is not None and ordinary_session.call_id not in seen_call_ids
-        await until(lambda: _ha_softphone_state(lab.hass, accounts[1].endpoint_id)["state"] == "ringing", timeout=2)
+        await until(lambda: _account_state(lab.hass, accounts[1].endpoint_id)["state"] == "ringing", timeout=2)
         peer = await command("answer", accounts[1], document_ids[1], call_id=ordinary_session.call_id)
         await exchange((host, peer), (4321, -2345), mixed=False)
         await lab.hass.services.async_call("voip_stack", "hangup", {
@@ -407,7 +407,7 @@ async def test_three_browser_accounts_finish_concurrent_conference_hangups_and_c
             await ordinary_session.terminated.wait()
         assert not manager.rooms
         assert_call_resources_released(lab)
-        assert all(_ha_softphone_state(lab.hass, account.endpoint_id)["state"] == "idle" for account in accounts)
+        assert all(_account_state(lab.hass, account.endpoint_id)["state"] == "idle" for account in accounts)
     finally:
         for session in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(session.call_id,

@@ -34,7 +34,7 @@ from ..configuration.duration_policy import resolve_service_timeout
 from ..directory.application_targets import application_call_routes, async_prepare_application_calls
 from ..runtime.entry import require_runtime_data
 from ..runtime.phone_commands import OriginateRequest, PhoneActionResult, PhoneHandle, PhoneOperation
-from ..services.softphone_commands import bind_service_call_controller
+from ..services.browser_commands import bind_service_call_controller
 from .routing.endpoint_dialing import EndpointDialer, OutboundLegPolicy
 
 if TYPE_CHECKING:

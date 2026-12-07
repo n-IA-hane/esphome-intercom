@@ -67,7 +67,7 @@ async def test_forward_default_local_call_uses_shared_owned_command(
     try:
         session, source_document, original_command = await begin_call(lab, phones["default-c"],
             "default-b", document_ids["default-c"], document_context, tasks)
-        await until(lambda: lab.runtime.softphones.get("default-b", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("default-b", {}).get("state") == "ringing",
             command=original_command)
         await original_command
         token = session.token
@@ -77,7 +77,7 @@ async def test_forward_default_local_call_uses_shared_owned_command(
         assert document_audio_port(source) is source_document.media.frame_audio
         parallel, _parallel_document, parallel_command = await begin_call(lab, phones["parallel-left"],
             "parallel-right", document_ids["parallel-left"], document_context, tasks)
-        await until(lambda: lab.runtime.softphones.get("parallel-right", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("parallel-right", {}).get("state") == "ringing",
             command=parallel_command)
         await parallel_command
         parallel_token = parallel.token
@@ -107,10 +107,10 @@ async def test_forward_default_local_call_uses_shared_owned_command(
         action = lab.hass.services.async_call("voip_stack", "forward", data, blocking=True, context=context)
         if case in {"current", "unclaimed_pending"}:
             await action
-            await until(lambda: lab.runtime.softphones.get("default-a", {}).get("state") == "ringing")
+            await until(lambda: lab.runtime.browser_phone_states.get("default-a", {}).get("state") == "ringing")
             redirected = find_document_participant(session, "default-a")
             assert redirected is not None and redirected.state == "ringing"
-            assert lab.runtime.softphones["default-a"]["call_id"] == token.call_id
+            assert lab.runtime.browser_phone_states["default-a"]["call_id"] == token.call_id
             assert predecessor is not None and predecessor is not session.artifacts.dial_attempt
             retirement = predecessor.route_retirement
             assert retirement is not None
@@ -134,7 +134,7 @@ async def test_forward_default_local_call_uses_shared_owned_command(
             session.controllers.document_grant_for(source.leg_id)) == source_identity
         assert lab.calls.get_session(parallel_token.call_id, generation=parallel_token.generation) is parallel
         assert parallel.live and find_document_participant(parallel, "parallel-right").state == "ringing"
-        assert lab.runtime.softphones["parallel-right"]["call_id"] == parallel_token.call_id
+        assert lab.runtime.browser_phone_states["parallel-right"]["call_id"] == parallel_token.call_id
     finally:
         for current in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(current.call_id, legacy_intent_from(TerminationIntent, "test_done"), generation=current.generation)

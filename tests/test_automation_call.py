@@ -212,8 +212,8 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
         from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
         from custom_components.voip_stack.pbx.call.call_scope import call_belongs_to_endpoint
         registry.release_resource(app.session.call_id, f"automation:{app.session.call_id}", value=app)
-        app.session.install_conversation_control("ha_softphone")
-        registry.transition(app.session.call_id, owner="ha_softphone", state="ringing")
+        app.session.install_conversation_control('browser_phone')
+        registry.transition(app.session.call_id, owner='browser_phone', state="ringing")
         app.session.update_participants(endpoint_id="old-phone", source_endpoint_id="sip-caller",
                                     dest_endpoint_id="old-phone", target_endpoint_id="old-phone")
         endpoints = require_runtime_data(app.hass).endpoints
@@ -223,7 +223,7 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
         registry.bind_endpoint_registry(endpoints)
         registry.claim_endpoint(app.session.call_id, "old-phone", role="callee")
         registry.claim_endpoint(app.session.call_id, "sip-caller", role="source")
-        registry.observe_leg(app.session.call_id, "browser:old-phone", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(app.session.call_id, "browser:old-phone", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                              endpoint_id="old-phone", state="ringing")
         fields = call_occurrence.event_fields(registry, app.session.call_id, "ringing")
         execution = automation_context.CallExecution(app.session.token, {
@@ -284,11 +284,11 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
 async def test_call_id_alone_cannot_take_over_a_ringing_phone(application):
     app, registry, _peer, _released = application
     registry.release_resource(app.session.call_id, f"automation:{app.session.call_id}", value=app)
-    registry.transition(app.session.call_id, owner="ha_softphone", state="ringing")
+    registry.transition(app.session.call_id, owner='browser_phone', state="ringing")
     try:
         with pytest.raises(ServiceValidationError, match="no call handled"):
             await module.resolve_application_action(service(app))
-        assert app.session.owner == "ha_softphone"
+        assert app.session.owner == 'browser_phone'
         assert registry.resource_for(app.session.call_id, "automation") is None
     finally:
         await registry.request_termination(app.session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
@@ -320,7 +320,7 @@ async def test_phone_takeover_rechecks_call_after_address_resolution(application
 
     app, registry, _peer, _released = application
     registry.release_resource(app.session.call_id, f"automation:{app.session.call_id}", value=app)
-    registry.transition(app.session.call_id, owner="ha_softphone", state="ringing")
+    registry.transition(app.session.call_id, owner='browser_phone', state="ringing")
     token = app.session.token
     if changed == "generation":
         token = CallToken(token.call_id, token.generation + 1)
@@ -1243,7 +1243,7 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
         registry.claim_endpoint(app.session.call_id, "caller-account", role="source")
         registry.observe_leg(app.session.call_id,
             "browser:caller-account" if source_kind == "browser" else app.session.call_id,
-            kind=LegKind.BROWSER if source_kind == 'browser' else LegKind.SIP, role="ha_softphone" if source_kind == "browser" else "caller",
+            kind=LegKind.BROWSER if source_kind == 'browser' else LegKind.SIP, role='browser_phone' if source_kind == "browser" else "caller",
             endpoint_id="caller-account", state="ringing")
     origin, permissions = app.session.routing_origin, app.session.routing_permissions
     requests = []

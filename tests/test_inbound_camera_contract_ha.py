@@ -7,7 +7,7 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtp
 from .camera_intent_lab import camera_context
-from .test_softphone_video_intent import assert_owner, owner_snapshot
+from .test_browser_video_intent import assert_owner, owner_snapshot
 
 pytestmark = pytest.mark.ha
 

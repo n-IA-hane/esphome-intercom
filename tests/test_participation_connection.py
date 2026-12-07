@@ -258,11 +258,11 @@ async def test_old_teardown_failure_drains_other_resources_and_cannot_end_succes
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("source", "destination", "forwarded", "label"), [
     (LegKind.SIP, LegKind.SIP, False, "bridge"),
-    (LegKind.SIP, LegKind.BROWSER, False, "ha_softphone"),
-    (LegKind.BROWSER, LegKind.SIP, False, "ha_softphone"),
+    (LegKind.SIP, LegKind.BROWSER, False, 'browser_phone'),
+    (LegKind.BROWSER, LegKind.SIP, False, 'browser_phone'),
     (LegKind.BROWSER, LegKind.BROWSER, False, "local_bridge"),
     (LegKind.SIP, LegKind.SIP, True, "bridge"),
-    (LegKind.SIP, LegKind.BROWSER, True, "ha_softphone"),
+    (LegKind.SIP, LegKind.BROWSER, True, 'browser_phone'),
     (LegKind.BROWSER, LegKind.SIP, True, "bridge"),
     (LegKind.BROWSER, LegKind.BROWSER, True, "local_bridge"),
 ])

@@ -100,14 +100,14 @@ async def test_public_hangup_retires_browser_answer_during_connection_preparatio
 
 
 async def test_pending_shared_fanout_hangup_cannot_end_another_adopted_output(command_runtime):
-    from custom_components.voip_stack.ha.services import softphone_termination
-    from tests.test_softphone_termination_ha import command
+    from custom_components.voip_stack.ha.services import browser_termination
+    from tests.test_account_termination_ha import command
 
     lab = command_runtime
     session, winner = lab.create("shared-output", state="in_call")
     lab.calls.claim_endpoint(session.call_id, "bedroom", role="destination")
     lab.calls.observe_leg(session.call_id, "browser:bedroom", kind=LegKind.BROWSER,
-        role="ha_softphone", state="connecting", endpoint_id="bedroom")
+        role="sip_account", state="connecting", endpoint_id="bedroom")
     pending = session.legs["browser:bedroom"]
     pending.bind_driver(DocumentPortDriver(lab.calls, session, pending))
     dial = lab.offer(session, "kitchen", "bedroom")
@@ -119,6 +119,6 @@ async def test_pending_shared_fanout_hangup_cannot_end_another_adopted_output(co
     assert dial.offers.respond(RouteChoice(action="answer_ha", endpoint_id="bedroom",
         media_client_id="document-bedroom"))
     with pytest.raises(ServiceValidationError):
-        await softphone_termination.async_hangup_browser_call(lab.hass, command(lab, session, "bedroom"))
+        await browser_termination.async_hangup_browser_call(lab.hass, command(lab, session, "bedroom"))
     assert receipt.current and session.live and winner.port.closes == 0
     assert not future.done()

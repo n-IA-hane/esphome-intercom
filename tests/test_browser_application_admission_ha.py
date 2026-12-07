@@ -33,9 +33,9 @@ async def test_staged_browser_authority_precedes_ready(application, existing_par
         with registry.state_operation():
             registry.claim_endpoint(session.call_id, target.endpoint_id, role="group_candidate")
             registry.observe_leg(session.call_id, f"browser:{target.endpoint_id}",
-                kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id=target.endpoint_id, state="ringing",
+                kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id=target.endpoint_id, state="ringing",
                 generation=session.generation)
-    runtime.softphones[target.endpoint_id] = {"call_id": cached_call_id, "state": "in_call"}
+    runtime.browser_phone_states[target.endpoint_id] = {"call_id": cached_call_id, "state": "in_call"}
     observations = []
 
     def observe(_snapshot):

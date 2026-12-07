@@ -39,7 +39,7 @@ LegRole = Literal[
     "caller",
     "callee",
     "trunk",
-    "ha_softphone",
+    'browser_phone',
     "esp",
     "softphone",
     "router",
@@ -47,7 +47,7 @@ LegRole = Literal[
     "local_phone",
 ]
 CallOwner = Literal[
-    "", "ha_softphone", "router", "bridge", "assist", "local_bridge", "terminal"
+    "", 'browser_phone', "router", "bridge", "assist", "local_bridge", "terminal"
 ]
 
 
@@ -1263,12 +1263,12 @@ class CallRegistryOperations(ABC):
         self.leg_index.clear()
         self.terminated_call_ids.clear()
 
-    def active_count(self, *, include_ha_softphone: bool = True) -> int:
+    def active_count(self, *, include_browser_phone: bool = True) -> int:
         count = 0
         for session in self.sessions.values():
             if not session.live or session.absorbed_into_call_id or session.observation_only:
                 continue
-            if include_ha_softphone or not any(
+            if include_browser_phone or not any(
                 leg.kind is LegKind.BROWSER for leg in session.legs.values()
             ):
                 count += 1

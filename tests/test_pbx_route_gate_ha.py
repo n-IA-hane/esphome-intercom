@@ -16,7 +16,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from custom_components.voip_stack.ha.services import service_handlers as voip_stack
-from custom_components.voip_stack.ha.services import services, softphone_originate
+from custom_components.voip_stack.ha.services import services, browser_originate
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 from custom_components.voip_stack.trigger import VoipCallTrigger
 from custom_components.voip_stack.pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
@@ -48,7 +48,7 @@ async def browser_route_lab(trunks, monkeypatch, hass_admin_user):
     lab.runtime.directory.replace(lab.roster)
     lab.route_media_tasks = []
     lab.route_documents = []
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
     await services.async_register_services(lab.hass, {
         "call": voip_stack._handle_sip_call_target_service,
         "hangup": voip_stack._handle_sip_hangup_service,

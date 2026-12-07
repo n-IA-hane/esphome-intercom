@@ -100,7 +100,7 @@ async def test_forward_to_pending_browser_inherits_session_deadline(browser_lab)
     lab.phones[0].auto_answer = False
     session = await originate(lab)
     task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination='kitchen', on_failure='terminate')
-    await wait_until(lambda: lab.runtime.softphones.get("kitchen", {}).get("state") == "ringing")
+    await wait_until(lambda: lab.runtime.browser_phone_states.get("kitchen", {}).get("state") == "ringing")
     assert session.live and not task.done()
     result = await asyncio.wait_for(task, 3)
     assert result.status == "ended" and result.reason == "no_answer"
@@ -156,7 +156,7 @@ async def test_pending_browser_handoff_keeps_the_admitted_budget_after_live_edit
     await asyncio.wait_for(prepared.wait(), 2)
     lab.runtime.transport_config['default_ringing_timeout'] = 0
     release.set()
-    await wait_until(lambda: lab.runtime.softphones.get("kitchen", {}).get("state") == "ringing")
+    await wait_until(lambda: lab.runtime.browser_phone_states.get("kitchen", {}).get("state") == "ringing")
     assert not task.done()
     result = await asyncio.wait_for(task, 3)
     assert result.status == "ended" and result.reason == "no_answer"

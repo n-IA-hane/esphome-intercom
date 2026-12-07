@@ -12,6 +12,7 @@ import logging
 from homeassistant.components.lovelace import LOVELACE_DATA
 from homeassistant.components.lovelace.const import ConfigNotFound
 from homeassistant.exceptions import HomeAssistantError
+from ...core.legacy_identifiers import canonical_card_mode
 
 _LOGGER = logging.getLogger("custom_components.voip_stack.ha_bindings")
 _CARD_TYPES = {"custom:voip-stack-card", "custom:voip-stack-dashboard-card"}
@@ -55,8 +56,8 @@ def configured_cards(value, path=""):
         if value.get("type") in _CARD_TYPES:
             if (
                 value["type"] == "custom:voip-stack-dashboard-card"
-                or value.get("mode", value.get("card_mode", "esp_mirror"))
-                == "ha_softphone"
+                or canonical_card_mode(value.get("mode", value.get("card_mode", "esp_mirror")))
+                == 'sip_account'
             ):
                 yield {
                     "reference": path,

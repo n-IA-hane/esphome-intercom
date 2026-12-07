@@ -119,7 +119,7 @@ class BrowserMediaRuntime:
         pending_owner_sets = await asyncio.gather(*owner_shutdowns)
         pending_owner_ids = set().union(*pending_owner_sets)
         if pending_owner_ids:
-            _LOGGER.warning("Could not confirm HA softphone media owner shutdown call_ids=%s",
+            _LOGGER.warning("Could not confirm Browser phone media owner shutdown call_ids=%s",
                             sorted(pending_owner_ids))
         try:
             await self.close_transcoders()
@@ -129,7 +129,7 @@ class BrowserMediaRuntime:
                 _done, pending_captures = await asyncio.wait(capture_tasks, timeout=2.0)
                 if pending_captures:
                     # An executor writer cannot be cancelled. Keep its original completion tracked.
-                    _LOGGER.warning("HA softphone debug capture shutdown timed out; %d atomic write(s) "
+                    _LOGGER.warning("Browser phone debug capture shutdown timed out; %d atomic write(s) "
                                     "will finish in background", len(pending_captures))
 
 

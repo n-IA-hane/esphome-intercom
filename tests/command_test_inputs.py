@@ -54,7 +54,7 @@ async def command_runtime(hass, hass_admin_user):
             session.update_participants(endpoint_id=endpoint_id,
                 source_endpoint_id=endpoint_id if role == "source" else "")
             leg_id = f"browser:{endpoint_id}"
-            registry.observe_leg(identity, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state=state, endpoint_id=endpoint_id)
+            registry.observe_leg(identity, leg_id, kind=LegKind.BROWSER, role='browser_phone', state=state, endpoint_id=endpoint_id)
             leg = session.legs[leg_id]
             driver = leg.bind_driver(DocumentPortDriver(registry, session, leg))
             registry.attach_leg_media(identity, leg_id, "audio", driver.port)

@@ -66,10 +66,10 @@ if (SCENARIO === 'clone') {
   const subscriptions=[];
   engine._busConnection={subscribeMessage:async(listener,request)=>{
     const row={type:request.type,released:0};subscriptions.push(row);
-    if(request.type==='voip_stack/subscribe_ha_softphone_state')callback=listener;
-    return()=>{row.released++;if(request.type==='voip_stack/subscribe_ha_softphone_state')unsubscribes++;};
+    if(request.type==='voip_stack/subscribe_account_state')callback=listener;
+    return()=>{row.released++;if(request.type==='voip_stack/subscribe_account_state')unsubscribes++;};
   }};
-  const detach=engine.subscribeSoftphoneState(()=>{}, {device_id:'desk-device'});
+  const detach=engine.subscribeAccountState(()=>{}, {device_id:'desk-device'});
   await turn();
   callback({endpoint_id:'desk',device_id:'desk-device',state:'idle',call_id:''});
   if(SCENARIO==='setup_without_view') {
@@ -107,12 +107,12 @@ if (SCENARIO === 'clone') {
     assert.equal(engine.localMediaCallIdFor('desk'),'');
   }
   assert.equal(unsubscribes,0,'The linked document keeps its account observation after local media ends');
-  assert.equal(engine._softphoneScopeSubscriptions.size,1);
+  assert.equal(engine._accountScopeSubscriptions.size,1);
   assert.ok(subscriptions.some(row=>row.type==='voip_stack/subscribe_browser_terminal'&&!row.released));
   pageEvents.dispatchEvent(new Event('pagehide'));await turn();
   assert.equal(unsubscribes,1,'The document suspension releases its captured state subscription exactly once');
   assert.ok(subscriptions.every(row=>row.released===1));
-  assert.ok([...engine._softphoneScopeSubscriptions.values()].every(row=>row.unsub===null));
+  assert.ok([...engine._accountScopeSubscriptions.values()].every(row=>row.unsub===null));
 }
 '''
     script = f"const ENGINE={json.dumps(str(ENGINE))}; const SCENARIO={json.dumps(scenario)};\n" + script
@@ -124,7 +124,7 @@ if (SCENARIO === 'clone') {
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
-@pytest.mark.parametrize("terminal_order", ["softphone_first", "call_event_first"])
+@pytest.mark.parametrize("terminal_order", ["account_first", "call_event_first"])
 def test_unmounted_terminal_preserves_document_subscriptions_in_either_order(terminal_order):
     """Call media ends independently; document suspension owns unsubscribe."""
     script = r'''
@@ -149,26 +149,26 @@ const connection={subscribeMessage:async(callback,request)=>{
 }};
 let authoritative={endpoint_id:'desk',state:'idle',call_id:'call-A'};
 engine.configure({connection,callWS:async()=>authoritative});
-const detachState=engine.subscribeSoftphoneState(()=>{}, {endpoint_id:'desk'});
+const detachState=engine.subscribeAccountState(()=>{}, {endpoint_id:'desk'});
 const detachEvents=engine.subscribeCallEvents(()=>{});
 engine.retainLocalMedia('call-A','desk');
 await turn();
 detachState();detachEvents();
 assert.deepEqual([...active.keys()].sort(),['voip_stack/subscribe_browser_terminal',
-  'voip_stack/subscribe_call_events','voip_stack/subscribe_ha_softphone_state'],
+  'voip_stack/subscribe_call_events','voip_stack/subscribe_account_state'],
   'Presence, account observation and runtime events belong to the document');
-const state=callbacks.get('voip_stack/subscribe_ha_softphone_state');
+const state=callbacks.get('voip_stack/subscribe_account_state');
 const event=callbacks.get('voip_stack/subscribe_call_events');
 const terminalState=()=>state({endpoint_id:'desk',state:'idle',call_id:'call-A'});
 const terminalEvent=()=>event({event_type:'voip_stack.call_event',
   data:{endpoint_id:'desk',state:'idle',type:'ended',call_id:'call-A'}});
-const ordered=ORDER==='softphone_first'?[terminalState,terminalEvent]:[terminalEvent,terminalState];
+const ordered=ORDER==='account_first'?[terminalState,terminalEvent]:[terminalEvent,terminalState];
 ordered[0]();await turn();
 assert.equal(engine.localMediaCallIdFor('desk'),'');
 assert.equal(active.size,3,'Ending call media preserves the linked document and its observations');
 ordered[1]();await turn();
 assert.equal(active.size,3,'An already queued terminal observation cannot duplicate subscriptions');
-assert.equal(engine._softphoneScopeSubscriptions.size,1);
+assert.equal(engine._accountScopeSubscriptions.size,1);
 assert.equal(releases.size,0);
 pageEvents.dispatchEvent(new Event('pagehide'));await turn();
 assert.equal(active.size,0,'Suspending the document retires all three exact subscriptions');
@@ -215,10 +215,10 @@ const engine=new imported.voipStackEngine.constructor();
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 let callback,resumes=0,unsubscribes=0;
 engine._busConnection={subscribeMessage:async(listener,request)=>{
-  if(request.type==='voip_stack/subscribe_ha_softphone_state')callback=listener;
-  return()=>{if(request.type==='voip_stack/subscribe_ha_softphone_state')unsubscribes++;};
+  if(request.type==='voip_stack/subscribe_account_state')callback=listener;
+  return()=>{if(request.type==='voip_stack/subscribe_account_state')unsubscribes++;};
 }};
-const detach=engine.subscribeSoftphoneState(()=>{}, {device_id:'desk-device'});
+const detach=engine.subscribeAccountState(()=>{}, {device_id:'desk-device'});
 await turn();
 callback({endpoint_id:'desk',device_id:'desk-device',state:'idle',call_id:CACHED});
 const intent={};assert.equal(engine.tryAcquireMediaIntent('desk',intent),true);
@@ -247,7 +247,7 @@ for(const delayed of [
 ]) {
   callback({endpoint_id:'desk',device_id:'desk-device',...delayed});
   await turn();
-  assert.equal(engine.softphoneStateFor({endpoint_id:'desk'}).state,'in_call');
+  assert.equal(engine.accountStateFor({endpoint_id:'desk'}).state,'in_call');
   assert.equal(engine.localMediaCallIdFor('desk'),'call-after-idle',
     'A stale or unrelated observation cannot revoke accepted media');
 }
@@ -255,7 +255,7 @@ callback({endpoint_id:'desk',device_id:'desk-device',state:'idle',call_id:'call-
 await turn();
 assert.equal(engine.localMediaCallIdFor('desk'),'');
 assert.equal(unsubscribes,0,'Matching terminal state releases media while the account remains observed');
-assert.equal(engine._softphoneScopeSubscriptions.size,1);
+assert.equal(engine._accountScopeSubscriptions.size,1);
 pageEvents.dispatchEvent(new Event('pagehide'));await turn();
 assert.equal(unsubscribes,1,'Document suspension releases the retained state scope exactly once');
 '''
@@ -312,7 +312,7 @@ let preflights=0,hangups=0;const errors=[];
 engine.addEventListener('error',event=>errors.push(event.detail));
 engine._hass={callWS:async request=>{
  if(request.type==='auth/sign_path')return {path:request.path};
- if(request.type==='voip_stack/ha_softphone_state'){
+ if(request.type==='voip_stack/account_state'){
   preflights++;
   if(MODE==='failure_inspection'&&preflights===2)failOldSockets=false;
   return preflights===(MODE==='failure_inspection'?2:1)?oldPreflight:session;
@@ -330,7 +330,7 @@ if(MODE==='typed_cancellation') {
   assert.equal(retiredError.constructor.name,'AudioSetupSupersededError');
   engine.retainLocalMedia('new-call','desk');
   engine.resumeSession=async()=>{throw retiredError;};
-  engine._onSoftphoneState({...session,call_id:'new-call'});
+  engine._onAccountState({...session,call_id:'new-call'});
   await turn();
   assert.deepEqual(errors,[],'A typed retired setup is cancellation, not an error on the replacement');
   assert.equal(engine.localMediaCallIdFor('desk'),'new-call');

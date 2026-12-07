@@ -19,7 +19,7 @@ from typing import Iterable
 
 
 TRANSPORTS = ("sip_udp", "sip_tcp")
-ROUTES = ("direct", "ha_bridge", "ha_softphone", "explicit_uri", "name_via_ha")
+ROUTES = ("direct", "ha_bridge", 'browser_phone', "explicit_uri", "name_via_ha")
 DIRECTIONS = ("esp_to_esp", "esp_to_ha", "ha_to_esp", "pc_to_esp", "esp_to_pc")
 AUDIO_ROLES = ("full_duplex", "mic_only", "speaker_only", "muted_mic", "muted_speaker")
 FORMATS = (
@@ -49,16 +49,16 @@ RACES = (
     "rtp_after_terminal",
 )
 
-USAGE_ORIGINS = ("trunk", "esp", "ha_softphone", "registered_sip", "unregistered_sip")
+USAGE_ORIGINS = ("trunk", "esp", 'browser_phone', "registered_sip", "unregistered_sip")
 INTERNAL_DESTINATIONS = (
-    "ha_softphone",
+    'browser_phone',
     "esp",
     "registered_sip",
     "ring_group",
     "conference",
     "assist",
 )
-DIRECT_ENDPOINTS = ("ha_softphone", "esp", "registered_sip")
+DIRECT_ENDPOINTS = ('browser_phone', "esp", "registered_sip")
 DESTINATION_STATES = (
     "manual_answer",
     "auto_answer",
@@ -186,7 +186,7 @@ def generate_usage_matrix() -> list[UsageScenario]:
                 elif state == "offline":
                     expected = (
                         "180_logical_ringing"
-                        if destination == "ha_softphone"
+                        if destination == 'browser_phone'
                         else "480_target_unreachable"
                     )
                 elif state == "disabled":
@@ -266,7 +266,7 @@ def generate_usage_matrix() -> list[UsageScenario]:
                 )
             )
 
-    for destination in ("ha_softphone", "esp", "registered_sip", "assist"):
+    for destination in ('browser_phone', "esp", "registered_sip", "assist"):
         scenarios.append(
             _usage(
                 f"called-number-trunk-{destination}-valid",
@@ -309,7 +309,7 @@ def generate_usage_matrix() -> list[UsageScenario]:
         )
     )
 
-    for origin in ("trunk", "esp", "ha_softphone", "registered_sip"):
+    for origin in ("trunk", "esp", 'browser_phone', "registered_sip"):
         for case in RING_GROUP_CASES:
             expected = {
                 "all_dnd": "486_dnd",
@@ -330,11 +330,11 @@ def generate_usage_matrix() -> list[UsageScenario]:
                     expected,
                     "origin_member_never_rings",
                     "losers_cancelled",
-                    home_live=origin in {"trunk", "esp", "ha_softphone"},
+                    home_live=origin in {"trunk", "esp", 'browser_phone'},
                 )
             )
 
-    for origin in ("ha_softphone", "esp", "registered_sip"):
+    for origin in ('browser_phone', "esp", "registered_sip"):
         for trunk_state in ("registered", "unavailable"):
             scenarios.append(
                 _usage(
@@ -400,13 +400,13 @@ def validate_usage_matrix(scenarios: Iterable[UsageScenario]) -> list[str]:
         if not has(family="in_call_dtmf", selection=method):
             errors.append(f"missing in-call DTMF method {method}")
     required_ids = {
-        "selection-trunk-ha_softphone-automation-off",
+        "selection-trunk-browser_phone-automation-off",
         "selection-trunk-ring_group-automation-forward",
         "called-number-trunk-unknown-without-fallback",
         "ring-group-esp-ha_dnd_esp_answers",
         "ring-group-esp-all_dnd",
         "ring-group-trunk-origin_member_excluded",
-        "external-ha_softphone-unavailable",
+        "external-browser_phone-unavailable",
     }
     missing = sorted(required_ids.difference(ids))
     errors.extend(f"missing required usage scenario {item}" for item in missing)
@@ -427,7 +427,7 @@ def _call_tools(direction: str, route: str) -> tuple[str, ...]:
         tools.append("external_softphone")
     if route in ("direct", "explicit_uri", "name_via_ha", "ha_bridge"):
         tools.append("sipp")
-    if route in ("ha_softphone", "ha_bridge", "name_via_ha"):
+    if route in ('browser_phone', "ha_bridge", "name_via_ha"):
         tools.append("ha_local")
     if direction in ("ha_to_esp", "esp_to_ha"):
         tools.append("playwright")
@@ -452,7 +452,7 @@ def _base_assertions(route: str) -> tuple[str, ...]:
         assertions.append("ha_bridge_not_used")
     if route in ("ha_bridge", "name_via_ha"):
         assertions.append("ha_bridge_used")
-    if route == "ha_softphone":
+    if route == 'account_state':
         assertions.append("ha_card_mirror")
     return tuple(assertions)
 
@@ -462,11 +462,11 @@ def generate_matrix() -> list[Scenario]:
 
     for direction in DIRECTIONS:
         for route in ROUTES:
-            if direction == "esp_to_esp" and route == "ha_softphone":
+            if direction == "esp_to_esp" and route == 'account_state':
                 continue
             if direction in ("esp_to_ha", "ha_to_esp") and route == "direct":
                 continue
-            if direction in ("pc_to_esp", "esp_to_pc") and route == "ha_softphone":
+            if direction in ("pc_to_esp", "esp_to_pc") and route == 'account_state':
                 continue
             for caller_transport in TRANSPORTS:
                 for callee_transport in TRANSPORTS:
@@ -504,13 +504,13 @@ def generate_matrix() -> list[Scenario]:
     for failure, status, reason in FAILURES:
         for caller_transport in TRANSPORTS:
             for callee_transport in TRANSPORTS:
-                for route in ("direct", "ha_bridge", "ha_softphone", "name_via_ha"):
+                for route in ("direct", "ha_bridge", 'browser_phone', "name_via_ha"):
                     scenario_id = "-".join((failure, route, caller_transport, callee_transport))
                     scenarios.append(
                         Scenario(
                             id=scenario_id,
                             category="failure",
-                            direction="esp_to_esp" if route != "ha_softphone" else "esp_to_ha",
+                            direction="esp_to_esp" if route != 'browser_phone' else "esp_to_ha",
                             route=route,
                             caller_transport=caller_transport,
                             callee_transport=callee_transport,
@@ -532,12 +532,12 @@ def generate_matrix() -> list[Scenario]:
                     )
 
     for race in RACES:
-        for route in ("direct", "ha_bridge", "ha_softphone"):
+        for route in ("direct", "ha_bridge", 'browser_phone'):
             scenarios.append(
                 Scenario(
                     id=f"race-{race}-{route}",
                     category="race",
-                    direction="esp_to_esp" if route != "ha_softphone" else "esp_to_ha",
+                    direction="esp_to_esp" if route != 'browser_phone' else "esp_to_ha",
                     route=route,
                     caller_transport="sip_udp",
                     callee_transport="sip_udp",

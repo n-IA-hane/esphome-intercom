@@ -38,8 +38,8 @@ async def async_set_endpoint_dnd(
     if current is not None and bool(current.dnd) != bool(enabled):
         registry.update(endpoint_id, dnd=bool(enabled))
     if endpoint.supports_ha_client:
-        from ..presentation.browser_phone_runtime import _publish_ha_softphone_state
-        _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+        from ..presentation.browser_phone_runtime import _publish_account_state
+        _publish_account_state(hass, endpoint_id=endpoint_id)
 
 
 async def async_set_account_settings(
@@ -64,8 +64,8 @@ async def async_set_account_settings(
         CONF_PHONE_EXTENSION, CONF_PHONE_QUEUES, CONF_PHONE_RING_GROUP,
     )
     from ..presentation.browser_phone_data import _clean_endpoint_field, _endpoint_store_id
-    from ..presentation.browser_phone_projection import _ha_softphone_state
-    from ..presentation.browser_phone_runtime import _async_save_ha_softphone_store, _publish_ha_softphone_state
+    from ..presentation.browser_phone_projection import _account_state
+    from ..presentation.browser_phone_runtime import _async_save_browser_phone_store, _publish_account_state
     from ...pbx.account.membership import normalize_phone_queues
 
     endpoint_id = _endpoint_store_id(endpoint_id)
@@ -101,19 +101,19 @@ async def async_set_account_settings(
         updates[CONF_PHONE_AUTO_ANSWER] = bool(auto_answer)
     target = None
     if send_video is not None:
-        from .softphone_video_intent import select_camera_intent_target
+        from .browser_video_intent import select_camera_intent_target
         target = select_camera_intent_target(hass, endpoint_id, call_id=call_id,
             expected_generation=expected_generation, media_client_id=media_client_id, context=context)
         if target is None:
             from homeassistant.exceptions import ServiceValidationError
             raise ServiceValidationError("Choose an active browser client to change its camera")
     if updates:
-        await _async_save_ha_softphone_store(hass, endpoint_id, updates)
+        await _async_save_browser_phone_store(hass, endpoint_id, updates)
     if target is not None:
-        from .softphone_video_intent import async_apply_send_video_intent
+        from .browser_video_intent import async_apply_send_video_intent
         await async_apply_send_video_intent(hass, endpoint_id, bool(send_video), target=target)
-    state = _ha_softphone_state(hass, endpoint_id)
-    _publish_ha_softphone_state(hass, state, endpoint_id=endpoint_id)
+    state = _account_state(hass, endpoint_id)
+    _publish_account_state(hass, state, endpoint_id=endpoint_id)
     if target is not None and target.current():
         from ...drivers.ws.frame_ports import document_video_port
         port = document_video_port(target.participant)

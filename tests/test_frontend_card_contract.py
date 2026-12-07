@@ -62,8 +62,8 @@ class FrontendCardContractTest(unittest.TestCase):
 
     def test_esp_contact_call_is_a_pure_button_press(self) -> None:
         body = _method_body(self.source, "async _startCall")
-        self.assertIn("const softphoneAction = this._isHaSoftphoneMode()", body)
-        esp_branch = body.split("if (softphoneAction)", 1)[1]
+        self.assertIn("const accountAction = this._isSipAccountMode()", body)
+        esp_branch = body.split("if (accountAction)", 1)[1]
         esp_branch = esp_branch.split("catch (err)", 1)[0]
         self.assertIn('this._pressEspButton(this._callButtonEntityId, "Call")', esp_branch)
         self.assertIn("this._mirrorKeypadOpen", esp_branch)
@@ -79,10 +79,10 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertNotIn('this._hass.callService("text", "set_value", { entity_id: this._destinationEntityId', self.source)
         self.assertNotIn('this._setTextEntity(this._destinationEntityId', self.source)
         toggle = _method_body(self.source, "_toggleKeypad")
-        self.assertIn("!this._isHaSoftphoneMode() && !this._startCallService", toggle)
+        self.assertIn("!this._isSipAccountMode() && !this._startCallService", toggle)
         keypress = _method_body(self.source, "_pressKeypadKey")
         self.assertIn("voipStackEngine.sendDtmf(key, scope)", keypress)
-        self.assertIn("endpoint_id: this._getSoftphoneEndpointId()", keypress)
+        self.assertIn("endpoint_id: this._getAccountEndpointId()", keypress)
         self.assertIn("call_id: this._sessionCallId()", keypress)
         self.assertIn("generation: this._sessionCallGeneration()", keypress)
         self.assertIn("inCallDtmf", keypress)
@@ -91,28 +91,28 @@ class FrontendCardContractTest(unittest.TestCase):
         render = _method_body(self.source, "_render")
         cycler = _method_body(self.source, "_contactCyclerDestination")
         self.assertIn("this._contactCyclerDestination(destination)", render)
-        self.assertIn("this._isHaSoftphoneMode()", cycler)
+        self.assertIn("this._isSipAccountMode()", cycler)
         self.assertIn("!this._lastEndInfo", cycler)
         self.assertIn("this._lastKnownMirrorDestination = destination", cycler)
         self.assertIn("this._lastEndInfo ? this._lastKnownMirrorDestination || destination : destination", cycler)
 
     def test_esp_answer_call_is_a_pure_button_press(self) -> None:
         body = _method_body(self.source, "async _answer")
-        self.assertIn("const softphone = this._isHaSoftphoneMode()", body)
-        self.assertIn('if (!softphone) return await this._pressEspButton(this._callButtonEntityId, "Call")', body)
+        self.assertIn("const accountMode = this._isSipAccountMode()", body)
+        self.assertIn('if (!accountMode) return await this._pressEspButton(this._callButtonEntityId, "Call")', body)
         self.assertIn("voipStackEngine.answerPhone(owner, requestedSnapshot, options)", body)
         self.assertNotIn("answer_esp_call", body)
         self.assertNotIn('"voip_stack", "answer"', body)
 
-    def test_ha_softphone_mode_is_the_only_softphone_context(self) -> None:
-        body = _method_body(self.source, "_isSoftphoneContext")
-        self.assertIn("this._isHaSoftphoneMode()", body)
-        self.assertNotIn("this._isConfiguredSoftphone()", body)
+    def test_browser_phone_mode_is_the_only_softphone_context(self) -> None:
+        body = _method_body(self.source, "_isAccountContext")
+        self.assertIn("this._isSipAccountMode()", body)
+        self.assertNotIn("this._isConfiguredAccount()", body)
         self.assertNotIn("this._isHaName(this._getDestination())", body)
         self.assertNotIn("_callMode", self.source)
 
     def test_card_default_mode_is_esp_mirror_not_hybrid(self) -> None:
-        body = _method_body(self.source, "_isHaSoftphoneMode")
+        body = _method_body(self.source, "_isSipAccountMode")
         self.assertIn('"esp_mirror"', body)
         self.assertNotIn('"hybrid"', body)
 
@@ -157,7 +157,6 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_card_picker_device_models_match_backend_contract(self) -> None:
         account_device = ROOT / "custom_components/voip_stack/ha/configuration/device_selection.py"
         expected = (
-            (ENDPOINT_DEVICE, "BROWSER_PHONE_DEVICE_MODEL", "home assistant softphone"),
             (account_device, "SIP_ACCOUNT_DEVICE_MODEL", "sip account"),
         )
         for owner, constant, frontend_value in expected:
@@ -168,29 +167,29 @@ class FrontendCardContractTest(unittest.TestCase):
             self.assertEqual(match.group(1).lower(), frontend_value)
             self.assertIn(f'deviceModel === "{frontend_value}"', self.source)
 
-    def test_ha_softphone_uses_its_authoritative_state_stream(self) -> None:
+    def test_browser_phone_uses_its_authoritative_state_stream(self) -> None:
         call_event = _method_body(self.source, "_onCallEvent")
         self.assertIn('scope === "sip_bridge"', call_event)
         self.assertIn("this._onMirroredBridgeStateEvent(event)", call_event)
         self.assertNotIn('scope === "session"', call_event)
-        softphone = _method_body(self.source, "_onSoftphoneState")
-        self.assertIn("if (!this._applySoftphoneSnapshot(state, context)) return;", softphone)
-        self.assertNotIn("_eventConcernsThisCard", softphone)
+        accountMode = _method_body(self.source, "_onAccountState")
+        self.assertIn("if (!this._applyAccountSnapshot(state, context)) return;", accountMode)
+        self.assertNotIn("_eventConcernsThisCard", accountMode)
         self.assertNotIn("_onSipStateEvent", self.source)
 
-    def test_logical_softphone_wire_contract_is_endpoint_scoped(self) -> None:
+    def test_logical_account_wire_contract_is_endpoint_scoped(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
         session_model = (
             ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-session-model.js"
         ).read_text()
-        subscription = _method_body(engine, "_ensureSoftphoneScopeSubscription")
+        subscription = _method_body(engine, "_ensureAccountScopeSubscription")
         start = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async startPrepared")
         audio_url = _method_body(engine, "async _wsUrl")
         video = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-video.js").read_text()
 
         self.assertIn("request.endpoint_id = record.selector.endpoint_id", subscription)
         self.assertIn("request.device_id = record.selector.device_id", subscription)
-        self.assertIn("softphoneStateMatches(state, selector)", engine)
+        self.assertIn("accountStateMatches(state, selector)", engine)
         self.assertIn("stateEndpoint === wanted.endpoint_id", session_model)
         self.assertIn("!!stateEndpoint", session_model)
         self.assertIn('type: "call_service"', start)
@@ -202,11 +201,11 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("endpoint_id=${encodeURIComponent", audio_url)
         self.assertIn("endpoint_id=${encodeURIComponent", video)
 
-        card_state = _method_body(self.source, "_onSoftphoneState")
-        loader = _method_body(self.source, "async _loadSoftphoneState")
-        self.assertIn("this._softphoneSnapshotMatches(state)", card_state)
-        self.assertIn("voipStackEngine.readSoftphoneState(this._softphoneRequestScope())", loader)
-        attach = _method_body(self.source, "_ensureHaSoftphoneAudioPath")
+        card_state = _method_body(self.source, "_onAccountState")
+        loader = _method_body(self.source, "async _loadAccountState")
+        self.assertIn("this._accountSnapshotMatches(state)", card_state)
+        self.assertIn("voipStackEngine.readAccountState(this._accountRequestScope())", loader)
+        attach = _method_body(self.source, "_ensureBrowserAudioPath")
         self.assertIn("voipStackEngine.syncDocumentMedia", attach)
         self.assertIn("this.endpointId !== endpointId", _method_body(engine, "async syncDocumentMedia"))
 
@@ -217,9 +216,9 @@ class FrontendCardContractTest(unittest.TestCase):
         retry = _method_body(engine, "_scheduleBusSubscriptionRetry")
 
         self.assertIn("this._ensureBusSubscriptions(conn)", configure)
-        self.assertIn("this._ensureSoftphoneScopeSubscription(conn, record)", ensure)
+        self.assertIn("this._ensureAccountScopeSubscription(conn, record)", ensure)
         self.assertIn("this._busSubscribePending", ensure)
-        scoped = _method_body(engine, "_ensureSoftphoneScopeSubscription")
+        scoped = _method_body(engine, "_ensureAccountScopeSubscription")
         self.assertIn("record.pending = true", scoped)
         self.assertIn("record.pending = false", scoped)
         self.assertIn("this._scheduleBusSubscriptionRetry(conn)", scoped)
@@ -238,31 +237,31 @@ class FrontendCardContractTest(unittest.TestCase):
             body,
         )
 
-    def test_ha_softphone_terminal_label_uses_remote_peer(self) -> None:
-        apply_snapshot = _method_body(self.source, "_applySoftphoneSnapshot")
+    def test_browser_phone_terminal_label_uses_remote_peer(self) -> None:
+        apply_snapshot = _method_body(self.source, "_applyAccountSnapshot")
         self.assertIn("terminalPeerLabel(snapshot)", apply_snapshot)
 
-    def test_ha_softphone_dnd_status_outweighs_terminal_history(self) -> None:
+    def test_browser_phone_dnd_status_outweighs_terminal_history(self) -> None:
         render = _method_body(self.source, "_render")
         idle_branch = render.split('case "idle":', 1)[1].split('case "calling":', 1)[0]
         self.assertLess(
-            idle_branch.index("this._softphoneDnd"),
+            idle_branch.index("this._accountDnd"),
             idle_branch.index("this._lastEndInfo"),
         )
         self.assertIn('statusText = "Do Not Disturb"', idle_branch)
         self.assertIn("Incoming calls to Home Assistant are declined.", idle_branch)
 
-    def test_ha_softphone_targets_come_from_shared_roster(self) -> None:
-        body = _method_body(self.source, "_softphoneTargets")
+    def test_browser_phone_targets_come_from_shared_roster(self) -> None:
+        body = _method_body(self.source, "_accountTargets")
         self.assertIn("this._rosterEntries", body)
         self.assertIn("this._targetFromRosterEntry(entry)", body)
         self.assertNotIn("filter", body)
         self.assertNotIn("_availableDevices", body)
 
-    def test_ha_softphone_uses_the_central_roster_for_dialing(self) -> None:
+    def test_browser_phone_uses_the_central_roster_for_dialing(self) -> None:
         load = _method_body(self.source, "_loadSharedRoster")
         self.assertIn("roster_json", load)
-        self.assertNotIn("softphone_targets_json", self.source)
+        self.assertNotIn("account_targets_json", self.source)
         self.assertNotIn("entry.address || entry.sip_uri", self.source)
         self.assertNotIn("_isCallableRosterEntry", self.source)
 
@@ -275,46 +274,46 @@ class FrontendCardContractTest(unittest.TestCase):
             load.index("JSON.parse(raw)"),
         )
 
-    def test_softphone_destination_options_are_not_rebuilt_on_call_state_renders(self) -> None:
-        render = _method_body(self.source, "_renderSoftphoneDestinationSelect")
-        self.assertIn("this._softphoneTargetOptionsKey === optionsKey", render)
+    def test_account_destination_options_are_not_rebuilt_on_call_state_renders(self) -> None:
+        render = _method_body(self.source, "_renderAccountDestinationSelect")
+        self.assertIn("this._accountTargetOptionsKey === optionsKey", render)
         self.assertLess(
-            render.index("this._softphoneTargetOptionsKey === optionsKey"),
+            render.index("this._accountTargetOptionsKey === optionsKey"),
             render.index("select.replaceChildren(...options)"),
         )
 
-    def test_ha_softphone_group_controls_are_dynamic_backend_state(self) -> None:
+    def test_browser_phone_group_controls_are_dynamic_backend_state(self) -> None:
         load = _method_body(self.source, "_loadSharedRoster")
         groups = _method_body(self.source, "_renderMembershipChoices")
         render = _method_body(self.source, "_render")
-        permission = _method_body(self.source, "_canConfigureHaSoftphone")
-        setter = _method_body(self.source, "async _setHaSoftphoneSettings")
+        permission = _method_body(self.source, "_canConfigureAccount")
+        setter = _method_body(self.source, "async _setAccountSettings")
         dnd = _method_body(self.source, "async _toggleDnd")
         self.assertIn("roster_json", load)
         self.assertIn("metadata.group_type", groups)
         self.assertIn('"voip_stack", "set_account_settings"', setter)
         self.assertIn('"voip_stack", "set_dnd"', dnd)
         self.assertNotIn('"voip_stack/set_account_settings"', self.source)
-        self.assertNotIn('"voip_stack/set_ha_softphone_dnd"', self.source)
+        self.assertNotIn('"voip_stack/set_dnd"', self.source)
         self.assertIn("...patch", setter)
-        self.assertNotIn("extension: this._softphoneExtension", setter)
-        self.assertIn('id = "ha-softphone-extension"', self.source)
+        self.assertNotIn("extension: this._accountExtension", setter)
+        self.assertIn('id = "sip-account-extension"', self.source)
         self.assertIn('type = "text"', self.source)
-        self.assertIn('buildMembershipControls("ha-softphone-ring-group", "Ring Group", translate)', self.source)
-        self.assertIn('buildMembershipControls("ha-softphone-conference-group", "Conference Group", translate)', self.source)
+        self.assertIn('buildMembershipControls("sip-account-ring-group", "Ring Group", translate)', self.source)
+        self.assertIn('buildMembershipControls("sip-account-conference-group", "Conference Group", translate)', self.source)
         self.assertNotIn("conferenceGroupInput", self.source)
         self.assertNotIn("_populateGroupSelect", self.source)
         self.assertNotIn("conference_manager", self.source)
         self.assertNotIn("_ringConference", self.source)
         self.assertIn("this._hass?.user?.is_admin === true", permission)
-        self.assertIn("this._canConfigureHaSoftphone()", render)
-        self.assertIn("if (!this._canConfigureHaSoftphone())", setter)
+        self.assertIn("this._canConfigureAccount()", render)
+        self.assertIn("if (!this._canConfigureAccount())", setter)
 
     def test_disabled_logical_phone_is_not_rendered_as_callable(self) -> None:
         render = _method_body(self.source, "_render")
-        self.assertIn("this._softphoneSnapshot?.enabled !== false", render)
+        self.assertIn("this._accountSnapshot?.enabled !== false", render)
         self.assertIn('statusText = "Phone unavailable"', render)
-        disabled = render.split("if (!softphoneEnabled)", 1)[1].split(
+        disabled = render.split("if (!accountEnabled)", 1)[1].split(
             "else if", 1
         )[0]
         self.assertNotIn("showCall = true", disabled)
@@ -345,8 +344,8 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertNotIn("this._conferenceRingSwitchEntityId", group_setter)
         self.assertIn("this._autoAnswerSwitchEntityId", auto_answer)
 
-    def test_ha_softphone_actions_target_only_the_ha_softphone(self) -> None:
-        service_scope = _method_body(self.source, "_softphoneServiceScope")
+    def test_browser_phone_actions_target_only_the_browser_phone(self) -> None:
+        service_scope = _method_body(self.source, "_accountServiceScope")
         self.assertIn("device_id: deviceId", service_scope)
         self.assertNotIn("{ endpoint_id:", service_scope)
 
@@ -360,18 +359,18 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertNotIn("this._sessionDeviceId()", answer)
 
         decline = _method_body(self.source, "async _decline")
-        ha_decline = decline.split("if (softphoneAction)", 1)[1].split("} else {", 1)[0]
-        self.assertIn('voipStackEngine.terminateSoftphoneCall("decline"', ha_decline)
-        self.assertIn("...this._softphoneServiceScope()", ha_decline)
+        ha_decline = decline.split("if (accountAction)", 1)[1].split("} else {", 1)[0]
+        self.assertIn('voipStackEngine.terminateAccountCall("decline"', ha_decline)
+        self.assertIn("...this._accountServiceScope()", ha_decline)
         self.assertIn("call_id: callId", ha_decline)
         self.assertNotIn("this._sessionDeviceId()", ha_decline)
 
         hangup = _method_body(self.source, "async _hangup")
-        softphone_hangup = hangup.split("if (wasSoftphone && callId)", 1)[1].split("} else if", 1)[0]
-        self.assertIn('voipStackEngine.terminateSoftphoneCall("hangup"', softphone_hangup)
-        self.assertIn("...this._softphoneServiceScope()", softphone_hangup)
-        self.assertIn("call_id: callId", softphone_hangup)
-        self.assertNotIn("this._sessionDeviceId()", softphone_hangup)
+        account_hangup = hangup.split("if (wasAccount && callId)", 1)[1].split("} else if", 1)[0]
+        self.assertIn('voipStackEngine.terminateAccountCall("hangup"', account_hangup)
+        self.assertIn("...this._accountServiceScope()", account_hangup)
+        self.assertIn("call_id: callId", account_hangup)
+        self.assertNotIn("this._sessionDeviceId()", account_hangup)
 
     def test_hangup_preempts_pending_outbound_start(self) -> None:
         render = _method_body(self.source, "_render")
@@ -392,13 +391,13 @@ class FrontendCardContractTest(unittest.TestCase):
         )
 
     def test_ha_terminal_reason_is_transient_and_deduplicated(self) -> None:
-        apply_snapshot = _method_body(self.source, "_applySoftphoneSnapshot")
+        apply_snapshot = _method_body(self.source, "_applyAccountSnapshot")
         render = _method_body(self.source, "_render")
 
-        self.assertIn("this._lastSoftphoneTerminalKey", apply_snapshot)
+        self.assertIn("this._lastAccountTerminalKey", apply_snapshot)
         self.assertIn("this._captureEndReason(", apply_snapshot)
-        self.assertIn("this._isHaSoftphoneMode() && this._lastEndInfo", render)
-        self.assertNotIn("this._softphoneSnapshot?.terminal_reason", render)
+        self.assertIn("this._isSipAccountMode() && this._lastEndInfo", render)
+        self.assertNotIn("this._accountSnapshot?.terminal_reason", render)
 
 
     def test_phonebook_is_an_internal_main_card_mode(self) -> None:
@@ -453,53 +452,53 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_esp_mirror_does_not_render_sip_rtp_counters(self) -> None:
         render = _method_body(self.source, "_render")
         stats_branch = render.split("// Stats line", 1)[1].split("// Error", 1)[0]
-        self.assertIn("this._isHaSoftphoneMode()", stats_branch)
+        self.assertIn("this._isSipAccountMode()", stats_branch)
         self.assertIn("voipStackEngine.statsText()", stats_branch)
         self.assertNotIn("voip_sip_snapshot", self.source)
         self.assertNotIn("rtp_tx_packets", self.source)
         self.assertNotIn("rtp_rx_packets", self.source)
 
-    def test_ha_softphone_in_call_state_attaches_browser_audio(self) -> None:
-        body = _method_body(self.source, "_onSoftphoneState")
-        self.assertIn("if (!this._applySoftphoneSnapshot(state, context)) return;", body)
-        self.assertIn("this._ensureHaSoftphoneAudioPath(state)", body)
+    def test_browser_phone_in_call_state_attaches_browser_audio(self) -> None:
+        body = _method_body(self.source, "_onAccountState")
+        self.assertIn("if (!this._applyAccountSnapshot(state, context)) return;", body)
+        self.assertIn("this._ensureBrowserAudioPath(state)", body)
 
-    def test_terminal_ha_softphone_event_cleanup_belongs_to_document_runtime(self) -> None:
+    def test_terminal_browser_phone_event_cleanup_belongs_to_document_runtime(self) -> None:
         cleanup = _method_body(self.source, "_cleanupAfterTerminalSession")
         owner = _method_body(ENGINE.read_text(), "async syncDocumentMedia")
         retire = _method_body(ENGINE.read_text(), "async _releaseTerminalMedia")
-        self.assertIn("this._ensureHaSoftphoneAudioPath(snapshot)", cleanup)
+        self.assertIn("this._ensureBrowserAudioPath(snapshot)", cleanup)
         self.assertNotIn("voipStackEngine.close", cleanup)
         self.assertIn("this._snapshotStore.endpoint(endpointId)", owner)
         bus = _method_body(ENGINE.read_text(), "_onBusEvent")
-        self.assertIn("this.readSoftphoneState(", bus)
+        self.assertIn("this.readAccountState(", bus)
         self.assertNotIn("this.close(", bus)
         self.assertNotIn("this.releaseLocalMedia(", bus)
-        self.assertNotIn("this.rememberSoftphoneState(", bus)
+        self.assertNotIn("this.rememberAccountState(", bus)
         self.assertIn("owned && owned !== callId", retire)
         self.assertIn("this._endpointId === endpointId && this._callId === callId", retire)
 
-    def test_deep_link_answer_handles_ha_softphone_session_ringing(self) -> None:
-        apply_snapshot = _method_body(self.source, "_applySoftphoneSnapshot")
+    def test_deep_link_answer_handles_browser_phone_session_ringing(self) -> None:
+        apply_snapshot = _method_body(self.source, "_applyAccountSnapshot")
         self.assertIn("this.consumePhoneAnswerLink()", apply_snapshot)
         consume = _method_body(self.source, "consumePhoneAnswerLink")
         self.assertIn("voipStackEngine.requestAnswerFromUrl()", consume)
 
         maybe_answer = _method_body(self.source, "_maybeAnswerFromUrl")
-        self.assertNotIn("if (this._isHaSoftphoneMode() ||", maybe_answer)
-        self.assertIn("if (!this._isHaSoftphoneMode()) return", maybe_answer)
+        self.assertNotIn("if (this._isSipAccountMode() ||", maybe_answer)
+        self.assertIn("if (!this._isSipAccountMode()) return", maybe_answer)
         self.assertIn("phoneCallPresentation", maybe_answer)
         self.assertIn("snap.call_id", maybe_answer)
         self.assertIn("callId: String(snap.call_id)", maybe_answer)
         self.assertIn("requirePersistentPermission: false", maybe_answer)
 
-    def test_softphone_actions_capture_call_identity_before_async_work(self) -> None:
+    def test_account_actions_capture_call_identity_before_async_work(self) -> None:
         answer = _method_body(self.source, "async _answer")
         coalesced = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "answer")
         operation = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
         self.assertLess(answer.index("const requestedSnapshot ="), answer.index("await "))
         self.assertLess(answer.index("const endpointId ="), answer.index("await "))
-        self.assertIn("coalesceSoftphoneAnswer(owner.endpoint_id, callId", coalesced)
+        self.assertIn("coalesceAccountAnswer(owner.endpoint_id, callId", coalesced)
         self.assertIn("state.generation === generation && state.dial_id === dialId", operation)
         self.assertNotIn("this.media.prepareCamera", operation)
         decline = _method_body(self.source, "async _decline")
@@ -510,9 +509,9 @@ class FrontendCardContractTest(unittest.TestCase):
             self.assertIn("expected_generation: generation", body)
             self.assertIn("const operationId = ++this._callOperationId", body)
         self.assertIn("this._sessionCallId() !== callId", decline)
-        self.assertIn('voipStackEngine.terminateSoftphoneCall("hangup"', hangup)
+        self.assertIn('voipStackEngine.terminateAccountCall("hangup"', hangup)
         self.assertLess(hangup.index("voipStackEngine.suspendVideoForHangup("),
-                        hangup.index("await voipStackEngine.terminateSoftphoneCall"))
+                        hangup.index("await voipStackEngine.terminateAccountCall"))
         self.assertNotIn('void voipStackEngine.close("hangup")', hangup)
         self.assertNotIn("_maybeAutoAnswer(", self.card_source)
         automatic = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "considerAutoAnswer")
@@ -522,7 +521,7 @@ class FrontendCardContractTest(unittest.TestCase):
     def _assert_outgoing_video_policy(self, start: str) -> None:
         self.assertIn("voipStackEngine.originatePhone", start)
         operation = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async originate")
-        self.assertIn("softphoneOutgoingVideoIntent(current, target,", operation)
+        self.assertIn("browserOutgoingVideoIntent(current, target,", operation)
         self.assertIn("this.media.cameraPreference", operation)
         self.assertNotIn("current.send_video", operation)
         self.assertIn("...videoIntent", operation)
@@ -531,7 +530,7 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_optional_camera_does_not_gate_shared_audio_admission(self) -> None:
         engine = ENGINE.read_text()
         answer = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
-        start = _method_body(self.source, "async _startHaSoftphoneCall")
+        start = _method_body(self.source, "async _startAccountCall")
         permission = _method_body(engine, "async prepareVideoCameraPermission")
         probe = _method_body(engine, "async _probeVideoCameraPermission")
         self.assertIn("current.video_camera_send_enabled", answer)
@@ -545,7 +544,7 @@ class FrontendCardContractTest(unittest.TestCase):
 
     def test_outbound_video_uses_standard_sdp_negotiation(self) -> None:
         target = _method_body(self.source, "_targetFromRosterEntry")
-        start = _method_body(self.source, "async _startHaSoftphoneCall")
+        start = _method_body(self.source, "async _startAccountCall")
 
         self.assertIn("targetFromRosterEntry(entry)", target)
         self._assert_outgoing_video_policy(start)
@@ -607,27 +606,27 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._deviceBindingsRetryTimer = setTimeout", scheduler)
         self.assertIn("this._isUnknownCommandError(err)", resolver)
         self.assertIn("clearTimeout(this._deviceBindingsRetryTimer)", disconnect)
-        softphone_state = _method_body(self.source, "async _loadSoftphoneState")
-        self.assertIn("const connection = this._hass.connection", softphone_state)
-        self.assertIn("!this._isHaSoftphoneMode()", softphone_state)
-        self.assertIn("this._hass?.connection !== connection", softphone_state)
+        account_state = _method_body(self.source, "async _loadAccountState")
+        self.assertIn("const connection = this._hass.connection", account_state)
+        self.assertIn("!this._isSipAccountMode()", account_state)
+        self.assertIn("this._hass?.connection !== connection", account_state)
 
     def test_detached_card_transfers_page_owned_media_without_reclaiming_ui(self) -> None:
-        controller = _method_body(self.source, "_isSoftphoneController")
+        controller = _method_body(self.source, "_isAccountController")
         config = _method_body(self.source, "setConfig")
         disconnect = _method_body(self.source, "disconnectedCallback")
         self.assertIn("this.isConnected", controller)
-        self.assertIn('oldMode === "ha_softphone" && newMode !== "ha_softphone"', config)
-        self.assertIn("voipStackEngine.releaseSoftphoneController(", config)
-        self.assertIn("const oldRuntimeKey = this._softphoneRuntimeKey()", config)
+        self.assertIn('oldMode === "sip_account" && newMode !== "sip_account"', config)
+        self.assertIn("voipStackEngine.releaseAccountController(", config)
+        self.assertIn("const oldRuntimeKey = this._accountRuntimeKey()", config)
         self.assertEqual(
-            config.count("releaseSoftphoneController(this, oldRuntimeKey)"),
+            config.count("releaseAccountController(this, oldRuntimeKey)"),
             2,
         )
         self.assertNotIn("oldEndpointId", config)
         self.assertIn("voipStackEngine.releaseVideoCanvas(this)", config)
-        self.assertIn("this._unsubSoftphoneState()", config)
-        start = _method_body(self.source, "async _startHaSoftphoneCall")
+        self.assertIn("this._unsubAccountState()", config)
+        start = _method_body(self.source, "async _startAccountCall")
         answer = _method_body(self.source, "async _answer")
         self.assertNotIn("this._callOperationId++", disconnect)
         self.assertIn("shouldAbort: () => operationId !== this._callOperationId", start)
@@ -637,8 +636,8 @@ class FrontendCardContractTest(unittest.TestCase):
         connected = _method_body(self.source, "connectedCallback")
         self.assertIn("this.isConnected", hass_setter)
         self.assertIn("this._subscribeBusEvents()", connected)
-        self.assertNotIn("this._loadSoftphoneState()", connected)
-        self.assertNotIn("this._loadSoftphoneState()", hass_setter)
+        self.assertNotIn("this._loadAccountState()", connected)
+        self.assertNotIn("this._loadAccountState()", hass_setter)
         self.assertIn("this._render()", connected)
 
     def test_active_panel_does_not_label_answering_as_in_call(self) -> None:
@@ -650,11 +649,11 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn('statusText = "Ending call..."', render)
 
     def test_anonymous_incoming_calls_ring_and_receive_only_autoanswer_needs_no_mic(self) -> None:
-        incoming = _method_body(self.source, "_isIncomingSoftphoneRing")
+        incoming = _method_body(self.source, "_isIncomingAccountRing")
         ringtone = _method_body(self.source, "_syncRingtoneRequest")
         answer = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async #answer")
         self.assertNotIn("_getCallerName", incoming)
-        self.assertIn("this._softphoneSnapshot?.call_id", incoming)
+        self.assertIn("this._accountSnapshot?.call_id", incoming)
         self.assertNotIn("!this._autoAnswer", ringtone)
         self.assertIn('needsMicrophone: ["sendonly", "sendrecv"].includes(direction)', answer)
         self.assertIn("if (browser)", answer)
@@ -674,7 +673,7 @@ class FrontendCardContractTest(unittest.TestCase):
             "ENGINE_TRANSITIONS",
             "startP2P",
             "answerEspCall",
-            "answerHaSoftphone",
+            "answerAccountCall",
             'this._setState("CALLING")',
             'this._setState("RINGING")',
             'type: "start"',
@@ -685,7 +684,7 @@ class FrontendCardContractTest(unittest.TestCase):
         ):
             self.assertNotIn(token, websocket_source if token.startswith("type:") else engine)
 
-    def test_ha_softphone_browser_audio_survives_hidden_tabs(self) -> None:
+    def test_browser_phone_browser_audio_survives_hidden_tabs(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
         self.assertNotIn("hidden_timeout", engine)
         self.assertNotIn('document.addEventListener("visibilitychange"', engine)
@@ -717,23 +716,23 @@ class FrontendCardContractTest(unittest.TestCase):
         monitor = _method_body(source, "_mirroredPhoneState")
         self.assertIn("voipStackEngine.phoneStateFor", monitor)
         self.assertIn(
-            "(!this._isHaSoftphoneMode() && this._mirroredConnectedPeer)",
+            "(!this._isSipAccountMode() && this._mirroredConnectedPeer)",
             source,
         )
 
-    def test_softphone_native_contact_popup_keeps_readable_system_contrast(self) -> None:
+    def test_account_native_contact_popup_keeps_readable_system_contrast(self) -> None:
         source = self.view_source
         self.assertIn(".destination-select option {", source)
         self.assertIn("color: CanvasText;", source)
         self.assertIn("background-color: Canvas;", source)
 
-    def test_editor_lists_mirrors_and_logical_softphones_and_cleans_retry_timer(self) -> None:
+    def test_editor_lists_mirrors_and_logical_accounts_and_cleans_retry_timer(self) -> None:
         editor = self.editor_source
         # Shared SIP accounts can back native ESP phones. The owner-approved
         # physical catalog selects mirrors independently of account capability.
         self.assertIn("Array.isArray(result.physical_devices)", editor)
         self.assertIn("this._physicalDevices.filter", editor)
-        self.assertIn("this._devices.filter(device => this._isSoftphoneDevice(device)", editor)
+        self.assertIn("this._devices.filter(device => this._isAccountDevice(device)", editor)
         self.assertNotIn("newConfig.endpoint_id = selected.endpoint_id", editor)
         self.assertIn("Preferred SIP account", editor)
         self.assertIn("normaliseCardConfig(config)", editor)
@@ -771,9 +770,9 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("hasLocalMedia(callId, endpointId", engine)
         self.assertIn("releaseLocalMedia(callId = \"\", endpointId", engine)
         self.assertIn("_cleanupAfterTerminalSession(snapshot)", self.source)
-        state_loader = _method_body(self.source, "async _loadSoftphoneState")
+        state_loader = _method_body(self.source, "async _loadAccountState")
         self.assertIn(
-            "this._ensureHaSoftphoneAudioPath(this._softphoneSnapshot || snapshot)",
+            "this._ensureBrowserAudioPath(this._accountSnapshot || snapshot)",
             state_loader,
         )
 
@@ -782,8 +781,8 @@ class FrontendCardContractTest(unittest.TestCase):
         for path in directory.glob("*.js"):
             source = path.read_text()
             with self.subTest(module=path.name):
-                for obsolete in ("_ownedSoftphoneCalls", "ownsSoftphoneSession(",
-                                 "claimSoftphoneSession(", "softphoneCallIdFor("):
+                for obsolete in ("_ownedAccountCalls", "ownsAccountSession(",
+                                 "claimAccountSession(", "accountCallIdFor("):
                     self.assertNotIn(obsolete, source)
                 if path != ENGINE:
                     self.assertNotIn("_localMediaResources", source)
@@ -792,9 +791,9 @@ class FrontendCardContractTest(unittest.TestCase):
         for forbidden in ("sessionStorage", "localStorage", "voip-stack-engine",
                           "WebSocket", "AudioContext", "getUserMedia"):
             self.assertNotIn(forbidden, reducer)
-        card_projection = _method_body(self.source, "_applySoftphoneSnapshot")
-        self.assertNotIn("rememberSoftphoneState", card_projection)
-        self.assertIn("voipStackEngine.softphoneStateFor", card_projection)
+        card_projection = _method_body(self.source, "_applyAccountSnapshot")
+        self.assertNotIn("rememberAccountState", card_projection)
+        self.assertIn("voipStackEngine.accountStateFor", card_projection)
         mirror_events = _method_body(self.source, "_onMirroredBridgeStateEvent")
         self.assertNotIn("this._mirroredCallId =", mirror_events)
         self.assertNotIn("this._mirroredCallGeneration =", mirror_events)

@@ -1,6 +1,6 @@
 {
-  "name": "ha-softphone-answer",
-  "description": "HA softphone answer must bind bidirectional audio before SIP 200 OK.",
+  "name": "browser-phone-answer",
+  "description": "SIP account browser client answer must bind bidirectional audio before SIP 200 OK.",
   "steps": [
     {
       "inject_event": {
@@ -12,7 +12,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "ringing",
           "caller": "Virtual S3"
         }
@@ -29,7 +29,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "in_call"
         },
         "audio": {

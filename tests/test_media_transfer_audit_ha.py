@@ -179,7 +179,7 @@ async def test_unlimited_ring_card_answer_without_websocket_resumes_original_cal
                     context=document_context(runtime.runtime, target.endpoint_id, target.endpoint_id + "-owner"))
             result = await asyncio.wait_for(transfer, 5)
             assert not result["success"]
-            assert session.live and session.owner == "ha_softphone"
+            assert session.live and session.owner == 'browser_phone'
             assert original.endpoint_id in session.endpoint_claims
             assert target.endpoint_id not in session.endpoint_claims
             assert runtime.calls.resource_for(session.call_id, "softphone_media") is descriptor

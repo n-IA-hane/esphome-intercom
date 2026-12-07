@@ -85,7 +85,7 @@ async def media_account(lab, hass_admin_user, tmp_path):
         peer_boundary, bootstrap_boundary = DocumentBoundary(), DocumentBoundary()
         call, peer, command = await begin_call(lab, endpoints[0], endpoints[1].name,
             documents[0], office_context, tasks, send_video=True, boundary=peer_boundary)
-        await until(lambda: lab.runtime.softphones.get("kitchen", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("kitchen", {}).get("state") == "ringing",
             command=command)
         bootstrap = await answer_call(lab, call, endpoints[1], documents[1], kitchen_context,
             tasks, send_video=True, boundary=bootstrap_boundary)
@@ -232,7 +232,7 @@ async def test_local_websocket_dtmf_keeps_current_parties_when_card_render_is_st
         await socket.send_json({"type": "audio_ready"})
         caller, callee = lab.call.caller, lab.call.callee
         assert caller and callee
-        lab.phones.runtime.softphones.setdefault("kitchen", {}).update(
+        lab.phones.runtime.browser_phone_states.setdefault("kitchen", {}).update(
             caller="Stale caller", callee="Stale callee")
         await socket.send_json({"type": "dtmf", "digit": "5"})
         event = await asyncio.wait_for(received, 1)

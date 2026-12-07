@@ -100,7 +100,7 @@ async def test_verified_static_phone_can_page_without_changing_autoanswer(queue_
 async def test_named_live_paging_preserves_group_display_and_caller_identity(queue_lab, group_name, tmp_path):
     from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group, paging_group_entries
     from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from custom_components.voip_stack.ha.web import audio_ws_view
     from custom_components.voip_stack.pbx.plan.directory import DirectoryService
@@ -135,8 +135,8 @@ async def test_named_live_paging_preserves_group_display_and_caller_identity(que
         progress = await client.invite(target="402", remote_host="127.0.0.1",
             remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3, audio_direction="sendonly")
         assert progress == "ringing"
-        await wait_until(lambda: bool(_ha_softphone_state(lab.hass, "bedroom0").get("call_id")))
-        offered = _ha_softphone_state(lab.hass, "bedroom0")
+        await wait_until(lambda: bool(_account_state(lab.hass, "bedroom0").get("call_id")))
+        offered = _account_state(lab.hass, "bedroom0")
         parent = lab.calls.get_session(client.dialog_ids.call_id)
         recipient = lab.calls.get_session(offered["call_id"])
         output = await _answer(lab, lab.runtime.endpoints.require("bedroom0"), recipient,

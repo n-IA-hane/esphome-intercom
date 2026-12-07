@@ -118,7 +118,7 @@ async def test_live_document_without_control_counts_but_protected_state_stays_de
         assert connection.events[-1][1]["lease_seconds"] == 60.0
         assert connection.events[-1][1]["renew_after"] == 20.0
         with pytest.raises(Unauthorized):
-            api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 2, "endpoint_id": "kitchen"})
+            api.websocket_subscribe_account_state(hass, connection, {"id": 2, "endpoint_id": "kitchen"})
         assert phones.runtime.browser_documents.count("kitchen") == 1
     finally:
         connection.subscriptions[1]()
@@ -134,7 +134,7 @@ async def test_aliases_and_multiple_views_do_not_multiply_contacts_or_own_lifeti
         assert not connection.errors
         assert phones.runtime.browser_documents.count("kitchen") == 1
         # A read subscription has no relationship with the contact's lease.
-        api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 3, "endpoint_id": "kitchen"})
+        api.websocket_subscribe_account_state(hass, connection, {"id": 3, "endpoint_id": "kitchen"})
         connection.subscriptions[3]()
         assert phones.runtime.browser_documents.count("kitchen") == 1
         connection.subscriptions[1]()
@@ -145,7 +145,7 @@ async def test_aliases_and_multiple_views_do_not_multiply_contacts_or_own_lifeti
         })
         assert connection.results[-1][1]["endpoint_ids"] == ("kitchen",)
         assert connection.results[-1][1]["renew_after"] == 20.0
-        state = browser_phone_projection._ha_softphone_state(hass, "kitchen")
+        state = browser_phone_projection._account_state(hass, "kitchen")
         assert state["connected_documents"] == 1 and "connected_cards" not in state
     finally:
         for unsubscribe in tuple(connection.subscriptions.values()):
@@ -193,7 +193,7 @@ async def test_saved_binding_and_media_resume_do_not_create_new_call_presence(ha
 
 async def test_state_subscription_rejects_conflicting_device_and_account(hass, phones):
     connection = Connection(control=True)
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {
+    api.websocket_subscribe_account_state(hass, connection, {
         "id": 1, "endpoint_id": "kitchen", "device_id": "office-device",
     })
     assert len(connection.errors) == 1 and connection.errors[0][:2] == (1, "unknown_endpoint")

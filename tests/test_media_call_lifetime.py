@@ -47,7 +47,7 @@ def media_call_lifetime(monkeypatch):
     dependencies = {
         "ha.runtime.entry": {"call_projection": lambda hass: hass.registry,
             "call_runtime_artifacts": lambda hass: hass.registry},
-        "ha.presentation.browser_phone_data": {"_ha_softphone_store": lambda hass, endpoint_id: hass.stores[endpoint_id]},
+        "ha.presentation.browser_phone_data": {"_browser_phone_store": lambda hass, endpoint_id: hass.stores[endpoint_id]},
     }
     for name, values in dependencies.items():
         dependency = ModuleType(f"{package_name}.{name}")
@@ -70,10 +70,10 @@ def _hass(module, *, state="in_call", call_id="call-1"):
     endpoints = module.endpoints_type()
     endpoints.register(module.phone_type(endpoint_id="default", name="Browser", kind="browser"))
     registry.bind_endpoint_registry(endpoints)
-    session = registry.upsert(call_id, state=state, owner="ha_softphone", endpoint_id="default",
+    session = registry.upsert(call_id, state=state, owner='browser_phone', endpoint_id="default",
         source_endpoint_id="default", direction="outgoing")
     registry.claim_endpoint(call_id, "default", role="source")
-    registry.observe_leg(call_id, "browser:default", kind=module.session_module.LegKind.BROWSER, role="ha_softphone", projects_account=True, state=state, endpoint_id="default")
+    registry.observe_leg(call_id, "browser:default", kind=module.session_module.LegKind.BROWSER, role='browser_phone', projects_account=True, state=state, endpoint_id="default")
     hass = SimpleNamespace(registry=registry, bus=_Bus(), stores={"default": {"call_id": call_id, "state": state}})
     return hass, registry, session
 
@@ -114,7 +114,7 @@ def test_sibling_leg_does_not_end_captured_participant(media_call_lifetime):
         registry.observe_leg(session.call_id, "sibling", kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", endpoint_id="sibling", state="ringing")
         registry.observe_leg(session.call_id, "sibling", kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", state="cancelled")
         assert not ended.is_set()
-        registry.observe_leg(session.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role="ha_softphone", state="cancelled")
+        registry.observe_leg(session.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role='browser_phone', state="cancelled")
         assert ended.is_set()
     finally:
         remove()
@@ -128,9 +128,9 @@ def test_listener_and_reconnect_are_bound_to_exact_generation(media_call_lifetim
         try:
             await registry.request_termination(session.call_id,
                 media_call_lifetime.session_module.TerminationIntent(media_call_lifetime.reason_type.LOCAL_HANGUP))
-            replacement = registry.upsert(session.call_id, state="in_call", owner="ha_softphone", endpoint_id="default")
+            replacement = registry.upsert(session.call_id, state="in_call", owner='browser_phone', endpoint_id="default")
             registry.claim_endpoint(replacement.call_id, "default", role="source")
-            registry.observe_leg(replacement.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id="default", state="in_call")
+            registry.observe_leg(replacement.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id="default", state="in_call")
             assert replacement.token != token and ended.is_set()
             stale, unsubscribe = media_call_lifetime.listen_for_media_call_end(
                 hass, replacement.call_id, "default", token=token)

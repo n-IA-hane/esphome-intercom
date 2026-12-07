@@ -140,7 +140,7 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
             await asyncio.wait_for(lab.phones[0].invited.wait(), .05)
         assert all(not peer.invites for peer in lab.phones)
         assert not any(event["event_type"] == "offer_started" for event in lab.queue_events)
-        assert lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") != "ringing"
+        assert lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") != "ringing"
 
         await agent_state(endpoint.endpoint_id, "available")
         assert any(event["event_type"] == "agent_state_changed"
@@ -172,7 +172,7 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
             await expect_caller_audio(lab, client, audio, 3210)
         else:
             async with asyncio.timeout(2):
-                await wait_until(lambda: lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") == "ringing")
+                await wait_until(lambda: lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") == "ringing")
             assert application.waiter is not None
             queue_owner = application.waiter
             answer = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {

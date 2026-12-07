@@ -330,10 +330,10 @@ async def test_pre74_native_repair_preserves_previous_login_references(hass, mon
     assert details.get("legacy")
     assert password not in str(details)
     result = await manager.async_configure(result["flow_id"], {
-        "name": "Home", "username": "ha-softphone", "extension": ""})
+        "name": "Home", "username": "browser-phone", "extension": ""})
     assert result["type"] == "create_entry", result
     assert entry.state is ConfigEntryState.LOADED and entry.minor_version == 7
-    assert account.data["username"] == "ha-softphone"
+    assert account.data["username"] == "browser-phone"
     assert account.data["password"] == password
     assert (account.subentry_id, devices.async_get(device.id).id,
             entities.async_get(entity.entity_id).id) == native_ids
@@ -341,11 +341,11 @@ async def test_pre74_native_repair_preserves_previous_login_references(hass, mon
     assert account.data["ha_bindings"] == [
         {"source": "migration", "reference": "legacy_ha_phone:" + old},
         {"source": "popup", "reference": "kept-popup"}]
-    assert entry.data["parking"]["return_destination"] == "ha-softphone"
+    assert entry.data["parking"]["return_destination"] == "browser-phone"
     assert "_migration_previous_username" not in account.data
     assert login not in entry.data.get("legacy_phone_references", {})
-    assert entry.data["external_call_blocked_endpoints"] == ["ha-softphone", "ha-softphone"]
-    assert account.data["call_policy"]["no_answer"]["target"] == "ha-softphone"
+    assert entry.data["external_call_blocked_endpoints"] == ["browser-phone", "browser-phone"]
+    assert account.data["call_policy"]["no_answer"]["target"] == "browser-phone"
     assert ir.async_get(hass).async_get_issue("voip_stack", issue_id) is None
     setup.assert_awaited_once_with(hass, entry)
 

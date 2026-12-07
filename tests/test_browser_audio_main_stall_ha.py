@@ -21,7 +21,7 @@ from tests.test_native_browser_authorization_chromium_ha import (
 from tests.test_sip_phone_transfers_ha import registered_phones as registered_phones, trunks as trunks
 from tests.test_browser_logical_availability_ha import resources
 from tests.support.native_authenticated_browser import NativeCard, native_browser_server
-from tools import ha_softphone_matrix
+from tools import browser_phone_matrix
 
 pytestmark = [pytest.mark.ha, pytest.mark.browser_real, pytest.mark.timeout(60)]
 
@@ -99,7 +99,7 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
     caplog.set_level('WARNING', logger='homeassistant.components.websocket_api.http.connection')
     runtime = native_local_accounts
     source = runtime.runtime.endpoints.require('Reception')
-    monkeypatch.setattr(ha_softphone_matrix, 'TEST_CAPTURE_DIR', tmp_path)
+    monkeypatch.setattr(browser_phone_matrix, 'TEST_CAPTURE_DIR', tmp_path)
     client = await native_browser_server(runtime, hass_client_no_auth)
     card = NativeCard()
     capture = None

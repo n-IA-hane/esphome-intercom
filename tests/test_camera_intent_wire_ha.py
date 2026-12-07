@@ -47,7 +47,7 @@ async def bootstrap_camera_phone_configuration(lab):
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, phone_subentries, phone_subentry_data, sync_registry_from_entry
     from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
     from custom_components.voip_stack.ha.configuration.store import config_entry
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_ha_softphone_store
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_browser_phone_store
 
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry,
@@ -73,19 +73,19 @@ async def bootstrap_camera_phone_configuration(lab):
     sync_registry_from_entry(lab.hass, entry)
     for username, subentry in saved:
         async_ensure_endpoint_device(lab.hass, entry, lab.runtime.endpoints.require(username), lab.runtime.endpoints)
-        await _async_load_ha_softphone_store(lab.hass, entry, endpoint_id=username,
+        await _async_load_browser_phone_store(lab.hass, entry, endpoint_id=username,
                                             endpoint_data=phone_subentry_data(subentry))
 
 
 def observe_camera_offers(monkeypatch, observations):
     """Record real admission and offer outcomes without replacing behavior."""
-    from custom_components.voip_stack.ha.services import softphone_video_intent
+    from custom_components.voip_stack.ha.services import browser_video_intent
     from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
     from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
     from custom_components.voip_stack.drivers.sip.sip_client_offers import SipLocalOffers
 
     prepare = SipLocalOffers.async_prepare_local_offer
-    apply = softphone_video_intent.async_apply_send_video_intent
+    apply = browser_video_intent.async_apply_send_video_intent
 
     async def observe_offer(client, **kwargs):
         outcome = await prepare(client, **kwargs)
@@ -110,7 +110,7 @@ def observe_camera_offers(monkeypatch, observations):
         return result
 
     monkeypatch.setattr(SipLocalOffers, "async_prepare_local_offer", observe_offer)
-    monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", observe_intent)
+    monkeypatch.setattr(browser_video_intent, "async_apply_send_video_intent", observe_intent)
 
 
 @pytest.mark.parametrize("initial_send", [False, True])
@@ -265,7 +265,7 @@ async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_gen
             client = sip_calls.sip_client_for(lab.calls, call_id)
             assert client.dialog is not None and client.dialog.local_video_direction == ("sendonly" if initial_send else "inactive")
             assert document_audio_port(find_document_participant(session, source.endpoint_id)) is document.media.frame_audio
-            from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+            from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
             from custom_components.voip_stack.ha.web.video_ws_view import _active_video_session
             effective = _active_video_session(lab.hass, source.endpoint_id,
                 document_id=document_id, call_id=session.call_id)
@@ -283,7 +283,7 @@ async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_gen
             # Generic account state has no client camera choice. The admitted
             # document retains the per-call intent proven by the real SIP offer.
             if cycle == 0:
-                assert _ha_softphone_state(lab.hass, source.endpoint_id)["send_video"] is False
+                assert _account_state(lab.hass, source.endpoint_id)["send_video"] is False
                 document_video = document_video_port(find_document_participant(session, source.endpoint_id))
                 assert bool(document_video and document_video.document_can_send) is initial_send
             assert client.dialog.send_format.sample_rate == 48000 and client.dialog.recv_format.sample_rate == 16000

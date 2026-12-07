@@ -184,7 +184,7 @@ async def test_dnd_fanout_builds_one_roster_and_one_selected_phone_per_client(ha
             connection.send_event = lambda identity, payload, rows=connection.messages: rows.append(deepcopy(payload))
             connection.send_error = lambda *args: pytest.fail(str(args))
             connections.append(connection)
-            api.websocket_subscribe_ha_softphone_state(hass, connection,
+            api.websocket_subscribe_account_state(hass, connection,
                 {"id": i + 1, "endpoint_id": "p000"})
         await hass.async_block_till_done()
         expected = [{**api._client_phone_state(hass, item, "p000"), "dnd": True} for item in connections]

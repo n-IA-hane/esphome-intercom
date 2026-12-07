@@ -46,11 +46,11 @@ from .service_endpoints import (
     browser_endpoint_name as _browser_endpoint_name,
 )
 from ..runtime.errors import service_error as _service_error
-from .softphone_commands import (
+from .browser_commands import (
     bind_service_call_controller as _bind_service_call_controller,
 )
 from ...core.task_cleanup import async_wait_for_cleanup
-from ..presentation.browser_phone_data import _ha_softphone_store
+from ..presentation.browser_phone_data import _browser_phone_store
 
 
 if TYPE_CHECKING:
@@ -138,7 +138,7 @@ async def _async_resolve_browser_call_route(
         )
     local_name = _browser_endpoint_name(hass, endpoint_id, browser_endpoint)
     source_device_id = str(getattr(browser_endpoint, "device_id", ""))
-    _ha_softphone_store(hass, endpoint_id)["device_id"] = source_device_id
+    _browser_phone_store(hass, endpoint_id)["device_id"] = source_device_id
     cfg = _get_transport_config(hass)
     from ..sip.trunk_selection import select_call_trunk
 

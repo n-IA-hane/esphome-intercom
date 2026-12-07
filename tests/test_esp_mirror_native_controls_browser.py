@@ -37,7 +37,7 @@ def test_shared_sip_account_mirror_calls_answers_and_hangs_up_on_its_esp(card_pa
         if(data.entity_id==='button.native_next')card._hass.states['sensor.native_destination'].state='Casa';
       };
       const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
-      for(const method of ['originatePhone','answerPhone','terminateSoftphoneCall']){
+      for(const method of ['originatePhone','answerPhone','terminateAccountCall']){
         engine[method]=async()=>{browserCommands++;throw Error('Mirror must not command a browser call')};
       }
       await card._findEntityIds();card._render();

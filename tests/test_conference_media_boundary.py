@@ -12,7 +12,7 @@ def test_conference_has_no_parallel_browser_audio_pipeline():
     websocket = (ROOT / "ha/web/audio_ws_view.py").read_text()
     for path in ROOT.rglob("*.py"):
         source = path.read_text()
-        for replaced in ("push_ha_audio", "conference_queue", "add_ha_softphone_leg"):
+        for replaced in ("push_ha_audio", "conference_queue", "add_browser_phone_leg"):
             assert replaced not in source, (path, replaced)
     assert "local_out" not in conference
     tree = ast.parse(conference)

@@ -173,7 +173,7 @@ class AccountIdentityMigrationPlan:
             # checks and the synchronous native/runtime commit below.
             registry.rekey_accounts(self.mapping, apply=False)
             runtime_before = (registry.endpoints, dict(registry.subentry_ids), set(registry.pending_removals),
-                              deepcopy(runtime.softphones), runtime.browser_documents.snapshot())
+                              deepcopy(runtime.browser_phone_states), runtime.browser_documents.snapshot())
         snapshots = [(row, dict(row.data), row.unique_id, row.title) for row, _data, _identity in self.subentries]
         old_devices = [(identity, devices.async_get(identity).identifiers, devices.async_get(identity).config_subentry_id)
                        for identity, _values in self.devices]
@@ -204,8 +204,8 @@ class AccountIdentityMigrationPlan:
             if registry is not None:
                 registry.subentry_ids = {phone_endpoint_id(row): row.subentry_id
                     for row in self.entry.subentries.values() if row.subentry_type == 'phone'}
-                runtime.softphones = {self.mapping.get(key, key): {**value, 'endpoint_id': self.mapping.get(key, key)}
-                                      for key, value in runtime.softphones.items()}
+                runtime.browser_phone_states = {self.mapping.get(key, key): {**value, 'endpoint_id': self.mapping.get(key, key)}
+                                      for key, value in runtime.browser_phone_states.items()}
                 runtime.browser_documents.rekey_accounts(self.mapping)
                 registry.rekey_accounts(self.mapping)
                 from .group_memberships import sync_group_membership_projection
@@ -243,7 +243,7 @@ class AccountIdentityMigrationPlan:
             restore(lambda: self.hass.config_entries.async_update_entry(self.entry, data=current[0], options=current[1]))
             if registry is not None:
                 def restore_runtime():
-                    endpoints, subentries, pending, softphones, presence = runtime_before
+                    endpoints, subentries, pending, browser_phone_states, presence = runtime_before
                     reverse = {self.mapping.get(endpoint.endpoint_id, endpoint.endpoint_id): endpoint.endpoint_id
                                for endpoint in endpoints}
                     registry.rekey_accounts(reverse)
@@ -252,7 +252,7 @@ class AccountIdentityMigrationPlan:
                     registry.subentry_ids = subentries
                     registry.pending_removals.clear()
                     registry.pending_removals.update(pending)
-                    runtime.softphones = softphones
+                    runtime.browser_phone_states = browser_phone_states
                     runtime.browser_documents.restore(presence)
                 restore(restore_runtime)
             if failures:
@@ -336,8 +336,8 @@ def account_identity_migration_plan(hass, entry, *, account_updates=None, stored
             raise PhoneIdentityConflict(entity.entity_id, 'the original Home Assistant account', LEGACY_DEFAULT_STATE_ID)
         mapping['default'] = target
     if 'default' in mapping:
-        from .const import HA_SOFTPHONE_DEVICE_ID
-        mapping[HA_SOFTPHONE_DEVICE_ID] = mapping['default']
+        from .const import LEGACY_INITIAL_ACCOUNT_DEVICE_ID
+        mapping[LEGACY_INITIAL_ACCOUNT_DEVICE_ID] = mapping['default']
     runtime = getattr(entry, 'runtime_data', None)
     if (runtime is not None and getattr(runtime, 'sip', None) is not None
             and any(str(getattr(session, 'phase', '')) != 'terminated'
@@ -346,7 +346,7 @@ def account_identity_migration_plan(hass, entry, *, account_updates=None, stored
     if runtime is not None and getattr(runtime, 'endpoints', None) is not None:
         runtime.endpoints.rekey_accounts(mapping, apply=False)
         runtime.browser_documents.rekey_accounts(mapping, apply=False)
-        for values in (runtime.softphones,):
+        for values in (runtime.browser_phone_states,):
             future = {}
             for old, value in values.items():
                 identity = account_reference(old, mapping)

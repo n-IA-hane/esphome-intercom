@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from ...core.legacy_identifiers import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 from .device_identifiers import device_identifier_values
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
@@ -15,7 +19,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
 
-LEGACY_DEFAULT_STATE_ID = "voip_stack_ha_softphone_call_state"
+LEGACY_DEFAULT_STATE_ID = LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID
 
 
 def planned_account_devices(

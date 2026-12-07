@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.voip_stack.ha.services import softphone_originate
+from custom_components.voip_stack.ha.services import browser_originate
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
@@ -54,7 +54,7 @@ async def test_hangup_settles_pending_transfer_websocket_response(
     documents = ("cancel-operator-owner", "cancel-target-owner")
     context = await register_documents(runtime, phones, hass_admin_user, documents)
     monkeypatch.setattr(
-        softphone_originate, "_resolve_target_device", AsyncMock(return_value=None)
+        browser_originate, "_resolve_target_device", AsyncMock(return_value=None)
     )
     tasks = []
     call_id = ""

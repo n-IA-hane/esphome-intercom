@@ -19,8 +19,8 @@ class EndpointKind(StrEnum):
     ESPHOME = "esphome"
 
     @property
-    def is_softphone(self) -> bool:
-        """Use the HA-owned signaling and authenticated WebSocket media path."""
+    def is_legacy_browser(self) -> bool:
+        """Identify the legacy browser-only account representation."""
         return self is EndpointKind.BROWSER
 
 

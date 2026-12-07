@@ -166,7 +166,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            device_id="ha-softphone",
+            device_id="browser-phone",
         )
         esp = PhoneEndpoint(
             "esphome:kitchen",
@@ -178,7 +178,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         endpoint_id, endpoint = self.module.service_browser_endpoint(
             self.hass,
-            _Call(device_id="ha-softphone"),
+            _Call(device_id="browser-phone"),
             strict=True,
         )
         self.assertEqual(endpoint_id, "default")
@@ -206,11 +206,11 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            device_id="ha-softphone",
+            device_id="browser-phone",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(browser)
 
-        for device_id in (None, "", "ha-softphone"):
+        for device_id in (None, "", "browser-phone"):
             endpoint_id, endpoint = self.module.service_browser_endpoint(
                 self.hass,
                 _Call(device_id=device_id),
@@ -243,7 +243,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            device_id="ha-softphone",
+            device_id="browser-phone",
         )
         account = PhoneEndpoint(
             "account:office",
@@ -331,7 +331,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         ):
             self.module.service_configured_endpoint(
                 self.hass,
-                _Call(device_id="ha-softphone"),
+                _Call(device_id="browser-phone"),
             )
         with self.assertRaisesRegex(
             ServiceValidationError,
@@ -348,13 +348,13 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            device_id="ha-softphone",
+            device_id="browser-phone",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(browser)
         self.assertEqual(
             self.module.service_configured_endpoint(
                 self.hass,
-                _Call(device_id="ha-softphone"),
+                _Call(device_id="browser-phone"),
             ),
             ("default", browser),
         )
@@ -412,7 +412,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            device_id="ha-softphone",
+            device_id="browser-phone",
         )
         device = {
             "device_id": "esp-device",

@@ -59,13 +59,13 @@ MEDIA_BOUNDARIES = {
         "Browser transport, camera consent and dialog-to-document adaptation": (
             "ha/web/audio_ws_view.py", "drivers/ws/audio_ws_frames.py", "ha/web/video_ws_view.py", "drivers/ws/video_ws_frames.py",
             "drivers/ws/video_ws_io.py", "drivers/ws/video_receive.py", "drivers/ws/video_receive_state.py", "drivers/ws/video_receive_generation.py",
-            "ha/services/softphone_video_intent.py",
+            "ha/services/browser_video_intent.py",
             "local_video_source.py", "ha/media/local_call_media.py",
             "browser_answer_media.py",
             "drivers/ws/browser_application_source.py", "drivers/ws/document_connections.py", "ha/media/document_sip_video.py",
         ),
         "Initial endpoint/answer adapters and replacement admission": (
-            "ha/services/softphone_originate.py", "ha/services/softphone_answer.py", "ha/automation/automation_originate.py",
+            "ha/services/browser_originate.py", "ha/services/browser_answer.py", "ha/automation/automation_originate.py",
             "ha/composition/routing/endpoint_dialing.py", "ha/composition/routing/endpoint_routing.py",
             "ha/composition/endpoint_runtime.py", "ha/composition/endpoint_call_routing.py", "drivers/sip/trunk_media.py",
             "inbound_routing/local.py", "ha/media/paging_sip.py",

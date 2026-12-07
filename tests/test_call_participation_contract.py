@@ -175,7 +175,7 @@ async def test_closed_history_and_control_observations_cannot_duplicate_or_reviv
     try:
         assert select_participant(session, endpoint_id="alice") is left.leg
         assert live_participants(session) == (left.leg, right.leg)
-        for owner in ("router", "ha_softphone"):
+        for owner in ("router", 'browser_phone'):
             registry.transition(session.call_id, owner=owner, state="ringing", endpoint_id="alice")
             assert session.legs == identities and left.leg.state == "calling"
             assert retired.phase is LegPhase.CLOSED and retired.state == "cancelled"

@@ -94,7 +94,7 @@ class FrameAudioWebSocketTest(unittest.IsolatedAsyncioTestCase):
     def create_call(self):
         call = self.registry.upsert("room-member", state="in_call", owner="conference")
         assert self.registry.claim_endpoint(call.call_id, "phone")
-        assert self.registry.observe_leg(call.call_id, "browser:phone", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        assert self.registry.observe_leg(call.call_id, "browser:phone", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             state="in_call", endpoint_id="phone")
         participant = find_document_participant(call, "phone")
         participant.media_client_id = "document"

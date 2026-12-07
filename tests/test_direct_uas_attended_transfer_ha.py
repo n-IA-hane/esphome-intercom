@@ -229,8 +229,8 @@ async def test_direct_uas_refer_routes_and_authorizes_owned_dialog(
     release_drain = asyncio.Event()
 
     async def answer(identity, device):
-        await until(lambda: state.runtime.softphones.get(identity, {}).get('state') == 'ringing')
-        call_id = state.runtime.softphones[identity]['call_id']
+        await until(lambda: state.runtime.browser_phone_states.get(identity, {}).get('state') == 'ringing')
+        call_id = state.runtime.browser_phone_states[identity]['call_id']
         document_id = document_identity(identity)
         command = asyncio.create_task(state.hass.services.async_call('voip_stack', 'answer', {
             'device_id': device, 'call_id': call_id, 'media_client_id': document_id,
@@ -260,7 +260,7 @@ async def test_direct_uas_refer_routes_and_authorizes_owned_dialog(
         await until(readiness.done)
         await readiness
         await command
-        await until(lambda: state.runtime.softphones[identity]['state'] == 'in_call')
+        await until(lambda: state.runtime.browser_phone_states[identity]['state'] == 'in_call')
         session = state.calls.get_session(call_id)
         retained[identity] = document_owners(state, session, identity)
         edges[identity] = document

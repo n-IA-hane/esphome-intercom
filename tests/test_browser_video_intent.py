@@ -29,7 +29,7 @@ def expected_video_formats(accepted):
 async def test_camera_between_conversation_commit_and_answer_completion(
         hass, socket_enabled, monkeypatch, enabled):
     from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
-    from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+    from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
 
     choice = initial_invites = None
 
@@ -363,10 +363,10 @@ async def test_late_camera_intent_never_publishes_to_stale_call(hass, socket_ena
                 replacement = ApplicationCallSource("replacement-call", "127.0.0.1", 42000,
                     contract.send_format, contract.recv_format)
                 with lab.registry.state_operation():
-                    lab.registry.upsert("replacement-call", owner="ha_softphone", state="in_call",
+                    lab.registry.upsert("replacement-call", owner='browser_phone', state="in_call",
                         endpoint_id="phone", source_endpoint_id="phone")
                     lab.registry.transfer_endpoint_claim(lab.call_id, "replacement-call", "phone")
-                    lab.registry.observe_leg("replacement-call", "browser:phone", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+                    lab.registry.observe_leg("replacement-call", "browser:phone", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                         endpoint_id="phone", state="in_call")
                     lab.registry.attach_media("replacement-call", {"endpoint_id": "phone", "invite": replacement})
             else:

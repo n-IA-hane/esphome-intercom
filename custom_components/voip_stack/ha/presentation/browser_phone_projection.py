@@ -40,12 +40,12 @@ from ..runtime.local_identity import home_phone_name as _ha_peer_name
 from .call_events import phone_projection_state as _phone_projection_state
 from .browser_phone_data import (
     _endpoint_store_id,
-    _ha_softphone_store,
+    _browser_phone_store,
     _endpoint_registry,
-    _ha_softphone_groups,
-    _ha_softphone_extension,
-    _ha_softphone_auto_answer,
-    _ha_softphone_dnd,
+    _account_groups,
+    _account_extension,
+    _account_auto_answer,
+    _account_dnd,
     _MEDIA_COUNTER_KEYS,
 )
 
@@ -54,7 +54,7 @@ def _runtime_counter(store: dict[str, Any], runtime: dict[str, Any], key: str) -
     del runtime
     store_value = int(store.get(key, 0) or 0)
     # Runtime totals aggregate every relay in the integration, so they cannot
-    # safely represent one HA softphone call even while its call-id is active.
+    # safely represent one Browser phone call even while its call-id is active.
     # Browser audio/video reporters persist call-scoped counters in ``store``;
     # aggregate relay counters remain available under debug topology maps.
     return store_value
@@ -281,14 +281,14 @@ def _account_shared_projection(hass, endpoint):
         return None
 
 
-def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
+def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
     from ..configuration.paging_config import paging_group_memberships
     from ..configuration.entry import config_entry
 
     entry = config_entry(hass)
     endpoint_id = _endpoint_store_id(endpoint_id)
     paging_groups = paging_group_memberships(entry).get(endpoint_id, []) if entry is not None else None
-    store = dict(_ha_softphone_store(hass, endpoint_id))
+    store = dict(_browser_phone_store(hass, endpoint_id))
     endpoint = _endpoint_registry(hass).get(endpoint_id)
     projection = _account_shared_projection(hass, endpoint)
     if projection is not None and projection["calls"]:
@@ -491,7 +491,7 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
             sorted(endpoint.capabilities) if endpoint is not None else ["audio", "dtmf"]
         ),
         "session_device_id": store.get("session_device_id", ""),
-        "dnd": _ha_softphone_dnd(hass, endpoint_id),
+        "dnd": _account_dnd(hass, endpoint_id),
         "voicemail": dict(store.get("voicemail") or {"enabled": False, "new": 0, "old": 0, "total": 0}),
         "parking": {"enabled": bool(parking.get("enabled")),
                     "unavailable_reason": parking.get("unavailable_reason", ""),
@@ -501,12 +501,12 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
         "recording": {"active": recording_active,
                       "finishing": recording is not None and recording.stopped.is_set(),
                       "owned": recording_active and recording.endpoint.endpoint_id == endpoint_id},
-        "extension": _ha_softphone_extension(hass, endpoint_id),
+        "extension": _account_extension(hass, endpoint_id),
         "queues": list(endpoint.queues) if endpoint is not None else [],
         **({"paging_groups": list(paging_groups)} if paging_groups is not None else {}),
         "queue_states": (entry_runtime.queues.phone_summary(endpoint_id)
                          if entry_runtime is not None and getattr(entry_runtime, "queues", None) is not None else []),
-        "groups": _ha_softphone_groups(hass, endpoint_id),
+        "groups": _account_groups(hass, endpoint_id),
         "busy": bool(store.get("session_device_id") and active_softphone),
         "state": view_state,
         "sip_state": _phone_projection_state(store.get("sip_state", view_state), direction),
@@ -554,7 +554,7 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
             "video_receive_format", store.get("video_format", "")
         ),
         "video_direction": store.get("video_direction", "inactive"),
-        "auto_answer": _ha_softphone_auto_answer(hass, endpoint_id),
+        "auto_answer": _account_auto_answer(hass, endpoint_id),
         "send_video": False,
         "video_camera_send_enabled": bool(
             transport_config.get(CONF_VIDEO_CAMERA_SEND, False)
@@ -609,12 +609,12 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
     }
 
 
-def _ha_softphone_device(
+def _account_device(
     hass: HomeAssistant,
     endpoint_id: str,
 ) -> dict[str, Any]:
     endpoint_id = _endpoint_store_id(endpoint_id)
-    state = _ha_softphone_state(hass, endpoint_id)
+    state = _account_state(hass, endpoint_id)
     return {
         "endpoint_id": endpoint_id,
         "endpoint_type": state.get("endpoint_type", EndpointKind.BROWSER.value),
@@ -629,19 +629,19 @@ def _ha_softphone_device(
         "capabilities": list(state.get("capabilities") or ()),
         "host": "",
         "sip_transport": "udp+tcp",
-        "softphone": True,
+        "browser_client": True,
         "ha_client_supported": True,
         "voicemail": dict(state.get("voicemail") or {}),
-        "ha_softphone": state,
+        'account_state': state,
     }
 
 
-def _ha_softphone_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
+def _account_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     registry = _endpoint_registry(hass)
     if registry is None:
         return []
     devices = [
-        _ha_softphone_device(hass, endpoint.endpoint_id)
+        _account_device(hass, endpoint.endpoint_id)
         for endpoint in registry.endpoints
         if endpoint.supports_ha_client
     ]

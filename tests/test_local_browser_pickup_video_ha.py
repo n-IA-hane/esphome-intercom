@@ -46,7 +46,7 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
 ):
     from aiohttp import WSMsgType
     from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
-    from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+    from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
     from custom_components.voip_stack.ha.web import audio_ws_view, video_ws_view
     from custom_components.voip_stack.core.media import audio_ws
 
@@ -115,7 +115,7 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
             'casa-camera-owner', context, tasks, send_video=True)
         call_id = session.call_id
         await command
-        await until(lambda: _ha_softphone_store(lab.hass, target.endpoint_id)['state'] == 'ringing')
+        await until(lambda: _browser_phone_store(lab.hass, target.endpoint_id)['state'] == 'ringing')
         caller_leg = find_document_participant(session, casa.endpoint_id)
         source_identity = (caller_leg, caller_leg.driver, document_audio_port(caller_leg), caller_leg.media)
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports
@@ -141,7 +141,7 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
             assert outcome != 'in_call'
             session = lab.calls.get_session(call_id)
             assert session.live and session.control.application is None and session.state == 'in_call'
-            assert _ha_softphone_store(lab.hass, target.endpoint_id)['state'] == 'in_call'
+            assert _browser_phone_store(lab.hass, target.endpoint_id)['state'] == 'in_call'
             assert lab.runtime.endpoints.get(casa.endpoint_id).active_call_id == call_id
             assert lab.runtime.endpoints.get(target.endpoint_id).active_call_id == call_id
             assert not lab.runtime.endpoints.get(picker_endpoint.endpoint_id).active_call_id

@@ -116,7 +116,7 @@ const connection = {
       const contact = request.endpoint_id || request.device_id ? state : preferredPhone;
       queueMicrotask(() => { if (entry.active) callback({endpoint_id: contact.endpoint_id, renew_after: 60}); });
     }
-    if (request.type === "voip_stack/subscribe_ha_softphone_state") {
+    if (request.type === "voip_stack/subscribe_account_state") {
       // Like the native subscription, resolve preferred once per stream.
       const snapshot = request.endpoint_id || request.device_id ? state : preferredPhone;
       entry.endpointId = snapshot.endpoint_id;
@@ -128,7 +128,7 @@ const connection = {
 const emit = snapshot => {
   state = { ...snapshot };
   for (const entry of [...listeners]) {
-    if (entry.active && entry.request.type === "voip_stack/subscribe_ha_softphone_state" &&
+    if (entry.active && entry.request.type === "voip_stack/subscribe_account_state" &&
         entry.endpointId === snapshot.endpoint_id) {
       entry.callback({ ...snapshot });
     }
@@ -172,7 +172,7 @@ const hass = {
   connection,
   async callWS(request) {
     requests.push(request);
-    if (request.type === "voip_stack/ha_softphone_state") {
+    if (request.type === "voip_stack/account_state") {
       assert.equal(request.media_client_id, engine.mediaClientId);
       queryCount++;
       if (queryCount === 1 && ["cancel_query", "queued_prepared", "late_query_reply", "scope_revoked"].includes(scenario)) {
@@ -227,14 +227,14 @@ if (["success_during_resume", "cancel_after_success", "cancel_terminal_after_suc
 const viewStates = [];
 const selector = scopeMode.startsWith("preferred") ? {}
   : scopeMode === "device" ? { device_id: device } : { endpoint_id: endpoint };
-const unsubscribe = engine.subscribeSoftphoneState(snapshot => viewStates.push(snapshot), selector);
+const unsubscribe = engine.subscribeAccountState(snapshot => viewStates.push(snapshot), selector);
 const phoneStreams = () => listeners.filter(entry => entry.active &&
-  entry.request.type === "voip_stack/subscribe_ha_softphone_state");
+  entry.request.type === "voip_stack/subscribe_account_state");
 await turn();
 if (scopeMode === "preferred") {
-  engine.rememberSoftphoneState({ ...otherPhone, kind: "closed", state: "unavailable" });
+  engine.rememberAccountState({ ...otherPhone, kind: "closed", state: "unavailable" });
 }
-if (scenario === "stale_replay") engine.rememberSoftphoneState(prepared);
+if (scenario === "stale_replay") engine.rememberAccountState(prepared);
 const intent = {};
 if (!answering && !pickingUp && !originating) assert.equal(engine.tryAcquireMediaIntent(endpoint, intent), true);
 const successScenarios = ["answer_ready", "answer_commit_progress", "pickup_ready", "ready", "duplicate", "queued_prepared", "success_during_resume", "cancel_after_success", "cancel_terminal_after_success",
@@ -255,11 +255,11 @@ if (successScenarios.includes(scenario)) readyAction = async socket => {
   service.resolve(serviceResponse(state));
 };
 const issue = () => answering
-  ? engine.answerPhone({endpoint_id: endpoint, device_id: device, softphone: true}, {...state})
-  : pickingUp ? engine.dashboardPickup({endpoint_id: endpoint, device_id: device, softphone: true},
+  ? engine.answerPhone({endpoint_id: endpoint, device_id: device, browser_client: true}, {...state})
+  : pickingUp ? engine.dashboardPickup({endpoint_id: endpoint, device_id: device, browser_client: true},
       {device_id: "target-device"}, {pickup_available: true, id: callId, generation: 7, leg_id: "ringing-leg"})
-  : originating ? engine.originatePhone({endpoint_id: endpoint, device_id: device, softphone: true}, "701")
-  : engine.startHaSoftphone("701", { endpoint_id: endpoint, device_id: device }, { shouldAbort: () => aborted });
+  : originating ? engine.originatePhone({endpoint_id: endpoint, device_id: device, browser_client: true}, "701")
+  : engine.startAccountCall("701", { endpoint_id: endpoint, device_id: device }, { shouldAbort: () => aborted });
 const first = issue();
 const operation = coalesced ? Promise.all([first, issue()]).then(([one, two]) => {
   assert.equal(one.call_id, two.call_id, "Identical intentions join the same server reply");
@@ -484,7 +484,7 @@ if (scopeMode && scenario !== "scope_revoked") assert.ok(phoneStreams().length >
 engine._resetBrowserTerminals();
 engine._documentContacts.dispose();
 documentLifecycle.dispatchEvent(new Event("pagehide"));
-engine._releaseUnusedSoftphoneScopes();
+engine._releaseUnusedAccountScopes();
 assert.equal(phoneStreams().length, 0, "Document disposal releases its streams");
 console.log(JSON.stringify({ scenario, events, queries: queryCount,
   mediaSockets: sockets.length, PCM_bytes: pcmBytes, stoppedTracks: tracks.length,

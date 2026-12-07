@@ -1,4 +1,4 @@
-"""Browser video WebSocket for the HA SIP softphone."""
+"""Browser video WebSocket for the browser phone."""
 
 from __future__ import annotations
 
@@ -173,7 +173,7 @@ class VoipVideoWebSocketView(HomeAssistantView):
             active_session_resolver=lambda hass, endpoint_id: _active_video_session(
                 hass, endpoint_id, document_id=str(request.query.get("client_id") or ""),
                 call_id=str(request.query.get("call_id") or "")),
-            missing_dialog_text="HA softphone has no matching video dialog",
+            missing_dialog_text="Browser phone has no matching video dialog",
         )
         context = prepared.context
         hass: HomeAssistant = context.hass
@@ -227,7 +227,7 @@ class VoipVideoWebSocketView(HomeAssistantView):
                 )
         except WebSocketOwnerBusyError as err:
             raise web.HTTPConflict(
-                text="HA softphone video is already attached"
+                text="Browser phone video is already attached"
             ) from err
         return claimed.websocket
 
@@ -638,7 +638,7 @@ def _observe_nonfatal_video_task(
         return
     counters[counter] += 1
     _LOGGER.warning(
-        "HA softphone non-fatal video task stopped call_id=%s task=%s error=%s",
+        "Browser phone non-fatal video task stopped call_id=%s task=%s error=%s",
         session.call_id,
         task.get_name(),
         error,
@@ -698,7 +698,7 @@ async def _run_video_session(
     except (OSError, RuntimeError, ValueError) as err:
         detach_video_consumer(session)
         _LOGGER.warning(
-            "HA softphone video websocket rejected call_id=%s local_rtp=%s: %s",
+            "Browser phone video websocket rejected call_id=%s local_rtp=%s: %s",
             session.call_id,
             session.local_rtp_port,
             err,
@@ -880,7 +880,7 @@ async def _run_video_session(
     active_key = (session.call_id, endpoint_id)
     active_sessions[active_key] = session
     _LOGGER.info(
-        "HA softphone video websocket attached call_id=%s local_rtp=%s remote=%s:%s format=%s direction=%s",
+        "Browser phone video websocket attached call_id=%s local_rtp=%s remote=%s:%s format=%s direction=%s",
         session.call_id,
         session.local_rtp_port,
         session.remote_rtp_host,
@@ -997,7 +997,7 @@ async def _run_video_session(
                     # Each converter finishes its own cleanup before raising.
                     caller_cancelled = True
                 except Exception:
-                    _LOGGER.exception("HA softphone video transcoder cleanup failed call_id=%s",
+                    _LOGGER.exception("Browser phone video transcoder cleanup failed call_id=%s",
                         session.call_id)
         finally:
             counters["video_rtp_dropped_packets"] = protocol.dropped_packets + int(
@@ -1011,7 +1011,7 @@ async def _run_video_session(
             )
             store_counters(force=True)
             _LOGGER.info(
-                "HA softphone video websocket detached call_id=%s counters=%s",
+                "Browser phone video websocket detached call_id=%s counters=%s",
                 session.call_id,
                 counters,
             )

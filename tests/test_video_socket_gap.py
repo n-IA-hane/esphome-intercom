@@ -76,7 +76,7 @@ async def test_sps_pps_sent_in_websocket_gap_survive_to_next_reader(
         video_rtcp_socket=control,
     )
     registry = CallRegistry(allow_dark_sessions=True)
-    registry.upsert("gap-call", state="in_call", owner="ha_softphone")
+    registry.upsert("gap-call", state="in_call", owner='browser_phone')
     sip_calls.attach_sip_client(registry, "gap-call", "gap-call", client, state="in_call")
     media = BrowserMediaRuntime()
     store = {"call_id": "gap-call"}
@@ -257,7 +257,7 @@ async def test_video_websocket_uses_the_canonical_stream(monkeypatch, socket_ena
     client = SipCallClient(local_ip="127.0.0.1", local_name="owned", call_id="owned-dialog",
         local_sip_port=5060, local_rtp_port=0, video_rtp_socket=original, video_rtcp_socket=control)
     registry = CallRegistry(allow_dark_sessions=True)
-    registry.upsert("owned-dialog", state="in_call", owner="ha_softphone")
+    registry.upsert("owned-dialog", state="in_call", owner='browser_phone')
     sip_calls.attach_sip_client(registry, "owned-dialog", "owned-dialog", client, state="in_call")
     descriptor = {"video_rtp_socket": original, "video_rtcp_socket": control,
         "local_video_rtp_port": original.getsockname()[1]}

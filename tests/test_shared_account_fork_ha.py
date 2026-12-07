@@ -20,7 +20,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.pbx.call.phases import LegKind, LegPhase
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.ha.configuration.store import config_entry
-from tools.ha_softphone_matrix import BareSip
+from tools.browser_phone_matrix import BareSip
 from .test_canonical_account_calls_ha import (
     canonical_browser as canonical_browser, logical_browser as logical_browser,
     registered_phones as registered_phones, trunks as trunks, lab as lab,
@@ -49,7 +49,7 @@ async def document_answer(lab, call_id):
 
 
 async def document_snapshot(lab, client):
-    state, _ = await ws_request(client, "voip_stack/ha_softphone_state",
+    state, _ = await ws_request(client, "voip_stack/account_state",
         endpoint_id=lab.browser_endpoint_id, media_client_id="shared-account-card")
     return state
 

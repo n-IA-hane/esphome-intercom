@@ -470,7 +470,7 @@ class BrowserVideoSender:
                     browser_tx_drop_logs += 1
                     if browser_tx_drop_logs & (browser_tx_drop_logs - 1) == 0:
                         _LOGGER.debug(
-                            "HA softphone browser video TX drops=%s latest=%s",
+                            "Browser phone browser video TX drops=%s latest=%s",
                             browser_tx_drop_logs,
                             err,
                         )

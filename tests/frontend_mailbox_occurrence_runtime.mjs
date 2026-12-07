@@ -96,7 +96,7 @@ installAudioWorkerPlatform();
 
 const {voipStackEngine: engine} = await import("../custom_components/voip_stack/frontend/voip-stack-engine.js?v=dev");
 await import("../custom_components/voip_stack/frontend/voip-stack-card.js?v=dev");
-const owner = {endpoint_id: "mailbox-account", device_id: "mailbox-device", softphone: true};
+const owner = {endpoint_id: "mailbox-account", device_id: "mailbox-device", browser_client: true};
 let state = {...owner, state: "in_call", call_id: "mailbox-call", generation: 7,
   sequence: 1, revision: 1, can_control: true, can_attach_media: true,
   media_owner: "self", enabled: true, capabilities: ["audio"]};
@@ -108,7 +108,7 @@ class Connection extends EventTarget {
   async subscribeMessage(callback, request) {
     const subscription = {callback, request, active: true};
     subscriptions.push(subscription);
-    if (request.type === "voip_stack/subscribe_ha_softphone_state") {
+    if (request.type === "voip_stack/subscribe_account_state") {
       queueMicrotask(() => { if (subscription.active) callback({...state}); });
     }
     return () => { subscription.active = false; };
@@ -123,14 +123,14 @@ const connection = new Connection();
 const push = patch => {
   state = {...state, ...patch, sequence: state.sequence + 1, revision: state.revision + 1};
   for (const subscription of subscriptions) {
-    if (subscription.active && subscription.request.type === "voip_stack/subscribe_ha_softphone_state") {
+    if (subscription.active && subscription.request.type === "voip_stack/subscribe_account_state") {
       subscription.callback({...state});
     }
   }
 };
 const hass = {connection, async callWS(request) {
   if (request.type === "auth/sign_path") return {path: request.path};
-  if (request.type === "voip_stack/ha_softphone_state") return {...state};
+  if (request.type === "voip_stack/account_state") return {...state};
   assert.equal(request.type, "voip_stack/voicemail/list");
   if (!request.call_id) return {messages: [], total: 0};
   assert.equal(request.call_id, "mailbox-call");
@@ -144,12 +144,12 @@ const hass = {connection, async callWS(request) {
 }};
 engine.configure(hass);
 const card = new (customElements.get("voip-stack-card"))();
-card.config = {mode: "ha_softphone", device_id: owner.device_id};
+card.config = {mode: "sip_account", device_id: owner.device_id};
 card._hass = hass;
 // This test observes commands/resources, not DOM geometry or formatting.
 card._render = () => {};
 card._renderMailbox = () => {};
-const release = engine.subscribeSoftphoneState(snapshot => card._applySoftphoneSnapshot(snapshot), owner);
+const release = engine.subscribeAccountState(snapshot => card._applyAccountSnapshot(snapshot), owner);
 await until(() => engine._audioSession.ready && engine._callGeneration === 7);
 await flushAudioWorker();
 const first = {socket: sockets.at(-1), track: tracks.at(-1), context: contexts.at(-1)};
@@ -200,8 +200,8 @@ if (obsolete) {
   assert.equal(successor.track.stops, 0);
   assert.equal(successor.context.state, "running");
   assert.equal(engine._callGeneration, 8);
-  assert.equal(card._softphoneSnapshot.generation, 8);
-  assert.equal(card._softphoneSnapshot.state, "in_call");
+  assert.equal(card._accountSnapshot.generation, 8);
+  assert.equal(card._accountSnapshot.state, "in_call");
   assert.equal(card._errorMsg, "", "An obsolete failure must not overwrite the current view");
 } else if (remove || scenario.includes("failure")) {
   assert.equal(services.length, 1);

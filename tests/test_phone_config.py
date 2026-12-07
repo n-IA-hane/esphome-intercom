@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+)
+
 import importlib.util
 from dataclasses import field, make_dataclass
 from itertools import count
@@ -157,7 +161,7 @@ def test_configured_enable_cycle_preserves_policy_and_call_identity(document_cou
     entry = types.SimpleNamespace(
         data={}, options={}, subentries={"phone": subentry},
         runtime_data=types.SimpleNamespace(
-            browser_documents=_documents({"stable": document_count}), softphones={},
+            browser_documents=_documents({"stable": document_count}), browser_phone_states={},
         ),
     )
     hass = types.SimpleNamespace(data={"voip_stack": {}})
@@ -226,7 +230,7 @@ def _bind_runtime(hass, entry, registry) -> None:
         transport_config={}, assist_config={}, trunk_config={},
         endpoints=registry, phones=None,
         browser_documents=previous.browser_documents if previous is not None else _documents(),
-        softphones=previous.softphones if previous is not None else {},
+        browser_phone_states=previous.browser_phone_states if previous is not None else {},
     )
     hass.config_entries = types.SimpleNamespace(async_entries=lambda _domain: [entry])
 
@@ -279,7 +283,7 @@ def test_legacy_store_fills_only_settings_missing_from_entry_options() -> None:
     }
     overrides = phone_config.legacy_default_phone_overrides(
         raw,
-        options={"ha_softphone_extension": "999"},
+        options={LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY: "999"},
     )
 
     assert phone_config.CONF_PHONE_EXTENSION not in overrides
@@ -403,7 +407,7 @@ def test_deferred_browser_removal_clears_presence_after_terminal_call() -> None:
         subentries={subentry.subentry_id: subentry},
         runtime_data=types.SimpleNamespace(
             browser_documents=presence,
-            softphones=stores,
+            browser_phone_states=stores,
         ),
     )
     hass = types.SimpleNamespace(
@@ -446,7 +450,7 @@ def test_idle_browser_removal_immediately_forgets_runtime_store() -> None:
         subentries={subentry.subentry_id: subentry},
         runtime_data=types.SimpleNamespace(
             browser_documents=_documents(),
-            softphones=stores,
+            browser_phone_states=stores,
         ),
     )
     hass = types.SimpleNamespace(data={"voip_stack": {}})
@@ -521,7 +525,7 @@ def test_sip_account_services_share_contact_assist_and_group_namespace() -> None
     "ha_phone_" + "x" * 48, "ha_phone_" + "x" * 48 + "_10", "custom-login",
 ])
 def test_browser_conversion_keeps_saved_logins_even_when_they_match_retired_generators(username):
-    assert phone_config._browser_account_username({
+    assert phone_config._initial_account_username({
         "name": "Casa", "endpoint_id": "browser:legacy", "username": username,
         "ha_bindings": [{"source": "migration", "reference": "legacy_ha_phone:browser:legacy"}],
     }) == username
@@ -529,4 +533,4 @@ def test_browser_conversion_keeps_saved_logins_even_when_they_match_retired_gene
 
 @pytest.mark.parametrize("username", ["", None, "   "])
 def test_browser_conversion_derives_only_an_absent_login_from_the_name(username):
-    assert phone_config._browser_account_username({"name": "Piano Terra", "username": username}) == "Piano Terra"
+    assert phone_config._initial_account_username({"name": "Piano Terra", "username": username}) == "Piano Terra"

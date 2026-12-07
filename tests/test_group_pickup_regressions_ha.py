@@ -357,7 +357,7 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
     trunks, monkeypatch, failure, existing_leg, hass_admin_user
 ):
     from custom_components.voip_stack.ha.media import pickup_offers
-    from custom_components.voip_stack.ha.services.softphone_commands import bind_service_call_controller
+    from custom_components.voip_stack.ha.services.browser_commands import bind_service_call_controller
     from custom_components.voip_stack.pbx.call.session import SessionHandoff
     from custom_components.voip_stack.pbx.dial.dial_fork import LegCloseMode
     from custom_components.voip_stack.pbx.call.activity import CallActivityKind
@@ -377,7 +377,7 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
             # document offer. Its identity must survive a later failed pickup.
             with runtime.calls.state_operation():
                 runtime.calls.observe_leg(session.call_id, "browser:" + c.endpoint_id,
-                    kind=LegKind.BROWSER, role="ha_softphone", endpoint_id=c.endpoint_id, state="cancelled")
+                    kind=LegKind.BROWSER, role='browser_phone', endpoint_id=c.endpoint_id, state="cancelled")
                 prior_leg = session.legs["browser:" + c.endpoint_id]
                 previous_candidate = BrowserLeg(c.name, c.endpoint_id, c.name, c.device_id,
                     media_client_id="retired-picker-document")
@@ -496,7 +496,7 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
                         session.update_participants(ring_endpoint_ids=(
                             *session.participants.ring_endpoint_ids, d.endpoint_id))
                         runtime.calls.observe_leg(session.call_id, "browser:" + d.endpoint_id,
-                            kind=LegKind.BROWSER, role="ha_softphone", endpoint_id=d.endpoint_id,
+                            kind=LegKind.BROWSER, role='browser_phone', endpoint_id=d.endpoint_id,
                             state="ringing", generation=session.generation)
                         bind_service_call_controller(runtime.calls, session.call_id,
                             d_call, endpoint_id=d.endpoint_id)

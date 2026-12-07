@@ -30,11 +30,11 @@ def test_removed_esp_assignment_can_select_every_native_phone_and_keep_account_m
     ]
     accounts = [
         {"device_id": row["account_device_id"], "endpoint_id": row["endpoint_id"],
-         "endpoint_type": "sip_account", "softphone": True, "ha_client_supported": True,
+         "endpoint_type": "sip_account", "browser_client": True, "ha_client_supported": True,
          "name": row["name"], "can_control": True}
         for row in physical
     ] + [{"device_id": "account-sip", "endpoint_id": "desk-account",
-          "endpoint_type": "sip_account", "softphone": True, "ha_client_supported": True,
+          "endpoint_type": "sip_account", "browser_client": True, "ha_client_supported": True,
           "name": "Desk SIP", "can_control": True}]
     payload = {"devices": accounts, "physical_devices": physical}
     if legacy:
@@ -116,7 +116,7 @@ def test_removed_esp_assignment_can_select_every_native_phone_and_keep_account_m
             assert picker.input_value() == "physical-headless"
             picker.select_option("physical-screen")
             assert page.evaluate("changes.at(-1).device_id") == "physical-screen"
-            page.get_by_label("Card Mode", exact=True).select_option("ha_softphone")
+            page.get_by_label("Card Mode", exact=True).select_option("sip_account")
             accounts_picker = page.get_by_label("SIP account", exact=True)
             assert set(accounts_picker.locator("option").evaluate_all("nodes=>nodes.map(node=>node.value)")) == {
                 "", "account-headless", "account-screen", "account-sip",

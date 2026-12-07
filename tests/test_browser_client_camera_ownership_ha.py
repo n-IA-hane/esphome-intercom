@@ -36,8 +36,8 @@ async def test_two_ws_clients_keep_document_camera_independent_of_legacy_account
             "name": endpoint.name, "username": endpoint.endpoint_id, "password": "fixture-kept-password",
             "video_enabled": True, "send_video": legacy_camera})
     hass.config_entries.async_add_subentry(entry, row)
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_ha_softphone_store
-    await _async_load_ha_softphone_store(hass, entry, endpoint_id=endpoint.endpoint_id, endpoint_data=dict(row.data))
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_browser_phone_store
+    await _async_load_browser_phone_store(hass, entry, endpoint_id=endpoint.endpoint_id, endpoint_data=dict(row.data))
     before = deepcopy(dict(row.data))
     await register_native_services(hass)
     from homeassistant.setup import async_setup_component
@@ -54,7 +54,7 @@ async def test_two_ws_clients_keep_document_camera_independent_of_legacy_account
     async def snapshots():
         result = []
         for client, document in zip(clients, (state.document_id, "another-browser-card"), strict=True):
-            snapshot, _ = await ws_request(client, "voip_stack/ha_softphone_state",
+            snapshot, _ = await ws_request(client, "voip_stack/account_state",
                 endpoint_id=endpoint.endpoint_id, media_client_id=document)
             result.append(snapshot)
         return result
@@ -87,11 +87,11 @@ async def test_idle_compatibility_camera_action_never_writes_account_default(pho
     lab = phone_lab
     row = await account(lab, "desk", "desk", "301", send_video=not choice)
     from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     before = deepcopy(dict(row.data))
     with pytest.raises(ServiceValidationError, match="active browser client"):
         await async_set_account_settings(lab.hass, endpoint_id="desk", send_video=choice,
             media_client_id="idle-browser", auto_answer=True)
     assert dict(row.data) == before
-    assert _ha_softphone_state(lab.hass, "desk")["send_video"] is False
+    assert _account_state(lab.hass, "desk")["send_video"] is False

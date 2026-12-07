@@ -101,7 +101,7 @@ def sync_group_membership_projection(hass, entry):
             update["conference_group"] = conference_membership_text(endpoint.conference_group, fields.conference_groups)
         if any(getattr(endpoint, key) != value for key, value in update.items()):
             runtime.endpoints.update(endpoint.endpoint_id, **update)
-        store = runtime.softphones.get(endpoint.endpoint_id)
+        store = runtime.browser_phone_states.get(endpoint.endpoint_id)
         if store is not None:
             store["queues"] = list(queues)
             store.setdefault("groups", {})["ring_group"] = ring_group

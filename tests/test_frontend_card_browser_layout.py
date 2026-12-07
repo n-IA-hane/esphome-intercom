@@ -93,10 +93,10 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
                   e.addEventListener('audio-level', event => audioEvents.push(event.detail));
                   const c = window.card = document.createElement('voip-stack-card');
                   c.style.cssText='width:360px;height:360px;display:block';
-                  c.config={mode:'ha_softphone',device_id:'desk-device',name:'Desk'};
+                  c.config={mode:'sip_account',device_id:'desk-device',name:'Desk'};
                   c._activeDeviceInfo={device_id:'desk-device',endpoint_id:'desk',name:'Desk'};
-                  c._softphoneStateLoaded=true;
-                  c._softphoneSnapshot={state:'in_call',enabled:true,available:true,
+                  c._accountStateLoaded=true;
+                  c._accountSnapshot={state:'in_call',enabled:true,available:true,
                     endpoint_id:'desk',call_id:'pcm-call',device_id:'desk-device',media_owner:'other'};
                   c._hass={language:'en',user:{is_admin:true},config:{location_name:'Home'},states:{}};
                   document.body.append(c);
@@ -186,7 +186,7 @@ def test_received_pcm_visibly_changes_hangup_without_moving_controls(video, tmp_
 
 
 @pytest.mark.skipif(shutil.which("chromium") is None, reason="Chromium is unavailable")
-@pytest.mark.parametrize("mode", ["ha_softphone", "esp_mirror", "ha_transfer"])
+@pytest.mark.parametrize("mode", ["sip_account", "esp_mirror", "ha_transfer"])
 @pytest.mark.parametrize("initial_keypad", [False, True])
 def test_contacts_keypad_navigation_leaves_options(mode, initial_keypad, tmp_path):
     """Issue 142: a changed toggle label must match the visible panel."""
@@ -212,9 +212,9 @@ def test_contacts_keypad_navigation_leaves_options(mode, initial_keypad, tmp_pat
                 const transfer=mode==='ha_transfer';
                 const card=document.createElement('voip-stack-card');window.card=card;
                 card.style.cssText='display:block;width:360px';
-                card.config={mode:transfer?'ha_softphone':mode,device_id:'desk-device',name:'Desk'};
+                card.config={mode:transfer?'sip_account':mode,device_id:'desk-device',name:'Desk'};
                 card._activeDeviceInfo={device_id:'desk-device',endpoint_id:'desk',name:'Desk'};
-                card._softphoneSnapshot={state:transfer?'in_call':'idle',enabled:true,
+                card._accountSnapshot={state:transfer?'in_call':'idle',enabled:true,
                     call_id:transfer?'current-call':'',device_id:'desk-device'};
                 if(transfer)card._transferDraft={callId:'current-call',keypad:false,manual:''};
                 card._startCallService='call';
@@ -614,7 +614,7 @@ def test_esp_mirror_keeps_call_status_without_duplicate_activity(
             assert page.evaluate("card._els.statusText.textContent") == "Kitchen is ringing..."
             assert page.evaluate("rows()") == ["Office: Ringing"]
             assert page.evaluate("card._els.parkingNotice.textContent") == "Parked in slot: 701"
-            assert page.evaluate("card._softphoneSnapshot") is None
+            assert page.evaluate("card._accountSnapshot") is None
             for state in ("calling", "connecting", "ringing", "incoming", "answering", "in_call", "terminating"):
                 page.evaluate("state=>setState(state)", state)
                 assert page.evaluate("rows()") == ["Office: Ringing"], state
@@ -667,8 +667,8 @@ def test_activity_lists_leave_call_buttons_unchanged(width, ringing, tmp_path):
                 let activityRevision=0;
                 const p=customElements.get('voip-stack-card').prototype;
                 const owner={shadowRoot:host.attachShadow({mode:'open'}),_attachEventHandlers(){},
-                    _getSoftphoneEndpointId(){return 'mine'},_getConfigDeviceId(){return 'my-device'},_t:v=>v,
-                    _isHaSoftphoneMode(){return true},
+                    _getAccountEndpointId(){return 'mine'},_getConfigDeviceId(){return 'my-device'},_t:v=>v,
+                    _isSipAccountMode(){return true},
                     _getEspState(){return p._getEspState.call(this)},
                     _sessionCallId(){return p._sessionCallId.call(this)},
                     _measureLayout(){p._measureLayout.call(this)},_observeLayout(){p._observeLayout.call(this)},
@@ -747,17 +747,17 @@ def test_activity_lists_leave_call_buttons_unchanged(width, ringing, tmp_path):
             page.screenshot(path=str(tmp_path / "activity.png"), full_page=True)
             page.evaluate("""()=>{
                 const p=customElements.get('voip-stack-card').prototype;
-                owner._isHaSoftphoneMode=()=>true;
+                owner._isSipAccountMode=()=>true;
                 owner._availableDevices=[{device_id:'kitchen-device',endpoint_id:'kitchen',name:'Kitchen'},
                     {device_id:'office-device',endpoint_id:'office',name:'Office phone'}];
-                owner._softphoneTargets=()=>owner._availableDevices;
-                owner._getSoftphoneTargetDevice=()=>owner._availableDevices[1];
-                owner._activeSoftphonePeerDevice=()=>p._activeSoftphonePeerDevice.call(owner);
+                owner._accountTargets=()=>owner._availableDevices;
+                owner._getAccountTargetDevice=()=>owner._availableDevices[1];
+                owner._activeAccountPeerDevice=()=>p._activeAccountPeerDevice.call(owner);
             }""")
             for call_state in ("remote_ringing", "calling", "connecting", "ringing", "incoming", "answering", "in_call", "terminating"):
                 page.evaluate("""state=>{
                     const incoming=['ringing','incoming','answering'].includes(state);
-                    owner._softphoneSnapshot={state,call_id:'current-call',direction:incoming?'incoming':'outgoing',
+                    owner._accountSnapshot={state,call_id:'current-call',direction:incoming?'incoming':'outgoing',
                         target_device_id:'kitchen-device',caller:incoming?'Kitchen':'This phone',
                         callee:incoming?'This phone':'Kitchen'};
                     elements.statusText.textContent='Kitchen is ringing...';
@@ -767,7 +767,7 @@ def test_activity_lists_leave_call_buttons_unchanged(width, ringing, tmp_path):
                     page.screenshot(path=str(tmp_path / "activity-remote-ringing.png"), full_page=True)
                 assert 'Kitchen' not in page.evaluate("elements.phoneActivity.textContent"), call_state
                 assert 'Office phone' in page.evaluate("elements.phoneActivity.textContent")
-            page.evaluate("""()=>{owner._softphoneSnapshot={state:'idle'};
+            page.evaluate("""()=>{owner._accountSnapshot={state:'idle'};
                 renderActivity(latestActivity);}""")
             assert 'Kitchen' in page.evaluate("elements.phoneActivity.textContent")
             page.evaluate("renderActivity({parked:[],phones:[]})")

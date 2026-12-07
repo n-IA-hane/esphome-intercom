@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trace authoritative HA softphone snapshots and the Lovelace card in parallel."""
+"""Trace authoritative Browser phone snapshots and the Lovelace card in parallel."""
 
 from __future__ import annotations
 
@@ -30,16 +30,16 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
-  if (!card) throw new Error("HA softphone card not found");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+  if (!card) throw new Error("Browser phone card not found");
   window.__voipTrace = { raw: [], softphone: [], samples: [] };
   window.__voipTraceUnsub = await card._hass.connection.subscribeMessage(
     (event) => window.__voipTrace.raw.push({ at: performance.now(), event }),
     { type: "voip_stack/subscribe_call_events" },
   );
   window.__voipTraceSoftphoneUnsub = await card._hass.connection.subscribeMessage(
-    (state) => window.__voipTrace.softphone.push({ at: performance.now(), state }),
-    { type: "voip_stack/subscribe_ha_softphone_state" },
+    (state) => window.__voipTrace.browser_client.push({ at: performance.now(), state }),
+    { type: "voip_stack/subscribe_account_state" },
   );
   return true;
 }
@@ -55,11 +55,11 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   const backend = await card._hass.connection.sendMessagePromise({
-    type: "voip_stack/ha_softphone_state",
+    type: "voip_stack/account_state",
   });
-  const snapshot = card._softphoneSnapshot || {};
+  const snapshot = card._accountSnapshot || {};
   const item = {
     at: performance.now(),
     backend: {
@@ -76,7 +76,7 @@ async () => {
     },
     subscribers: window.__voipStackEngine?._callSubscribers?.size ?? -1,
     raw_count: window.__voipTrace.raw.length,
-    softphone_count: window.__voipTrace.softphone.length,
+    softphone_count: window.__voipTrace.browser_client.length,
   };
   window.__voipTrace.samples.push(item);
   return item;
@@ -93,7 +93,7 @@ CARD_HANDLE = r"""
     return found;
   };
   return deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone") || null;
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone") || null;
 }
 """
 
@@ -109,7 +109,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=50.0)
     parser.add_argument("--interval", type=float, default=0.1)
     parser.add_argument(
-        "--out", default=str(ROOT / "test_captures" / "ha_softphone_card_trace.json")
+        "--out", default=str(ROOT / "test_captures" / "browser_phone_card_trace.json")
     )
     parser.add_argument("--screenshots-dir")
     parser.add_argument("--viewport-width", type=int, default=1440)
@@ -155,7 +155,7 @@ def main() -> int:
                 for (const node of root.querySelectorAll('*')) if (node.shadowRoot) found = found.concat(all(node.shadowRoot));
                 return found;
               };
-              return all().some((card) => (card.config?.mode || card.config?.card_mode || '') === 'ha_softphone');
+              return all().some((card) => (card.config?.mode || card.config?.card_mode || '') === 'browser_phone');
             }"""
         try:
             page.wait_for_function(card_ready, timeout=15_000)

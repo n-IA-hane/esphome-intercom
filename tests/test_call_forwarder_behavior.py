@@ -233,7 +233,7 @@ async def test_forbidden_external_forward_preserves_current_call(monkeypatch, di
     invite = object()
     registry = _registry(invite=invite)
     session = registry.get_session("call-1")
-    session.describe_owner("ha_softphone")
+    session.describe_owner('browser_phone')
     session.update_participants(source_endpoint_id="sip:restricted")
     session.set_routing(permissions=CallPermissions(("sip:restricted",)))
     monkeypatch.setattr(registry, "transition", Mock(

@@ -51,14 +51,14 @@ SHOW_VIDEO = r"""async ({mode,width,height,frameWidth,frameHeight,padded})=>{
    const dashboard=window.dashboard=document.createElement('voip-stack-dashboard-card');
    dashboard.style.cssText='display:block;width:100%;height:100%';
    dashboard.setConfig({device_id:phone.device_id});holder.append(dashboard);root.provideHass(dashboard);
-   for(let i=0;i<40&&!dashboard._phoneView?._softphoneSnapshot?.call_id;i++)await new Promise(r=>setTimeout(r,10));
+   for(let i=0;i<40&&!dashboard._phoneView?._accountSnapshot?.call_id;i++)await new Promise(r=>setTimeout(r,10));
    window.card=dashboard._phoneView;
  }else{
    window.card=document.createElement('voip-stack-card');
    card.style.cssText='display:block;width:100%;height:100%';
-   card.setConfig({mode:'ha_softphone',device_id:phone.device_id,name:'Desk'});
+   card.setConfig({mode:'sip_account',device_id:phone.device_id,name:'Desk'});
    holder.append(card);root.provideHass(card);
-   for(let i=0;i<40&&!card._softphoneSnapshot?.call_id;i++)await new Promise(r=>setTimeout(r,10));
+   for(let i=0;i<40&&!card._accountSnapshot?.call_id;i++)await new Promise(r=>setTimeout(r,10));
  }
  const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
  window.engine=engine;
@@ -112,10 +112,10 @@ def show_video(page, presenter, slot, frame, *, padded=False):
         "frameWidth": frame[0], "frameHeight": frame[1], "padded": padded})
     page.wait_for_function("card?._els.card.classList.contains('video-active') && engine._video.visible")
     assert page.evaluate("""() => {
-      const state=engine.softphoneStateFor({endpoint_id:phone.endpoint_id});
+      const state=engine.accountStateFor({endpoint_id:phone.endpoint_id});
       return state.call_id==='pixel-call' && state.generation===7 &&
         state.can_attach_media===true && state.media_owner==='self' &&
-        card._softphoneSnapshot.call_id===state.call_id &&
+        card._accountSnapshot.call_id===state.call_id &&
         engine.documentMediaAuthorized(state.call_id,state.endpoint_id);
     }""")
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
@@ -378,8 +378,8 @@ MOUNT_NATIVE_OPTIONS = r"""async height => {
  const tail=document.createElement('div');tail.style.height='24px';document.body.append(tail);
  const dashboard=window.optionsDashboard=document.createElement('voip-stack-dashboard-card');
  dashboard.setConfig({device_id:phone.device_id});holder.append(dashboard);root.provideHass(dashboard);
- for(let i=0;i<40&&!dashboard._phoneView?._softphoneSnapshot;i++)await new Promise(resolve=>setTimeout(resolve,10));
- if(!dashboard._phoneView?._softphoneSnapshot)throw Error('Production Dashboard did not bind its phone');
+ for(let i=0;i<40&&!dashboard._phoneView?._accountSnapshot;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ if(!dashboard._phoneView?._accountSnapshot)throw Error('Production Dashboard did not bind its phone');
  window.optionsPhone=dashboard._phoneView;
  window.optionsScroll=()=>({inner:optionsPhone._els.card.scrollTop,outer:dashboard._els.card.scrollTop,
    maximum:dashboard._els.card.scrollHeight-dashboard._els.card.clientHeight,windowY:scrollY,
@@ -457,10 +457,10 @@ def test_dashboard_wheel_uses_its_ancestor_and_standalone_keeps_document_handoff
           optionsHolder.remove();scrollTo(0,0);
           const c=window.standaloneOptions=document.createElement('voip-stack-card');
           c.style.cssText='display:block;width:374px;height:400px';
-          c.setConfig({mode:'ha_softphone',device_id:phone.device_id});document.body.append(c);root.provideHass(c);
+          c.setConfig({mode:'sip_account',device_id:phone.device_id});document.body.append(c);root.provideHass(c);
           const tail=document.createElement('div');tail.style.height='1600px';document.body.append(tail);
         }""")
-        page.wait_for_function("standaloneOptions._softphoneSnapshot?.state==='idle'")
+        page.wait_for_function("standaloneOptions._accountSnapshot?.state==='idle'")
         page.locator("voip-stack-card").get_by_role("button", name="Options", exact=True).click()
         page.wait_for_timeout(400)
         position = page.evaluate("""() => {

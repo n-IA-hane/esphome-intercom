@@ -93,7 +93,7 @@ class _Registry:
         self.endpoints = _load_intercom_module("pbx.account.endpoint_registry").EndpointRegistry()
         self.phone_type = _load_intercom_module("pbx.account.phone_endpoint").PhoneEndpoint
         self.owner.bind_endpoint_registry(self.endpoints)
-        self.session = self.owner.upsert("call-1", state="in_call", owner="ha_softphone")
+        self.session = self.owner.upsert("call-1", state="in_call", owner='browser_phone')
         self.bound = []
         self.admit("kitchen")
         if controller_user_id:
@@ -105,7 +105,7 @@ class _Registry:
     def admit(self, endpoint_id):
         self.endpoints.register(self.phone_type(endpoint_id=endpoint_id, name=endpoint_id, kind="browser"))
         self.owner.claim_endpoint("call-1", endpoint_id, role="source")
-        self.owner.observe_leg("call-1", f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        self.owner.observe_leg("call-1", f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             state="in_call", endpoint_id=endpoint_id)
 
     def bind_controller(self, call_id, *, user_id, endpoint_id=""):
@@ -423,7 +423,7 @@ def test_paging_document_controllers_are_independent_and_exact(authorization):
              _User("second-user", allowed={"read", "control"}, admin=True))
     for document, user in zip(("document-1", "document-2"), users):
         leg_id = f"browser:kitchen:{document}"
-        registry.owner.observe_leg("call-1", leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="in_call", endpoint_id="kitchen")
+        registry.owner.observe_leg("call-1", leg_id, kind=LegKind.BROWSER, role='browser_phone', state="in_call", endpoint_id="kitchen")
         registry.session.legs[leg_id].media_client_id = document
         bind_document_controller(registry.owner, "call-1", leg_id=leg_id, document_id=document, user_id=user.id)
     hass = types.SimpleNamespace(data={})

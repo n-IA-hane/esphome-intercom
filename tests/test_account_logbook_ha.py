@@ -185,13 +185,13 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
         # Identity metadata describes this admitted conversation; it cannot
         # substitute for the live participants captured by terminal cleanup.
         with registry.state_operation():
-            session = registry.upsert(call_id, state="in_call", owner="ha_softphone",
+            session = registry.upsert(call_id, state="in_call", owner='browser_phone',
                 caller=caller, callee=callee, endpoint_id=source_id, source_endpoint_id=source_id,
                 dest_endpoint_id=dest_id, connected_party=connected, direction="outgoing")
             registry.bind_controller(call_id, context=context)
             assert registry.claim_endpoint(call_id, source_id, role="source")
             assert registry.claim_endpoint(call_id, dest_id, role="destination")
-            assert registry.observe_leg(call_id, f"browser:{source_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            assert registry.observe_leg(call_id, f"browser:{source_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id=source_id, state="in_call", generation=session.generation)
             assert registry.observe_leg(call_id, f"{call_id}:destination", kind=LegKind.SIP, role="callee",
                 endpoint_id=dest_id, state="in_call", generation=session.generation)

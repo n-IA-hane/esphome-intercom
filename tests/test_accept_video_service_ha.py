@@ -16,7 +16,7 @@ from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, 
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_trunk_calls_ha import sip_test_account
 from .native_document_test_inputs import (register_documents, connect_pair, ready_audio,
@@ -45,7 +45,7 @@ async def test_public_browser_answer_commits_receive_video_independently_of_came
         assert document_video_port(caller_leg).document_can_send is accept
         assert document_video_port(callee_leg).document_can_send is (accept and send)
         assert callee_leg.media_client_id == "browser-answer-owner"
-        assert _ha_softphone_store(lab.hass, callee.endpoint_id)["video_direction"] == (
+        assert _browser_phone_store(lab.hass, callee.endpoint_id)["video_direction"] == (
             "inactive" if not accept else "sendrecv" if send else "recvonly")
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
@@ -115,7 +115,7 @@ async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab
             remote_sip_port=listener_port, timeout=3)
         assert result == "ringing"
         call_id = caller.dialog_ids.call_id
-        assert not _ha_softphone_store(lab.hass, browser.endpoint_id).get("send_video", False)
+        assert not _browser_phone_store(lab.hass, browser.endpoint_id).get("send_video", False)
         command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": browser.device_id, "call_id": call_id,
             "media_client_id": "udp-answer-owner", "accept_video": accept, "send_video": send,
@@ -129,9 +129,9 @@ async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab
         assert answer.count(b"m=") == 2
         assert caller.dialog.send_format.sample_rate == caller.dialog.recv_format.sample_rate == 16000
         media = browser_media_descriptor(lab.calls, call_id, browser.endpoint_id, document_id="udp-answer-owner")
-        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
         from custom_components.voip_stack.ha.web.video_ws_view import _active_video_session
-        snapshot = _ha_softphone_state(lab.hass, browser.endpoint_id)
+        snapshot = _account_state(lab.hass, browser.endpoint_id)
         assert snapshot["send_video"] is False, "A per-call answer never persists the camera preference"
         camera_sends = bool(accept and send and camera_allowed)
         assert media["camera_send_authorized"] is camera_sends
@@ -205,7 +205,7 @@ async def test_dashboard_camera_off_receives_casa_camera_on_after_public_answer(
             descriptor = browser_media_descriptor(lab.calls, session.call_id, phone.endpoint_id, document_id=document_id)
             assert descriptor["video_negotiated"] is negotiated
             assert port.direction == direction
-            assert _ha_softphone_store(lab.hass, phone.endpoint_id)["video_direction"] == direction
+            assert _browser_phone_store(lab.hass, phone.endpoint_id)["video_direction"] == direction
             owner = MediaWebSocketOwner(websocket=object(), client_id=document_id, user_id=context.user_id)
             leases.append(port.acquire_document(owner, is_current=find_document_participant(session, phone.endpoint_id).driver.current))
         for index, direction in enumerate(directions):
@@ -219,7 +219,7 @@ async def test_dashboard_camera_off_receives_casa_camera_on_after_public_answer(
                 assert ports[index].suppressed_frames == suppressed + 1
                 assert leases[1-index].frames.empty()
         if negotiated and allow_camera and not caller_send and not callee_send:
-            from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+            from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
             assert await async_apply_send_video_intent(lab.hass, phones[1].endpoint_id, True)
             assert tuple(port.direction for port in ports) == ("recvonly", "sendonly")
             assert await async_apply_send_video_intent(lab.hass, phones[1].endpoint_id, False)
@@ -266,7 +266,7 @@ async def test_stale_card_park_identity_cannot_select_the_phones_replacement_cal
             "device_id": caller.device_id, "call_id": first.call_id}, blocking=True, context=context)
         import asyncio
         async with asyncio.timeout(2):
-            while lab.calls.get_session(first.call_id) is not None or _ha_softphone_store(lab.hass, caller.endpoint_id)["state"] != "idle":
+            while lab.calls.get_session(first.call_id) is not None or _browser_phone_store(lab.hass, caller.endpoint_id)["state"] != "idle":
                 await asyncio.sleep(.01)
         second = await originate()
         before = (second.control, second.participants, tuple(second.legs.values()),
@@ -295,7 +295,7 @@ async def test_stale_card_park_identity_cannot_select_the_phones_replacement_cal
 
 async def test_camera_intent_native_dto_keeps_in_call_sequence_on_rejection(lab, hass_admin_user):
     """Call occurrence sequence does not acknowledge same-state camera transactions."""
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     from custom_components.voip_stack.drivers.ws.browser_media_descriptor import record_browser_media_observation
@@ -313,7 +313,7 @@ async def test_camera_intent_native_dto_keeps_in_call_sequence_on_rejection(lab,
     try:
         session, _audio = await connect_pair(lab, phones, ("sequence-a", "sequence-b"), context, tasks)
         call_id = session.call_id
-        before = _ha_softphone_state(lab.hass, phones[0].endpoint_id)
+        before = _account_state(lab.hass, phones[0].endpoint_id)
         assert before["state"] == "in_call" and before["sequence"] > 0
         session = lab.calls.get_session(call_id)
         participant = find_document_participant(session, phones[0].endpoint_id)
@@ -322,7 +322,7 @@ async def test_camera_intent_native_dto_keeps_in_call_sequence_on_rejection(lab,
             assert record_browser_media_observation(lab.calls, session, phones[0].endpoint_id,
                 method="LOCAL_VIDEO_INTENT", video_requested=True,
                 accepted=accepted, failure_detail=reason)
-            after = _ha_softphone_state(lab.hass, phones[0].endpoint_id)
+            after = _account_state(lab.hass, phones[0].endpoint_id)
             assert after["state"] == before["state"]
             assert after["sequence"] == before["sequence"]
             assert after["revision"] == before["revision"]

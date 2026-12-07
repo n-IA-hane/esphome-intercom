@@ -85,7 +85,7 @@ class VoipStackCardEditor extends HTMLElement {
         this._physicalDevices = Array.isArray(result.physical_devices) ? result.physical_devices
           : this._devices.filter(device =>
             String(device.kind || device.endpoint_type || device.type || "").toLowerCase() === "esphome" &&
-            !this._isSoftphoneDevice(device));
+            !this._isAccountDevice(device));
         this._devicesLoaded = true;
         this._render();
       }
@@ -136,7 +136,7 @@ class VoipStackCardEditor extends HTMLElement {
     const mode = this._config.mode || this._config.card_mode || "esp_mirror";
     return this._t({
       mode: "Card Mode",
-      device_id: mode === "ha_softphone" ? "SIP account" : "VoIP Device",
+      device_id: mode === "sip_account" ? "SIP account" : "VoIP Device",
       name: "Card Name (optional)", title: "Title (optional)",
       show_extended_info: "Extended information",
       show_recording_controls: "Show recording controls",
@@ -180,17 +180,17 @@ class VoipStackCardEditor extends HTMLElement {
     if (!this._els) this._buildSkeleton();
     const els = this._els;
     const mode = this._config.mode || this._config.card_mode || "esp_mirror";
-    const softphoneMode = mode === "ha_softphone";
+    const accountMode = mode === "sip_account";
     const phonebookMode = mode === "phonebook";
-    const selectableDevices = softphoneMode
-      ? this._devices.filter(device => this._isSoftphoneDevice(device) &&
+    const selectableDevices = accountMode
+      ? this._devices.filter(device => this._isAccountDevice(device) &&
         device.can_control !== false && !!device.device_id)
       : this._physicalDevices.filter(device => device.can_control !== false && !!device.device_id);
     const configuredDeviceId = String(this._config.device_id || this._config.entity_id || "");
     const selectedDevice = selectableDevices.find(device => device.device_id === configuredDeviceId);
-    const options = [{ value: "", label: this._t(softphoneMode ? "Preferred SIP account" : "-- Select device --") },
+    const options = [{ value: "", label: this._t(accountMode ? "Preferred SIP account" : "-- Select device --") },
       ...selectableDevices.map(device => ({ value: device.device_id,
-        label: softphoneMode
+        label: accountMode
           ? `${device.name || device.endpoint_id || device.device_id}${device.extension ? ` (${device.extension})` : ""}`
           : `${device.name} (${this._audioModeLabel(device.audio_mode)})` }))];
     const configuredMissingPhone = configuredDeviceId && !selectedDevice;
@@ -201,35 +201,35 @@ class VoipStackCardEditor extends HTMLElement {
     els.form.schema = [
       { name: "mode", selector: { select: { options: [
         { value: "esp_mirror", label: this._t("ESP mirror") },
-        { value: "ha_softphone", label: this._t("SIP account") },
+        { value: "sip_account", label: this._t("SIP account") },
         { value: "phonebook", label: this._t("VoIP phonebook") },
       ] } } },
       { name: "device_id", visible: controlVisible, selector: { select: { options, mode: "dropdown" } } },
       { name: "name", visible: controlVisible, selector: { text: {} } },
       { name: "title", visible: { field: "mode", value: "phonebook" }, selector: { text: {} } },
       { name: "show_extended_info", visible: controlVisible, selector: { boolean: {} } },
-      { name: "show_recording_controls", visible: { field: "mode", value: "ha_softphone" }, selector: { boolean: {} } },
+      { name: "show_recording_controls", visible: { field: "mode", value: "sip_account" }, selector: { boolean: {} } },
     ];
     els.form.data = this._formData();
     els.modeInfo.textContent = this._t(phonebookMode
       ? "Scrollable view of the shared VoIP phonebook."
-      : softphoneMode
+      : accountMode
         ? "Use any authorized SIP account. Leave unselected to use the preferred account."
         : "ESP mirror card: mirrors one ESP endpoint and presses that ESP's own call, answer and hangup controls.");
     els.deviceInfo.hidden = phonebookMode;
     els.deviceInfo.textContent = this._t(!this._devicesLoaded ? "Loading..."
-      : configuredMissingPhone && softphoneMode ? "The configured SIP account no longer exists. Select another account or use the preferred account."
-      : !selectableDevices.length ? (softphoneMode ? "No SIP accounts found." : "No devices found")
-      : softphoneMode ? "Leave unselected to use the preferred SIP account." : "Required for ESP mirror mode.");
+      : configuredMissingPhone && accountMode ? "The configured SIP account no longer exists. Select another account or use the preferred account."
+      : !selectableDevices.length ? (accountMode ? "No SIP accounts found." : "No devices found")
+      : accountMode ? "Leave unselected to use the preferred SIP account." : "Required for ESP mirror mode.");
   }
 
-  _isSoftphoneDevice(device) {
+  _isAccountDevice(device) {
     return supportsHaClient(device);
   }
 
   _modeChanged(value) {
     const newConfig = { ...this._config };
-    if (value === "ha_softphone" || value === "phonebook") {
+    if (value === "sip_account" || value === "phonebook") {
       newConfig.mode = value;
       delete newConfig.device_id;
       delete newConfig.entity_id;

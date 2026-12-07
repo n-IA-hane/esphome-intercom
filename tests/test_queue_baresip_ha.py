@@ -33,8 +33,8 @@ pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None
 
 @pytest.fixture
 def isolated_baresip_output(tmp_path, monkeypatch):
-    from tools import ha_softphone_matrix
-    monkeypatch.setattr(ha_softphone_matrix, "TEST_CAPTURE_DIR", tmp_path / "baresip-runtime")
+    from tools import browser_phone_matrix
+    monkeypatch.setattr(browser_phone_matrix, "TEST_CAPTURE_DIR", tmp_path / "baresip-runtime")
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

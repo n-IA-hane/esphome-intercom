@@ -44,7 +44,7 @@ def _event_and_view_violations(source, path):
         if not isinstance(node, ast.Call):
             continue
         function = name(node.func)
-        if function == "_ha_softphone_state" and path not in VIEW_READERS:
+        if function == "_account_state" and path not in VIEW_READERS:
             violations.append(f"{node.lineno}: operational dependency on a rendered phone view")
         if function in {"fire_call_event", "_fire_call_event"} and path not in LIFECYCLE_ADAPTERS:
             violations.append(f"{node.lineno}: lifecycle publication")
@@ -61,7 +61,7 @@ def _event_and_view_violations(source, path):
         stores = set()
         for node in ast.walk(function):
             if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
-                    and name(node.value.func) == "_ha_softphone_store"):
+                    and name(node.value.func) == "_browser_phone_store"):
                 stores.update(target.id for target in node.targets if isinstance(target, ast.Name))
         for node in ast.walk(function):
             if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Name)
@@ -72,9 +72,9 @@ def _event_and_view_violations(source, path):
             if isinstance(node, ast.Name):
                 return node.id in stores
             if isinstance(node, ast.Call):
-                return name(node.func) == "_ha_softphone_store"
+                return name(node.func) == "_browser_phone_store"
             if isinstance(node, ast.Subscript):
-                return isinstance(node.value, ast.Attribute) and node.value.attr == "softphones"
+                return isinstance(node.value, ast.Attribute) and node.value.attr == "browser_phone_states"
             return False
 
         for node in ast.walk(function):
@@ -105,7 +105,7 @@ def test_features_cannot_bypass_the_projector_through_events_or_view_writes():
 def test_boundary_catches_aliases_nested_features_and_direct_bus_writes():
     source = '''
 from .call_events import fire_call_event as emit
-from .browser_phone_data import _ha_softphone_store as phone
+from .browser_phone_data import _browser_phone_store as phone
 def feature(hass):
     view = phone(hass, 'office')
     cache = view
@@ -118,7 +118,7 @@ def feature(hass):
     assert len(violations) == 4
     assert not _event_and_view_violations('''
 def diagnostics(hass):
-    view = _ha_softphone_store(hass, 'office')
+    view = _browser_phone_store(hass, 'office')
     view.update(rtp_rx_packets=2, send_video=False)
     view['last_media_event'] = 'audio_detached'
 ''', "diagnostics.py")
@@ -126,7 +126,7 @@ def diagnostics(hass):
 
 def test_new_features_cannot_read_the_phone_view_as_operational_state():
     source = '''
-from .browser_phone_projection import _ha_softphone_state as phone
+from .browser_phone_projection import _account_state as phone
 def future_operation(hass):
     return phone(hass, 'office')['call_id']
 '''
@@ -148,7 +148,7 @@ def test_only_projector_dispatches_call_projections():
         "publish_call_projection", "publish_phone_projection",
         "publish_bridge_projection", "publish_phone_departure",
         "stage_bridge_presentation", "stage_phone_termination_projection",
-        "observe_phone_leg_projection", "_set_ha_softphone_call_state",
+        "observe_phone_leg_projection", "_set_browser_phone_call_state",
         "_set_sip_bridge_call_state",
     }
     violations = []

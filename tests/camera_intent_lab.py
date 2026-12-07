@@ -170,7 +170,7 @@ class CameraContext(SimpleNamespace):
         return self.client.dialog if self.client is not None else self.server.active_dialogs[self.call_id].invite
 
     async def choose(self, enabled):
-        from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+        from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
         self.store["send_video"] = enabled
         result = await async_apply_send_video_intent(self.hass, "phone", enabled)
         if (self.video is not None and not self.video.removed
@@ -416,7 +416,7 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
             manager.udp_server = manager.tcp_server = None
             manager._attached_dialog_endpoints = {server}
             _integration_services(hass).adopt("udp_listener", manager)
-        session = registry.upsert(call_id, owner="ha_softphone", state="in_call", endpoint_id="phone")
+        session = registry.upsert(call_id, owner='browser_phone', state="in_call", endpoint_id="phone")
         assert registry.claim_endpoint(call_id, "phone", role="source")
         if server is not None:
             # This fixture adopts a dialog after the independent UAC has
@@ -438,7 +438,7 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
                 "video_direction": initial_direction,
                 "camera_send_authorized": camera_enabled, "video_receive_allowed": True}
             registry.attach_media(call_id, media, provisional=True)
-        store = runtime.softphones["phone"]
+        store = runtime.browser_phone_states["phone"]
         store["send_video"] = camera_enabled
         from custom_components.voip_stack.ha.media.media_ports import acquire_audio_leg, acquire_client_audio
         from custom_components.voip_stack.ha.media.media_ports import attach_leg_media

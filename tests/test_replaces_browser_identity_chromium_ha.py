@@ -199,10 +199,10 @@ async def test_real_card_adopts_original_call_after_replaces_with_duplex_media(
         # logical ID still names the now-retired first dialog. This audio-only
         # peer accepts the re-INVITE with m=video 0; the call must keep playing.
         from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-        from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+        from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
         lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
         lab.runtime.endpoints.update(endpoint.endpoint_id, capabilities=endpoint.capabilities | {"video"})
-        lab.runtime.softphones[endpoint.endpoint_id]["send_video"] = True
+        lab.runtime.browser_phone_states[endpoint.endpoint_id]["send_video"] = True
         before_offer = replacement_peer.dialog
         source_audio = original.legs[replacement_peer.dialog_ids.call_id].media.audio
         source_transport = source_audio.stream.rtp_transport
@@ -210,7 +210,7 @@ async def test_real_card_adopts_original_call_after_replaces_with_duplex_media(
         assert replacement_peer.dialog is not before_offer and replacement_peer.dialog is not None
         assert replacement_peer.dialog.call_id == replacement_peer.dialog_ids.call_id
         assert original.live and source_audio.stream.rtp_transport is source_transport
-        assert lab.runtime.softphones[endpoint.endpoint_id]["video_failure_reason"] == "video_rejected"
+        assert lab.runtime.browser_phone_states[endpoint.endpoint_id]["video_failure_reason"] == "video_rejected"
         following = await media_stats(card, lambda state: duplex_ready(state, original.call_id)
             and state["active_media"] == after["active_media"]
             and state["card"]["stats"].get("received", 0) >= after["card"]["stats"]["received"] + 40)

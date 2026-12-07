@@ -28,8 +28,8 @@ def resolve_ha_endpoint(registry, selector, *, entry=None):
 
 def _typed_ha_reference(identity, mapping):
     """Recognize saved HA identity fields, never a previous plain SIP login."""
-    from .const import HA_SOFTPHONE_DEVICE_ID
-    return identity in mapping and (identity in {'default', HA_SOFTPHONE_DEVICE_ID}
+    from .const import LEGACY_INITIAL_ACCOUNT_DEVICE_ID
+    return identity in mapping and (identity in {'default', LEGACY_INITIAL_ACCOUNT_DEVICE_ID}
                                     or identity.startswith(('browser:', 'sip:', 'esphome:')))
 
 

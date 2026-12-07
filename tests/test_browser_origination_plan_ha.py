@@ -15,7 +15,7 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.ha.services import softphone_originate
+from custom_components.voip_stack.ha.services import browser_originate
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.media_archive import MediaArchive
 from custom_components.voip_stack.ha.composition.application_composition import compose_plan
@@ -146,7 +146,7 @@ async def test_browser_destination_enters_same_plan_with_native_source(
 
     lab.runtime.plan = compose_plan(hass, lab.resolver, "192.0.2.1", dial=dial)
     try:
-        result = await softphone_originate.async_originate_browser_call(
+        result = await browser_originate.async_originate_browser_call(
             command(hass, hass_admin_user, "Destination", camera=camera),
             endpoint_id=endpoint.endpoint_id,
             browser_endpoint=endpoint,
@@ -180,7 +180,7 @@ async def test_offline_browser_destination_is_refused_before_call_or_source(
     )
     try:
         with pytest.raises(ServiceValidationError) as raised:
-            await softphone_originate.async_originate_browser_call(
+            await browser_originate.async_originate_browser_call(
                 command(hass, hass_admin_user, "Destination"),
                 endpoint_id=endpoint.endpoint_id,
                 browser_endpoint=endpoint,
@@ -207,7 +207,7 @@ async def test_restricted_document_rejects_trunk_before_call_or_source(
     endpoint = caller(lab, hass_admin_user)
     try:
         with pytest.raises(ServiceValidationError) as raised:
-            await softphone_originate.async_originate_browser_call(
+            await browser_originate.async_originate_browser_call(
                 command(hass, hass_admin_user, destination),
                 endpoint_id=endpoint.endpoint_id,
                 browser_endpoint=endpoint,
@@ -288,7 +288,7 @@ async def test_registered_application_receives_native_document_source(
         )
         assert lab.runtime.services.get("media_archive") is None
     route = RouteDecision(action, target="application", entry=application_entry)
-    resolved = softphone_originate._BrowserCallResolution(
+    resolved = browser_originate._BrowserCallResolution(
         plan=lab.runtime.plan,
         target="application",
         dialed_target="application",
@@ -307,7 +307,7 @@ async def test_registered_application_receives_native_document_source(
     try:
         # The typed route is an input to the HA ingress adapter. The actual
         # composed Plan resolves its Step and enters its registered application.
-        result = await softphone_originate._async_dispatch_browser_call_route(
+        result = await browser_originate._async_dispatch_browser_call_route(
             command(hass, hass_admin_user, "application"),
             resolved,
             endpoint_id=endpoint.endpoint_id,

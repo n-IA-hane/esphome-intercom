@@ -181,8 +181,8 @@ async def test_answered_consultation_preserves_HA_user_on_browser_adoption(
             return
         receipt = prepared.commit()
         assert receipt.current and original.legs[destination.leg_id] is destination
-        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-        assert _ha_softphone_state(lab.hass, "destination")["media_handoff"] == {
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+        assert _account_state(lab.hass, "destination")["media_handoff"] == {
             "previous_call_id": consultation.call_id, "endpoint_id": "destination"}
         handoff = lab.calls.resource_for(original.call_id, "document_handoff:destination")
         assert handoff.current_for(original) and not handoff.current_for(consultation)
@@ -241,7 +241,7 @@ async def test_failed_group_pickup_releases_only_attempt_user_for_another_user_r
     try:
         session, _audio, command = await begin_call(lab, phones[0], "callee",
             "source-document", context, tasks, receive_video=False)
-        await until(lambda: lab.runtime.softphones.get("callee", {}).get("state") == "ringing", command=command)
+        await until(lambda: lab.runtime.browser_phone_states.get("callee", {}).get("state") == "ringing", command=command)
         await command
         lab.calls.scope_controllers_by_endpoint(session.call_id, "source")
         entered, release = asyncio.Event(), asyncio.Event()

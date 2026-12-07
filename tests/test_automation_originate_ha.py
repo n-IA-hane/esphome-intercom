@@ -31,17 +31,17 @@ pytestmark = pytest.mark.ha
 def assert_call_resources_released(lab):
     """Account snapshots may remain; live call and media ownership may not."""
     from custom_components.voip_stack.ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.presentation.phone_state import phone_states
 
     resources = runtime_resource_snapshot(lab.calls, rtp_port_pool=lab.runtime.rtp_port_pool,
         call_artifacts=lab.calls, browser_media=lab.runtime.media, runtime_tasks=lab.runtime.tasks)
     assert resources["call_scoped_quiescent"], resources
     assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
-    for endpoint_id, cached in lab.runtime.softphones.items():
+    for endpoint_id, cached in lab.runtime.browser_phone_states.items():
         endpoint = lab.runtime.endpoints.require(endpoint_id)
         assert endpoint.supports_ha_client
-        state = _ha_softphone_state(lab.hass, endpoint_id)
+        state = _account_state(lab.hass, endpoint_id)
         assert state["state"] in {"idle", "unavailable"}, (
             f"{endpoint_id}: cache={cached.get('state')} public={state.get('state')} "
             f"call_id={state.get('call_id')} can_attach_media={state.get('can_attach_media')} "

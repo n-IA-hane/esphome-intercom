@@ -62,10 +62,10 @@ def owned_sip_client_runtime(hass, client, *, runtime=None):
     runtime = runtime if runtime is not None else socket_call_runtime(hass)
     registry = runtime.sip
     call_id = client.dialog.call_id
-    registry.upsert(call_id, state="in_call", owner="ha_softphone",
+    registry.upsert(call_id, state="in_call", owner='browser_phone',
         endpoint_id="default", source_endpoint_id="default")
     registry.claim_endpoint(call_id, "default", role="source")
-    registry.observe_leg(call_id, "browser:default", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+    registry.observe_leg(call_id, "browser:default", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         endpoint_id="default", state="in_call")
     _load_intercom_module("drivers.sip.calls").attach_sip_client(registry, call_id, call_id, client, state="in_call")
     return runtime

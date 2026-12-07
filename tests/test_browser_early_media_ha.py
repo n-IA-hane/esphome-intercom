@@ -17,7 +17,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.ha.web.media_call_lifetime import listen_for_media_call_end
 from custom_components.voip_stack.pbx.bridge.early_media import selected_early_media
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from tests.native_document_test_inputs import begin_call, drain_tasks, register_documents
 from tests.test_automation_originate_ha import lab as lab, assert_call_resources_released
 from tests.test_trunk_calls_ha import trunks as trunks
@@ -73,7 +73,7 @@ async def test_browser_183_keeps_media_owner_and_releases(
         client = sip_leg.dialog
         assert selection.source_driver is source_leg.driver
         assert client.dialog is None, "183 must remain an early SIP dialog"
-        state = _ha_softphone_state(lab.hass, source.endpoint_id)
+        state = _account_state(lab.hass, source.endpoint_id)
         assert state["state"] == "remote_ringing" and not session.answer_committed
         assert state.get("early_media") is True, state
         assert state["can_attach_media"] is True
@@ -84,7 +84,7 @@ async def test_browser_183_keeps_media_owner_and_releases(
         assert source_leg.state == "remote_ringing"
 
         # A stale rendered view must not select or revoke the real participant.
-        lab.runtime.softphones[source.endpoint_id].update(
+        lab.runtime.browser_phone_states[source.endpoint_id].update(
             call_id="stale-rendered-call", state="idle", early_media=False
         )
         media = audio_ws_view._active_softphone_media_session(
@@ -129,8 +129,8 @@ async def test_browser_183_keeps_media_owner_and_releases(
                 while not session.answer_committed:
                     await asyncio.sleep(.005)
             assert client.dialog is not None and not ended.is_set()
-            assert _ha_softphone_state(lab.hass, source.endpoint_id)["early_media"] is False
-            answered_state = _ha_softphone_state(lab.hass, source.endpoint_id)
+            assert _account_state(lab.hass, source.endpoint_id)["early_media"] is False
+            answered_state = _account_state(lab.hass, source.endpoint_id)
             assert answered_state["state"] == "in_call" and session.answer_committed
             event_context = lab.calls.event_context(call_id)
             assert answered_state["connected_elapsed"] == pytest.approx(

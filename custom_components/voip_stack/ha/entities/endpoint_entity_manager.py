@@ -207,7 +207,7 @@ def event_matches_endpoint(
     owner_scoped: bool = False,
 ) -> bool:
     """Return whether a canonical call event involves ``endpoint``."""
-    # HA softphone session events are emitted once per logical browser leg.
+    # Browser phone session events are emitted once per logical browser leg.
     # When the publisher supplies that owner explicitly, state/event entities
     # must consume only their own projection; source/destination fields merely
     # describe the shared call and must not make both entities apply both

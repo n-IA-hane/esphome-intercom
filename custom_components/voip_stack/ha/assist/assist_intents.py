@@ -346,7 +346,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
     description = (
         "Start a real VoIP phone call from the voice satellite that heard the command. "
         "Use this for requests like 'call kitchen', 'call home', 'call the phone', "
-        "or calling an ESPHome VoIP endpoint, Home Assistant softphone, registered "
+        "or calling an ESPHome VoIP endpoint, SIP account, registered "
         "softphone, contact name, area name, or phone number. Do not use broadcast "
         "or announcement tools for call requests."
     )

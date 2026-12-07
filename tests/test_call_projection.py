@@ -91,7 +91,7 @@ async def test_publisher_delivers_one_described_forward_after_phone_projection(h
     entry.runtime_data = runtime
     bridge_sink, phone_sink = Mock(), Mock()
     monkeypatch.setattr(browser_phone_runtime, "_set_sip_bridge_call_state", bridge_sink)
-    monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", phone_sink)
+    monkeypatch.setattr(browser_phone_runtime, "_set_browser_phone_call_state", phone_sink)
     from custom_components.voip_stack.ha.composition.call_views import bind_state_publisher
     bind_state_publisher(hass, registry)
     publisher = runtime.services.get("state_publisher")
@@ -371,7 +371,7 @@ async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(
 def test_phone_projection_derives_authoritative_identity(monkeypatch) -> None:
     runtime = _runtime(monkeypatch)
     sink = Mock()
-    monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", sink)
+    monkeypatch.setattr(browser_phone_runtime, "_set_browser_phone_call_state", sink)
     session = runtime.upsert(
         "call-1",
         state="in_call",
@@ -511,7 +511,7 @@ async def test_terminal_participant_facts_publish_after_cleanup(
     monkeypatch.setattr(call_projection, "runtime_data", lambda _hass: data)
     monkeypatch.setattr(media_route, "runtime_data", lambda _hass: data)
     sink = Mock()
-    monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", sink)
+    monkeypatch.setattr(browser_phone_runtime, "_set_browser_phone_call_state", sink)
     runtime.bind_termination_observer(
         lambda session, intent: call_projection.project_session_termination(
             object(), session, intent
@@ -527,7 +527,7 @@ async def test_terminal_participant_facts_publish_after_cleanup(
     runtime.observe_leg(
         "call-1",
         "browser:kitchen",
-        kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         state="in_call",
         endpoint_id="kitchen",
     )
@@ -582,7 +582,7 @@ async def test_new_phone_leg_rings_while_the_original_caller_is_answered(hass, m
                               phones=None, sip=registry)
     monkeypatch.setattr(call_projection, "require_runtime_data", lambda _hass: runtime)
     phone_sink = Mock()
-    monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", phone_sink)
+    monkeypatch.setattr(browser_phone_runtime, "_set_browser_phone_call_state", phone_sink)
     monkeypatch.setattr(browser_phone_runtime, "_set_sip_bridge_call_state", Mock())
     publisher = call_projection.CallStatePublisher(hass, registry)
     runtime.services.adopt("state_publisher", publisher, closer=publisher.close)
@@ -590,7 +590,7 @@ async def test_new_phone_leg_rings_while_the_original_caller_is_answered(hass, m
     try:
         with registry.state_operation():
             registry.claim_endpoint(session.call_id, "reception", role="destination")
-            assert registry.observe_leg(session.call_id, "browser:reception", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            assert registry.observe_leg(session.call_id, "browser:reception", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                                         endpoint_id="reception", state="ringing")
         await asyncio.sleep(0)
         assert session.state == "in_call"

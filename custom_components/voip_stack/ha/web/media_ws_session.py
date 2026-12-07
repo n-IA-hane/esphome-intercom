@@ -37,7 +37,7 @@ async def async_wait_for_media_workers(
     failed_workers = done - {browser_task, lifetime_task}
     for task in failed_workers:
         if not task.cancelled() and (error := task.exception()) is not None:
-            _LOGGER.warning("HA softphone %s media task failed call_id=%s task=%s error=%s",
+            _LOGGER.warning("Browser phone %s media task failed call_id=%s task=%s error=%s",
                             channel, call_id, task.get_name(), error)
     if lifetime_task in done or failed_workers:
         websocket.force_close()
@@ -318,7 +318,7 @@ async def async_authorize_media_websocket_request(
         require_user_endpoint_permission(context.hass, request.get("hass_user"), endpoint, policy)
     registry = call_projection(context.hass)
     if registry is None:
-        raise web.HTTPConflict(text="HA softphone call registry is unavailable")
+        raise web.HTTPConflict(text="Browser phone call registry is unavailable")
     from ...drivers.ws.browser_media_descriptor import browser_media_descriptor
     descriptor = browser_media_descriptor(registry, context.call_id, context.endpoint_id,
         document_id=context.client_id)

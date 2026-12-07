@@ -16,7 +16,7 @@ from homeassistant.core import ServiceCall
 import pytest
 
 from custom_components.voip_stack.core.media import audio_ws
-from custom_components.voip_stack.ha.services import softphone_originate
+from custom_components.voip_stack.ha.services import browser_originate
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from . import test_browser_phone_policy_ha as browser_policy_inputs
@@ -31,7 +31,7 @@ async def document_call(lab, *, answered=False, ready=True, send=False, receive=
                         caller_boundary=None, callee_boundary=None):
     """Use the real HA ingress, Dial, two document grants and common connection."""
     endpoint = lab.runtime.endpoints.require("browser")
-    command = asyncio.create_task(softphone_originate.async_originate_browser_call(
+    command = asyncio.create_task(browser_originate.async_originate_browser_call(
         ServiceCall(lab.hass, "voip_stack", "call", {
             "destination": "kitchen", "device_id": endpoint.device_id,
             "media_client_id": "browser-owner", "send_video": send, "receive_video": receive,
@@ -43,7 +43,7 @@ async def document_call(lab, *, answered=False, ready=True, send=False, receive=
         result = await command
         session = lab.calls.get_session(result.call_id)
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get("kitchen", {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get("kitchen", {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
         callee = None
         if answered:

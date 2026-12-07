@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -153,7 +155,7 @@ _V2_ADDRESSES = {
     "sip_account": _PublishedAddress(implicit_account=True, sip_mode=DirectorySipMode.REGISTERED_USER),
     "esphome": _PublishedAddress(implicit_account=True, sip_mode=DirectorySipMode.NATIVE_USER),
     "browser": _PublishedAddress(implicit_account=True),
-    "ha_softphone": _PublishedAddress(implicit_account=True),
+    LEGACY_ACCOUNT_CARD_MODE: _PublishedAddress(implicit_account=True),
 }
 
 

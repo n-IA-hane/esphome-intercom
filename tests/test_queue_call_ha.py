@@ -1122,7 +1122,7 @@ async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_ca
         session, document = await originate_queue_browser(lab, source)
         call_id = session.call_id
         await asyncio.wait_for(phone.invited.wait(), 2)
-        await wait_until(lambda: lab.runtime.softphones.get(candidate.endpoint_id, {}).get("state") == "ringing")
+        await wait_until(lambda: lab.runtime.browser_phone_states.get(candidate.endpoint_id, {}).get("state") == "ringing")
         dial = session.artifacts.dial_attempt
         assert dial is not None and dial.accepting
         offers = [offer for offer in dial.offers.pending.values()
@@ -1206,7 +1206,7 @@ async def test_queue_document_decline_preserves_other_contacts_of_its_account(qu
         client, _audio = await dial_queue(lab)
         session = lab.calls.get_session(client.dialog_ids.call_id)
         await asyncio.wait_for(lab.phones[1].invited.wait(), 2)
-        await wait_until(lambda: lab.runtime.softphones.get(candidate.endpoint_id, {}).get("state") == "ringing")
+        await wait_until(lambda: lab.runtime.browser_phone_states.get(candidate.endpoint_id, {}).get("state") == "ringing")
         dial = session.artifacts.dial_attempt
         first = dial.offers.pending[f"browser:{candidate.endpoint_id}:{first_document}"]
         participant = first.participant
@@ -1477,7 +1477,7 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
     worker = None
     try:
         await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
-        await wait_until(lambda: lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") == "ringing")
+        await wait_until(lambda: lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") == "ringing")
         forwarding = lab.calls.task_for(session.call_id, "forward")
         pending = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": endpoint.device_id, "call_id": session.call_id, "media_client_id": document_id,

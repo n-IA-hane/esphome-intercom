@@ -96,7 +96,7 @@ class TargetClass(StrEnum):
 class CallContext:
     call_id: str
     direction: Literal["inbound", "outbound", "internal"]
-    origin: Literal["esp", "ha_softphone", "ha_router", "trunk", "softphone"]
+    origin: Literal["esp", 'browser_phone', "ha_router", "trunk", "softphone"]
     caller: str = ""
     route_hint: str = ""
     source_host: str = ""

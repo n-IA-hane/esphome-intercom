@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from .core.legacy_identifiers import (
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+    LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
+)
+
 from collections import Counter
 from typing import Any
 
@@ -52,9 +58,9 @@ TO_REDACT = {
     "esphome_mailboxes",
     "esphome_phone_memberships",
     "extension",
-    "ha_softphone_conference_group",
-    "ha_softphone_extension",
-    "ha_softphone_ring_group",
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+    LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
     "host",
     "mac",
     "membership_observed",

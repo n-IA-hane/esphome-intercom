@@ -83,7 +83,7 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
               document.body.append(dashboard);root.provideHass(dashboard);window.engine=__voipStackEngine;
               engine.prepareAudioCall=async()=>{};
             }""", not camera_on)
-            page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+            page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id===phone.endpoint_id")
             page.evaluate("dashboard._els.options.click()")
             checkbox = page.get_by_label("Send Camera", exact=True)
             assert not checkbox.is_checked()
@@ -96,7 +96,7 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
             page.wait_for_function("!dashboard._pending")
             # Preserve the exact production payload and state before the assertion.
             (tmp_path / "outgoing.json").write_text(json.dumps({"outbound": outbound,
-                "state": page.evaluate("({pref:current.send_video,owner:dashboard._owner(),embedded:dashboard._phoneView._getSoftphoneEndpointId()})")}, indent=2))
+                "state": page.evaluate("({pref:current.send_video,owner:dashboard._owner(),embedded:dashboard._phoneView._getAccountEndpointId()})")}, indent=2))
             assert outbound[-1]["send_video"] is camera_on
             assert outbound[-1]["receive_video"] is True
             page.evaluate("""async()=>{
@@ -138,7 +138,7 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
             assert page.evaluate("engine.cameraSendPreference()") is camera_on
             assert page.evaluate("current.send_video") is (not camera_on)
             assert page.evaluate("services.filter(call=>call.service==='set_send_video').length") == 0
-            assert page.evaluate("dashboard._phoneView===card && card._getSoftphoneEndpointId()===dashboard._owner().endpoint_id")
+            assert page.evaluate("dashboard._phoneView===card && card._getAccountEndpointId()===dashboard._owner().endpoint_id")
             page.screenshot(path=str(tmp_path / "camera-state.png"))
             page.evaluate("async()=>{await engine._video.close();clearInterval(paintTimer)}")
             assert not errors

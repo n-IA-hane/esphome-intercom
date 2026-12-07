@@ -27,7 +27,7 @@ from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
 from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
 from tests.terminal_test_inputs import legacy_intent_from
 from tests.support.virtual_clock import VirtualClock
 
@@ -114,7 +114,7 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
         documents.append(caller_audio)
         await originate
         await asyncio.wait_for(ringing.wait(), 2)
-        assert _ha_softphone_store(current.hass, "kitchen")["call_id"] == call_id
+        assert _browser_phone_store(current.hass, "kitchen")["call_id"] == call_id
         assert call_id and current.calls.get_session(call_id) is session
         token = session.token
         # The admitted Dial owns the answer window. Observe its real scheduler
@@ -145,7 +145,7 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
                 **answer, "device_id": "device-third", "media_client_id": "third-owner",
             }, blocking=True, context=current.context)
         assert current.calls.get_session(call_id) is session
-        assert _ha_softphone_store(current.hass, "kitchen")["state"] == "ringing"
+        assert _browser_phone_store(current.hass, "kitchen")["state"] == "ringing"
 
         if winner == "answer":
             callee_audio = await answer_call(
@@ -187,7 +187,7 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
             media = current.calls.resource_for(call_id, "relay")
             assert application is not None and media is application.media
             assert session.token == token and session.owner == "voicemail"
-            assert _ha_softphone_store(current.hass, "kitchen")["state"] == "idle"
+            assert _browser_phone_store(current.hass, "kitchen")["state"] == "idle"
             assert not call_belongs_to_endpoint(current.calls, call_id, "kitchen")
             assert call_belongs_to_endpoint(current.calls, call_id, "browser")
             assert not current.runtime.endpoints.require("kitchen").active_call_id
@@ -207,8 +207,8 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
             assert session.token == token and session.owner == "voicemail"
             assert current.calls.resource_for(call_id, "voicemail") is application
             assert current.calls.resource_for(call_id, "relay") is media
-            assert _ha_softphone_store(current.hass, "browser")["state"] == "in_call"
-            assert _ha_softphone_store(current.hass, "kitchen")["state"] == "idle"
+            assert _browser_phone_store(current.hass, "browser")["state"] == "in_call"
+            assert _browser_phone_store(current.hass, "kitchen")["state"] == "idle"
             assert offered_kitchen.phase in {LegPhase.CLOSING, LegPhase.CLOSED}
             assert find_document_participant(session, "kitchen") is None
             assert session.controllers.document_grant_for(offered_kitchen.leg_id) is None

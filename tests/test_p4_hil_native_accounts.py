@@ -50,7 +50,7 @@ async def test_native_account_directory_rejects_wrong_or_ambiguous_contacts(opti
 
 async def test_runtime_snapshot_uses_the_diagnostics_owner_and_selected_account():
     subject = native_adapter()
-    subject.ws.softphone_state = AsyncMock(return_value={"state": "idle", "active_dialogs": 99})
+    subject.ws.account_state = AsyncMock(return_value={"state": "idle", "active_dialogs": 99})
     counts = {key: 0 for key in (
         "sessions", "legs", "pending_routes", "pending_invites", "preanswered", "softphone_media",
         "sip_clients", "client_watchers", "relays", "bridges", "endpoint_claims",
@@ -70,5 +70,5 @@ async def test_runtime_snapshot_uses_the_diagnostics_owner_and_selected_account(
 async def test_ha_websocket_reads_the_explicit_native_account():
     ws = HaWs("http://127.0.0.1:8123", "fixture-only", device_id="native-account")
     ws.command = AsyncMock(return_value={"result": {"state": "idle"}})
-    assert await ws.softphone_state() == {"state": "idle"}
-    ws.command.assert_awaited_once_with({"type": "voip_stack/ha_softphone_state", "device_id": "native-account"})
+    assert await ws.account_state() == {"state": "idle"}
+    ws.command.assert_awaited_once_with({"type": "voip_stack/account_state", "device_id": "native-account"})

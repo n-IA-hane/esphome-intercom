@@ -29,5 +29,5 @@ async def test_saved_reject_policy_never_rings_the_retained_default(lab, transpo
         await invite(lab, caller, "unknown-extension")
         assert caller.last_sip_status_code == 404
         assert not lab.runtime.endpoints.require("default").active_call_id
-        assert lab.runtime.softphones.get("default", {}).get("state") != "ringing"
+        assert lab.runtime.browser_phone_states.get("default", {}).get("state") != "ringing"
         assert not any(phone.invites for phone in lab.phones)

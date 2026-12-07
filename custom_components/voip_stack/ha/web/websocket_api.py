@@ -39,7 +39,7 @@ from ..runtime.entry import (
 from .websocket_owner import media_websocket_owner_status
 from ..configuration.const import (
     CALL_EVENT as CALL_EVENT,
-    HA_SOFTPHONE_STATE_EVENT as HA_SOFTPHONE_STATE_EVENT,
+    ACCOUNT_STATE_EVENT as ACCOUNT_STATE_EVENT,
     SIP_CALL_STATE_EVENT as SIP_CALL_STATE_EVENT,
     SIP_DTMF_EVENT as SIP_DTMF_EVENT,
     SIP_INCOMING_CALL_EVENT as SIP_INCOMING_CALL_EVENT,
@@ -59,11 +59,11 @@ WS_TYPE_LIST = f"{DOMAIN}/list_devices"
 
 WS_TYPE_RESOLVE_DEVICE = f"{DOMAIN}/resolve_device"
 
-WS_TYPE_HA_SOFTPHONE_STATE = f"{DOMAIN}/ha_softphone_state"
+WS_TYPE_ACCOUNT_STATE = f"{DOMAIN}/account_state"
 
 WS_TYPE_SUBSCRIBE_CALL_EVENTS = f"{DOMAIN}/subscribe_call_events"
 
-WS_TYPE_SUBSCRIBE_HA_SOFTPHONE = f"{DOMAIN}/subscribe_ha_softphone_state"
+WS_TYPE_SUBSCRIBE_ACCOUNT_STATE = f"{DOMAIN}/subscribe_account_state"
 
 WS_TYPE_SUBSCRIBE_PHONE_STATES = f"{DOMAIN}/subscribe_phone_states"
 WS_TYPE_BROWSER_TERMINAL = f"{DOMAIN}/subscribe_browser_terminal"
@@ -75,8 +75,8 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_renew_browser_terminal)
     websocket_api.async_register_command(hass, websocket_subscribe_phone_states)
     websocket_api.async_register_command(hass, websocket_subscribe_call_events)
-    websocket_api.async_register_command(hass, websocket_subscribe_ha_softphone_state)
-    websocket_api.async_register_command(hass, websocket_ha_softphone_state)
+    websocket_api.async_register_command(hass, websocket_subscribe_account_state)
+    websocket_api.async_register_command(hass, websocket_account_state)
     websocket_api.async_register_command(hass, websocket_list_devices)
     websocket_api.async_register_command(hass, websocket_resolve_device)
     websocket_api.async_register_command(hass, websocket_ha_popup_binding)
@@ -345,7 +345,7 @@ def _project_document_media(hass, connection, state, endpoint_id, media_client_i
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_TYPE_SUBSCRIBE_HA_SOFTPHONE,
+        vol.Required("type"): WS_TYPE_SUBSCRIBE_ACCOUNT_STATE,
         vol.Optional("endpoint_id", default=""): str,
         vol.Optional("device_id", default=""): str,
         vol.Optional("media_client_id", default=""): vol.Any(
@@ -353,12 +353,12 @@ def _project_document_media(hass, connection, state, endpoint_id, media_client_i
     }
 )
 @callback
-def websocket_subscribe_ha_softphone_state(
+def websocket_subscribe_account_state(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: Dict[str, Any],
 ) -> None:
-    """Stream authoritative HA softphone snapshots."""
+    """Stream authoritative Browser phone snapshots."""
     require_websocket_authenticated(connection)
     msg_id = msg["id"]
     try:
@@ -459,7 +459,7 @@ def websocket_subscribe_ha_softphone_state(
     def forward_projection(change, _context=None):
         if change.get("endpoint_id") == requested_endpoint and readable():
             emit()
-    unsubscribers.append(hass.bus.async_listen(HA_SOFTPHONE_STATE_EVENT, forward_state))
+    unsubscribers.append(hass.bus.async_listen(ACCOUNT_STATE_EVENT, forward_state))
     try:
         observer = phone_views(hass).observe()
         unsubscribers.append(observer.subscribe(forward_projection))
@@ -477,7 +477,7 @@ def websocket_subscribe_ha_softphone_state(
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): WS_TYPE_HA_SOFTPHONE_STATE,
+        vol.Required("type"): WS_TYPE_ACCOUNT_STATE,
         vol.Optional("endpoint_id", default=""): str,
         vol.Optional("device_id", default=""): str,
         vol.Optional("media_client_id", default=""): vol.Any(
@@ -487,7 +487,7 @@ def websocket_subscribe_ha_softphone_state(
     }
 )
 @websocket_api.async_response
-async def websocket_ha_softphone_state(
+async def websocket_account_state(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: Dict[str, Any],

@@ -105,7 +105,7 @@ async def test_application_first_rtp_uses_permanent_clock_with_native_eager_task
     peer = _peer_socket()
     allocation = reserve_rtp_ports(lab.hass)
     call_id = "eager-connection-clock"
-    lab.calls.upsert(call_id, owner="ha_softphone", state="in_call")
+    lab.calls.upsert(call_id, owner='browser_phone', state="in_call")
     lab.calls.observe_leg(call_id, call_id, kind=LegKind.SIP, role="caller", state="in_call")
     contract = _invite(call_id, peer)
     sender = rtp.AudioRtpSenderState(501, 123456, 0x12345678, 16000)
@@ -143,7 +143,7 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
     try:
         for cycle in range(105):
             call_id = f"ownership-stress-{cycle}"
-            lab.calls.upsert(call_id, owner="ha_softphone", state="in_call")
+            lab.calls.upsert(call_id, owner='browser_phone', state="in_call")
             source_id, first_target, second_source, final_target = call_id, call_id + "-b", call_id + "-c", call_id + "-d"
             first = await _new_audio_relay(lab, call_id, (source_id, first_target), peers[:2], owners)
             second = await _new_audio_relay(lab, call_id, (second_source, final_target), peers[1:], owners)

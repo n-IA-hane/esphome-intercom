@@ -196,7 +196,7 @@ def test_failed_claim_renewal_restores_the_exact_previous_receipt(monkeypatch, f
 
 def offered_document(registry, session, documents, *, identity="old"):
     """Install a real reference port and the actual document admission grant."""
-    participant = registry.add_leg(session.call_id, "browser:desk", kind=LegKind.BROWSER, role="ha_softphone",
+    participant = registry.add_leg(session.call_id, "browser:desk", kind=LegKind.BROWSER, role='browser_phone',
         endpoint_id="desk", state="ringing")
     driver = participant.bind_driver(DocumentPortDriver(registry, session, participant))
     registry.attach_leg_media(session.call_id, participant.leg_id, "audio", driver.port)

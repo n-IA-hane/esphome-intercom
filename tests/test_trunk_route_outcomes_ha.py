@@ -154,9 +154,9 @@ async def test_untouched_trunk_rings_initial_ha_account(lab, transport, dtmf, pr
         assert config["trunk_inbound_default_target"] == "HA"
         assert await invite(lab, caller) == "ringing"
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get(initial.endpoint_id, {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get(initial.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.01)
-        assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[initial.endpoint_id]["state"] == "ringing"
         assert lab.runtime.endpoints.require(initial.endpoint_id).active_call_id
         assert not any(phone.invites for phone in lab.phones)
 
@@ -169,7 +169,7 @@ async def test_configured_missing_target_ends_404_without_ringing_initial_ha(lab
         await final_outcome(caller, await invite(lab, caller))
         assert (caller.last_sip_status_code, caller.last_sip_reason) == (404, "Not Found")
         assert not lab.runtime.endpoints.require("default").active_call_id
-        assert lab.runtime.softphones.get("default", {}).get("state") != "ringing"
+        assert lab.runtime.browser_phone_states.get("default", {}).get("state") != "ringing"
         assert not any(phone.invites for phone in lab.phones)
 
 
@@ -207,7 +207,7 @@ async def test_deleted_initial_account_does_not_select_another_ha_phone(lab, tra
         await final_outcome(caller, await invite(lab, caller))
         assert caller.last_sip_status_code in {404, 480}
         assert not lab.runtime.endpoints.require("other").active_call_id
-        assert lab.runtime.softphones.get("other", {}).get("state") != "ringing"
+        assert lab.runtime.browser_phone_states.get("other", {}).get("state") != "ringing"
         assert not any(phone.invites for phone in lab.phones)
 
 
@@ -373,7 +373,7 @@ async def test_selected_destination_preserves_peer_failure(
             assert (caller.last_sip_status_code, caller.last_sip_reason) == (status, reason)
             assert not lab.phones[1].invites
             assert not lab.runtime.endpoints.require("default").active_call_id
-            assert lab.runtime.softphones.get("default", {}).get("state") != "ringing"
+            assert lab.runtime.browser_phone_states.get("default", {}).get("state") != "ringing"
     finally:
         detach()
         await asyncio.gather(*tasks, return_exceptions=True)

@@ -52,7 +52,7 @@ async def registered_pcm_peer(lab, endpoint, destination, document_id, peer, *, 
     """Use the current contact; the caller owns its subscription and directory."""
     assert any(row.document_id == document_id for row in
         lab.runtime.browser_documents.documents_for(endpoint.endpoint_id))
-    session = lab.calls.upsert(call_id, state="connecting", owner="ha_softphone",
+    session = lab.calls.upsert(call_id, state="connecting", owner='browser_phone',
         caller=endpoint.name, callee=destination.name, source_endpoint_id=endpoint.endpoint_id)
     preparation = reservation = candidate = None
     try:

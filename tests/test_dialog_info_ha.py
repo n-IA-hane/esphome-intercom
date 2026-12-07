@@ -351,7 +351,7 @@ def _native_browser_participant(lab, session, endpoint_id):
     from custom_components.voip_stack.drivers.ws.web_participation_driver import WebLegDriver
 
     leg_id = f"browser:{endpoint_id}"
-    lab.calls.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+    lab.calls.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone',
         state="in_call", endpoint_id=endpoint_id)
     leg = session.legs[leg_id]
     assert isinstance(leg.driver, WebLegDriver)
@@ -370,7 +370,7 @@ async def test_native_browser_identity_does_not_borrow_its_sip_peers_tags(lab):
     phone = PhoneEndpoint(endpoint_id="browser-blf", name="Browser", kind="browser",
         device_id="browser-device")
     lab.runtime.endpoints.register(phone)
-    session = lab.calls.upsert("browser-dialog", state="in_call", owner="ha_softphone",
+    session = lab.calls.upsert("browser-dialog", state="in_call", owner='browser_phone',
         source_endpoint_id=phone.endpoint_id, dest_endpoint_id="bedroom0")
     browser = _native_browser_participant(lab, session, phone.endpoint_id)
     sip_peer = accepted_sip_participant(lab.calls, session,
@@ -395,7 +395,7 @@ async def test_connected_destination_precedes_requested_target_in_peer_projectio
     phone = PhoneEndpoint(endpoint_id="projection-browser", name="Browser", kind="browser")
     lab.runtime.endpoints.register(phone)
     session = lab.calls.upsert(
-        "projection-priority", state="in_call", owner="ha_softphone",
+        "projection-priority", state="in_call", owner='browser_phone',
         source_endpoint_id=phone.endpoint_id, target_endpoint_id="old-requested-target",
         dest_endpoint_id="bedroom0",
     )

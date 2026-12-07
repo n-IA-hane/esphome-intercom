@@ -25,7 +25,7 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 
 from custom_components.voip_stack.ha.composition.routing import call_forwarder
-from custom_components.voip_stack.ha.services import softphone_originate
+from custom_components.voip_stack.ha.services import browser_originate
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
@@ -58,7 +58,7 @@ async def browser_lab(lab, monkeypatch, hass_admin_user):
         lab.roster.append(RosterEntry(name, metadata={"local_ha": True, "endpoint_id": name}))
     lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(lab.roster)})
     lab.runtime.directory.replace(lab.roster)
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
     monkeypatch.setattr(call_forwarder, "_async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr(call_forwarder, "_roster_from_peers", lambda *_args: lab.roster)
     async with AsyncExitStack() as stack:
@@ -84,7 +84,7 @@ async def document_command(lab, command, *, endpoint_id="browser", call_id=""):
 
 async def originate(lab, *, send_video=False):
     endpoint = lab.runtime.endpoints.get("browser")
-    response = await document_command(lab, softphone_originate.async_originate_browser_call(
+    response = await document_command(lab, browser_originate.async_originate_browser_call(
         ServiceCall(lab.hass, "voip_stack", "call", {
             "destination": "bedroom0", "device_id": endpoint.device_id, "media_client_id": "browser-owner",
             "send_video": send_video,
@@ -130,7 +130,7 @@ async def test_originate_response_keeps_operation_identity_when_card_cache_is_st
         completed.append((session, participant.state))
         # A stale card render is permitted; it must not replace the identity
         # and outcome returned by the completed PBX operation.
-        lab.runtime.softphones[endpoint.endpoint_id].update(
+        lab.runtime.browser_phone_states[endpoint.endpoint_id].update(
             call_id="unrelated-old-call", state="held")
         return result
 
@@ -176,7 +176,7 @@ async def test_outgoing_browser_forward_preserves_caller_and_closes_old_sip_leg(
         destination=destination, on_failure="terminate")
     if destination == "kitchen":
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get("kitchen", {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get("kitchen", {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
         await document_command(lab, lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": "device-kitchen", "call_id": session.call_id,
@@ -410,7 +410,7 @@ async def test_forward_preserves_explicit_browser_camera_intent(browser_lab, des
     task = await lab.runtime.forwarding.forward(call_id=session.call_id, destination=destination, on_failure="terminate")
     if destination == "kitchen":
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get("kitchen", {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get("kitchen", {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
         await document_command(lab, lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": "device-kitchen", "call_id": session.call_id,

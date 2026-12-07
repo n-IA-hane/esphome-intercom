@@ -19,7 +19,7 @@ from ..sip.signaling import prepare_sip_termination
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.phases import LegPhase
 from ..automation.route_decisions import set_pending_route_decision
-from .softphone_commands import BrowserCallCommand
+from .browser_commands import BrowserCallCommand
 
 
 async def async_terminate_sip_bridge_session(

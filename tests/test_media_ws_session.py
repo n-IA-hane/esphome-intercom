@@ -92,7 +92,7 @@ class _Registry(_load_module("pbx.runtime.registry").CallRegistry):
         self.bind_endpoint_registry(endpoints)
         call = self.upsert("call-1", state="in_call")
         self.claim_endpoint(call.call_id, "phone", role="source")
-        self.observe_leg(call.call_id, "browser:phone", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        self.observe_leg(call.call_id, "browser:phone", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="phone", state="in_call")
         call.update_participants(endpoint_id="phone", source_endpoint_id="phone")
         call.legs["browser:phone"].media_client_id = "c"
@@ -299,7 +299,7 @@ class MediaWebSocketSessionTest(unittest.IsolatedAsyncioTestCase):
         registry.bind_endpoint_registry(endpoints)
         call = registry.upsert("call-1", state="in_call")
         registry.claim_endpoint(call.call_id, "phone", role="source")
-        registry.observe_leg(call.call_id, "browser:phone", kind=_load_module("pbx.call.phases").LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(call.call_id, "browser:phone", kind=_load_module("pbx.call.phases").LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="phone", state="in_call")
         call.legs["browser:phone"].media_client_id = context.client_id
         call.bind_media_owner("phone", context.client_id)

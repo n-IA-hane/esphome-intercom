@@ -1,5 +1,14 @@
 """Constants for VoIP Stack integration."""
 
+from ...core.legacy_identifiers import (
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY as LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_RING_KEY as LEGACY_INITIAL_ACCOUNT_CONFERENCE_RING_KEY,
+    LEGACY_INITIAL_ACCOUNT_DEVICE_ID as LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
+    LEGACY_INITIAL_ACCOUNT_DND_KEY as LEGACY_INITIAL_ACCOUNT_DND_KEY,
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY as LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+    LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY as LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
+)
+
 from ..runtime.version import INTEGRATION_VERSION as INTEGRATION_VERSION
 
 from ...core.media.ports import DEFAULT_RTP_PORT
@@ -30,11 +39,6 @@ CONF_INITIAL_PHONE_CREATED = "initial_phone_created"
 CONF_SIP_VIDEO = "experimental_sip_video"
 CONF_VIDEO_TRANSCODING = "video_transcoding_enabled"
 CONF_VIDEO_CAMERA_SEND = "video_camera_send_enabled"
-CONF_HA_SOFTPHONE_DND = "ha_softphone_dnd"
-CONF_HA_SOFTPHONE_EXTENSION = "ha_softphone_extension"
-CONF_HA_SOFTPHONE_RING_GROUP = "ha_softphone_ring_group"
-CONF_HA_SOFTPHONE_CONFERENCE_GROUP = "ha_softphone_conference_group"
-CONF_HA_SOFTPHONE_CONFERENCE_RING = "ha_softphone_conference_ring"
 CONF_REGISTRAR_ENABLED = "sip_registrar_enabled"
 CONF_SIP_ACCOUNTS = "sip_accounts"
 CONF_PHONEBOOK_CONTACTS = "phonebook_contacts"
@@ -58,8 +62,7 @@ TRUNK_INBOUND_MODE_DTMF = "dtmf"
 
 # Frontend URL base for serving the Lovelace card
 URL_BASE = "/voip-stack"
-HA_SOFTPHONE_DEVICE_ID = "__voip_stack_ha_softphone__"
-HA_SOFTPHONE_CALL_STATE_ENTITY_ID = "sensor.voip_stack_call_state"
+INITIAL_ACCOUNT_CALL_STATE_ENTITY_ID = "sensor.voip_stack_call_state"
 
 VOIP_STACK_SIP_PORT = 5060
 
@@ -68,7 +71,7 @@ CONF_TRUNK_ALLOWED_IPS = "trunk_allowed_ips"
 
 # Native Home Assistant events shared by call owners and protocol adapters.
 CALL_EVENT = "voip_stack.call_event"
-HA_SOFTPHONE_STATE_EVENT = "voip_stack.ha_softphone_state"
+ACCOUNT_STATE_EVENT = "voip_stack.account_state"
 SIP_CALL_STATE_EVENT = "voip_stack.call_state"
 SIP_INCOMING_CALL_EVENT = "voip_stack.incoming_call"
 SIP_ROUTE_REQUEST_EVENT = "voip_stack.route_request"

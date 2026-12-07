@@ -204,7 +204,7 @@ async def test_document_without_its_frame_descriptor_cannot_acquire_the_peer_rtp
             try:
                 response = await http.get("/audio", params=params)
                 assert (response.status, await response.text()) == (
-                    409, "HA softphone has no matching media participation")
+                    409, "Browser phone has no matching media participation")
                 assert frame.document is None and graph.receipt.current
                 assert graph.session.controllers.document_grant_for(graph.source.leg.leg_id) is grant
                 assert captured == (sip.attachment, sip.transport, sip.stream.rtp_socket, sip.stream.rtcp_socket)

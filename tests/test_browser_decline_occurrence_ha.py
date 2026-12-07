@@ -70,7 +70,7 @@ class DeclineRig:
                 self.calls.claim_endpoint(session.call_id, endpoint.endpoint_id,
                     role="source" if source else "destination")
                 self.calls.observe_leg(session.call_id, f"participant:{endpoint.endpoint_id}",
-                    kind=LegKind.SIP if source else LegKind.BROWSER, role="caller" if source else "ha_softphone", state="ringing",
+                    kind=LegKind.SIP if source else LegKind.BROWSER, role="caller" if source else 'browser_phone', state="ringing",
                     endpoint_id=endpoint.endpoint_id)
         self.session = session
         self.new_dial(adapter)

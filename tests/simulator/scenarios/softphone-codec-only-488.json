@@ -17,7 +17,7 @@
           "last_status": 488,
           "decline_reason": "media_incompatible"
         },
-        "softphone": {
+        "account": {
           "state": "idle",
           "last_reason": "media_incompatible"
         },

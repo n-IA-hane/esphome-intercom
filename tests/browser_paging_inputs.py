@@ -67,7 +67,7 @@ async def offer_browser_outputs(lab, phone, job):
     for record in records:
         payload = BrowserLeg(phone.name, phone.endpoint_id, phone.name, phone.device_id,
             media_client_id=record.document_id, presence_token=record.token, presence_record=record)
-        lab.calls.observe_leg(session.call_id, payload.candidate_id, kind=LegKind.BROWSER, role="ha_softphone",
+        lab.calls.observe_leg(session.call_id, payload.candidate_id, kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id=phone.endpoint_id, state="ringing", generation=session.generation)
         session.legs[payload.candidate_id].media_client_id = record.document_id
         candidate = dial.offers.candidate(payload)

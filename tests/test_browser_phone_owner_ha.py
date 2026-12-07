@@ -19,7 +19,7 @@ pytestmark = pytest.mark.ha
 async def test_shutdown_gates_claims_drains_existing_owners_and_preserves_store_identity(hass, phones, tmp_path):
     from custom_components.voip_stack.ha.presentation import browser_phone_data
     from custom_components.voip_stack.ha.presentation import browser_phone_runtime
-    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import ACCOUNT_STATE_EVENT
     from custom_components.voip_stack.ha.web.websocket_owner import (
         MediaWebSocketOwner, WebSocketOwnerBusyError, async_claim_media_owner,
         async_release_media_owner,
@@ -31,8 +31,8 @@ async def test_shutdown_gates_claims_drains_existing_owners_and_preserves_store_
     registry.claim_endpoint(session.call_id, "kitchen", role="destination")
     pending_route = hass.loop.create_future()
     session.artifacts.pending_route = PendingRoute(future=pending_route)
-    stores = runtime.softphones
-    store = browser_phone_data._ha_softphone_store(hass, "kitchen")
+    stores = runtime.browser_phone_states
+    store = browser_phone_data._browser_phone_store(hass, "kitchen")
     store.update(state="ringing", sip_state="ringing", call_id=session.call_id,
                  session_device_id="kitchen-device", video_active=True)
     media = runtime.media
@@ -52,7 +52,7 @@ async def test_shutdown_gates_claims_drains_existing_owners_and_preserves_store_
     def observe(event):
         events.append(dict(event.data))
 
-    unsubscribe = hass.bus.async_listen(HA_SOFTPHONE_STATE_EVENT, observe)
+    unsubscribe = hass.bus.async_listen(ACCOUNT_STATE_EVENT, observe)
     shutdown = asyncio.create_task(browser_phone_runtime._async_shutdown_all(hass))
     try:
         async with asyncio.timeout(1):
@@ -69,7 +69,7 @@ async def test_shutdown_gates_claims_drains_existing_owners_and_preserves_store_
         capture.set_result(None)
         await shutdown
         await hass.async_block_till_done()
-        assert runtime.softphones is stores and browser_phone_data._ha_softphone_store(hass, "kitchen") is store
+        assert runtime.browser_phone_states is stores and browser_phone_data._browser_phone_store(hass, "kitchen") is store
         assert registry.get_session(session.call_id) is session
         assert store["state"] == "idle" and store["sip_state"] == "idle"
         assert not store.get("call_id") and not store.get("video_active")
@@ -155,8 +155,8 @@ async def test_native_phone_sensor_clears_its_call_for_every_terminal_state(hass
 
 
 async def test_phone_view_reports_own_media_counters_and_keeps_foreign_calls_private(hass, phones):
-    from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     counters = (
         "video_rtp_tx_packets",
@@ -181,11 +181,11 @@ async def test_phone_view_reports_own_media_counters_and_keeps_foreign_calls_pri
         "video_jpeg_normalized",
         "video_jpeg_normalizer_errors",
     )
-    office = _ha_softphone_store(hass, "office")
+    office = _browser_phone_store(hass, "office")
     office.update({counter: index for index, counter in enumerate(counters, start=1)})
     office["rtp_tx_packets"] = 37
-    kitchen_view = _ha_softphone_state(hass, "kitchen")
-    office_view = _ha_softphone_state(hass, "office")
+    kitchen_view = _account_state(hass, "kitchen")
+    office_view = _account_state(hass, "office")
     for counter in (*counters, "rtp_tx_packets"):
         assert office_view[counter] == office[counter]
         assert kitchen_view[counter] == 0

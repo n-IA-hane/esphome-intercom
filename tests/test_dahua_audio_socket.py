@@ -186,7 +186,7 @@ async def test_browser_runtime_preserves_negotiated_fractional_playout_clock(mon
     runtime.endpoints.register(_load_intercom_module("pbx.account.phone_endpoint").PhoneEndpoint(
         endpoint_id="default", name="Browser", kind="browser"))
     registry.bind_endpoint_registry(runtime.endpoints)
-    call = registry.upsert("generic-quantum", state="in_call", owner="ha_softphone",
+    call = registry.upsert("generic-quantum", state="in_call", owner='browser_phone',
         source_endpoint_id="default")
     registry.claim_endpoint(call.call_id, "default", role="source")
     fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, frame_ms)

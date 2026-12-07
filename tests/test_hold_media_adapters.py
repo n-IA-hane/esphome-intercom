@@ -164,7 +164,7 @@ async def test_live_dialog_direction_cannot_change_committed_endpoint_hold():
     registry = CallRegistry(allow_dark_sessions=True)
     session = registry.upsert("public-call", state="in_call", owner="bridge")
     sip_driver, signal, audio = sip_participant(registry, session)
-    registry.observe_leg(session.call_id, "browser:document", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+    registry.observe_leg(session.call_id, "browser:document", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         state="in_call", endpoint_id="document")
     browser = session.legs["browser:document"]
     assert browser.kind is LegKind.BROWSER
@@ -199,7 +199,7 @@ async def test_document_camera_direction_is_independent_of_accepted_sip_audio_ho
     registry = CallRegistry(allow_dark_sessions=True)
     session = registry.upsert("public-call", state="in_call", owner="bridge")
     sip_driver, signal, audio = sip_participant(registry, session)
-    registry.observe_leg(session.call_id, "browser:document", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+    registry.observe_leg(session.call_id, "browser:document", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         state="in_call", endpoint_id="document")
     browser = session.legs["browser:document"]
     bind_document_audio(browser, FrameAudioPort(input_format=AudioFormat(48000, "s16le", 1, 10),

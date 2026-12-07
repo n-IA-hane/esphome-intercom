@@ -100,7 +100,7 @@ assert.equal(JSON.parse(storage.getItem('voip_stack_popup_phone')).endpoint_id,'
 assert.equal(requests.filter(r=>r.type==='voip_stack/set_ha_popup_binding').length,
   ['missing_server','legacy_optin'].includes(SCENARIO)?1:0,
   'A migrated canonical server binding must not be overwritten');
-assert.equal(streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length,1);
+assert.equal(streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length,1);
 }
 popup.release();
 '''.replace("SCENARIO", json.dumps(scenario)).replace("POPUP", json.dumps(str(POPUP)))
@@ -201,7 +201,7 @@ popup.hass = hass;
 await popup.resolveBinding();
 await turn();
 const account = streams.filter(stream => stream.active &&
-  stream.request.type === 'voip_stack/subscribe_ha_softphone_state');
+  stream.request.type === 'voip_stack/subscribe_account_state');
 assert.equal(account.length, 1);
 const emit = async state => {
   account[0].callback(state);
@@ -214,7 +214,7 @@ const initial = {endpoint_id: 'Desk', device_id: 'desk-device', call_id: 'retain
   auto_answer: false};
 await emit(initial);
 assert.equal(shown.length, 1);
-assert.equal(engine.softphoneStateFor({endpoint_id: 'Desk'}).call_id, initial.call_id);
+assert.equal(engine.accountStateFor({endpoint_id: 'Desk'}).call_id, initial.call_id);
 // This is the native HA dialog presentation boundary, not a local Call owner.
 popup.dialog = {closeDialog: minimize => { closed.push(minimize); }};
 await emit({...initial, sequence: 11, revision: 11});
@@ -242,8 +242,8 @@ assert.equal(shown.length, 2, 'Duplicate or retired snapshots cannot announce an
 assert.equal(popup.state.generation, next.generation);
 assert.equal(popup.state.dial_id, next.dial_id);
 assert.equal(popup.state.state, 'ringing');
-assert.equal(engine.softphoneStateFor({endpoint_id: 'Desk'}).generation, next.generation);
-assert.equal(engine.softphoneStateFor({endpoint_id: 'Desk'}).dial_id, next.dial_id);
+assert.equal(engine.accountStateFor({endpoint_id: 'Desk'}).generation, next.generation);
+assert.equal(engine.accountStateFor({endpoint_id: 'Desk'}).dial_id, next.dial_id);
 assert.equal(closed.length, SUCCESSOR === 'terminal_successor' ? 1 : 0,
   'A late terminal projection cannot close the successor view');
 assert.equal(captures, 0);

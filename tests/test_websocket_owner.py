@@ -94,7 +94,7 @@ class _CallRegistry(importlib.import_module(f"{PACKAGE_NAME}.pbx.runtime.registr
         self.endpoints.register(endpoint_type(endpoint_id=endpoint_id, name=endpoint_id,
             kind="browser", availability="available"))
         self.claim_endpoint(call_id, endpoint_id, role="source" if canonical else "destination")
-        self.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        self.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id=endpoint_id, state="in_call")
         session = self.get_session(call_id)
         session.legs[f"browser:{endpoint_id}"].media_client_id = client_id

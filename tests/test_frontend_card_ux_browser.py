@@ -35,9 +35,9 @@ def card_page():
           await import('/voip-stack-card.js');
           const card=window.card=document.createElement('voip-stack-card');
           card.style.cssText='display:block;width:340px';
-          card.config={mode:'ha_softphone',device_id:'desk-device',name:'Ingresso'};
+          card.config={mode:'sip_account',device_id:'desk-device',name:'Ingresso'};
           card._activeDeviceInfo={device_id:'desk-device',endpoint_id:'desk',name:'Ingresso'};
-          card._softphoneSnapshot={state:'idle',enabled:true,call_id:'',device_id:'desk-device',endpoint_id:'desk',can_control:true};
+          card._accountSnapshot={state:'idle',enabled:true,call_id:'',device_id:'desk-device',endpoint_id:'desk',can_control:true};
           card._voipStateEntityId='sensor.desk_state';
           card._destinationEntityId='sensor.desk_destination';
           card._hass={language:'it',user:{is_admin:true},config:{location_name:'Casa'},states:{
@@ -48,7 +48,7 @@ def card_page():
             const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
             const previousSend=card._hass.callWS;
             card._hass.callWS=async request=>{
-              if(request.type==='voip_stack/ha_softphone_state')return {...snapshot};
+              if(request.type==='voip_stack/account_state')return {...snapshot};
               if(previousSend)return previousSend(request);
               throw Error('Unexpected request '+request.type);
             };
@@ -59,12 +59,12 @@ def card_page():
             // This layout fixture controls the HA query and media presentation
             // boundaries. The production reducer still admits every Call fact;
             // inspecting it does not start a separate microphone/socket flow.
-            const accepted=await engine.readSoftphoneState({endpoint_id:snapshot.endpoint_id,
+            const accepted=await engine.readAccountState({endpoint_id:snapshot.endpoint_id,
               device_id:snapshot.device_id},{forMedia:true});
-            if(!accepted||!card._applySoftphoneSnapshot(accepted)){
+            if(!accepted||!card._applyAccountSnapshot(accepted)){
               throw Error('The runtime did not admit the supplied server state');
             }
-            card._softphoneStateLoaded=true;
+            card._accountStateLoaded=true;
             card._render();
             return accepted;
           };
@@ -91,13 +91,13 @@ def test_italian_card_commands_match_dashboard_labels(card_page):
     assert shared == [["Chiama", "Chiama"], ["Rispondi", "Rispondi"],
                       ["Rifiuta", "Rifiuta"], ["Riaggancia", "Riaggancia"]]
     page.evaluate("""() => {
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:'ringing',call_id:'offer',caller:'Portone'};
+      card._accountSnapshot={...card._accountSnapshot,state:'ringing',call_id:'offer',caller:'Portone'};
       card._render();
     }""")
     expect(page.get_by_role("button", name="Rispondi", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Rifiuta", exact=True)).to_be_visible()
     page.evaluate("""() => {
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call'};
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call'};
       card._render();
     }""")
     expect(page.get_by_role("button", name="Riaggancia chiamata", exact=True)).to_be_visible()
@@ -111,8 +111,8 @@ def test_audio_call_details_keep_accessible_icons_and_version_in_options(card_pa
     page.evaluate("""() => {
       document.body.style.cssText='margin:12px;background:#142234;font-family:Arial';
       document.documentElement.style.cssText='--primary-text-color:#eef3fa;--secondary-text-color:#acb8ca;--ha-card-background:rgba(20,31,44,.6);--divider-color:rgba(190,210,230,.22)';
-      card._softphoneStateLoaded=true;
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call',call_id:'audio-details',
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call',call_id:'audio-details',
         peer_name:'Cucina',connected_at:Date.now()/1000-12};card._render();
     }""")
     page.locator("voip-stack-card").screenshot(path=str(tmp_path / "audio-details.png"))
@@ -146,8 +146,8 @@ def test_italian_call_messages_preserve_literal_counterparty_names(card_page, ph
 
     page = card_page
     page.evaluate("""({phase,identity}) => {
-      card._softphoneStateLoaded=true;
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:phase==='ended'?'idle':phase,
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:phase==='ended'?'idle':phase,
         call_id:'literal-name',direction:'outgoing',peer_name:identity,callee:identity};
       if(phase==='ended')card._captureEndReason('terminal','remote_hangup','remote',identity);
       card._render();
@@ -157,16 +157,16 @@ def test_italian_call_messages_preserve_literal_counterparty_names(card_page, ph
         expect(page.locator(".audio-call-summary")).to_be_hidden()
 
 
-@pytest.mark.parametrize("mode", ["ha_softphone", "esp_mirror", "ha_transfer"])
+@pytest.mark.parametrize("mode", ["sip_account", "esp_mirror", "ha_transfer"])
 def test_keypad_activation_retains_button_focus_and_tab_order(card_page, mode):
     from playwright.sync_api import expect
 
     page = card_page
     page.evaluate("""mode => {
-      card.config.mode=mode==='esp_mirror' ? mode : 'ha_softphone';
+      card.config.mode=mode==='esp_mirror' ? mode : 'sip_account';
       card._startCallService='call';
       if(mode==='ha_transfer') {
-        card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call',call_id:'transfer-call'};
+        card._accountSnapshot={...card._accountSnapshot,state:'in_call',call_id:'transfer-call'};
         card._transferDraft={callId:'transfer-call',keypad:false,manual:''};
       }
       card._render();
@@ -196,7 +196,7 @@ def test_mailbox_actions_identify_caller_and_localized_date(card_page):
 
     page = card_page
     page.evaluate("""() => {
-      card._softphoneSnapshot.voicemail={enabled:true,total:2};
+      card._accountSnapshot.voicemail={enabled:true,total:2};
       card._mailboxMessages=[
         {id:'first',caller:'Portone',created_at:1704110400,read:false},
         {id:'second',caller:'Portone',created_at:1704196800,read:true}];
@@ -221,7 +221,7 @@ def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_sta
     page = card_page
     page.evaluate("""async field => {
       window.saves=[];window.errors=[];window.failNext=false;
-      window.confirmed={...card._softphoneSnapshot,endpoint_id:'desk',device_id:'desk-device',
+      window.confirmed={...card._accountSnapshot,endpoint_id:'desk',device_id:'desk-device',
         queues:[],groups:{ring_group:'',conference_group:''},paging_groups:[]};
       card._rosterEntries=[
         {id:'queue:first',name:'First',metadata:{virtual_endpoint:'queue'}},
@@ -243,7 +243,7 @@ def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_sta
         else confirmed={...confirmed,[key]:[...values]};
       };
       card._showError=message=>errors.push(message);
-      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      card._loadAccountState=async()=>queryCardState(confirmed);
       await queryCardState(confirmed);
       const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
       engine._phoneStates.set('desk',{endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']});
@@ -294,7 +294,7 @@ def test_conference_picker_reopens_legacy_csv_and_preserves_ring_on_conference(c
     page = card_page
     page.evaluate("""async () => {
       window.saves=[];
-      window.confirmed={...card._softphoneSnapshot,
+      window.confirmed={...card._accountSnapshot,
         groups:{ring_group:'RG Casa',conference_group:'CG Casa, CG Monitor',conference_ring:true}};
       card._rosterEntries=[
         {id:'conference:monitor',name:'CG Monitor',metadata:{group_type:'conference',group_id:'monitor'}},
@@ -306,7 +306,7 @@ def test_conference_picker_reopens_legacy_csv_and_preserves_ring_on_conference(c
         const names=data.value.map(value=>card._rosterEntries.find(entry=>entry.metadata.group_id===value)?.name||value);
         confirmed={...confirmed,groups:{...confirmed.groups,conference_group:names.join(', ')}};
       };
-      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      card._loadAccountState=async()=>queryCardState(confirmed);
       await queryCardState(confirmed);
     }""")
     page.get_by_role("button", name="Opzioni", exact=True).click()
@@ -334,7 +334,7 @@ def test_conference_picker_reopens_legacy_csv_and_preserves_ring_on_conference(c
     page.get_by_role("button", name="Opzioni", exact=True).click()
     expect(casa).to_be_checked()
     expect(monitor).to_be_checked()
-    assert page.locator("voip-stack-card input[list='ha-softphone-conference-group-options']").count() == 0
+    assert page.locator("voip-stack-card input[list='sip-account-conference-group-options']").count() == 0
 
 
 def test_conference_picker_esp_mirror_uses_the_same_confirmed_membership_service(card_page):
@@ -433,7 +433,7 @@ def test_membership_picker_does_not_invent_saved_groups_outside_catalog(card_pag
     page.evaluate("""async ({field,kind}) => {
       window.saves=[];
       const groups={ring_group:'Missing group',conference_group:'Missing group'};
-      window.confirmed={...card._softphoneSnapshot,groups,queues:['Missing group'],paging_groups:['Missing group']};
+      window.confirmed={...card._accountSnapshot,groups,queues:['Missing group'],paging_groups:['Missing group']};
       card._rosterEntries=[{id:'existing',name:'Existing group',
         metadata:{group_type:kind,virtual_endpoint:kind,paging_group_id:'existing'}}];
       card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
@@ -444,7 +444,7 @@ def test_membership_picker_does_not_invent_saved_groups_outside_catalog(card_pag
           confirmed={...confirmed,groups:{...confirmed.groups,[field]:values.join(', ')}};
         else confirmed={...confirmed,[field]:[...values]};
       };
-      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      card._loadAccountState=async()=>queryCardState(confirmed);
       await queryCardState(confirmed);
     }""", {"field": field, "kind": kind})
     page.get_by_role("button", name="Opzioni", exact=True).click()
@@ -467,11 +467,11 @@ def test_paging_clear_renders_confirmed_state_while_phone_monitor_lags(card_page
 
     page = card_page
     page.evaluate("""async () => {
-      window.confirmed={...card._softphoneSnapshot,endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']};
+      window.confirmed={...card._accountSnapshot,endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']};
       card._rosterEntries=[{id:'paging:first',name:'First',metadata:{virtual_endpoint:'paging',paging_group_id:'first'}}];
       card._hass.services={voip_stack:{set_phone_memberships:{}}};
       card._hass.callService=async(domain,service,data)=>{confirmed={...confirmed,paging_groups:[...data.value]};};
-      card._loadSoftphoneState=async()=>queryCardState(confirmed);
+      card._loadAccountState=async()=>queryCardState(confirmed);
       await queryCardState(confirmed);
       const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
       engine._phoneStates.set('desk',{endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']});
@@ -495,7 +495,7 @@ def test_paging_options_save_existing_groups_once_and_clear_memberships(card_pag
     page = card_page
     page.evaluate("""() => {
       window.saves=[]; window.loads=0;
-      card._softphoneSnapshot={...card._softphoneSnapshot,endpoint_id:'desk',paging_groups:['office']};
+      card._accountSnapshot={...card._accountSnapshot,endpoint_id:'desk',paging_groups:['office']};
       card._rosterEntries=[
         {id:'paging:office',name:'Ufficio',enabled:true,metadata:{virtual_endpoint:'paging',paging_group_id:'office'}},
         {id:'paging:empty',name:'Ingresso',enabled:false,metadata:{virtual_endpoint:'paging',paging_group_id:'empty'}},
@@ -503,9 +503,9 @@ def test_paging_options_save_existing_groups_once_and_clear_memberships(card_pag
       card._hass.services={voip_stack:{set_phone_memberships:{}}};
       card._hass.callService=async(domain,service,data)=>{
         saves.push({domain,service,data});
-        card._softphoneSnapshot={...card._softphoneSnapshot,paging_groups:[...data.value]};
+        card._accountSnapshot={...card._accountSnapshot,paging_groups:[...data.value]};
       };
-      card._loadSoftphoneState=async()=>{loads++;};
+      card._loadAccountState=async()=>{loads++;};
       card._render();
     }""")
     page.get_by_role("button", name="Opzioni", exact=True).click()
@@ -571,7 +571,7 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
       card._hangup = () => actions.push('hangup');
       card._hass.callWS = async request => { actions.push(request.service); return {}; };
       card.config.name = 'VoIP Stack';
-      const state={...card._softphoneSnapshot,state:'in_call',call_id:id,
+      const state={...card._accountSnapshot,state:'in_call',call_id:id,
         generation:7,sequence:1,revision:1,endpoint_id:'desk',direction:'outgoing',
         peer_name:'Portone',can_control:true,can_attach_media:false,media_owner:'other',
         video_active:true,parking:{enabled:true,video_supported:true},
@@ -673,7 +673,7 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
     park.click()
     assert page.evaluate("actions") == ["park"]
     page.evaluate("""async () => {
-      await queryCardState({...card._softphoneSnapshot,sequence:3,revision:3,
+      await queryCardState({...card._accountSnapshot,sequence:3,revision:3,
         parking:{enabled:true,video_supported:false}});
     }""")
     expect(park).to_be_disabled()
@@ -685,7 +685,7 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
 
     page.evaluate("""async () => {
       const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
-      await queryCardState({...card._softphoneSnapshot,sequence:4,revision:4,video_active:false});
+      await queryCardState({...card._accountSnapshot,sequence:4,revision:4,video_active:false});
       engine._video._active = false;
       engine._video._emit();
     }""")
@@ -719,11 +719,11 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
       window.contacts = contacts;
       window.calls = []; window.transfers = [];
       localStorage.setItem('voip_softphone_target_desk-device', 'registry-two');
-      card._loadSoftphoneTargetPreference();
+      card._loadAccountTargetPreference();
       updateRoster(contacts);
       engine.prepareAudioCall = async () => {};
       card._hass.callWS = async request => {
-        if(request.type==='voip_stack/ha_softphone_state')return {...card._softphoneSnapshot};
+        if(request.type==='voip_stack/account_state')return {...card._accountSnapshot};
         if(request.type==='call_service'&&request.service==='call'){
           calls.push(request.service_data.destination);
           return {response:{schema_version:2,phone:{device_id:'desk-device',endpoint_id:'desk'},
@@ -746,12 +746,12 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
     assert page.evaluate("key => localStorage.getItem(key)", saved) == "426"
 
     picker.select_option("Desk @ West")
-    await_start = "card._startHaSoftphoneCall({},card._callOperationId)"
+    await_start = "card._startAccountCall({},card._callOperationId)"
     page.evaluate(await_start)
     assert page.evaluate("calls") == ["Desk @ West"]
     assert page.evaluate("key => localStorage.getItem(key)", saved) == "Desk @ West"
     page.evaluate("""() => {
-      card._softphoneSnapshot = {...card._softphoneSnapshot, state:'in_call',
+      card._accountSnapshot = {...card._accountSnapshot, state:'in_call',
         call_id:'transfer-1', endpoint_id:'desk', peer_name:'Current call'};
       card._toggleTransfer();
     }""")
@@ -763,7 +763,7 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
     assert page.evaluate("key => localStorage.getItem(key)", saved) == "Desk @ West"
 
     page.evaluate("""() => {
-      card._softphoneSnapshot = {...card._softphoneSnapshot, state:'idle', call_id:''};
+      card._accountSnapshot = {...card._accountSnapshot, state:'idle', call_id:''};
       updateRoster(contacts.slice(1));
     }""")
     expect(picker).to_have_value("")
@@ -771,7 +771,7 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
     assert page.evaluate(await_start + ".catch(error => error.message)") == "No endpoint available"
     assert page.evaluate("calls") == ["Desk @ West"]
 
-    page.evaluate("card._softphoneKeypadOpen = true; card._softphoneManualTarget = ''")
+    page.evaluate("card._accountKeypadOpen = true; card._accountManualTarget = ''")
     assert page.evaluate(await_start + ".catch(error => error.message)") == "No destination entered"
     page.evaluate("card._setManualTarget('*42');" + await_start)
     assert page.evaluate("calls") == ["Desk @ West", "*42"]
@@ -783,11 +783,11 @@ def test_video_park_button_uses_backend_capability_and_public_action(card_page, 
 
     page = card_page
     page.evaluate("""supported => {
-      card._softphoneStateLoaded=true;
-      card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call',
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call',
         call_id:'video-park-current',video_active:true,send_video:true,
         parking:{enabled:true}};
-      if(supported!==null)card._softphoneSnapshot.parking.video_supported=supported;
+      if(supported!==null)card._accountSnapshot.parking.video_supported=supported;
       window.parkRequests=[];
       card._hass.callWS=request=>{
         parkRequests.push(request);
@@ -811,7 +811,7 @@ def test_video_park_button_uses_backend_capability_and_public_action(card_page, 
         "type": "call_service", "domain": "voip_stack", "service": "park",
         "service_data": {"device_id": "desk-device", "call_id": "video-park-current"}, "return_response": True,
     }]
-    assert page.evaluate("card._softphoneSnapshot.call_id") == "video-park-current"
+    assert page.evaluate("card._accountSnapshot.call_id") == "video-park-current"
     page.evaluate("rejectPark(new Error('Parking lot is full'))")
     expect(park).to_be_enabled()
     expect(page.locator(".error")).to_have_text("Parking lot is full")

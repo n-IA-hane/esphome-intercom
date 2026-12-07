@@ -837,10 +837,10 @@ async def test_browser_dials_same_mailbox_destination_as_sip_phone(trunks, tmp_p
         participant = find_document_participant(session, source.endpoint_id)
         assert document_audio_port(participant) is document.media.frame_audio
         assert participant.state == "in_call"
-        assert lab.runtime.softphones[source.endpoint_id]["state"] == "in_call"
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["state"] == "in_call"
         assert phone_updates[-1]["state"] == "in_call"
         await asyncio.wait_for(connected_identity.wait(), 3)
-        assert lab.runtime.softphones[source.endpoint_id]["peer_name"] == "Kitchen"
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["peer_name"] == "Kitchen"
         for session in tuple(lab.calls.sessions.values()):
             if session.live:
                 await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_hangup"))

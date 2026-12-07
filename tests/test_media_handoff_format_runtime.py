@@ -190,7 +190,7 @@ async def test_failed_browser_connection_keeps_live_transport_and_original_owner
         endpoint_id="default", name="Browser", kind="browser")
     runtime.endpoints.register(endpoint)
     registry.bind_endpoint_registry(runtime.endpoints)
-    call = registry.upsert("connection-failure", state="in_call", owner="ha_softphone",
+    call = registry.upsert("connection-failure", state="in_call", owner='browser_phone',
         source_endpoint_id="default")
     registry.claim_endpoint(call.call_id, "default", role="source")
     registry.add_leg(call.call_id, "sip-peer", kind=LegKind.SIP, role="callee", state="in_call")

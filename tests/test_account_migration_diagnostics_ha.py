@@ -1,5 +1,9 @@
 """Keep native owners and distinguish migration conflicts from failed storage."""
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 from copy import deepcopy
 from dataclasses import replace
 import logging
@@ -122,7 +126,7 @@ async def test_two_native_records_converging_on_one_identity_fail_during_preflig
         expected = "phone_endpoint:Home"
         owners = first.id, other.id
     else:
-        first = entities.async_get_or_create("sensor", "voip_stack", "voip_stack_ha_softphone_call_state",
+        first = entities.async_get_or_create("sensor", "voip_stack", LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
             config_entry=entry, config_subentry_id=home.subentry_id, device_id=first.id)
         other = entities.async_get_or_create("sensor", "voip_stack", "phone_endpoint_default_call_state",
             config_entry=entry, config_subentry_id=home.subentry_id, device_id=first.device_id)
@@ -165,7 +169,7 @@ async def test_multiple_historical_keys_on_one_native_owner_can_be_consolidated(
             ("voip_stack", "phone_endpoint:default"),
             ("voip_stack", "phone_endpoint:browser:home"),
         }, name="Home")
-    state = entities.async_get_or_create("sensor", "voip_stack", "voip_stack_ha_softphone_call_state",
+    state = entities.async_get_or_create("sensor", "voip_stack", LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
         config_entry=entry, config_subentry_id=home.subentry_id, device_id=device.id)
     before = home.subentry_id, device.id, state.id, state.entity_id
     assert await async_migrate_entry(hass, entry)

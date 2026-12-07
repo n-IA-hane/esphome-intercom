@@ -4,7 +4,7 @@ const MODULE_VERSION = (() => {
   try { return new URL(import.meta.url).searchParams.get("v") || "dev"; }
   catch (_) { return "dev"; }
 })();
-const {normaliseSoftphoneSelector, softphoneScopeKey, softphoneStateMatches} =
+const {normaliseAccountSelector, accountScopeKey, accountStateMatches} =
   await import(`./voip-stack-session-model.js?v=${encodeURIComponent(MODULE_VERSION)}`);
 
 const DOCUMENT_RENEW_SECONDS = 20;
@@ -31,7 +31,7 @@ export class BrowserDocumentContacts {
   records() { return this.#scopes.values(); }
   associated(snapshot) {
     return [...this.#scopes.values()].some(record => record.endpointId === snapshot.endpoint_id ||
-      (record.selector.endpoint_id || record.selector.device_id) && softphoneStateMatches(snapshot, record.selector));
+      (record.selector.endpoint_id || record.selector.device_id) && accountStateMatches(snapshot, record.selector));
   }
   hasScope(record) {
     return this.#scopes.has(record.key) || [...this.#scopes.values()].some(
@@ -39,8 +39,8 @@ export class BrowserDocumentContacts {
   }
 
   retain(selector = {}) {
-    const normalized = normaliseSoftphoneSelector(selector);
-    const key = softphoneScopeKey(normalized);
+    const normalized = normaliseAccountSelector(selector);
+    const key = accountScopeKey(normalized);
     if (!this.#scopes.has(key)) this.#scopes.set(key, {key, selector: normalized,
       endpointId: "", unsub: null, pending: false, invalid: false});
     this.ensure();

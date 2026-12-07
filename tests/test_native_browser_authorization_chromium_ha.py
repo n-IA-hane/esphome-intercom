@@ -141,7 +141,7 @@ async def test_HA_session_media_permissions_two_accounts_and_real_reload(
                                   device_id=target.ha_device_id, microphone_hz=950)
         await until(lambda: runtime.runtime.browser_documents.count(source.endpoint_id) == 1
             and runtime.runtime.browser_documents.count(target.endpoint_id) == 1)
-        denied_state = await callee.command("control", command={"type": "voip_stack/ha_softphone_state",
+        denied_state = await callee.command("control", command={"type": "voip_stack/account_state",
             "device_id": source.ha_device_id})
         assert not denied_state["success"] and "unauthorized" in denied_state["error"].lower()
         await caller.command("dial", destination="Office")

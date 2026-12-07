@@ -185,7 +185,7 @@ async def test_browser_descriptor_retains_generation_across_prepare_await(lab, m
 
     endpoint = lab.runtime.endpoints.require(graph.source.endpoint_id)
     replacement = lab.calls.upsert(previous.call_id, state="connecting",
-        owner="ha_softphone", source_endpoint_id=endpoint.endpoint_id)
+        owner='browser_phone', source_endpoint_id=endpoint.endpoint_id)
     try:
         assert lab.calls.claim_endpoint(replacement.call_id, endpoint.endpoint_id, role="source")
         current = create_browser_application_source(lab.hass, replacement, endpoint, media.document_id)

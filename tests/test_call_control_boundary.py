@@ -87,13 +87,13 @@ def _owner_comparison(node):
 
 
 def _kind_dispatch(node):
-    if _named_attribute(node, {"is_softphone", "is_esphome", "is_sip_account"}):
+    if _named_attribute(node, {"is_legacy_browser", "is_esphome", "is_sip_account"}):
         return True
     if not isinstance(node, ast.Compare):
         return False
     children = tuple(ast.walk(node))
     endpoint_literal = any(isinstance(child, ast.Constant) and isinstance(child.value, str)
-        and child.value in {"browser", "ha_softphone", "sip_account", "esphome"}
+        and child.value in {"browser", 'browser_phone', "sip_account", "esphome"}
         for child in children)
     for child in children:
         if isinstance(child, ast.Name) and child.id in {"EndpointKind", "endpoint_kind", "phone_kind"}:
@@ -161,7 +161,7 @@ def test_new_policy_modules_cannot_bypass_the_global_boundary():
 def future_feature(session, endpoint, row):
     if session.owner == "parking": pass
     if session.owner is "parking": pass
-    if endpoint.kind.is_softphone: pass
+    if endpoint.kind.is_legacy_browser: pass
     if row.metadata.get("endpoint_kind") == "sip_account": pass
 ''')
     violations = _violations("new/future_feature.py", tree)
@@ -178,7 +178,7 @@ def current(source, state, attachment, video, hold):
 
 @pytest.mark.parametrize("expression", [
     'endpoint.kind == "browser"',
-    'endpoint.kind == "ha_softphone"',
+    'endpoint.kind == "browser_phone"',
     'endpoint.kind.value == "sip_account"',
     'endpoint.kind in {"browser", "esphome"}',
     '"sip_account" == endpoint.kind',
@@ -238,7 +238,7 @@ def test_slot_and_directed_pickup_share_the_claim_and_route_operation():
 
 
 def test_pickup_transport_selection_stays_at_the_relocated_ingress():
-    tree = ast.parse("if endpoint.kind.is_softphone: pass")
+    tree = ast.parse("if endpoint.kind.is_legacy_browser: pass")
     assert not _violations("ha/services/pickup_receiver.py", tree)
     assert _violations("pbx/pickup.py", tree)
     assert _violations("pickup_destination.py", tree)

@@ -54,7 +54,7 @@ vm.runInContext(klass + "\nthis.Dashboard = VoipStackDashboardCard;", context);
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const account = {endpoint_id: "desk", device_id: "desk-device", name: "Desk",
-  kind: "sip_account", softphone: true, ha_client_supported: true,
+  kind: "sip_account", browser_client: true, ha_client_supported: true,
   state: "ringing", availability: "available", calls: []};
 const otherAccount = {...account, endpoint_id: "other", device_id: "other-device"};
 const observed = (generation = 7, callId = "same-call") => ({
@@ -88,7 +88,7 @@ class Connection extends EventTarget {
 const connection = new Connection();
 const hass = {language: "en", states: {}, entities: {}, connection,
   callWS: request => {
-    assert.equal(request.type, "voip_stack/ha_softphone_state");
+    assert.equal(request.type, "voip_stack/account_state");
     assert.equal(request.endpoint_id, account.endpoint_id);
     assert.equal(request.device_id, account.device_id);
     return new Promise((resolve, reject) => reads.push({request, resolve, reject}));
@@ -116,7 +116,7 @@ const monitor = call => emit("voip_stack/subscribe_phone_states", {
   kind: monitorRevision ? "delta" : "snapshot", revision: ++monitorRevision,
   phones: [{...account, calls: [call]}, {...otherAccount, calls: [call]}],
 });
-const pushDocument = state => emit("voip_stack/subscribe_ha_softphone_state", state);
+const pushDocument = state => emit("voip_stack/subscribe_account_state", state);
 const old = observed();
 const firstCall = callFor();
 monitor(firstCall);
@@ -124,7 +124,7 @@ monitor(firstCall);
 if (scenario !== "held_old_query") {
   reads[0].resolve(old);
   await settle();
-  assert.equal(dashboard._ownerSnapshot, engine.softphoneStateFor(account));
+  assert.equal(dashboard._ownerSnapshot, engine.accountStateFor(account));
 }
 let call = firstCall;
 let snapshot = old;
@@ -157,7 +157,7 @@ const owner = scenario === "other_endpoint"
 assert.ok(owner);
 const selected = owner.calls[0];
 const acceptedMonitor = engine.phoneStateSnapshot();
-const acceptedDocument = engine.softphoneStateFor(account);
+const acceptedDocument = engine.accountStateFor(account);
 const projection = dashboard._callSnapshot(owner, selected);
 assert.equal(projection.endpoint_id, owner.endpoint_id);
 assert.equal(projection.call_id, selected.id);
@@ -206,7 +206,7 @@ assert.deepEqual(actionLabels, scenario === "other_endpoint" ? []
   : exact ? ["Answer with video", "Answer audio only", "Decline"] : ["Answer", "Decline"],
   "The details surface cannot inherit a predecessor's video offer or another account's controls");
 assert.equal(engine.phoneStateSnapshot(), acceptedMonitor);
-assert.equal(engine.softphoneStateFor(account), acceptedDocument);
+assert.equal(engine.accountStateFor(account), acceptedDocument);
 
 // A fresh command query admits the current generation. An old monitor view
 // cannot act on a newer document occurrence; a newer monitor must not inherit

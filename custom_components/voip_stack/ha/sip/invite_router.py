@@ -191,7 +191,7 @@ async def route_invite(
         return pending_invite(ringing=False, defer_final=False)
     if invite.call_id in pending:
         _LOGGER.debug(
-            "SIP INVITE retransmit while HA softphone is ringing call_id=%s",
+            "SIP INVITE retransmit while Browser phone is ringing call_id=%s",
             invite.call_id,
         )
         return pending_invite(ringing=True, defer_final=True)
@@ -283,8 +283,8 @@ async def route_invite(
             policy_session.set_routing(permissions=CallPermissions(tuple(sorted({
                 *policy_session.routing_permissions.endpoint_ids, *forwarded_ids,
             })), policy_session.routing_permissions.registration_only_caller))
-    force_ha_softphone = route_action == "answer_ha"
-    if force_ha_softphone:
+    force_browser_phone = route_action == "answer_ha"
+    if force_browser_phone:
         target_endpoint = (
             endpoint_registry.get(automation_route.endpoint_id)
             if automation_route.endpoint_id
@@ -312,9 +312,9 @@ async def route_invite(
         trunk_available(trunk)
     )
     bridge_to_trunk = bool(
-        not force_ha_softphone and decision.action is RouteAction.TRUNK and trunk_ready
+        not force_browser_phone and decision.action is RouteAction.TRUNK and trunk_ready
     )
-    if not force_ha_softphone and (registration_only or external_call_denied(
+    if not force_browser_phone and (registration_only or external_call_denied(
         runtime.config, source_endpoint_id, session=registry.get_session(invite.call_id)
     )) and (
         decision.action is RouteAction.TRUNK
@@ -323,17 +323,17 @@ async def route_invite(
         return refuse_invite(TerminalReason.FORBIDDEN, detail='external_calls_disabled')
     if invalid_target := phone_refusal_response(target_endpoint, invite.call_id):
         return invalid_target
-    if not force_ha_softphone:
+    if not force_browser_phone:
         _route_session = registry.observe_session(invite.call_id)
         if rejected_route := route_refusal_response(decision):
             return rejected_route
     if (
-        not force_ha_softphone
+        not force_browser_phone
         and decision.action is RouteAction.TRUNK
         and not bridge_to_trunk
     ):
         return refuse_invite(TerminalReason.APPLICATION_FAILED)
-    if force_ha_softphone:
+    if force_browser_phone:
         from ...pbx.plan.roster import RosterEntry
         row = next((entry for entry in roster_entries
             if entry.reference.endpoint_id == target_endpoint.endpoint_id), None)

@@ -12,7 +12,7 @@ import time
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1]
-source=Path(os.environ.get('VOIP_CONSOLE_OWNER_SOURCE',ROOT/'tools/ha_softphone_matrix.py'))
+source=Path(os.environ.get('VOIP_CONSOLE_OWNER_SOURCE',ROOT/'tools/browser_phone_matrix.py'))
 spec=importlib.util.spec_from_file_location('matrix_console_owner',source)
 matrix=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(matrix)

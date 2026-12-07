@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 import asyncio
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -416,14 +420,14 @@ async def test_default_phone_call_state_keeps_its_historical_entity_id(hass):
               'ha_bindings':[{'source':'migration','reference':'legacy_ha_phone:default'}]})
     hass.config_entries.async_add_subentry(entry, sub)
     registry = er.async_get(hass)
-    old = registry.async_get_or_create('sensor', DOMAIN, 'voip_stack_ha_softphone_call_state',
+    old = registry.async_get_or_create('sensor', DOMAIN, LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
         suggested_object_id='voip_stack_call_state', config_entry=entry)
     registry.async_update_entity(old.entity_id, name='Chosen call state')
     duplicate = registry.async_get_or_create('sensor', DOMAIN, 'phone_endpoint_Casa_call_state', config_entry=entry)
     from custom_components.voip_stack.ha.configuration.account_records import PhoneIdentityConflict
     with pytest.raises(PhoneIdentityConflict):
         await async_migrate_account_identities(hass, entry)
-    assert registry.async_get(old.entity_id).unique_id == 'voip_stack_ha_softphone_call_state'
+    assert registry.async_get(old.entity_id).unique_id == LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID
     assert registry.async_get(duplicate.entity_id).id == duplicate.id
     registry.async_remove(duplicate.entity_id)
     await async_migrate_account_identities(hass, entry)
@@ -881,14 +885,14 @@ async def test_new_entry_bootstraps_one_normal_named_account(
         phone_endpoint_id,
         CONF_PHONE_KIND,
         CONF_PHONE_NAME,
-        async_bootstrap_browser_phone,
+        async_bootstrap_initial_account,
     )
 
     entry = MockConfigEntry(domain=DOMAIN, data={}, version=5)
     entry.add_to_hass(hass)
     hass.config.location_name = "Casa al Mare"
 
-    created = async_bootstrap_browser_phone(hass, entry)
+    created = async_bootstrap_initial_account(hass, entry)
 
     assert created is not None
     assert phone_endpoint_id(created) == "Casa al Mare"
@@ -896,7 +900,7 @@ async def test_new_entry_bootstraps_one_normal_named_account(
     assert created.data["username"] == "Casa al Mare" and created.data["password"]
     assert not created.data.get("ha_bindings")
     assert created.data[CONF_PHONE_NAME] == "Casa al Mare"
-    assert async_bootstrap_browser_phone(hass, entry) is None
+    assert async_bootstrap_initial_account(hass, entry) is None
     assert len(entry.subentries) == 1
 
 

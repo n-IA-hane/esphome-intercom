@@ -29,16 +29,16 @@ async def test_hold_resume_keeps_call_clock_controls_and_blf_live(hass, phones, 
     assert call_registry(hass) is phones.calls
     occurrence_events = []
     detach = hass.bus.async_listen(CALL_EVENT, lambda event: occurrence_events.append(dict(event.data)))
-    role = "ha_softphone" if browser else "caller" if source else "callee"
+    role = 'browser_phone' if browser else "caller" if source else "callee"
     leg_id = "browser:kitchen" if browser else "native-kitchen"
     with phones.calls.state_operation():
-        call = phones.calls.upsert("held-selected", state="in_call", owner="ha_softphone" if browser else "bridge",
+        call = phones.calls.upsert("held-selected", state="in_call", owner='browser_phone' if browser else "bridge",
             caller="Kitchen" if source else "Office", callee="Office" if source else "Kitchen",
             source_endpoint_id="kitchen" if source else "office",
             dest_endpoint_id="office" if source else "kitchen")
         phones.calls.claim_endpoint(call.call_id, "kitchen", role="source" if source else "destination")
         phones.calls.observe_leg(call.call_id, leg_id, endpoint_id="kitchen", kind=LegKind.BROWSER if browser else LegKind.SIP, role=role, state="in_call")
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
+    api.websocket_subscribe_account_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
     await hass.async_block_till_done()
     clock = events[-1]["connected_at"]
     assert clock > 0
@@ -82,8 +82,8 @@ async def test_selected_held_call_does_not_inherit_another_calls_ringing_state(h
         incoming = phones.calls.upsert("other-ringing", state="ringing", owner="router",
             caller="Another caller", callee="Kitchen", dest_endpoint_id="kitchen")
         phones.calls.observe_leg(incoming.call_id, "native-incoming", endpoint_id="kitchen", kind=LegKind.SIP, role="callee", state="ringing")
-    browser_phone_data._ha_softphone_store(hass, "kitchen").update(call_id=held.call_id, state="in_call")
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 2, "endpoint_id": "kitchen"})
+    browser_phone_data._browser_phone_store(hass, "kitchen").update(call_id=held.call_id, state="in_call")
+    api.websocket_subscribe_account_state(hass, connection, {"id": 2, "endpoint_id": "kitchen"})
     try:
         assert phone_states(hass)["kitchen"]["state"] == "ringing"
         selected = deepcopy(events[-1])

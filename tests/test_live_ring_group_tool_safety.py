@@ -14,9 +14,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "ring_group_live_matrix.py"
 LOCAL_TOOL = ROOT / "tools" / "local_softphone_live_matrix.py"
-SOFTPHONE_TOOL = ROOT / "tools" / "ha_softphone_matrix.py"
+SOFTPHONE_TOOL = ROOT / "tools" / "browser_phone_matrix.py"
 INBOUND_TOOL = ROOT / "tools" / "inbound_routing_qualification.py"
-CARD_TRACE_TOOL = ROOT / "tools" / "ha_softphone_card_trace.py"
+CARD_TRACE_TOOL = ROOT / "tools" / "browser_phone_card_trace.py"
 LIVE_VOIP_TOOL = ROOT / "tools" / "live_voip_qualification.py"
 
 
@@ -31,7 +31,7 @@ def _load_tool():
 
 
 def _load_softphone_tool():
-    spec = importlib.util.spec_from_file_location("ha_softphone_matrix", SOFTPHONE_TOOL)
+    spec = importlib.util.spec_from_file_location("browser_phone_matrix", SOFTPHONE_TOOL)
     if spec is None or spec.loader is None:
         raise RuntimeError("cannot load softphone qualification runner")
     module = importlib.util.module_from_spec(spec)
@@ -81,7 +81,7 @@ def test_softphone_runner_preserves_explicit_ha_origin() -> None:
             sys.executable,
             "-c",
             "import sys; sys.path.insert(0, 'tools'); "
-            "import ha_softphone_matrix; print(ha_softphone_matrix.HA_BASE)",
+            "import browser_phone_matrix; print(browser_phone_matrix.HA_BASE)",
         ],
         cwd=ROOT,
         env=env,
@@ -102,7 +102,7 @@ def test_softphone_runner_accepts_an_isolated_inbound_peer() -> None:
         [
             sys.executable,
             "-c",
-            "import sys; sys.path.insert(0, 'tools'); import ha_softphone_matrix as m; "
+            "import sys; sys.path.insert(0, 'tools'); import browser_phone_matrix as m; "
             "print(m.WILDIX_CONFIG); print(m.INBOUND_TARGET)",
         ],
         cwd=ROOT,
@@ -226,13 +226,13 @@ def test_softphone_runner_uses_registered_peer_for_isolated_browser_lab(
 @pytest.mark.parametrize(
     ("module", "attribute", "expected"),
     [
-        ("ha_softphone_matrix", "HA_BASE", "http://127.0.0.1:18123"),
+        ("browser_phone_matrix", "HA_BASE", "http://127.0.0.1:18123"),
         ("local_softphone_live_matrix", "HA_BASE", "http://127.0.0.1:18123"),
         ("ring_group_live_matrix", "HA_BASE", "http://127.0.0.1:18123"),
         ("inbound_routing_qualification", "HA_BASE", "http://127.0.0.1:18123"),
         ("live_voip_qualification", "DEFAULT_HA_URL", "http://127.0.0.1:18123"),
         (
-            "ha_softphone_card_trace",
+            "browser_phone_card_trace",
             "DEFAULT_URL",
             "http://127.0.0.1:18123/lovelace/default_view",
         ),

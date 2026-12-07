@@ -3,7 +3,7 @@ const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { phoneCallPresentation, publicDialTarget, publicDisplayName } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 
 const ACTIVE_STATES = new Set(["ringing", "calling", "connecting", "answering", "in_call", "held", "terminating"]);
-const INTERNAL_KINDS = new Set(["browser", "ha_softphone", "esphome", "sip_account"]);
+const INTERNAL_KINDS = new Set(["browser", "sip_account", "esphome", "sip_account"]);
 const SERVICE_TYPES = new Set(["Automation", "Assist pipeline", "Ring group", "Conference group"]);
 
 export function normaliseDashboardConfig(value = {}) {
@@ -27,9 +27,9 @@ export function ownerDeviceInfo(devices, phones, deviceId) {
   const device = devices.find((entry) => entry.device_id === deviceId);
   if (!device) return null;
   const phone = [...phones.values()].find((entry) => entry.device_id === deviceId);
-  const kind = phone?.kind || device.kind || device.endpoint_type || (device.softphone ? "browser" : "esphome");
-  if (!["browser", "ha_softphone", "sip_account", "esphome"].includes(kind)) return null;
-  return { ...device, ...phone, kind, softphone: kind !== "esphome",
+  const kind = phone?.kind || device.kind || device.endpoint_type || (device.browser_client ? "browser" : "esphome");
+  if (!["browser", "sip_account", "sip_account", "esphome"].includes(kind)) return null;
+  return { ...device, ...phone, kind, browser_client: kind !== "esphome",
     state: phone?.state || "unavailable", availability: phone?.availability || "unavailable",
     calls: phone?.calls || [] };
 }
@@ -82,9 +82,8 @@ export function dashboardTypeFor(phone) {
   if (meta.group_type === "conference") return "Conference group";
   if (meta.group_type === "ring") return "Ring group";
   const kind = String(phone?.kind || meta.endpoint_kind || "").toLowerCase();
-  if (["browser", "ha_softphone"].includes(kind)) return "Home Assistant phone";
+  if (["browser", "sip_account"].includes(kind)) return "SIP account";
   if (kind === "esphome") return "ESPHome phone";
-  if (kind === "sip_account") return "SIP phone";
   return "Saved contact";
 }
 
@@ -92,8 +91,9 @@ export function dashboardIconFor(phone) {
   for (const custom of [phone?.icon, phone?.metadata?.icon]) {
     if (typeof custom === "string" && /^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(custom)) return custom;
   }
+  if (String(phone?.kind || phone?.metadata?.endpoint_kind || "").toLowerCase() === "browser") return "mdi:home-assistant";
   return {
-    "Home Assistant phone": "mdi:home-assistant", "ESPHome phone": "mdi:deskphone",
+    "SIP account": "mdi:phone-classic", "ESPHome phone": "mdi:deskphone",
     "SIP phone": "mdi:phone-classic", "Saved contact": "mdi:contacts",
     "Automation": "mdi:robot", "Assist pipeline": "mdi:account-voice",
     "Ring group": "mdi:phone-ring", "Conference group": "mdi:account-group",
@@ -180,7 +180,7 @@ const IT = {
   "Waiting for phone state": "In attesa degli stati", "Reconnecting": "Riconnessione in corso",
   "No extensions available.": "Nessun interno disponibile.", "No saved contacts.": "Nessun contatto salvato.",
   "Calling phone": "Telefono chiamante", "Title (optional)": "Titolo (facoltativo)",
-  "Home Assistant phone": "Telefono Home Assistant", "ESPHome phone": "Telefono ESPHome",
+  "SIP account": "Account SIP", "ESPHome phone": "Telefono ESPHome",
   "SIP phone": "Telefono SIP", "Saved contact": "Contatto salvato", "Automation": "Automazione",
   "Assist pipeline": "Pipeline Assist", "Ring group": "Gruppo di squillo", "Conference group": "Gruppo conferenza",
   "Saved numbers, groups and automations": "Numeri salvati, gruppi e automazioni",

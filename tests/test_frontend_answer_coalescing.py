@@ -28,7 +28,7 @@ def test_real_popup_joins_card_auto_answer_during_media_preparation(popup_page):
     page.evaluate("""async () => {
       await import('/voip-stack-card.js');
       window.card=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});
       document.body.append(card);root.provideHass(card);
       const engine=window.engine=__voipStackEngine;
       engine.recordAutoAnswerMedia('audio',true);
@@ -44,14 +44,14 @@ def test_real_popup_joins_card_auto_answer_during_media_preparation(popup_page):
         if(action==='answer')push({state:'in_call',can_answer:false,can_attach_media:false});
       };
     }""")
-    page.wait_for_function("card._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    page.wait_for_function("card._accountSnapshot?.endpoint_id===phone.endpoint_id")
     page.evaluate("""() => {
       card.focusPhoneView();
       push({state:'ringing',call_id:'popup-shared-answer',direction:'incoming',role:'callee',
         caller:'Front door',can_answer:true,can_control:true,auto_answer:true,audio_direction:'sendrecv'});
     }""")
     page.wait_for_function("prepares===1 && !!engine._mediaIntent")
-    page.wait_for_function("!!__voipStackPopup.dialog?._phone?._softphoneSnapshot?.call_id")
+    page.wait_for_function("!!__voipStackPopup.dialog?._phone?._accountSnapshot?.call_id")
     page.evaluate("""() => {
       window.popupPhone=__voipStackPopup.dialog._phone;
       popupPhone.focusPhoneView();

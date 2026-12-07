@@ -49,7 +49,7 @@ def _snapshot(runtime, selected_endpoint_id=None):
             source = endpoint_id == session.participants.source_endpoint_id
             matching = legs.get(endpoint_id, ())
             endpoint = runtime.endpoints.get(endpoint_id)
-            browser = endpoint is not None and endpoint.kind.is_softphone
+            browser = endpoint is not None and endpoint.kind.is_legacy_browser
             projected = []
             if not matching and endpoint_id in retired:
                 continue

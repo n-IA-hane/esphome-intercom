@@ -480,7 +480,7 @@ async def test_browser_picks_up_local_phone_using_original_session(trunks, live_
         session, caller, originate = await begin_call(runtime, phones[0], phones[1].name,
             documents[0], live_documents.context, tasks, receive_video=False)
         await originate
-        await until(lambda: runtime.runtime.softphones.get("local-b", {}).get("state") == "ringing")
+        await until(lambda: runtime.runtime.browser_phone_states.get("local-b", {}).get("state") == "ringing")
         caller_leg = find_document_participant(session, "local-a")
         original_identity = (caller_leg, caller_leg.driver, document_audio_port(caller_leg), caller_leg.media)
         pickup = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "call", {
@@ -547,7 +547,7 @@ async def test_sip_phone_picks_up_local_browser_call(
         session, browser, originate = await begin_call(runtime, phones[0], phones[1].name,
             documents[0], live_documents.context, tasks, receive_video=False)
         await originate
-        await until(lambda: runtime.runtime.softphones.get("local-b", {}).get("state") == "ringing")
+        await until(lambda: runtime.runtime.browser_phone_states.get("local-b", {}).get("state") == "ringing")
         caller_leg = find_document_participant(session, "local-a")
         original_identity = (caller_leg, caller_leg.driver, document_audio_port(caller_leg), caller_leg.media)
         await asyncio.to_thread(registered_phones[2].dial, "pickup.local-b")

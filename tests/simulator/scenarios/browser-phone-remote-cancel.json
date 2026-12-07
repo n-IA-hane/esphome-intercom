@@ -1,6 +1,6 @@
 {
-  "name": "ha-softphone-remote-cancel",
-  "description": "Remote CANCEL clears HA softphone/card with cancelled reason, not generic hangup.",
+  "name": "browser-phone-remote-cancel",
+  "description": "Remote CANCEL clears SIP account browser client/card with cancelled reason, not generic hangup.",
   "steps": [
     {
       "inject_event": {
@@ -12,7 +12,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "ringing",
           "caller": "Virtual S3"
         },
@@ -29,7 +29,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "idle",
           "last_reason": "cancelled"
         },

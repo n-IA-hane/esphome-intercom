@@ -317,7 +317,7 @@ def prepare_document_endpoint(
             raise RuntimeError("The document account could not acquire this participation")
         # Acquiring a browser transport must preserve the role already
         # assigned to this caller or destination by the membership operation.
-        role = leg.role if leg is not None else "ha_softphone"
+        role = leg.role if leg is not None else 'browser_phone'
         if not registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role=role, endpoint_id=endpoint_id,
                 projects_account=(leg_id == f"browser:{endpoint_id}"),
                 state=state, generation=session.generation, selection=selection):

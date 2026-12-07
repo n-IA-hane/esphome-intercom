@@ -38,7 +38,7 @@ from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
-from custom_components.voip_stack.ha.services.softphone_originate import BrowserOriginationResult
+from custom_components.voip_stack.ha.services.browser_originate import BrowserOriginationResult
 
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path
 

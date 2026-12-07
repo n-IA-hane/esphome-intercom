@@ -41,14 +41,14 @@ async def test_subscription_projects_each_users_control_without_mutating_account
     connections = [Connection(False), Connection(True)]
     try:
         for identity, connection in enumerate(connections, 1):
-            api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": identity, "endpoint_id": "kitchen"})
+            api.websocket_subscribe_account_state(hass, connection, {"id": identity, "endpoint_id": "kitchen"})
             assert connection.messages[0] == ("ack", identity)
             assert connection.messages[1][1]["can_control"] is (identity == 2)
         phones.endpoints.update("kitchen", dnd=True)
         await hass.async_block_till_done()
         assert connections[0].messages[-1][1]["can_control"] is False
         assert connections[1].messages[-1][1]["can_control"] is True
-        assert "can_control" not in browser_phone_data._ha_softphone_store(hass, "kitchen")
+        assert "can_control" not in browser_phone_data._browser_phone_store(hass, "kitchen")
     finally:
         for connection in connections:
             for unsubscribe in connection.subscriptions.values():
@@ -68,13 +68,13 @@ async def test_idle_account_never_inherits_another_trunks_sip_outcome(hass, phon
                 "last_sip_event": "foreign_trunk_failed", "last_sip_reason": "Service Unavailable"}
 
     monkeypatch.setattr(projection, "_sip_runtime_snapshot", foreign_diagnostics)
-    state = browser_phone_projection._ha_softphone_state(hass, "kitchen")
+    state = browser_phone_projection._account_state(hass, "kitchen")
     assert state["sip_status_code"] == ""
     assert state["last_sip_event"] == ""
     assert state["last_sip_reason"] == ""
-    browser_phone_data._ha_softphone_store(hass, "kitchen").update(sip_status_code=486,
+    browser_phone_data._browser_phone_store(hass, "kitchen").update(sip_status_code=486,
         last_sip_event="account_response", last_sip_reason="Busy Here")
-    state = browser_phone_projection._ha_softphone_state(hass, "kitchen")
+    state = browser_phone_projection._account_state(hass, "kitchen")
     assert (state["sip_status_code"], state["last_sip_event"], state["last_sip_reason"]) == (486, "account_response", "Busy Here")
 
 
@@ -99,7 +99,7 @@ async def test_account_subscription_retracts_revoked_read_access(hass, phones, p
         subscriptions={}, send_result=lambda identity: None,
         send_event=lambda identity, state: messages.append(deepcopy(state)),
     )
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 4, "endpoint_id": "kitchen"})
+    api.websocket_subscribe_account_state(hass, connection, {"id": 4, "endpoint_id": "kitchen"})
     assert phones.runtime.browser_documents.count("kitchen") == 0
     readable.remove("sensor.account_kitchen" if revoked_entity == "account" else shared)
     if notice == "user":
@@ -109,7 +109,7 @@ async def test_account_subscription_retracts_revoked_read_access(hass, phones, p
             {"action": "update", "entity_id": "sensor.account_kitchen"})
     await hass.async_block_till_done()
     if producer == "state_event":
-        hass.bus.async_fire(api.HA_SOFTPHONE_STATE_EVENT,
+        hass.bus.async_fire(api.ACCOUNT_STATE_EVENT,
             {"endpoint_id": "kitchen", "state": "ringing", "call_id": "private-call", "caller": "private-number"})
     else:
         with phones.calls.state_operation():
@@ -152,7 +152,7 @@ async def test_account_subscription_access_lifecycle(hass, phones, action):
         subscriptions={}, send_result=lambda identity: None,
         send_event=lambda identity, state: messages.append(deepcopy(state)),
     )
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 4, "endpoint_id": "kitchen"})
+    api.websocket_subscribe_account_state(hass, connection, {"id": 4, "endpoint_id": "kitchen"})
     # Closing a view never releases someone else's live phone claim.
     call = phones.calls.upsert("other-owner", state="in_call", owner="router", dest_endpoint_id="kitchen")
     phones.calls.claim_endpoint(call.call_id, "kitchen", role="destination")

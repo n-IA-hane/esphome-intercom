@@ -14,7 +14,7 @@ import pytest
 from aiohttp import WSMsgType
 
 from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_descriptor
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from custom_components.voip_stack.drivers.ws.document_video import DocumentVideoRelation
 from custom_components.voip_stack.pbx.call.journal import CallCommitRecord
 
@@ -129,7 +129,7 @@ async def test_document_video_replacement_commits_once_and_old_stop_preserves_su
             facts = dict(projected[phone.endpoint_id])
             assert facts["video_active"] and facts["video_negotiated"]
             assert facts["video_direction"] == "sendrecv"
-            state = _ha_softphone_state(pair.lab.hass, phone.endpoint_id)
+            state = _account_state(pair.lab.hass, phone.endpoint_id)
             assert state["sequence"] == record.snapshot.sequence
             assert state["video_active"] and state["video_direction"] == "sendrecv"
 
@@ -149,7 +149,7 @@ async def test_document_video_replacement_commits_once_and_old_stop_preserves_su
         session.state_changed()
         assert records == [record], "Retiring the predecessor must not publish an inactive successor"
         for phone in pair.phones:
-            state = _ha_softphone_state(pair.lab.hass, phone.endpoint_id)
+            state = _account_state(pair.lab.hass, phone.endpoint_id)
             assert state["video_active"] and state["video_direction"] == "sendrecv"
             assert state["sequence"] == record.snapshot.sequence
 

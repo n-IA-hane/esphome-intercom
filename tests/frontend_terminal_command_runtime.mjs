@@ -63,7 +63,7 @@ engine._hass = {
     return response.promise;
   },
   async callWS(request) {
-    assert.equal(request.type, "voip_stack/ha_softphone_state");
+    assert.equal(request.type, "voip_stack/account_state");
     assert.equal(request.endpoint_id, endpoint);
     assert.equal(request.media_client_id, engine.mediaClientId);
     const response = deferred(); queries.push({observed: {...state}, response});
@@ -101,7 +101,7 @@ const healthy = owner => {
   assert.equal(engine.callId, call); assert.equal(engine._callGeneration, owner.generation);
   assert.equal(engine._audioSession.ready, true); assert.equal(engine._state, "ACTIVE");
 };
-const terminate = generation => engine.terminateSoftphoneCall("hangup", {
+const terminate = generation => engine.terminateAccountCall("hangup", {
   device_id: device, endpoint_id: endpoint, call_id: call,
   ...(generation === undefined ? {} : {expected_generation: generation}),
 });

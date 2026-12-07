@@ -185,7 +185,7 @@ def fire_call_event(
     )
     registry_fields = call_occurrence.event_fields(registry, call_id, event["state"])
     # ``endpoint_id``/``device_id`` identify the phone whose state is being
-    # projected by _set_ha_softphone_call_state().  A local browser call has
+    # projected by _set_browser_phone_call_state().  A local browser call has
     # one canonical session plus two independently published phone legs; the
     # session metadata therefore must not replace the callee leg with the
     # caller identity.  Registry-owned source/destination/participant fields

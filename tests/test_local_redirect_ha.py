@@ -102,9 +102,9 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
             first.redirect_response()
         if receiver != "sip":
             from custom_components.voip_stack.ha.web import audio_ws_view
-            from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+            from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
             async with asyncio.timeout(3):
-                while _ha_softphone_state(lab.hass, "bedroom1").get("state") != "ringing":
+                while _account_state(lab.hass, "bedroom1").get("state") != "ringing":
                     await asyncio.sleep(.005)
             answer = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
                 "device_id": lab.runtime.endpoints.require("bedroom1").device_id,

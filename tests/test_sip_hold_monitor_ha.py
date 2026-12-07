@@ -14,7 +14,7 @@ import pytest
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.ha.presentation.phone_state import phone_state
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
 from tests.test_automation_originate_ha import lab as lab, assert_call_resources_released
 from tests.test_phone_monitor_ha import subscribe
 from tests.test_uas_video_rejected_audio_ha import Peer, media_socket, until
@@ -109,10 +109,10 @@ async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkey
     evidence = []
     tasks = []
     try:
-        await until(lambda: invite.done() or _ha_softphone_store(lab.hass, phone.endpoint_id).get("state") in {"incoming", "ringing"})
+        await until(lambda: invite.done() or _browser_phone_store(lab.hass, phone.endpoint_id).get("state") in {"incoming", "ringing"})
         if invite.done():
             await invite
-        call_id = _ha_softphone_store(lab.hass, phone.endpoint_id)["call_id"]
+        call_id = _browser_phone_store(lab.hass, phone.endpoint_id)["call_id"]
         session = lab.calls.get_session(call_id)
         await answer_call(lab, session, phone, "hold-test", context, tasks,
             accept_video=False)

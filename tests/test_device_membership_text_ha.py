@@ -24,12 +24,12 @@ async def test_unknown_account_membership_is_rejected_before_any_saved_or_runtim
     row = await account(lab, "desk", "desk", "201")
     before = deepcopy(dict(row.data))
     endpoint = lab.runtime.endpoints.require("desk")
-    projection = deepcopy(lab.runtime.softphones["desk"])
+    projection = deepcopy(lab.runtime.browser_phone_states["desk"])
     with pytest.raises(ValueError):
         await set_setting(lab, "desk", field, "Mistyped group")
     assert dict(row.data) == before
     assert lab.runtime.endpoints.require("desk") == endpoint
-    assert lab.runtime.softphones["desk"] == projection
+    assert lab.runtime.browser_phone_states["desk"] == projection
     assert not group_records(lab.entry)
 
 

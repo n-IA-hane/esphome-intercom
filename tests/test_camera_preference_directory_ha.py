@@ -17,7 +17,7 @@ from custom_components.voip_stack.ha.composition import config_entry_runtime as 
 from custom_components.voip_stack.ha.configuration import phone_config
 from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
 from custom_components.voip_stack.ha.runtime.phonebook import async_refresh_directory as refresh_directory
-from custom_components.voip_stack.ha.services import softphone_video_intent
+from custom_components.voip_stack.ha.services import browser_video_intent
 from custom_components.voip_stack.ha.presentation import browser_phone_data
 from custom_components.voip_stack.ha.presentation import browser_phone_runtime
 from custom_components.voip_stack.pbx.call.phases import LegKind
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.ha
 
 
 def establish_browser(calls, call_id):
-    calls.observe_leg(call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone",
+    calls.observe_leg(call_id, "browser:kitchen", kind=LegKind.BROWSER, role='browser_phone',
         projects_account=True, endpoint_id="kitchen", state="in_call")
     participant = calls.get_session(call_id).legs["browser:kitchen"]
     participant.media_client_id = "camera-directory-client"
@@ -79,7 +79,7 @@ async def setup_camera(hass, monkeypatch, enable_custom_integrations, socket_ena
     runtime.sip.claim_endpoint("setup-camera-call", "kitchen", role="source")
     establish_browser(runtime.sip, "setup-camera-call")
     intent = AsyncMock(return_value=True)
-    monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", intent)
+    monkeypatch.setattr(browser_video_intent, "async_apply_send_video_intent", intent)
     try:
         yield SimpleNamespace(entry=entry, runtime=runtime, intent=intent, reload=reload)
     finally:
@@ -102,13 +102,13 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
     before_claims = owner.endpoint_claims_snapshot()
     sync = Mock(wraps=phone_config.sync_registry_from_entry)
     validate = Mock(wraps=phone_config.validate_phone_subentry_data)
-    publish = Mock(wraps=updates._publish_ha_softphone_state)
+    publish = Mock(wraps=updates._publish_account_state)
     trunks, services, mailboxes, physical = (AsyncMock() for _ in range(4))
     monkeypatch.setattr(phone_config, "sync_registry_from_entry", sync)
     monkeypatch.setattr(phone_config, "validate_phone_subentry_data", validate)
     monkeypatch.setattr(updates, "sync_registry_from_entry", sync)
-    monkeypatch.setattr(updates, "_publish_ha_softphone_state", publish)
-    monkeypatch.setattr(browser_phone_runtime, "_publish_ha_softphone_state", publish)
+    monkeypatch.setattr(updates, "_publish_account_state", publish)
+    monkeypatch.setattr(browser_phone_runtime, "_publish_account_state", publish)
     monkeypatch.setattr(trunk_runtime, "async_reconcile_trunks", trunks)
     monkeypatch.setattr(phone_services, "async_reconcile_phone_services", services)
     monkeypatch.setattr(mailbox, "async_refresh_mailbox_state", mailboxes)
@@ -122,7 +122,7 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
     assert lab.runtime.endpoints.require("kitchen").active_call_id == "setup-camera-call"
     assert lab.runtime.endpoints.require("bedroom") == other
     assert owner.endpoint_claims_snapshot() == before_claims
-    assert "send_video" not in browser_phone_data._ha_softphone_store(hass, "kitchen")
+    assert "send_video" not in browser_phone_data._browser_phone_store(hass, "kitchen")
     validate.assert_not_called()
     sync.assert_not_called()
     trunks.assert_not_awaited()
@@ -259,7 +259,7 @@ async def test_config_aba_while_owner_waits_does_not_confirm_camera_early(hass, 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert lab.entry.options == old_options
     assert lab.runtime.endpoints.require("kitchen").send_video is True
-    assert "send_video" not in browser_phone_data._ha_softphone_store(hass, "kitchen")
+    assert "send_video" not in browser_phone_data._browser_phone_store(hass, "kitchen")
     sync.reset_mock()
     physical.reset_mock()
     endpoint = lab.runtime.endpoints.require("kitchen")
@@ -273,8 +273,8 @@ async def test_config_aba_while_owner_waits_does_not_confirm_camera_early(hass, 
 async def test_camera_callback_never_publishes_old_preference_after_await(hass, setup_camera, monkeypatch):
     lab = setup_camera
     entered, release = asyncio.Event(), asyncio.Event()
-    original_load = updates._async_load_ha_softphone_store
-    original_publish = updates._publish_ha_softphone_state
+    original_load = updates._async_load_browser_phone_store
+    original_publish = updates._publish_account_state
     blocked = False
     observed = []
 
@@ -288,12 +288,12 @@ async def test_camera_callback_never_publishes_old_preference_after_await(hass, 
 
     def published(_hass, *, endpoint_id):
         saved = phone_config.phone_subentry_by_endpoint_id(lab.entry, endpoint_id)
-        observed.append((endpoint_id, browser_phone_data._ha_softphone_store(hass, endpoint_id).get('send_video', False),
+        observed.append((endpoint_id, browser_phone_data._browser_phone_store(hass, endpoint_id).get('send_video', False),
             saved.data.get('send_video', False)))
         original_publish(_hass, endpoint_id=endpoint_id)
 
-    monkeypatch.setattr(updates, '_async_load_ha_softphone_store', delayed)
-    monkeypatch.setattr(updates, '_publish_ha_softphone_state', published)
+    monkeypatch.setattr(updates, '_async_load_browser_phone_store', delayed)
+    monkeypatch.setattr(updates, '_publish_account_state', published)
     endpoint = lab.runtime.endpoints.require('kitchen')
     try:
         phone_config.update_phone_subentry(hass, lab.entry, 'kitchen', {'extension': '573'})
@@ -307,7 +307,7 @@ async def test_camera_callback_never_publishes_old_preference_after_await(hass, 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert observed and all(projected == saved for _endpoint_id, projected, saved in observed)
     assert lab.runtime.endpoints.require('kitchen').send_video is False
-    assert 'send_video' not in browser_phone_data._ha_softphone_store(hass, 'kitchen')
+    assert 'send_video' not in browser_phone_data._browser_phone_store(hass, 'kitchen')
 
 
 async def test_camera_with_other_stored_json_type_change_keeps_normal_writer(hass, setup_camera, monkeypatch):
@@ -335,7 +335,7 @@ async def camera(hass, phones, monkeypatch):
     runtime.transport_config.update(
         sip_port=5099, rtp_port=40000, advertise_host="127.0.0.1"
     )
-    store = browser_phone_data._ha_softphone_store(hass, "kitchen")
+    store = browser_phone_data._browser_phone_store(hass, "kitchen")
     store.update(
         config_entry_id=phones.entry.entry_id, state="in_call", call_id="camera-call"
     )
@@ -361,12 +361,12 @@ async def camera(hass, phones, monkeypatch):
 
     remove = phones.entry.add_update_listener(updated)
     refresh = AsyncMock(wraps=updates.async_refresh_directory)
-    publish = Mock(wraps=updates._publish_ha_softphone_state)
+    publish = Mock(wraps=updates._publish_account_state)
     intent = AsyncMock(return_value=True)
     monkeypatch.setattr(updates, "async_refresh_directory", refresh)
-    monkeypatch.setattr(updates, "_publish_ha_softphone_state", publish)
-    monkeypatch.setattr(browser_phone_runtime, "_publish_ha_softphone_state", publish)
-    monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", intent)
+    monkeypatch.setattr(updates, "_publish_account_state", publish)
+    monkeypatch.setattr(browser_phone_runtime, "_publish_account_state", publish)
+    monkeypatch.setattr(browser_video_intent, "async_apply_send_video_intent", intent)
 
     async def send(enabled, context=None):
         completed.clear()

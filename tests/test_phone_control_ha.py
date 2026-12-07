@@ -20,7 +20,7 @@ from custom_components.voip_stack.pbx.account.phone_endpoint import (
     EndpointKind,
     PhoneEndpoint,
 )
-from custom_components.voip_stack.ha.services.softphone_originate import BrowserOriginationResult
+from custom_components.voip_stack.ha.services.browser_originate import BrowserOriginationResult
 
 
 from .test_managed_phones_ha import (
@@ -558,11 +558,11 @@ async def test_linked_account_owned_browser_leg_is_not_replaced_by_native_answer
     endpoint = lab.runtime.endpoints.require(phone_record(lab).username)
     calls = lab.runtime.sip
     with calls.state_operation():
-        session = calls.upsert("browser-answer", state="ringing", owner="ha_softphone",
+        session = calls.upsert("browser-answer", state="ringing", owner='browser_phone',
             caller="Caller", callee=endpoint.name, dest_endpoint_id=endpoint.endpoint_id,
             endpoint_id=endpoint.endpoint_id)
         calls.claim_endpoint(session.call_id, endpoint.endpoint_id, role="destination")
-        calls.observe_leg(session.call_id, "browser-recipient", kind=LegKind.BROWSER, role="ha_softphone",
+        calls.observe_leg(session.call_id, "browser-recipient", kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id=endpoint.endpoint_id, state="ringing")
     call = ServiceCall(lab.hass, "voip_stack", "answer", {
         "device_id": endpoint.device_id, "call_id": session.call_id,

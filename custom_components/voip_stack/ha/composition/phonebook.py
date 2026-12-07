@@ -1,5 +1,7 @@
 """Entry-owned directory refresh and Home Assistant presentation."""
 
+from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
+
 import asyncio
 import contextlib
 import logging
@@ -210,7 +212,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
                     else "phone/contact"
                 )
                 username = (f", username {entry.id}" if metadata.get("endpoint_kind") in
-                            {"sip_account", "esphome", "browser", "ha_softphone"} else "")
+                            {"sip_account", "esphome", "browser", LEGACY_ACCOUNT_CARD_MODE} else "")
                 extension = f", extension {entry.extension}" if entry.extension else ""
                 destinations.append(f"{entry.display_name} ({kind}{username}{extension})")
             conflicts.append(f"{', '.join(ambiguous)}: " + "; ".join(sorted(destinations)))

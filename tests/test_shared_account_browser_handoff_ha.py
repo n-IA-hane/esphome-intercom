@@ -12,8 +12,8 @@ from dataclasses import replace
 from homeassistant.config_entries import ConfigSubentry
 import pytest
 
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry
@@ -57,7 +57,7 @@ async def test_mixed_account_browser_winner_retains_source_media_and_control(
     destination = lab.runtime.endpoints.require(lab.browser_endpoint_id)
     context = await register_documents(lab, (source, destination), hass_admin_user,
         ("source-card", "destination-card"))
-    _ha_softphone_store(lab.hass, source.endpoint_id).update(
+    _browser_phone_store(lab.hass, source.endpoint_id).update(
         state="idle", call_id="previous-completed-call")
     tasks = []
     try:
@@ -78,13 +78,13 @@ async def test_mixed_account_browser_winner_retains_source_media_and_control(
         caller_leg = find_document_participant(session, source.endpoint_id)
         caller_identity = caller_leg, caller_leg.driver, caller_leg.media, document_audio_port(caller_leg)
         lease = document_audio_port(caller_leg).document
-        await until(lambda: _ha_softphone_state(lab.hass, lab.browser_endpoint_id)["state"] == "ringing")
+        await until(lambda: _account_state(lab.hass, lab.browser_endpoint_id)["state"] == "ringing")
         for handset in handsets:
             await asyncio.to_thread(handset.wait_for, "Incoming call", 4)
         callee_audio = await answer_call(lab, session, destination, "destination-card", context, tasks,
             accept_video=False)
         assert lab.calls.get_session(call_id) is session and session.state == "in_call"
-        assert _ha_softphone_state(lab.hass, source.endpoint_id)["can_attach_media"], (
+        assert _account_state(lab.hass, source.endpoint_id)["can_attach_media"], (
             session.owner, session.endpoint_claims,
             [(leg.leg_id, leg.endpoint_id, leg.role, leg.phase) for leg in session.legs.values()])
         assert source.endpoint_id in session.endpoint_claims

@@ -124,7 +124,7 @@ with sync_playwright() as runner:
             callWS:command=>call(command),callService:(domain,service,service_data)=>call({type:'call_service',domain,service,service_data}),localize:key=>key};
           await import('/voip-stack/voip-stack-card.js');
           const card=window.card=document.createElement('voip-stack-card');
-          card.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Home reception'});
+          card.setConfig({mode:'sip_account',device_id:window.__voipTestDeviceId,name:'Home reception'});
           card.hass=hass;document.getElementById('card').append(card);
           window.engine=(await import('/voip-stack/voip-stack-engine.js?v=dev')).voipStackEngine;
         }"""
@@ -133,17 +133,17 @@ with sync_playwright() as runner:
             page.evaluate("""() => {
               let count = 0;
               const snapshot = () => ({call: engine._callId,
-                claim: engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
+                claim: engine.localMediaCallIdFor(card._accountSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
                 cleanup: !!engine._mediaCleanupPromise, socket: engine._ws?.readyState,
                 direction:engine._audioDirection, mode:engine._audioMode,
                 capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream,
-                acceptedCall:engine.softphoneStateFor({endpoint_id:engine.endpointId})?.call_id,
-                acceptedVideo:engine.softphoneStateFor({endpoint_id:engine.endpointId})?.video_active,
+                acceptedCall:engine.accountStateFor({endpoint_id:engine.endpointId})?.call_id,
+                acceptedVideo:engine.accountStateFor({endpoint_id:engine.endpointId})?.video_active,
                 videoCall:engine._video?.callId, videoActive:engine.videoActive,
                 videoAttachGeneration:engine._videoAttachGeneration});
-              for (const name of ['_adoptSoftphoneReplacement','resumeSession','_resumeSessionLocked',
+              for (const name of ['_adoptAccountReplacement','resumeSession','_resumeSessionLocked',
                   '_setupAudioOrAbort','_setupAudio','_reconcileAudioMedia',
-                  '_publishSoftphoneSnapshot','reconcileSession','_ensureVideo',
+                  '_publishAccountSnapshot','reconcileSession','_ensureVideo',
                   '_connect','close','releaseLocalMedia','_mediaAttachState','_waitForMediaCleanup']) {
                 const original = engine[name];
                 engine[name] = function(...args) {
@@ -213,7 +213,7 @@ with sync_playwright() as runner:
                     page.screenshot(path=command["path"])
                     result = True
                 elif action == "snapshot":
-                    result = page.evaluate("""()=>hass.callWS({type:'voip_stack/ha_softphone_state',
+                    result = page.evaluate("""()=>hass.callWS({type:'voip_stack/account_state',
                         device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
                 elif action == "group-settings":
                     page.evaluate("""async () => {
@@ -252,13 +252,13 @@ with sync_playwright() as runner:
                 elif action == "add-card":
                     result = page.evaluate("""() => {
                       const sibling=document.createElement('voip-stack-card');
-                      sibling.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Second view'});
+                      sibling.setConfig({mode:'sip_account',device_id:window.__voipTestDeviceId,name:'Second view'});
                       sibling.hass=hass;document.getElementById('card').append(sibling);
                       window.siblingCard=sibling;
                       return {mediaClientId:engine.mediaClientId};
                     }""")
-                    page.wait_for_function("""()=>siblingCard._softphoneSnapshot?.state==='in_call'
-                      && siblingCard._softphoneSnapshot?.call_id===card._softphoneSnapshot?.call_id""", timeout=5000)
+                    page.wait_for_function("""()=>siblingCard._accountSnapshot?.state==='in_call'
+                      && siblingCard._accountSnapshot?.call_id===card._accountSnapshot?.call_id""", timeout=5000)
                 elif action == "control":
                     result = page.evaluate("""async command => {
                       try {return {success:true,result:await hass.callWS(command)};}
@@ -278,7 +278,7 @@ with sync_playwright() as runner:
                     browser_state = page.evaluate("""() => ({
                       native_auth: nativeAuth,
                       control_events: controlEvents.filter(message=>message.type==='event'||message.success===false),
-                      card: {state:card._softphoneSnapshot?.state,mediaHandoff:card._softphoneSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive,videoCallId:engine._video?.callId,videoEndpointId:engine._video?.endpointId}
+                      card: {state:card._accountSnapshot?.state,mediaHandoff:card._accountSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._accountSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._accountSnapshot?.caller,callee:card._accountSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive,videoCallId:engine._video?.callId,videoEndpointId:engine._video?.endpointId}
                     })""")
                     observer.check()
                     files = []

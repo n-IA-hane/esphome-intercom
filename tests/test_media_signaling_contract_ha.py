@@ -60,7 +60,7 @@ async def test_browser_and_application_adapters_keep_selected_signaling_address(
     call_id = client.dialog.call_id
     from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
     registry = media_runtime.sip
-    _session = registry.upsert(call_id, state="in_call", owner="ha_softphone", endpoint_id="browser")
+    _session = registry.upsert(call_id, state="in_call", owner='browser_phone', endpoint_id="browser")
     sip_calls.attach_sip_client(registry, call_id, call_id, client, role="callee", state="in_call")
     allocation = client.media_reservation = reserve_rtp_ports(hass)
     allocation.bind_audio_sockets(ports=(allocation.ports[0],))

@@ -141,7 +141,7 @@ globalThis.window={location:{protocol:'https:',host:'ha.example'},addEventListen
   setTimeout,clearTimeout,setInterval,clearInterval};
 Object.defineProperty(globalThis,'navigator',{value:{mediaDevices:{}},configurable:true});
 const {voipStackEngine:engine}=await import(pathToFileURL(FRONTEND+'/voip-stack-engine.js'));
-const owner={device_id:'canonical-selected-device',endpoint_id:'selected-account',softphone:BROWSER};
+const owner={device_id:'canonical-selected-device',endpoint_id:'selected-account',accountMode:BROWSER};
 const target={device_id:'other-device',endpoint_id:'other-account'};
 const candidate={pickup_available:true,id:'ringing-dialog',generation:17,leg_id:'ringing-leg'};
 const requests=[];let prepares=0,snapshotReads=0,cameraRequests=0;

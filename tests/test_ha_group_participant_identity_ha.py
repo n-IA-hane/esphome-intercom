@@ -71,7 +71,7 @@ async def test_group_answer_preserves_original_participants_and_call(lab, hass_a
         await until(lambda: browser_participants(session, loser.endpoint_id), command=command)
         await command
         assert session.metadata["dialed_target"] == group.display_name
-        assert lab.runtime.softphones[source.endpoint_id]["dialed_target"] == group.display_name
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["dialed_target"] == group.display_name
         if winner_kind == "ha":
             await until(lambda: browser_participants(session, target.endpoint_id))
             recipient, = browser_participants(session, target.endpoint_id)
@@ -105,11 +105,11 @@ async def test_group_answer_preserves_original_participants_and_call(lab, hass_a
         assert (caller.driver, caller.media, document_audio_port(caller), document_audio_port(caller).document) == source_identity
         assert not browser_participants(session, loser.endpoint_id)
         assert set(session.endpoint_claims) == {source.endpoint_id, target_id}
-        assert lab.runtime.softphones[source.endpoint_id]["call_id"] == call_id
-        assert lab.runtime.softphones[source.endpoint_id]["state"] == "in_call"
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["call_id"] == call_id
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["state"] == "in_call"
         assert session.metadata["dialed_target"] == group.display_name
-        assert lab.runtime.softphones[source.endpoint_id]["dialed_target"] == group.display_name
-        assert lab.runtime.softphones[source.endpoint_id]["answered_by"] == (
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["dialed_target"] == group.display_name
+        assert lab.runtime.browser_phone_states[source.endpoint_id]["answered_by"] == (
             target.name if winner_kind == "ha" else lab.runtime.endpoints.require(target_id).name)
         assert all(not identity.startswith("browser-origin:") for identity in session.legs)
         await lab.hass.services.async_call("voip_stack", "hangup", {

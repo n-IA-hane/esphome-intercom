@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
+)
+
 import asyncio
 from enum import StrEnum
 import importlib.util
@@ -215,7 +219,7 @@ def test_default_phone_requires_real_endpoint_or_device_identity() -> None:
     endpoint = _endpoint(endpoint_id="default", device_id="device-casa")
 
     assert not entity_manager.event_matches_endpoint(
-        {"scope": "session", "device_id": "__voip_stack_ha_softphone__"},
+        {"scope": "session", "device_id": LEGACY_INITIAL_ACCOUNT_DEVICE_ID},
         endpoint,
         owner_scoped=True,
     )
@@ -562,7 +566,7 @@ def test_sip_account_dnd_is_persisted_without_transport_hook(monkeypatch) -> Non
     fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.ha.presentation.browser_phone_runtime")
     # This unit owns the persistence boundary; the real HA/WS suite owns state
     # serialization. SIP accounts now legitimately publish that same view.
-    fake_phone_runtime._publish_ha_softphone_state = lambda received_hass, *, endpoint_id: published.append(
+    fake_phone_runtime._publish_account_state = lambda received_hass, *, endpoint_id: published.append(
         (received_hass, endpoint_id, registry.require(endpoint_id).dnd)
     )
     monkeypatch.setitem(

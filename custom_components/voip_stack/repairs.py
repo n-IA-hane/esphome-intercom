@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from .core.legacy_identifiers import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 from .ha.configuration.device_identifiers import device_identifier_values
 from .ha.runtime.entry import integration_services as _integration_services
 
@@ -44,7 +48,7 @@ def _legacy_call_state_retirement_pair(hass, entry):
     if entry.state is not ConfigEntryState.MIGRATION_ERROR or entry.disabled_by:
         return None
     entities = er.async_get(hass)
-    identity = entities.async_get_entity_id("sensor", DOMAIN, "voip_stack_ha_softphone_call_state")
+    identity = entities.async_get_entity_id("sensor", DOMAIN, LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID)
     legacy = entities.async_get(identity) if identity else None
     if legacy is None or legacy.config_entry_id != entry.entry_id or not legacy.config_subentry_id:
         return None
@@ -170,7 +174,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
             data = {**row.data, **values, 'username_source': 'user'}
             from homeassistant.helpers import entity_registry as er
             if (not entry.data.get('legacy_phone_references', {}).get('default')
-                    and er.async_get(self.hass).async_get_entity_id('sensor', DOMAIN, 'voip_stack_ha_softphone_call_state')):
+                    and er.async_get(self.hass).async_get_entity_id('sensor', DOMAIN, LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID)):
                 bindings = list(data.get('ha_bindings') or ())
                 if not any(binding.get('reference') == 'legacy_ha_phone:default' for binding in bindings):
                     bindings.append({'source': 'migration', 'reference': 'legacy_ha_phone:default'})
@@ -214,7 +218,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
 
     async def _async_edit_legacy_account(self, entry, user_input):
         """Edit supported pre-subentry data through its existing config entry owner."""
-        from .ha.configuration.phone_config import browser_phone_data
+        from .ha.configuration.phone_config import initial_account_data
         from .drivers.sip.sip_registrar import generate_password, normalize_username
         from homeassistant.config_entries import ConfigSubentry
 
@@ -226,7 +230,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
         default_row = next((row for row in entry.subentries.values() if row.subentry_type == 'phone'
                             and row.unique_id == 'phone:default'), None) if index is None else None
         defaults = (dict(default_row.data) if default_row is not None else
-                    browser_phone_data(self.hass, entry, endpoint_id='default')) if index is None else raw
+                    initial_account_data(self.hass, entry, endpoint_id='default')) if index is None else raw
         values = {'name': defaults.get('display_name') or defaults.get('name') or defaults.get('username') or entry.title,
                   'username': defaults.get('username') or defaults.get('name') or entry.title,
                   'extension': defaults.get('extension', '')}

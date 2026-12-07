@@ -126,18 +126,18 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
               current={...current,state:'ringing',call_id:'answered-video',direction:'incoming',caller:'Independent caller',
                 video_offered:true,send_video:savedPreference,video_camera_send_enabled:allowed,can_attach_media:false,can_control:true};
               await import('/voip-stack-card.js');
-              window.card=document.createElement('voip-stack-card');card.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+              window.card=document.createElement('voip-stack-card');card.setConfig({mode:'sip_account',device_id:phone.device_id});
               document.body.append(card);root.provideHass(card);
               window.engine=__voipStackEngine;
               engine.prepareAudioCall=async()=>{};
-              card._ensureHaSoftphoneAudioPath=()=>{};
+              card._ensureBrowserAudioPath=()=>{};
             }""", allow_camera)
-            page.wait_for_function("card._softphoneSnapshot?.call_id==='answered-video'")
+            page.wait_for_function("card._accountSnapshot?.call_id==='answered-video'")
             page.evaluate("video => card.answerPhoneCall({video})", answer_video)
             answer = page.evaluate("services.find(call=>call.service==='answer')")
             assert answer["data"]["send_video"] is allow_camera
             assert "accept_video" not in answer["data"], "Local camera choice must preserve automatic remote video"
-            assert page.evaluate("card._softphoneSnapshot.send_video") is (not allow_camera)
+            assert page.evaluate("card._accountSnapshot.send_video") is (not allow_camera)
             page.evaluate("""async allowed=>{
               push({state:'in_call',video_active:true,video_direction:allowed?'sendrecv':'recvonly'});
               engine._callId=current.call_id;engine._endpointId=current.endpoint_id;
@@ -244,7 +244,7 @@ def camera_pending_page():
           window.push=patch=>{
             const changed=patch.state!==undefined&&patch.state!==current.state;
             current={...current,...patch,sequence:current.sequence+Number(changed)};
-            for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
+            for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_account_state')item.callback(current);
           };
           window.cameraSource=document.createElement('canvas');cameraSource.width=160;cameraSource.height=120;
           cameraSource.getContext('2d').fillRect(0,0,160,120);
@@ -276,16 +276,16 @@ def camera_pending_page():
             current={...current,video_requested:requested,
               video_negotiated:true,video_status:'active',video_failure_reason:'',
               video_direction:requested?'sendrecv':'recvonly',...patch};
-            for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
+            for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_account_state')item.callback(current);
             rpc.resolve();};
           await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
           window.dashboard=document.createElement('voip-stack-dashboard-card');dashboard.setConfig({device_id:phone.device_id});
           document.body.append(dashboard);root.provideHass(dashboard);window.engine=__voipStackEngine;
           engine.prepareAudioCall=async()=>{};
         }""")
-        page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.call_id==='camera-call'")
+        page.wait_for_function("dashboard._phoneView?._accountSnapshot?.call_id==='camera-call'")
         page.evaluate("""async()=>{
-          window.card=dashboard._phoneView;card._ensureHaSoftphoneAudioPath=()=>{};
+          window.card=dashboard._phoneView;card._ensureBrowserAudioPath=()=>{};
           engine._callId=current.call_id;engine._endpointId=current.endpoint_id;
           await engine._ensureVideo(current);window.video=engine._video;
           const bitmap=await createImageBitmap(cameraSource);
@@ -377,7 +377,7 @@ def test_camera_permission_continuation_cannot_send_or_mark_busy_on_a_replacemen
     page.get_by_label("Send Camera", exact=True).click()
     page.wait_for_function("!!window.allowCamera")
     page.evaluate("""replacement=>{
-      if(replacement==='account')card.setConfig({mode:'ha_softphone',device_id:'another-device'});
+      if(replacement==='account')card.setConfig({mode:'sip_account',device_id:'another-device'});
       else push(replacement==='call'?{call_id:'replacement',video_active:false}:{generation:8});
       allowCamera(cameraSource.captureStream(15));
     }""", replacement)
@@ -470,7 +470,7 @@ def test_negative_camera_retry_needs_own_rpc_and_fresh_read_with_unchanged_seque
         video_status:'degraded',video_failure_reason:'sip_488',video_direction:'recvonly'};
       push(oldRejection);window.sameSequence=current.sequence;window.freshReads=[];
       const send=hass.connection.sendMessagePromise;
-      hass.connection.sendMessagePromise=request=>request.type==='voip_stack/ha_softphone_state'
+      hass.connection.sendMessagePromise=request=>request.type==='voip_stack/account_state'
         ?new Promise(resolve=>freshReads.push({request,resolve})):send(request);
     }""")
     checkbox = page.get_by_label("Send Camera", exact=True)

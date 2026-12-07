@@ -420,7 +420,7 @@ async def test_retired_membership_releases_only_its_link_grant_and_last_account_
     legs = []
     for document in ("one", "two"):
         leg_id = f"browser:web:{document}"
-        registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", endpoint_id="web", state="in_call")
+        registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', endpoint_id="web", state="in_call")
         leg = session.legs[leg_id]
         leg.media_client_id = document
         bind_document_controller(registry, session.call_id, leg_id=leg_id, document_id=document, user_id=document)

@@ -109,7 +109,7 @@ async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
     from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from .http_document_test_inputs import open_document_audio, wait_document_media
     from .native_document_test_inputs import drain_tasks, register_documents
 
@@ -160,7 +160,7 @@ async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
             f"m=audio {phone.rtp_socket.getsockname()[1]} RTP/AVP 96\r\na=rtpmap:96 L16/16000\r\n"
             f"a=rtcp:{control.getsockname()[1]} IN IP4 127.0.0.1\r\na=ptime:20\r\na=sendrecv\r\n").encode()
         phone.transport.sendto(sip.build_response(200, "OK", headers, body), phone.remote)
-        await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
+        await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
         await asyncio.wait_for(asyncio.shield(command), 2)
         media = sip_leg.media.audio
         assert media is client.audio_media

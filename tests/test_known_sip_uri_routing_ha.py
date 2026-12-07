@@ -75,7 +75,7 @@ async def test_real_browser_dispatch_keeps_known_contact_access_and_ad_hoc_admin
 ):
     from homeassistant.auth.const import GROUP_ID_USER
     from homeassistant.helpers import entity_registry as er
-    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.ha.composition.application_composition import compose_plan
     from custom_components.voip_stack.ha.composition.browser_document_runtime import bind_entry_documents
     from custom_components.voip_stack.drivers.ws.frame_audio_port import FrameAudioPort
@@ -134,7 +134,7 @@ async def test_real_browser_dispatch_keeps_known_contact_access_and_ad_hoc_admin
         "device_id": endpoint.device_id, "destination": target, "media_client_id": document_id,
     }, context=Context(user_id=user.id))
     try:
-        dispatch = softphone_originate.async_originate_browser_call(
+        dispatch = browser_originate.async_originate_browser_call(
             call, endpoint_id=endpoint.endpoint_id,
             browser_endpoint=lab.runtime.endpoints.require(endpoint.endpoint_id),
         )

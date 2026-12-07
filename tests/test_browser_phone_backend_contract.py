@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backend contract checks for the HA SIP softphone."""
+"""Backend contract checks for the browser phone."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "voip_st
 pytestmark = pytest.mark.architecture
 
 
-class HaSoftphoneBackendContractTest(unittest.TestCase):
+class BrowserPhoneBackendContractTest(unittest.TestCase):
 
     def test_softphone_rtp_latches_source_port_and_ssrc(self) -> None:
         from collections import defaultdict

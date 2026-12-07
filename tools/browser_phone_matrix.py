@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end HA softphone state/card/routing qualification matrix."""
+"""End-to-end Browser phone state/card/routing qualification matrix."""
 
 from __future__ import annotations
 
@@ -65,14 +65,14 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card) return null;
-  const endpointId = card._getSoftphoneEndpointId?.() || card.config?.endpoint_id || "";
+  const endpointId = card._getAccountEndpointId?.() || card.config?.endpoint_id || "";
   if (!endpointId || !card._hass?.connection) return null;
   const backend = await card._hass.connection.sendMessagePromise({
-    type: "voip_stack/ha_softphone_state", endpoint_id: endpointId,
+    type: "voip_stack/account_state", endpoint_id: endpointId,
   });
-  const snapshot = card._softphoneSnapshot || {};
+  const snapshot = card._accountSnapshot || {};
   const text = [...(card.shadowRoot?.querySelectorAll(
     ".header, .destination-label, .destination-value, .status, .status-reason, " +
     ".error, .offline-title, .hangup-copy, .version"
@@ -109,7 +109,7 @@ async () => {
     auto_answer: !!card._autoAnswer,
     endpoint_id: endpointId,
     video_rendered: Number(window.__voipStackEngine?._video?.stats?.rendered || 0),
-    softphone_subscribers: window.__voipStackEngine?._softphoneSubscribers?.size ?? -1,
+    softphone_subscribers: window.__voipStackEngine?._accountSubscribers?.size ?? -1,
     call_subscribers: window.__voipStackEngine?._callSubscribers?.size ?? -1,
   };
 }
@@ -123,7 +123,7 @@ CLICK = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card?.shadowRoot) return false;
   const button = [...card.shadowRoot.querySelectorAll("button")].find((item) =>
     (item.innerText || item.textContent || "").trim() === label && !item.hidden && !item.disabled && item.offsetParent !== null
@@ -142,7 +142,7 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   const root = card?.shadowRoot;
   const button = root?.querySelector(
     '.settings-btn[aria-controls="voip-settings-panel"]'
@@ -172,7 +172,7 @@ async () => {
     cameras: state.devices?.videoinput?.length || 0,
     active_microphone: window.__voipStackEngine?.mediaDeviceState?.active?.audioinput || "",
     hangup_scale: hangupScale,
-    state: card._softphoneSnapshot?.state || "",
+    state: card._accountSnapshot?.state || "",
   };
 }
 """
@@ -185,7 +185,7 @@ async (enabled) => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card?.shadowRoot) return false;
   const input = card.shadowRoot.querySelector("#auto-answer-cb");
   if (!input) return false;
@@ -193,7 +193,7 @@ async (enabled) => {
   for (let attempt = 0; attempt < 100; attempt++) {
     if (
       !!card._autoAnswer === !!enabled &&
-      !!card._softphoneSnapshot?.auto_answer === !!enabled &&
+      !!card._accountSnapshot?.auto_answer === !!enabled &&
       !card._autoAnswerPermissionPending
     ) return true;
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -210,11 +210,11 @@ async (enabled) => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card?._toggleVideoCamera) return false;
   await card._toggleVideoCamera(!!enabled);
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (!!card._softphoneSnapshot?.send_video === !!enabled) return true;
+    if (!!card._accountSnapshot?.send_video === !!enabled) return true;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   return false;
@@ -572,7 +572,7 @@ def dial_browser_inbound() -> BareSip:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--out", default=str(ROOT / "test_captures" / "ha_softphone_matrix.json")
+        "--out", default=str(ROOT / "test_captures" / "browser_phone_matrix.json")
     )
     parser.add_argument("--only", action="append", default=[])
     args = parser.parse_args()
@@ -683,7 +683,7 @@ def main() -> int:
                     for (const node of root.querySelectorAll('*')) if (node.shadowRoot) found = found.concat(all(node.shadowRoot));
                     return found;
                   };
-                  return all().some((card) => (card.config?.mode || card.config?.card_mode || '') === 'ha_softphone');
+                  return all().some((card) => (card.config?.mode || card.config?.card_mode || '') === 'browser_phone');
                 }"""
             try:
                 page.wait_for_function(card_ready, timeout=30_000)
@@ -702,7 +702,7 @@ def main() -> int:
             )
             phone_device_id = str(initial["backend"].get("device_id") or "")
             if not phone_device_id:
-                raise RuntimeError("HA softphone device_id is unavailable")
+                raise RuntimeError("Browser phone device_id is unavailable")
             page.evaluate(SET_AUTO_ANSWER, False)
             if os.environ.get("EXPECT_VIDEO", "") == "1":
                 if not page.evaluate(SET_SEND_VIDEO, True):

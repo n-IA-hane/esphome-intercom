@@ -23,7 +23,7 @@ from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, 
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
 from tests.test_automation_originate_ha import assert_call_resources_released, lab as lab
 from tests.document_media_test_inputs import DocumentSocket
 from tests.native_document_test_inputs import answer_call, drain_tasks, register_documents
@@ -144,7 +144,7 @@ async def test_inbound_send_video_preserves_active_audio_owner(
     from homeassistant.config_entries import ConfigSubentry
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack
     from custom_components.voip_stack.ha.composition import endpoint_runtime
-    from custom_components.voip_stack.ha.services import softphone_video_intent
+    from custom_components.voip_stack.ha.services import browser_video_intent
     from custom_components.voip_stack.ha.configuration.store import config_entry
 
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
@@ -167,14 +167,14 @@ async def test_inbound_send_video_preserves_active_audio_owner(
     )
     lab.hass.services.async_register("voip_stack", "set_send_video", voip_stack._handle_set_send_video_service)
     intent_results = []
-    apply_intent = softphone_video_intent.async_apply_send_video_intent
+    apply_intent = browser_video_intent.async_apply_send_video_intent
 
     async def observe_intent(*args, **kwargs):
         result = await apply_intent(*args, **kwargs)
         intent_results.append(result)
         return result
 
-    monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", observe_intent)
+    monkeypatch.setattr(browser_video_intent, "async_apply_send_video_intent", observe_intent)
     old_audio, new_audio, video = (media_socket() for _ in range(3))
     new_port = (new_audio if audio_delta else old_audio).getsockname()[1]
     peer_transport, peer = await lab.hass.loop.create_datagram_endpoint(
@@ -187,12 +187,12 @@ async def test_inbound_send_video_preserves_active_audio_owner(
     call_id = ""
     try:
         try:
-            await until(lambda: invite.done() or _ha_softphone_store(lab.hass, phone.endpoint_id).get("state") in {"incoming", "ringing"})
+            await until(lambda: invite.done() or _browser_phone_store(lab.hass, phone.endpoint_id).get("state") in {"incoming", "ringing"})
         except TimeoutError:
-            raise AssertionError((peer.statuses, _ha_softphone_store(lab.hass, phone.endpoint_id))) from None
+            raise AssertionError((peer.statuses, _browser_phone_store(lab.hass, phone.endpoint_id))) from None
         if invite.done():
             await invite
-        call_id = _ha_softphone_store(lab.hass, phone.endpoint_id)["call_id"]
+        call_id = _browser_phone_store(lab.hass, phone.endpoint_id)["call_id"]
         session = lab.calls.get_session(call_id)
         assert session is not None
         document = await answer_call(
@@ -277,7 +277,7 @@ async def test_inbound_send_video_preserves_active_audio_owner(
             assert source_audio.receiver is source_receiver
             assert initial_audio["ptime"] == 20 and initial_audio["maxptime"] == 0
             await receive_long_packet(2, 0x55 if encoding == "PCMA" else 0x00, -8 if encoding == "PCMA" else -32124)
-        store = _ha_softphone_store(lab.hass, phone.endpoint_id)
+        store = _browser_phone_store(lab.hass, phone.endpoint_id)
         assert store["video_negotiated"] is accept_video
         assert store["video_failure_reason"] == ("" if accept_video else "video_rejected")
         if not accept_video:

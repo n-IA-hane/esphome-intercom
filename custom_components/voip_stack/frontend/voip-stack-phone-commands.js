@@ -9,7 +9,7 @@ const VERSION = (() => {
   catch (_) { return "dev"; }
 })();
 const [{phoneCallPresentation, publicDialTarget, isEstablishedCallState,
-  hasAttachableCallMedia, softphoneOutgoingVideoIntent, isPagingAutoAnswer},
+  hasAttachableCallMedia, browserOutgoingVideoIntent, isPagingAutoAnswer},
   {AudioSetupSupersededError}] = await Promise.all([
   import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`),
   import(`./voip-stack-audio-session.js?v=${encodeURIComponent(VERSION)}`),
@@ -42,7 +42,7 @@ export class PhoneCommands {
       entry.callId === callId && entry.current());
   }
 
-  coalesceSoftphoneAnswer(endpointId, callId, answer, occurrence = null) {
+  coalesceAccountAnswer(endpointId, callId, answer, occurrence = null) {
     const endpoint = String(endpointId || "").trim();
     const call = String(callId || "");
     if (!endpoint || !call) return Promise.reject(new Error("This incoming call is no longer ringing."));
@@ -120,7 +120,7 @@ export class PhoneCommands {
       if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
       // Camera capture belongs to the optional video attachment. A pending
       // permission prompt must not delay the audio descriptor or audio READY.
-      const videoIntent = softphoneOutgoingVideoIntent(current, target, {...context,
+      const videoIntent = browserOutgoingVideoIntent(current, target, {...context,
         sendVideo: typeof context.sendVideo === "boolean" ? context.sendVideo : this.media.cameraPreference?.() === true});
       return this.startPrepared(target, this.accounts.info(owner), {
         device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
@@ -133,7 +133,7 @@ export class PhoneCommands {
     const callId = String(options.callId || snapshot?.call_id || snapshot?.id || "");
     const occurrence = snapshot?.call_id === callId ? snapshot : this.accounts.current(owner.endpoint_id);
     if (this.accounts.isBrowser(owner)) {
-      return this.coalesceSoftphoneAnswer(owner.endpoint_id, callId,
+      return this.coalesceAccountAnswer(owner.endpoint_id, callId,
         () => this.#answer(owner, callId, options, occurrence), occurrence);
     }
     return this.#answer(owner, callId, options, occurrence);
@@ -318,7 +318,7 @@ export class PhoneCommands {
     return result;
   }
 
-  async startPrepared(target, softphoneInfo, context = {}) {
+  async startPrepared(target, browserInfo, context = {}) {
     const destination = typeof target === "string"
       ? target.trim()
       : String(context.callee || publicDialTarget(target)).trim();
@@ -326,8 +326,8 @@ export class PhoneCommands {
     const targetInfo = typeof target === "object" && target !== null ? target : {};
     await this.media.waitCleanup();
     this.media.resetStats();
-    let endpointId = String(context.endpoint_id || softphoneInfo?.endpoint_id || "").trim();
-    let deviceId = String(context.device_id || softphoneInfo?.device_id || "").trim();
+    let endpointId = String(context.endpoint_id || browserInfo?.endpoint_id || "").trim();
+    let deviceId = String(context.device_id || browserInfo?.device_id || "").trim();
     const request = {
       type: "call_service",
       domain: "voip_stack",
@@ -344,8 +344,8 @@ export class PhoneCommands {
     };
     if (deviceId) request.service_data.device_id = deviceId;
     const pending = this.media.preparePending(endpointId, deviceId,
-      { ...(softphoneInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
-        audio_mode: targetInfo.audio_mode || softphoneInfo?.audio_mode || "full_duplex" }, context);
+      { ...(browserInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
+        audio_mode: targetInfo.audio_mode || browserInfo?.audio_mode || "full_duplex" }, context);
     let keepMedia = false;
     try {
       if (pending) pending.sent = true;
@@ -358,7 +358,7 @@ export class PhoneCommands {
       endpointId = String(reply?.endpoint_id || reply?.phone?.endpoint_id || endpointId).trim();
       deviceId = String(reply?.device_id || reply?.phone?.device_id || deviceId).trim();
       if (!endpointId || !deviceId) {
-        throw new Error("Call service did not resolve a Home Assistant phone");
+        throw new Error("Call service did not resolve a SIP account");
       }
       const state = String(reply?.state || "").toLowerCase();
       const callId = String(reply?.call_id || "");
@@ -398,8 +398,8 @@ export class PhoneCommands {
       this.media.claim(callId, endpointId);
       if (hasAttachableCallMedia(reply)) {
         const mediaInfo = {
-          ...(softphoneInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
-          audio_mode: targetInfo.audio_mode || softphoneInfo?.audio_mode || "full_duplex",
+          ...(browserInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
+          audio_mode: targetInfo.audio_mode || browserInfo?.audio_mode || "full_duplex",
         };
         // The canonical service reply can omit generation/media fields. Reuse
         // the authorized prepared contract instead of reopening a ready socket.

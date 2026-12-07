@@ -296,8 +296,8 @@ class HaWs:
                 return packet
         raise AssertionError(f"HA websocket command timed out: {msg}")
 
-    async def softphone_state(self) -> dict[str, Any]:
-        msg = await self.command({"type": "voip_stack/ha_softphone_state",
+    async def account_state(self) -> dict[str, Any]:
+        msg = await self.command({"type": "voip_stack/account_state",
                                   **({"device_id": self.device_id} if self.device_id else {})})
         return dict(msg.get("result") or {})
 
@@ -564,10 +564,10 @@ class LiveContext:
         deadline = time.monotonic() + 8.0
         last: dict[str, Any] | None = None
         while time.monotonic() < deadline:
-            last = await self.ws.softphone_state()
+            last = await self.ws.account_state()
             if self._call_resources_are_quiescent(last):
                 await asyncio.sleep(0.8)
-                confirmed = await self.ws.softphone_state()
+                confirmed = await self.ws.account_state()
                 if self._call_resources_are_quiescent(confirmed):
                     return
             await asyncio.sleep(0.1)
@@ -647,11 +647,11 @@ async def wait_softphone_state(
     deadline = time.monotonic() + timeout
     last: dict[str, Any] | None = None
     while time.monotonic() < deadline:
-        last = await ctx.ws.softphone_state()
+        last = await ctx.ws.account_state()
         if norm(last.get("state")) in wanted_norm:
             return last
         await asyncio.sleep(0.2)
-    raise AssertionError(f"HA softphone expected {sorted(wanted)}, last={last}")
+    raise AssertionError(f"Browser phone expected {sorted(wanted)}, last={last}")
 
 
 async def wait_esp_voip_state(
@@ -711,7 +711,7 @@ async def runtime_snapshot_available(ctx: LiveContext) -> bool:
 
 
 async def set_baseline(ctx: LiveContext) -> dict[str, Any]:
-    ha_phone = await ctx.ws.softphone_state()
+    ha_phone = await ctx.ws.account_state()
     ha_groups = dict(ha_phone.get("groups") or {})
     original = {
         "extension": str(ctx.esp.values.get("voip_extension") or ""),
@@ -796,7 +796,7 @@ async def scenario_ha_to_esp_extension_answer_hangup(ctx: LiveContext) -> None:
         norm(ctx.args.esp_extension),
     }:
         raise AssertionError(
-            f"HA softphone did not resolve ESP extension to ESP peer: {soft}"
+            f"Browser phone did not resolve ESP extension to ESP peer: {soft}"
         )
     await ctx.ha.service("voip_stack", "hangup", {})
     await wait_esp_voip_state(ctx, {"idle"}, timeout=12)
@@ -903,7 +903,7 @@ async def scenario_ha_to_esp_dnd(ctx: LiveContext) -> None:
             "remote_hangup",
         }:
             raise AssertionError(
-                f"HA softphone did not surface ESP DND/busy terminal: {soft}"
+                f"Browser phone did not surface ESP DND/busy terminal: {soft}"
             )
     finally:
         await ctx.esp.switch("do_not_disturb", False)
@@ -932,7 +932,7 @@ async def _start_ring_group_call(
     soft = await wait_softphone_state(ctx, {"in_call"}, timeout=8)
     if str(soft.get("peer_name") or "") == ctx.args.ring_group:
         raise AssertionError(
-            f"HA softphone still displays ring group instead of winning member: {soft}"
+            f"Browser phone still displays ring group instead of winning member: {soft}"
         )
     return soft
 
@@ -1097,12 +1097,12 @@ async def scenario_esp_to_ha_extension_cancel(ctx: LiveContext) -> None:
         str(soft.get("dialed_target") or soft.get("callee") or "")
         != ctx.args.ha_extension
     ):
-        raise AssertionError(f"HA softphone did not preserve dialed extension: {soft}")
+        raise AssertionError(f"Browser phone did not preserve dialed extension: {soft}")
     await ctx.esp.service("decline_call", {"reason": "qualification_cancel"})
     await wait_esp_voip_state(ctx, {"idle"}, timeout=12)
     soft = await wait_softphone_state(ctx, {"idle", "cancelled"}, timeout=10)
     if soft.get("active_dialogs") or soft.get("pending_call_ids"):
-        raise AssertionError(f"HA softphone kept SIP runtime after ESP cancel: {soft}")
+        raise AssertionError(f"Browser phone kept SIP runtime after ESP cancel: {soft}")
     ctx.capture("esp_to_ha_extension_cancel")
 
 

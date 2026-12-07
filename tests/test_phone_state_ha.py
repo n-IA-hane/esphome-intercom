@@ -166,7 +166,7 @@ async def test_legacy_phone_sensors_follow_canonical_owner(hass, phones, monkeyp
                 session = phones.calls.upsert("legacy-browser", state="in_call", owner="router",
                     source_endpoint_id=endpoint.endpoint_id)
                 phones.calls.observe_leg(session.call_id, "browser:legacy", kind=LegKind.BROWSER,
-                    role="ha_softphone", projects_account=True, state="in_call", endpoint_id=endpoint.endpoint_id)
+                    role='browser_phone', projects_account=True, state="in_call", endpoint_id=endpoint.endpoint_id)
                 phones.calls.claim_endpoint(session.call_id, endpoint.endpoint_id, role="source")
         else:
             monkeypatch.setattr(esphome_state_bridge, "_get_voip_devices", AsyncMock(return_value=[{
@@ -216,7 +216,7 @@ async def test_phone_sensor_preserves_documented_call_attributes(hass, phones, t
                 source_endpoint_id=source, dest_endpoint_id=destination, ingress=ingress)
             phones.calls.observe_leg(call.call_id, identity + "-leg",
                 kind=LegKind.BROWSER if kind == "browser" else LegKind.SIP,
-                role="ha_softphone" if kind == "browser" else "callee" if incoming else "caller",
+                role='browser_phone' if kind == "browser" else "callee" if incoming else "caller",
                 projects_account=kind == "browser", state="in_call", endpoint_id=endpoint.endpoint_id)
             phones.calls.claim_endpoint(call.call_id, endpoint.endpoint_id,
                 role="destination" if incoming else "source")
@@ -581,22 +581,22 @@ async def test_esp_observation_cannot_release_a_pbx_owned_phone(hass, phones, mo
 
 async def test_released_caller_leg_keeps_the_connected_party(hass, phones):
     from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
     calls = call_registry(hass)
     with calls.state_operation():
-        session = calls.upsert("outgoing", state="in_call", owner="ha_softphone", caller="Office",
+        session = calls.upsert("outgoing", state="in_call", owner='browser_phone', caller="Office",
                                callee="Casa", connected_party="Mario Rossi",
                                source_endpoint_id="office", endpoint_id="office")
         calls.claim_endpoint(session.call_id, "office", role="source")
-        calls.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        calls.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                           endpoint_id="office", state="in_call")
     await hass.async_block_till_done()
-    assert _ha_softphone_state(hass, "office")["peer_name"] == "Mario Rossi"
+    assert _account_state(hass, "office")["peer_name"] == "Mario Rossi"
 
     calls.release_endpoint_claim(session.call_id, "office")
     await hass.async_block_till_done()
-    terminal = _ha_softphone_state(hass, "office")
+    terminal = _account_state(hass, "office")
     assert (terminal["terminal_reason"], terminal["callee"], terminal["peer_name"]) == (
         "forwarded", "Casa", "Mario Rossi",
     )
@@ -604,32 +604,32 @@ async def test_released_caller_leg_keeps_the_connected_party(hass, phones):
 
 async def test_registry_commit_updates_card_and_releases_losing_browser_without_manual_events(hass, phones):
     from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
 
     calls = call_registry(hass)
     with calls.state_operation():
-        session = calls.upsert('automatic', state='ringing', owner='ha_softphone',
+        session = calls.upsert('automatic', state='ringing', owner='browser_phone',
                                caller='Office', callee='Kitchen',
                                dest_endpoint_id='kitchen', endpoint_id='kitchen')
         calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
-        calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+        calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                           endpoint_id='kitchen', state='ringing')
     await hass.async_block_till_done()
-    assert _ha_softphone_state(hass, 'kitchen')['state'] == 'ringing'
+    assert _account_state(hass, 'kitchen')['state'] == 'ringing'
     calls.transition(session.call_id, state='in_call', expected_generation=session.generation)
-    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                       endpoint_id='kitchen', state='in_call')
     await hass.async_block_till_done()
-    assert _ha_softphone_state(hass, 'kitchen')['state'] == 'in_call'
+    assert _account_state(hass, 'kitchen')['state'] == 'in_call'
     assert phone_states(hass)['kitchen']['state'] == 'in_call'
     assert all(dialog.state == 'confirmed' for dialog in snapshot(phones.runtime, 'kitchen'))
     calls.release_endpoint_claim(session.call_id, 'kitchen')
     await hass.async_block_till_done()
     assert phone_states(hass)['kitchen']['state'] == 'idle'
     # The public envelope retains its terminal Call-ID for provenance.
-    assert not phones.runtime.softphones['kitchen'].get('call_id')
-    assert _ha_softphone_state(hass, 'kitchen')['state'] == 'idle'
+    assert not phones.runtime.browser_phone_states['kitchen'].get('call_id')
+    assert _account_state(hass, 'kitchen')['state'] == 'idle'
     assert not calls.event_context(session.call_id).terminal_summary_claimed
     assert session.live
     from custom_components.voip_stack.pbx.call.termination import TerminationIntent
@@ -663,10 +663,10 @@ async def test_retained_answered_caller_does_not_answer_new_browser_destination(
     calls = phones.calls
     session = calls.upsert('retained', state='in_call', owner='router', caller='SIP caller')
     with calls.state_operation():
-        calls.transition(session.call_id, owner='ha_softphone', state='ringing',
+        calls.transition(session.call_id, owner='browser_phone', state='ringing',
                          endpoint_id='kitchen', dest_endpoint_id='kitchen', callee='Kitchen')
         calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
-        calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+        calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                           endpoint_id='kitchen', state='ringing')
     assert session.state == 'in_call'
     assert session.legs['browser:kitchen'].state == 'ringing'
@@ -675,13 +675,13 @@ async def test_retained_answered_caller_does_not_answer_new_browser_destination(
 
 async def test_outgoing_browser_state_never_creates_browser_leg_for_sip_destination(hass, phones):
     phones.endpoints.register(PhoneEndpoint(endpoint_id='desk', name='Desk', kind='sip_account'))
-    session = phones.calls.upsert('outgoing', state='remote_ringing', owner='ha_softphone',
+    session = phones.calls.upsert('outgoing', state='remote_ringing', owner='browser_phone',
                                   endpoint_id='office', source_endpoint_id='office',
                                   dest_endpoint_id='desk')
     assert not session.legs, 'Presentation metadata cannot create a participant'
     with phones.calls.state_operation():
         phones.calls.claim_endpoint(session.call_id, 'office', role='source')
-        phones.calls.observe_leg(session.call_id, 'browser:office', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+        phones.calls.observe_leg(session.call_id, 'browser:office', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                                 endpoint_id='office', state='remote_ringing')
     assert 'browser:desk' not in session.legs
     assert session.legs['browser:office'].state == 'remote_ringing'
@@ -695,8 +695,8 @@ async def test_control_precondition_uses_the_selected_leg_not_the_last_published
     calls = phones.calls
     session = calls.upsert('retained-guard', state='in_call', owner='router',
                            source_endpoint_id='office', dest_endpoint_id='kitchen')
-    calls.observe_leg(session.call_id, 'browser:office', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='office', state='in_call')
-    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='kitchen', state='ringing')
+    calls.observe_leg(session.call_id, 'browser:office', kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id='office', state='in_call')
+    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id='kitchen', state='ringing')
     guard = CallPrecondition.capture(session)
     call_occurrence.event_fields(calls, session.call_id, 'remote_ringing')
     assert guard.matches(session)
@@ -704,7 +704,7 @@ async def test_control_precondition_uses_the_selected_leg_not_the_last_published
     validate_call_snapshot(calls, session.call_id, endpoint_id='office', expected_state='in_call')
     with pytest.raises(ServiceValidationError):
         validate_call_snapshot(calls, session.call_id, endpoint_id='kitchen', expected_state='in_call')
-    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True, endpoint_id='kitchen', state='in_call')
+    calls.observe_leg(session.call_id, 'browser:kitchen', kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id='kitchen', state='in_call')
     assert not guard.matches(session)
 
 

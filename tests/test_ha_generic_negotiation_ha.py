@@ -22,7 +22,7 @@ import pytest
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
@@ -232,7 +232,7 @@ async def test_public_browser_call_requires_declared_narrowband_capabilities(
             assert b" L16/" not in peer.offers[0]
             assert session.terminal_reason is TerminalReason.MEDIA_INCOMPATIBLE
             assert not session.answer_committed
-            state = _ha_softphone_state(lab.hass, browser.endpoint_id)
+            state = _account_state(lab.hass, browser.endpoint_id)
             assert state["state"] == "idle"
             assert state["terminal_reason"] == "media_incompatible"
             assert state["sip_status_code"] == 488

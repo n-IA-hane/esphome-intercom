@@ -17,7 +17,7 @@ from custom_components.voip_stack.pbx.account.phone_endpoint import (
     ha_client_endpoint,
 )
 from custom_components.voip_stack.ha.media import pickup_offers
-from .softphone_commands import bind_service_call_controller
+from .browser_commands import bind_service_call_controller
 from custom_components.voip_stack.pbx.plan.ringing_policy import resolve_ringing_timeout
 from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
 
@@ -41,7 +41,7 @@ def pickup_receiver(
         account=endpoint,
         override=call.data.get("answer_timeout"),
     )
-    if endpoint.kind.is_softphone:
+    if endpoint.kind.is_legacy_browser:
         user_id = call.context.user_id or ""
         if not user_id or not any(
             document.document_id == document_id and document.user_id == user_id

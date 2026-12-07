@@ -1,6 +1,6 @@
 {
   "name": "esp-to-ha-decline",
-  "description": "ESP calls HA softphone, HA card declines, ESP returns idle with terminal reason.",
+  "description": "ESP calls SIP account browser client, HA card declines, ESP returns idle with terminal reason.",
   "steps": [
     {
       "inject_event": {
@@ -15,7 +15,7 @@
           "state": "calling",
           "destination": "Casa"
         },
-        "softphone": {
+        "account": {
           "state": "ringing",
           "caller": "Virtual S3"
         }
@@ -23,7 +23,7 @@
     },
     {
       "inject_event": {
-        "type": "ha_softphone_decline",
+        "type": "browser_phone_decline",
         "reason": "Test Decline"
       }
     },
@@ -33,7 +33,7 @@
           "state": "idle",
           "last_reason": "Test Decline"
         },
-        "softphone": {
+        "account": {
           "state": "idle"
         }
       }

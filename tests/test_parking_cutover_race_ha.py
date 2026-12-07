@@ -71,7 +71,7 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
         nonlocal cutover_task
         if application is None or current is not parking_media or cutover_task is not None:
             return await original_stop(current)
-        assert session.owner == "ha_softphone" and session.state == "in_call"
+        assert session.owner == 'browser_phone' and session.state == "in_call"
         connection = runtime.calls.resource_for(session.call_id, "relay")
         assert connection.connected and connection.left_media is retained_audio
         media = runtime.calls.resource_for(session.call_id, document_resource)
@@ -174,7 +174,7 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
                     "slot": parked["slot"], "call_id": call_id, "expected_generation": generation,
                 }, blocking=True, return_response=True, context=runtime.context)
             else:
-                assert session.owner == "ha_softphone"
+                assert session.owner == 'browser_phone'
                 assert runtime.calls.resource_for(call_id, document_resource) is not None
                 assert runtime.calls.resource_for(call_id, "parking") is None
             evidence["duplex_after_cancel"] = await measured_browser_duplex(runtime, frame, browser)

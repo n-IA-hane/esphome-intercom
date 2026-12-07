@@ -82,7 +82,7 @@ def main() -> int:
     run([py, "-m", "pytest", "-q", *SIP_PROFILE_TESTS])
     run([py, "tests/test_device_resolver_sip.py"])
     run([py, "tests/test_frontend_card_contract.py"])
-    run([py, "-m", "pytest", "-q", "tests/test_ha_softphone_backend_contract.py"])
+    run([py, "-m", "pytest", "-q", "tests/test_browser_phone_backend_contract.py"])
     run([py, "tests/test_qualification_matrix.py"])
     run([py, "tests/test_runtime_controller_target_model.py"])
     run([py, "tests/support/qualification_matrix.py", "--validate", "--summary"])

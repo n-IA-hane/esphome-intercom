@@ -35,7 +35,7 @@ pytestmark = pytest.mark.ha
 async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
     lab, monkeypatch, name, remote_name, expected, hass_admin_user,
 ):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
     from custom_components.voip_stack.logbook import _describe_call, account_call_details
     from custom_components.voip_stack.pbx.call.phases import SessionPhase
@@ -83,7 +83,7 @@ async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
             lab, source.endpoint_id, document_id, command=originate
         ) as document:
             await asyncio.wait_for(phone.invited.wait(), 2)
-            calling = _ha_softphone_state(lab.hass, source.endpoint_id)
+            calling = _account_state(lab.hass, source.endpoint_id)
             session = lab.calls.get_session(document.media.call_id)
             source_leg = find_document_participant(session, source.endpoint_id)
             assert calling["call_id"] == session.call_id
@@ -99,7 +99,7 @@ async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
             allow_ringing = True
             phone.respond(phone.last_request, phone.remote, 180)
             async with asyncio.timeout(2):
-                while _ha_softphone_state(lab.hass, source.endpoint_id)["state"] != "remote_ringing":
+                while _account_state(lab.hass, source.endpoint_id)["state"] != "remote_ringing":
                     await asyncio.sleep(.01)
             assert source_leg.state == "remote_ringing"
             assert not session.answer_committed
@@ -108,9 +108,9 @@ async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
             phone.answer()
             await asyncio.wait_for(originate, 2)
             async with asyncio.timeout(2):
-                while _ha_softphone_state(lab.hass, source.endpoint_id)["state"] != "in_call":
+                while _account_state(lab.hass, source.endpoint_id)["state"] != "in_call":
                     await asyncio.sleep(.01)
-            current = _ha_softphone_state(lab.hass, source.endpoint_id)
+            current = _account_state(lab.hass, source.endpoint_id)
             session = lab.calls.get_session(current["call_id"])
             assert document_audio_port(find_document_participant(session, source.endpoint_id)) is document.media.frame_audio
             assert document.media.frame_audio.attachment.current
@@ -140,12 +140,12 @@ async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
                     headers.append(("Privacy", "id"))
                 phone.transport.sendto(sip.build_request("UPDATE", sip.name_addr_uri(request.header("Contact")), headers), phone.remote)
                 async with asyncio.timeout(2):
-                    while _ha_softphone_state(lab.hass, source.endpoint_id)["peer_name"] != updated:
+                    while _account_state(lab.hass, source.endpoint_id)["peer_name"] != updated:
                         await asyncio.sleep(.01)
                 assert lab.calls.get_session(session.call_id).metadata["connected_party"] == updated
                 updated_row = snapshot(lab.runtime, source.endpoint_id)[0]
                 assert updated_row.peer_name == updated
-                updated_state = _ha_softphone_state(lab.hass, source.endpoint_id)
+                updated_state = _account_state(lab.hass, source.endpoint_id)
                 assert updated_state["dialed_target"] == "204"
                 assert updated_state["call_id"] == session.call_id
                 assert account_call_details({**session.metadata, "callee": session.callee}, source.endpoint_id,
@@ -154,7 +154,7 @@ async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": source.device_id, "call_id": session.call_id,
             }, blocking=True, context=context)
-            assert _ha_softphone_state(lab.hass, source.endpoint_id)["peer_name"] == "Anonymous"
+            assert _account_state(lab.hass, source.endpoint_id)["peer_name"] == "Anonymous"
     finally:
         if not originate.done():
             originate.cancel()
@@ -162,17 +162,17 @@ async def test_outgoing_number_displays_identity_without_rewriting_request_uri(
 
 
 async def test_party_change_without_a_name_does_not_restore_previous_name(lab):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_ha_softphone_call_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_browser_phone_call_state
 
     phone = PhoneEndpoint("identity-browser", "Casa", "browser")
     lab.runtime.endpoints.register(phone)
     scope = {"endpoint_id": phone.endpoint_id, "call_id": "party-change", "direction": "outgoing"}
-    _set_ha_softphone_call_state(lab.hass, "in_call", callee="204", peer_name="Waveshare P4 Touch", **scope)
-    _set_ha_softphone_call_state(lab.hass, "in_call", connected_party="205", remote_uri="sip:205@example.test", **scope)
-    assert _ha_softphone_state(lab.hass, phone.endpoint_id)["peer_name"] == "205"
-    _set_ha_softphone_call_state(lab.hass, "idle", **scope)
-    assert _ha_softphone_state(lab.hass, phone.endpoint_id)["peer_name"] == "205"
+    _set_browser_phone_call_state(lab.hass, "in_call", callee="204", peer_name="Waveshare P4 Touch", **scope)
+    _set_browser_phone_call_state(lab.hass, "in_call", connected_party="205", remote_uri="sip:205@example.test", **scope)
+    assert _account_state(lab.hass, phone.endpoint_id)["peer_name"] == "205"
+    _set_browser_phone_call_state(lab.hass, "idle", **scope)
+    assert _account_state(lab.hass, phone.endpoint_id)["peer_name"] == "205"
 
 
 def test_explicit_sip_display_name_precedes_a_directory_alias():
@@ -255,7 +255,7 @@ async def _assert_incoming_caller_identity_through_forward(
     lab, registered_phones, remote_name, tmp_path, *, user,
     receiving_phone=None, caller_number="external",
 ):
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
     from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
@@ -314,9 +314,9 @@ async def _assert_incoming_caller_identity_through_forward(
     try:
         transport.sendto(sip.build_request("INVITE", uri, headers, offer.encode()), listener)
         async with asyncio.timeout(3):
-            while _ha_softphone_state(lab.hass, "casa")["state"] != "ringing":
+            while _account_state(lab.hass, "casa")["state"] != "ringing":
                 await asyncio.sleep(.01)
-        ringing = _ha_softphone_state(lab.hass, "casa")
+        ringing = _account_state(lab.hass, "casa")
         assert ringing["caller"] == ringing["peer_name"] == remote_name
         await lab.hass.services.async_call("voip_stack", "forward", {
             "device_id": browser.device_id, "call_id": call_id,
@@ -327,7 +327,7 @@ async def _assert_incoming_caller_identity_through_forward(
         async with asyncio.timeout(3):
             while lab.calls.get_session(call_id).state != "in_call":
                 await asyncio.sleep(.01)
-        connected = _ha_softphone_state(lab.hass, "casa")
+        connected = _account_state(lab.hass, "casa")
         assert connected["caller"] == connected["peer_name"] == remote_name
         received_from = ""
         if receiving_phone is not None:
@@ -344,7 +344,7 @@ async def _assert_incoming_caller_identity_through_forward(
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.01)
-        terminal = _ha_softphone_state(lab.hass, "casa")
+        terminal = _account_state(lab.hass, "casa")
         assert terminal["peer_name"] == remote_name
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports and not lab.calls.endpoint_claims_snapshot()
         (tmp_path / "incoming-forward-identity.json").write_text(json.dumps({

@@ -65,7 +65,7 @@ class _RegistrarExpiryScheduler:
 
 
 async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
-    """Bind the enabled SIP signaling listeners for HA softphone and bridge calls."""
+    """Bind the enabled SIP signaling listeners for Browser phone and bridge calls."""
     from ..configuration.config import transport_config
     from ...core.sip import parse_sip_uri
     from .endpoint_call_routing import compose_call_routing

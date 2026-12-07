@@ -242,7 +242,7 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
                                   source=f"phone:{endpoint_id}")
             registry.release_endpoint_claim(call_id, endpoint_id)
             if session is not None:
-                registry.observe_leg(session.call_id, f'browser:{endpoint_id}', kind=LegKind.BROWSER, role='ha_softphone', projects_account=True,
+                registry.observe_leg(session.call_id, f'browser:{endpoint_id}', kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                     endpoint_id=endpoint_id, state=state, generation=session.generation,
                     cause=TerminalReason(app_reason), termination_intent=termination_intent)
         if set(ring_endpoint_ids).issubset(declined):

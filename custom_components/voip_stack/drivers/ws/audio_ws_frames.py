@@ -71,7 +71,7 @@ class BrowserAudioReceiver:
             return None
         if not self.logged_first:
             _LOGGER.info(
-                "HA softphone RTP RX first packet call_id=%s from=%s:%s payload_type=%s expected=%s bytes=%d",
+                "Browser phone RTP RX first packet call_id=%s from=%s:%s payload_type=%s expected=%s bytes=%d",
                 session.call_id,
                 addr[0],
                 addr[1],
@@ -92,7 +92,7 @@ class BrowserAudioReceiver:
                 normalize_frames=decoder.requires_fixed_input(received_format))
         except rtp.RtpError as err:
             counters["drop_payload_size"] += 1
-            _LOGGER.debug("HA softphone RTP RX oversized audio drop: %s", err)
+            _LOGGER.debug("Browser phone RTP RX oversized audio drop: %s", err)
             return None
         if not decoder.last_packet_accepted:
             return None

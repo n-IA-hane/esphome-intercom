@@ -17,7 +17,7 @@ from custom_components.voip_stack.ha.composition.forward_runtime import ForwardR
 from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer
 from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
 from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from custom_components.voip_stack.ha.services.service_handlers import _handle_sip_answer_service
 from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
 from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
@@ -73,13 +73,13 @@ async def test_answered_application_exposes_only_its_current_browser_dial_offer(
     try:
         assert session.answer_committed and session.control.application is app
         # A stale application presentation cannot manufacture a media offer.
-        runtime.softphones[target.endpoint_id] = {"call_id": session.call_id,
+        runtime.browser_phone_states[target.endpoint_id] = {"call_id": session.call_id,
             "state": "ringing", "direction": "incoming"}
-        unoffered = _ha_softphone_state(app.hass, target.endpoint_id)
+        unoffered = _account_state(app.hass, target.endpoint_id)
         assert not unoffered["can_answer"] and not unoffered["can_attach_media"]
         evidence["application_without_target_offer"] = unoffered
         websocket = await open_browser_ws(lab, hass_ws_client)
-        await websocket.send_json({"id": 1, "type": "voip_stack/subscribe_ha_softphone_state",
+        await websocket.send_json({"id": 1, "type": "voip_stack/subscribe_account_state",
             "endpoint_id": target.endpoint_id, "media_client_id": document_id})
         pushes = []
         evidence["subscription_pushes"] = pushes
@@ -99,7 +99,7 @@ async def test_answered_application_exposes_only_its_current_browser_dial_offer(
             if offer.leg.endpoint_id == target.endpoint_id]
         target_legs = [leg for leg in session.legs.values() if leg.endpoint_id == target.endpoint_id]
         assert pending and any(leg.state == "ringing" for leg in target_legs)
-        state = _ha_softphone_state(app.hass, target.endpoint_id)
+        state = _account_state(app.hass, target.endpoint_id)
         async with asyncio.timeout(3):
             while not any(push.get("state") == "ringing" and push.get("can_answer") for push in pushes):
                 message = await websocket.receive_json()
@@ -150,7 +150,7 @@ async def test_answered_application_exposes_only_its_current_browser_dial_offer(
             assert session.control is control and session.control.application is app
             assert audio_identity(app.media.audio_leg) == original_audio
             evidence["rollback_preserves_source_control_and_audio"] = True
-        evidence["public_after"] = _ha_softphone_state(app.hass, target.endpoint_id)
+        evidence["public_after"] = _account_state(app.hass, target.endpoint_id)
         if completion == "rollback_before_ready":
             assert not evidence["public_after"]["can_answer"]
             assert not evidence["public_after"]["can_attach_media"]

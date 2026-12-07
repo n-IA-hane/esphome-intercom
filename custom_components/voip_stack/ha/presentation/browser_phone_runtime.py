@@ -28,7 +28,7 @@ from ..runtime.entry import (
     require_runtime_data,
     runtime_data,
 )
-from ..configuration.const import HA_SOFTPHONE_STATE_EVENT as HA_SOFTPHONE_STATE_EVENT
+from ..configuration.const import ACCOUNT_STATE_EVENT as ACCOUNT_STATE_EVENT
 from ..runtime.local_identity import home_phone_name as _ha_peer_name
 from .call_events import (
     canonical_session_fields as _canonical_session_fields,
@@ -40,13 +40,13 @@ from .browser_phone_data import (
     _clean_group_name,
     _clean_endpoint_field,
     _endpoint_store_id,
-    _ha_softphone_store,
-    _ha_softphone_stores,
-    _ha_softphone_groups,
+    _browser_phone_store,
+    _browser_phone_stores,
+    _account_groups,
     _MEDIA_COUNTER_KEYS,
     _CALL_SCOPED_SOFTPHONE_FIELDS,
 )
-from .browser_phone_projection import _ha_softphone_state
+from .browser_phone_projection import _account_state
 
 _LOGGER = logging.getLogger("custom_components.voip_stack.websocket_api")
 
@@ -61,7 +61,7 @@ _CLEARABLE_PROJECTION_TEXT_FIELDS = frozenset({
 
 
 async def _async_shutdown_all(hass: HomeAssistant) -> None:
-    """Clear HA softphone volatile state before SIP transports are stopped."""
+    """Clear Browser phone volatile state before SIP transports are stopped."""
     registry = call_registry(hass)
     for _call_id, route in registry.artifact_items("pending_route"):
         future = route.future if route is not None else None
@@ -72,11 +72,11 @@ async def _async_shutdown_all(hass: HomeAssistant) -> None:
         await runtime.media.async_close()
     # Local browser calls have no SIP transport whose shutdown would end
     # them. Close their dual endpoint state and wake media waiters explicitly.
-    for endpoint_id, store in tuple(_ha_softphone_stores(hass).items()):
-        _reset_ha_softphone_store(hass, endpoint_id, store, event="shutdown")
+    for endpoint_id, store in tuple(_browser_phone_stores(hass).items()):
+        _reset_browser_phone_store(hass, endpoint_id, store, event="shutdown")
 
 
-async def _async_load_ha_softphone_store(
+async def _async_load_browser_phone_store(
     hass: HomeAssistant,
     config_entry: object | None = None,
     *,
@@ -84,7 +84,7 @@ async def _async_load_ha_softphone_store(
     endpoint_data: dict[str, Any] | None = None,
 ) -> None:
     endpoint_id = _endpoint_store_id(endpoint_id)
-    runtime = _ha_softphone_store(hass, endpoint_id)
+    runtime = _browser_phone_store(hass, endpoint_id)
     if config_entry is not None:
         runtime["config_entry_id"] = str(getattr(config_entry, "entry_id", ""))
     from ..configuration.group_records import project_phone_memberships
@@ -98,7 +98,7 @@ async def _async_load_ha_softphone_store(
         data.get(CONF_PHONE_EXTENSION, runtime.get("extension", ""))
     )
     runtime["queues"] = list(normalize_phone_queues(data.get(CONF_PHONE_QUEUES, runtime.get("queues"))))
-    current_groups = _ha_softphone_groups(hass, endpoint_id)
+    current_groups = _account_groups(hass, endpoint_id)
     runtime["groups"] = {
         "ring_group": _clean_group_name(
             data.get(CONF_PHONE_RING_GROUP, current_groups["ring_group"])
@@ -122,7 +122,7 @@ async def _async_load_ha_softphone_store(
         runtime["local_name"] = endpoint.name
 
 
-async def _async_save_ha_softphone_store(
+async def _async_save_browser_phone_store(
     hass: HomeAssistant, endpoint_id: str, updates: dict[str, Any],
 ) -> None:
     """Persist only the requested fields; the browser store is a projection."""
@@ -135,7 +135,7 @@ async def _async_save_ha_softphone_store(
     if subentry is None:
         raise ServiceValidationError("This phone is no longer configured. Reload the phone list and choose a configured SIP account.")
     update_phone_subentry(hass, entry, endpoint_id, updates)
-    await _async_load_ha_softphone_store(hass, entry, endpoint_id=endpoint_id,
+    await _async_load_browser_phone_store(hass, entry, endpoint_id=endpoint_id,
                                         endpoint_data=phone_subentry_data(subentry))
 
 
@@ -143,33 +143,33 @@ def publish_browser_mailbox(hass, endpoint_id: str) -> None:
     """Notify the same document projection on the initial refresh and on each archive event."""
     from ..directory.mailbox_snapshot import mailbox_snapshot
 
-    _ha_softphone_store(hass, endpoint_id)["voicemail"] = mailbox_snapshot(hass, endpoint_id)
-    _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+    _browser_phone_store(hass, endpoint_id)["voicemail"] = mailbox_snapshot(hass, endpoint_id)
+    _publish_account_state(hass, endpoint_id=endpoint_id)
 
 
-def _publish_ha_softphone_state(
+def _publish_account_state(
     hass: HomeAssistant,
     state: dict[str, Any] | None = None,
     *,
     endpoint_id: str,
 ) -> None:
-    """Publish one complete authoritative HA softphone snapshot."""
+    """Publish one complete authoritative Browser phone snapshot."""
     endpoint_id = _endpoint_store_id((state or {}).get("endpoint_id") or endpoint_id)
     payload = (
-        dict(state) if state is not None else _ha_softphone_state(hass, endpoint_id)
+        dict(state) if state is not None else _account_state(hass, endpoint_id)
     )
     payload["endpoint_id"] = endpoint_id
     call_id = str(payload.get("call_id") or payload.get("last_terminal_call_id") or "")
     context = call_registry(hass).ha_context(call_id)
     _async_fire_with_context(
         hass,
-        HA_SOFTPHONE_STATE_EVENT,
+        ACCOUNT_STATE_EVENT,
         payload,
         context,
     )
 
 
-def _set_ha_softphone_call_state(
+def _set_browser_phone_call_state(
     hass: HomeAssistant,
     state: str,
     *,
@@ -183,7 +183,7 @@ def _set_ha_softphone_call_state(
     **extra: Any,
 ) -> None:
     endpoint_id = _endpoint_store_id(endpoint_id)
-    store = _ha_softphone_store(hass, endpoint_id)
+    store = _browser_phone_store(hass, endpoint_id)
     state = _sip_public_state(state)
     runtime = require_runtime_data(hass)
     endpoint = runtime.endpoints.get(endpoint_id)
@@ -352,7 +352,7 @@ def _set_ha_softphone_call_state(
     if terminal and store.get("last_terminal_dialed_target"):
         payload["dialed_target"] = store["last_terminal_dialed_target"]
     _LOGGER.info(
-        "HA softphone state=%s call_id=%s direction=%s caller=%s callee=%s peer=%s reason=%s event=%s",
+        "Browser phone state=%s call_id=%s direction=%s caller=%s callee=%s peer=%s reason=%s event=%s",
         state,
         canonical.get("call_id", ""),
         canonical.get("direction", ""),
@@ -369,10 +369,10 @@ def _set_ha_softphone_call_state(
     if terminal and state != CallState.IDLE.value:
         store["state"] = CallState.IDLE.value
         store["sip_state"] = CallState.IDLE.value
-    _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+    _publish_account_state(hass, endpoint_id=endpoint_id)
 
 
-def _reset_ha_softphone_store(
+def _reset_browser_phone_store(
     hass: HomeAssistant,
     endpoint_id: str,
     store: dict[str, Any] | None = None,
@@ -381,13 +381,13 @@ def _reset_ha_softphone_store(
 ) -> None:
     """Reset one detached view after its owning sessions have stopped."""
 
-    store = store if store is not None else _ha_softphone_store(hass, endpoint_id)
+    store = store if store is not None else _browser_phone_store(hass, endpoint_id)
     for key in _CALL_SCOPED_SOFTPHONE_FIELDS:
         store.pop(key, None)
     store["state"] = CallState.IDLE.value
     store["sip_state"] = CallState.IDLE.value
     store["last_sip_event"] = event
-    _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+    _publish_account_state(hass, endpoint_id=endpoint_id)
 
 
 def _set_sip_bridge_call_state(
@@ -402,7 +402,7 @@ def _set_sip_bridge_call_state(
     target: str = "",
     **extra: Any,
 ) -> None:
-    """Publish SIP bridge/B2BUA state without mutating the HA softphone session."""
+    """Publish SIP bridge/B2BUA state without mutating the Browser phone session."""
     state = _sip_public_state(state)
     payload = {
         "state": state,

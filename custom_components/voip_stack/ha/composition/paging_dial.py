@@ -82,7 +82,7 @@ class BrowserPagingApplication(LocalCallApplication):
                     endpoint_id=self.endpoint_id, dest_endpoint_id=self.endpoint_id)
             if not session.answer_committed and not session.claim_answer(session.token, answer):
                 raise RuntimeError("The paging answer lost admission")
-            if not registry.observe_leg(session.call_id, participant, kind=LegKind.BROWSER, role="ha_softphone",
+            if not registry.observe_leg(session.call_id, participant, kind=LegKind.BROWSER, role='browser_phone',
                     endpoint_id=self.endpoint_id, state="in_call", generation=session.generation):
                 raise RuntimeError("The paging participation changed")
             self.answered = True
@@ -171,7 +171,7 @@ class PagingAccountDial:
     def offer_document(self, dial: DialAttempt, leg: BrowserLeg, timeout: float):
         registry = call_runtime_artifacts(self.hass)
         self.status.offer(self.endpoint.endpoint_id, leg.candidate_id, "ha")
-        registry.observe_leg(self.session.call_id, leg.candidate_id, kind=LegKind.BROWSER, role="ha_softphone",
+        registry.observe_leg(self.session.call_id, leg.candidate_id, kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id=self.endpoint.endpoint_id, state="ringing", generation=self.session.generation,
             selection=leg.selection)
         self.session.legs[leg.candidate_id].media_client_id = leg.media_client_id

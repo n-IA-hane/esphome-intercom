@@ -10,7 +10,7 @@ from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
 @pytest.mark.parametrize("kind,claims_account", [
     ("contact", False), ("sip_account", True), ("esphome", True),
-    ("browser", True), ("ha_softphone", True),
+    ("browser", True), ('browser_phone', True),
 ])
 def test_contact_target_keeps_directory_identity_separate_from_phone_claim(kind, claims_account):
     identity = f"{kind}:independent-destination"

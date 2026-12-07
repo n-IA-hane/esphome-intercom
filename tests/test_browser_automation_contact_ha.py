@@ -19,8 +19,8 @@ from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
 from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
-from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT, HA_SOFTPHONE_STATE_EVENT
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT, ACCOUNT_STATE_EVENT
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released
 from .native_document_test_inputs import (
@@ -85,7 +85,7 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
             if data.get("state") == "in_call":
                 connected.set()
 
-    unsubs = [lab.hass.bus.async_listen(kind, observe) for kind in (CALL_EVENT, HA_SOFTPHONE_STATE_EVENT)]
+    unsubs = [lab.hass.bus.async_listen(kind, observe) for kind in (CALL_EVENT, ACCOUNT_STATE_EVENT)]
     try:
         # Registration changes rebuild the directory from saved contacts. Finish
         # that real refresh so this test cannot depend on task scheduling.
@@ -94,7 +94,7 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
             "caller-browser-owner", context, tasks, send_video=handled == "video")
         await command
         await asyncio.wait_for(requested.wait(), 2)
-        state = _ha_softphone_state(lab.hass, caller.endpoint_id)
+        state = _account_state(lab.hass, caller.endpoint_id)
         call_id = state["call_id"]
         session = lab.calls.get_session(call_id)
         application = automation_call(lab.hass, call_id)
@@ -124,7 +124,7 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
             # The receiving application may answer its admitted source.
             await application.answer()
             await asyncio.wait_for(connected.wait(), 2)
-            state = _ha_softphone_state(lab.hass, caller.endpoint_id)
+            state = _account_state(lab.hass, caller.endpoint_id)
             assert state["state"] == "in_call" and state["direction"] == "outgoing"
             assert not state["can_answer"]
             assert application.media.invite.video_format is None
@@ -144,9 +144,9 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
         remote, local = DocumentBoundary(), DocumentBoundary()
         incoming_session, _source, command = await begin_call(lab, next_caller, caller.name,
             "next-browser-owner", context, tasks, boundary=remote, receive_video=False)
-        await until(lambda: _ha_softphone_state(lab.hass, caller.endpoint_id).get("state") == "ringing",
+        await until(lambda: _account_state(lab.hass, caller.endpoint_id).get("state") == "ringing",
             command=command)
-        incoming = _ha_softphone_state(lab.hass, caller.endpoint_id)
+        incoming = _account_state(lab.hass, caller.endpoint_id)
         assert incoming["call_id"] != call_id
         assert (incoming["state"], incoming["direction"], incoming["role"], incoming["can_answer"]) == (
             "ringing", "incoming", "callee", True)
@@ -155,7 +155,7 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
         await command
         await exchange_pcm(remote, local, 3600)
         await exchange_pcm(local, remote, -2800)
-        assert _ha_softphone_state(lab.hass, caller.endpoint_id)["state"] == "in_call"
+        assert _account_state(lab.hass, caller.endpoint_id)["state"] == "in_call"
         incoming_session = lab.calls.get_session(incoming["call_id"])
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": caller.device_id, "call_id": incoming["call_id"],

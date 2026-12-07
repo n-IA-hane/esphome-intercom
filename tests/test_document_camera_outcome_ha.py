@@ -14,7 +14,7 @@ from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.drivers.ws.frame_sip_video import FrameSipVideoConnection
 from custom_components.voip_stack.ha.media.media_camera_authorization import request_camera_send
 from custom_components.voip_stack.pbx.call.session import SessionHandoff
-from custom_components.voip_stack.ha.services.softphone_video_intent import async_apply_send_video_intent
+from custom_components.voip_stack.ha.services.browser_video_intent import async_apply_send_video_intent
 from custom_components.voip_stack.drivers.sip.video_media_leg import video_leg
 
 from .browser_pcm_probe import verify_pcm_only
@@ -89,11 +89,11 @@ async def test_camera_result_cannot_overwrite_a_newer_exact_authority(
         assert await asyncio.wait_for(operation, 2) is False
         if replacement == "current":
             assert participant.media_observation.failure_detail == "video_rejected"
-            assert state.lab.runtime.softphones[picker.endpoint_id]["video_failure_reason"] == "video_rejected"
+            assert state.lab.runtime.browser_phone_states[picker.endpoint_id]["video_failure_reason"] == "video_rejected"
             assert len(records) == before_delivery + 1
         else:
             assert participant.media_observation is successor_observation
-            assert state.lab.runtime.softphones[picker.endpoint_id]["video_failure_reason"] == "document_video_unavailable"
+            assert state.lab.runtime.browser_phone_states[picker.endpoint_id]["video_failure_reason"] == "document_video_unavailable"
             assert len(records) == before_delivery
         assert audio_identity(state) == identities
         assert not identities[-1].released
@@ -200,7 +200,7 @@ async def test_optional_camera_fault_keeps_newly_committed_audio_and_drains_exac
         assert stream.attachment is None
     assert document_video_port(relation.document_leg).attachment is None
     assert document_participant(state).media_observation.failure_detail == "document_video_unavailable"
-    projected = state.lab.runtime.softphones[picker.endpoint_id]
+    projected = state.lab.runtime.browser_phone_states[picker.endpoint_id]
     assert projected["state"] == "in_call"
     assert projected["video_active"] is False
     assert projected["video_failure_reason"] == "document_video_unavailable"
@@ -233,7 +233,7 @@ async def test_camera_worker_failure_on_an_already_accepted_direction_keeps_its_
     monkeypatch.setattr(FrameSipVideoConnection, "prepare", unavailable)
     assert await async_apply_send_video_intent(state.lab.hass, picker.endpoint_id, True) is False
     assert document_participant(state).media_observation.failure_detail == "document_video_unavailable"
-    assert state.lab.runtime.softphones[picker.endpoint_id]["video_failure_reason"] == "document_video_unavailable"
+    assert state.lab.runtime.browser_phone_states[picker.endpoint_id]["video_failure_reason"] == "document_video_unavailable"
     assert state.client.dialog is previous_dialog
     assert len(state.peer.events) == offers
     assert audio_identity(state) == identity

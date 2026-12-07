@@ -8,7 +8,7 @@ from PIL import Image
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.core import sip, sdp, rtp, video_rtp
-from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
 from custom_components.voip_stack.ha.web.media_ws_session import async_media_websocket_session as async_media_websocket_session
 from custom_components.voip_stack.ha.web.websocket_owner import MediaWebSocketOwner as MediaWebSocketOwner
 from .test_parked_camera_resume_ha import configured_picker, verify_pcm_only, audio_identity, remote_video_contract
@@ -98,7 +98,7 @@ async def test_remote_camera_resume_readmits_receive_only_video_after_both_off(s
     assert accepted.remote_target_uri == f"sip:resumed-peer@{media_host}:{state.peer.phone.transport.get_extra_info('sockname')[1]}"
     assert identity[0].contract.remote_rtp_port == accepted.remote_rtp_port
     assert media['camera_send_authorized'] is False
-    assert 'send_video' not in _ha_softphone_store(state.lab.hass, picker.endpoint_id)
+    assert 'send_video' not in _browser_phone_store(state.lab.hass, picker.endpoint_id)
     active = native_relation(state).component.codec
     assert active.media_stream is source_video
     assert active.can_receive and not active.can_send
@@ -293,7 +293,7 @@ async def test_staged_remote_video_cleanup_cannot_keep_intent_lock_or_audio_leas
                 successor = await originate_document(state, picker, "new-browser-owner",
                     send_video=False, receive_video=True)
                 assert successor is not old_client and successor.dialog is not None
-                assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['call_id'] == state.call_id
+                assert _browser_phone_store(state.lab.hass, picker.endpoint_id)['call_id'] == state.call_id
                 assert old_client.dialog is None
         assert not session.video_intent_lock.locked()
         if change == 'cancel':

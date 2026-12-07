@@ -438,7 +438,7 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
     from .test_ha_bindings_ha import dashboard
     from homeassistant.exceptions import ServiceValidationError
     from custom_components.voip_stack.ha.composition import endpoint_runtime
-    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from custom_components.voip_stack.ha.directory.directory_runtime import routing_snapshot
     from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
@@ -471,7 +471,7 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
     assert not lab.runtime.browser_documents.count(endpoint.endpoint_id)
     assert lab.runtime.endpoints.require(endpoint.endpoint_id).availability.value == "offline"
     assert lab.runtime.transport_config["advertise_host"] == "127.0.0.1"
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
 
     async with AsyncExitStack() as resources:
         context = await resources.enter_async_context(document_contact(
@@ -517,10 +517,10 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
                 # RouteLaunch acknowledges admission before the candidate's
                 # actual ringing publication. Observe that commit explicitly.
                 async with asyncio.timeout(2):
-                    while lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") != "ringing":
+                    while lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") != "ringing":
                         await asyncio.sleep(0)
                 assert lab.runtime.endpoints.require(endpoint.endpoint_id).active_call_id == identity
-                assert lab.runtime.softphones[endpoint.endpoint_id]["state"] == "ringing"
+                assert lab.runtime.browser_phone_states[endpoint.endpoint_id]["state"] == "ringing"
             else:
                 with pytest.raises(ServiceValidationError):
                     await call()
@@ -544,15 +544,15 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
 async def test_browser_call_displays_the_party_on_the_sip_dialog(
     wire_lab, monkeypatch, hass_admin_user, source_selector, name, dialed, update_name
 ):
-    from custom_components.voip_stack.ha.services import softphone_originate
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.services import browser_originate
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
     from .test_sip_capabilities_ha import wait_until
 
     wire, lab = wire_lab, wire_lab.lab
     monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", roster_from_peers)
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
     phone = PhoneEndpoint(endpoint_id="sip:outbound-phone", device_id="cb3c03b0289b4348aa939d83c9324dfd",
         kind=EndpointKind.SIP_ACCOUNT, username="outbound-phone", name=name, extension="204")
     source = PhoneEndpoint(endpoint_id="browser-account", device_id="5b8d0533e81d442e9c46e40b043406ad",
@@ -576,7 +576,7 @@ async def test_browser_call_displays_the_party_on_the_sip_dialog(
             return provisional
 
         def snapshot():
-            return _ha_softphone_state(lab.hass, source.endpoint_id)
+            return _account_state(lab.hass, source.endpoint_id)
 
         monkeypatch.setattr(wire.a, "respond", ring)
         document = await call_from_document(lab, source, "card-test", context, resources,
@@ -657,7 +657,7 @@ async def test_public_call_service_keeps_selected_outbound_flow_but_ordinary_con
 
 
 async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cancel(wire_lab, monkeypatch, hass_admin_user):
-    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     from .document_media_test_inputs import connected_document
@@ -668,7 +668,7 @@ async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cance
         device_id="device-browser", kind=EndpointKind.BROWSER)
     wire.lab.runtime.endpoints.register(browser)
     wire.lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(wire.lab.roster)})
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
     original = wire.a.datagram_received
     pending = None
 
@@ -742,7 +742,7 @@ async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cance
 
 @pytest.mark.parametrize("ingress", ["browser", "inbound-bridge"])
 async def test_selected_outbound_binding_reaches_browser_and_inbound_factories(wire_lab, monkeypatch, hass_admin_user, ingress):
-    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 
@@ -757,7 +757,7 @@ async def test_selected_outbound_binding_reaches_browser_and_inbound_factories(w
                     kind=EndpointKind.BROWSER)
                 wire.lab.runtime.endpoints.register(browser)
                 wire.lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(wire.lab.roster)})
-                monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+                monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
                 context = await resources.enter_async_context(document_contact(
                     wire.lab, browser, hass_admin_user, "outbound-flow-document"))
                 document = await call_from_document(wire.lab, browser, "outbound-flow-document", context, resources,

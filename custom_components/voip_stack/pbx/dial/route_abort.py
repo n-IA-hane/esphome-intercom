@@ -57,7 +57,7 @@ class RouteAbortContext:
     resume_route_kind: str = ""
     transition_resume: bool = False
     publish_resume: Callable[[], bool | None | Awaitable[bool | None]] | None = None
-    resume_owner: str = "ha_softphone"
+    resume_owner: str = 'browser_phone'
     resume_state: str = "ringing"
     resume_control: CallControl | None = None
     route_control: CallControl | None = None

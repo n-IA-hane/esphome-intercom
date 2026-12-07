@@ -9,7 +9,7 @@ from ..configuration.config import transport_config
 from ..configuration.const import CONF_VIDEO_CAMERA_SEND
 from ...pbx.call.route_selection import RouteChoice
 from ..runtime.errors import service_error
-from .softphone_commands import BrowserCallCommand
+from .browser_commands import BrowserCallCommand
 
 
 async def async_answer_browser_call(hass: HomeAssistant, call: ServiceCall,

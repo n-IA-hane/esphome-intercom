@@ -4,7 +4,7 @@ const MODULE_VERSION = (() => {
   try { return new URL(import.meta.url).searchParams.get("v") || "dev"; }
   catch (_) { return "dev"; }
 })();
-const [{normaliseSoftphoneSelector}, {softphoneSnapshotSupersedes}] = await Promise.all([
+const [{normaliseAccountSelector}, {accountSnapshotSupersedes}] = await Promise.all([
   import(`./voip-stack-session-model.js?v=${encodeURIComponent(MODULE_VERSION)}`),
   import(`./voip-stack-card-model.js?v=${encodeURIComponent(MODULE_VERSION)}`),
 ]);
@@ -39,7 +39,7 @@ export class PhoneSnapshotStore {
   }
 
   forSelector(selector = {}, preferredEndpointId = "") {
-    const normalized = normaliseSoftphoneSelector(selector);
+    const normalized = normaliseAccountSelector(selector);
     if (normalized.endpoint_id) return this.endpoint(normalized.endpoint_id);
     if (!normalized.device_id) return preferredEndpointId ? this.endpoint(preferredEndpointId) : null;
     const key = this.#deviceKeys.get(normalized.device_id);
@@ -82,11 +82,11 @@ export class PhoneSnapshotStore {
     const key = endpointId ? `endpoint:${endpointId}` : `device:${deviceId}`;
     const previous = this.#snapshots.get(key);
     const reset = authoritative && previousSnapshot === previous && !operationPending;
-    if (!reset && !softphoneSnapshotSupersedes(previous, state)) return false;
+    if (!reset && !accountSnapshotSupersedes(previous, state)) return false;
     const identity = `${endpointId}|${state.call_id || ""}`;
     const retired = this.#retired.get(identity);
     const terminal = TERMINAL_PHONE_STATES.has(String(state.state || ""));
-    if (!reset && !terminal && retired && !softphoneSnapshotSupersedes(retired, state)) return false;
+    if (!reset && !terminal && retired && !accountSnapshotSupersedes(retired, state)) return false;
     if (terminal && state.call_id) {
       this.#retired.set(identity, {...state,
         generation: Number(state.generation || (previous?.call_id === state.call_id ? previous.generation : 0) || 0),

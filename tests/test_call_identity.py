@@ -139,11 +139,11 @@ async def test_snapshot_failure_restores_both_sessions_without_publishing_a_part
 @pytest.mark.asyncio
 async def test_removing_an_old_endpoint_leg_cannot_erase_another_conversations_index():
     calls = runtime_module.CallRegistry(allow_dark_sessions=True)
-    original, consultation = [calls.upsert(name, state="in_call", owner="ha_softphone")
+    original, consultation = [calls.upsert(name, state="in_call", owner='browser_phone')
                               for name in ("original", "consultation")]
-    first = calls.add_leg(original.call_id, "browser:operator", kind=LegKind.BROWSER, role="ha_softphone",
+    first = calls.add_leg(original.call_id, "browser:operator", kind=LegKind.BROWSER, role='browser_phone',
                           state="held", endpoint_id="operator")
-    second = calls.add_leg(consultation.call_id, "browser:operator", kind=LegKind.BROWSER, role="ha_softphone",
+    second = calls.add_leg(consultation.call_id, "browser:operator", kind=LegKind.BROWSER, role='browser_phone',
                            state="in_call", endpoint_id="operator")
     assert calls.remove_leg(original.call_id, first.leg_id) is first
     assert calls.leg_index[second.leg_id] == consultation.call_id

@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.ha.services import softphone_answer, softphone_commands
+from custom_components.voip_stack.ha.services import browser_answer, browser_commands
 from custom_components.voip_stack.ha.configuration.const import CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.ha.assist.assist_application import AssistCall
 from custom_components.voip_stack.ha.automation.automation_call import AutomationCall
@@ -25,10 +25,10 @@ async def test_ring_group_answer_is_submitted_to_fork_controller(command_runtime
     lab.runtime.transport_config[CONF_VIDEO_CAMERA_SEND] = True
     lab.endpoints.update("kitchen", capabilities=frozenset({"video"}))
     dial = lab.offer(session, "kitchen", "bedroom")
-    command = await softphone_commands.async_resolve_browser_call_command(lab.hass, lab.service())
+    command = await browser_commands.async_resolve_browser_call_command(lab.hass, lab.service())
     call = lab.service(media_client_id="document-kitchen", send_video=True,
         expected_generation=session.generation, dial_id=dial.operation.operation_id)
-    task = asyncio.create_task(softphone_answer.async_answer_browser_call(lab.hass, call, command))
+    task = asyncio.create_task(browser_answer.async_answer_browser_call(lab.hass, call, command))
     offer = dial.offers.pending["browser:kitchen:document-kitchen"]
     try:
         choice = await asyncio.wait_for(asyncio.shield(offer.response), 1)
@@ -62,10 +62,10 @@ async def test_late_phone_answer_cannot_take_over_an_application(command_runtime
         application = attach_local_application(application_type, lab.hass, session, None,
             RosterEntry("application"), "127.0.0.1")
     control, revision = session.control, session.revision
-    command = softphone_commands.BrowserCallCommand("kitchen", lab.endpoints.require("kitchen"),
+    command = browser_commands.BrowserCallCommand("kitchen", lab.endpoints.require("kitchen"),
         "Cucina", "device-kitchen", session.call_id, lab.calls)
     with pytest.raises(ServiceValidationError) as failure:
-        await softphone_answer.async_answer_browser_call(lab.hass, lab.service(), command)
+        await browser_answer.async_answer_browser_call(lab.hass, lab.service(), command)
     assert failure.value.translation_key == "call_not_ringing"
     assert session.control is control and session.control.application is application
     assert session.revision == revision and driver.answers == 0
@@ -76,9 +76,9 @@ async def test_generic_forward_owner_rejects_direct_answer(command_runtime):
     session, driver = lab.create()
     route = session.control.admit_route()
     control = session.control
-    command = softphone_commands.BrowserCallCommand("kitchen", lab.endpoints.require("kitchen"),
+    command = browser_commands.BrowserCallCommand("kitchen", lab.endpoints.require("kitchen"),
         "Cucina", "device-kitchen", session.call_id, lab.calls)
     with pytest.raises(ServiceValidationError) as failure:
-        await softphone_answer.async_answer_browser_call(lab.hass, lab.service(), command)
+        await browser_answer.async_answer_browser_call(lab.hass, lab.service(), command)
     assert failure.value.translation_key == "call_not_ringing"
     assert route.current and session.control is control and driver.answers == 0

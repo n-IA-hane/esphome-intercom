@@ -47,7 +47,7 @@ function installWheelScrollHandoff(scroller) {
 
 function buildMembershipControls(id, title, translate) {
   const row = document.createElement("div");
-  row.className = "softphone-group-row";
+  row.className = "account-group-row";
   const label = document.createElement("span");
   label.id = `${id}-label`;
   label.textContent = translate(title);
@@ -116,7 +116,7 @@ export function buildMainCardSkeleton(cardVersion) {
     const translate = (value) => this._t ? this._t(value) : value;
     const root = this.shadowRoot;
     root.replaceChildren();
-    this._softphoneTargetOptionsKey = null;
+    this._accountTargetOptionsKey = null;
 
     const style = document.createElement("style");
     style.textContent = `
@@ -703,9 +703,9 @@ export function buildMainCardSkeleton(cardVersion) {
         cursor: pointer;
         user-select: none;
       }
-      .softphone-groups-panel { width: 100%; }
-      .softphone-groups-panel[hidden] { display: none; }
-      .softphone-group-row {
+      .account-groups-panel { width: 100%; }
+      .account-groups-panel[hidden] { display: none; }
+      .account-group-row {
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
         gap: 8px;
@@ -714,16 +714,16 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: 0.85em;
         color: var(--secondary-text-color);
       }
-      .softphone-group-row label { min-width: 0; text-align: left; }
+      .account-group-row label { min-width: 0; text-align: left; }
       .paging-group-row[hidden] { display: none; }
       .paging-group-hint { grid-column: 1 / -1; font-size: 0.9em; }
       .membership-choice { min-width: 0; border: 1px solid var(--divider-color); border-radius: 6px; }
       .membership-choice summary { padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
       .membership-options { max-height: 12rem; overflow-y: auto; padding: 0 8px 8px; }
       .membership-options label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; overflow-wrap: anywhere; }
-      .softphone-group-row .membership-options input { width: auto; flex: 0 0 auto; margin: 0; }
-      .softphone-group-row input,
-      .softphone-group-row select {
+      .account-group-row .membership-options input { width: auto; flex: 0 0 auto; margin: 0; }
+      .account-group-row input,
+      .account-group-row select {
         width: 100%;
         min-width: 0;
         font-size: 0.95em;
@@ -1094,9 +1094,9 @@ export function buildMainCardSkeleton(cardVersion) {
     dndRow.className = "auto-answer-row";
     const dndCheckbox = document.createElement("input");
     dndCheckbox.type = "checkbox";
-    dndCheckbox.id = "ha-softphone-dnd-cb";
+    dndCheckbox.id = "sip-account-dnd-cb";
     const dndLabel = document.createElement("label");
-    dndLabel.htmlFor = "ha-softphone-dnd-cb";
+    dndLabel.htmlFor = "sip-account-dnd-cb";
     dndLabel.textContent = translate("Do Not Disturb");
     dndRow.appendChild(dndCheckbox);
     dndRow.appendChild(dndLabel);
@@ -1121,9 +1121,9 @@ export function buildMainCardSkeleton(cardVersion) {
     ringtoneRow.className = "auto-answer-row";
     const ringtoneCheckbox = document.createElement("input");
     ringtoneCheckbox.type = "checkbox";
-    ringtoneCheckbox.id = "ha-softphone-ringtone-cb";
+    ringtoneCheckbox.id = "sip-account-ringtone-cb";
     const ringtoneLabel = document.createElement("label");
-    ringtoneLabel.htmlFor = "ha-softphone-ringtone-cb";
+    ringtoneLabel.htmlFor = "sip-account-ringtone-cb";
     ringtoneLabel.textContent = translate("Ringtone");
     ringtoneRow.appendChild(ringtoneCheckbox);
     ringtoneRow.appendChild(ringtoneLabel);
@@ -1134,10 +1134,10 @@ export function buildMainCardSkeleton(cardVersion) {
     microphoneAntiAliasRow.hidden = true;
     const microphoneAntiAliasCheckbox = document.createElement("input");
     microphoneAntiAliasCheckbox.type = "checkbox";
-    microphoneAntiAliasCheckbox.id = "ha-softphone-microphone-anti-alias-cb";
+    microphoneAntiAliasCheckbox.id = "sip-account-microphone-anti-alias-cb";
     const microphoneAntiAliasLabel = document.createElement("label");
     microphoneAntiAliasLabel.htmlFor =
-      "ha-softphone-microphone-anti-alias-cb";
+      "sip-account-microphone-anti-alias-cb";
     microphoneAntiAliasLabel.textContent = translate("Microphone anti-alias filter");
     microphoneAntiAliasRow.appendChild(microphoneAntiAliasCheckbox);
     microphoneAntiAliasRow.appendChild(microphoneAntiAliasLabel);
@@ -1148,9 +1148,9 @@ export function buildMainCardSkeleton(cardVersion) {
     videoCameraRow.hidden = true;
     const videoCameraCheckbox = document.createElement("input");
     videoCameraCheckbox.type = "checkbox";
-    videoCameraCheckbox.id = "ha-softphone-video-camera-cb";
+    videoCameraCheckbox.id = "sip-account-video-camera-cb";
     const videoCameraLabel = document.createElement("label");
-    videoCameraLabel.htmlFor = "ha-softphone-video-camera-cb";
+    videoCameraLabel.htmlFor = "sip-account-video-camera-cb";
     videoCameraLabel.textContent = translate("Send Camera");
     videoCameraRow.appendChild(videoCameraCheckbox);
     videoCameraRow.appendChild(videoCameraLabel);
@@ -1159,33 +1159,33 @@ export function buildMainCardSkeleton(cardVersion) {
     const idleMediaDevices = buildMediaDeviceControls("voip-settings-media", translate);
     settingsPanel.appendChild(idleMediaDevices.root);
 
-    const softphoneGroupsPanel = document.createElement("div");
-    softphoneGroupsPanel.className = "softphone-groups-panel";
-    softphoneGroupsPanel.hidden = true;
+    const accountGroupsPanel = document.createElement("div");
+    accountGroupsPanel.className = "account-groups-panel";
+    accountGroupsPanel.hidden = true;
 
     const extensionRow = document.createElement("div");
-    extensionRow.className = "softphone-group-row";
+    extensionRow.className = "account-group-row";
     const extensionLabel = document.createElement("label");
-    extensionLabel.htmlFor = "ha-softphone-extension";
+    extensionLabel.htmlFor = "sip-account-extension";
     extensionLabel.textContent = translate("Extension");
     const extensionInput = document.createElement("input");
     extensionInput.type = "text";
-    extensionInput.id = "ha-softphone-extension";
+    extensionInput.id = "sip-account-extension";
     extensionInput.inputMode = "numeric";
     extensionInput.autocomplete = "off";
     extensionRow.appendChild(extensionLabel);
     extensionRow.appendChild(extensionInput);
-    softphoneGroupsPanel.appendChild(extensionRow);
+    accountGroupsPanel.appendChild(extensionRow);
 
     const membershipControls = {
-      ring_group: buildMembershipControls("ha-softphone-ring-group", "Ring Group", translate),
-      conference_group: buildMembershipControls("ha-softphone-conference-group", "Conference Group", translate),
+      ring_group: buildMembershipControls("sip-account-ring-group", "Ring Group", translate),
+      conference_group: buildMembershipControls("sip-account-conference-group", "Conference Group", translate),
       queues: buildMembershipControls("phone-queues", "Queues", translate),
       paging_groups: buildMembershipControls("phone-paging-groups", "Paging groups", translate),
     };
-    softphoneGroupsPanel.append(membershipControls.ring_group.row, membershipControls.queues.row);
+    accountGroupsPanel.append(membershipControls.ring_group.row, membershipControls.queues.row);
     const queueStates = document.createElement("div");
-    softphoneGroupsPanel.appendChild(queueStates);
+    accountGroupsPanel.appendChild(queueStates);
 
     const pagingGroupRow = membershipControls.paging_groups.row;
     pagingGroupRow.classList.add("paging-group-row");
@@ -1194,25 +1194,25 @@ export function buildMainCardSkeleton(cardVersion) {
     pagingGroupHint.className = "paging-group-hint";
     pagingGroupHint.textContent = translate("Choose the existing groups whose announcements this phone should receive.");
     pagingGroupRow.appendChild(pagingGroupHint);
-    softphoneGroupsPanel.appendChild(pagingGroupRow);
+    accountGroupsPanel.appendChild(pagingGroupRow);
 
-    softphoneGroupsPanel.appendChild(membershipControls.conference_group.row);
+    accountGroupsPanel.appendChild(membershipControls.conference_group.row);
 
     const conferenceRingRow = document.createElement("div");
     conferenceRingRow.className = "auto-answer-row";
     const conferenceRingCheckbox = document.createElement("input");
     conferenceRingCheckbox.type = "checkbox";
-    conferenceRingCheckbox.id = "ha-softphone-conference-ring";
+    conferenceRingCheckbox.id = "sip-account-conference-ring";
     const conferenceRingLabel = document.createElement("label");
-    conferenceRingLabel.htmlFor = "ha-softphone-conference-ring";
+    conferenceRingLabel.htmlFor = "sip-account-conference-ring";
     conferenceRingLabel.textContent = translate("Ring On Conference");
     conferenceRingRow.appendChild(conferenceRingCheckbox);
     conferenceRingRow.appendChild(conferenceRingLabel);
-    softphoneGroupsPanel.appendChild(conferenceRingRow);
-    settingsPanel.appendChild(softphoneGroupsPanel);
+    accountGroupsPanel.appendChild(conferenceRingRow);
+    settingsPanel.appendChild(accountGroupsPanel);
     const routingPanel = document.createElement("details");
     routingPanel.hidden = true;
-    routingPanel.className = "softphone-groups-panel";
+    routingPanel.className = "account-groups-panel";
     const routingSummary = document.createElement("summary");
     routingSummary.textContent = translate("Call routing");
     routingPanel.appendChild(routingSummary);
@@ -1223,7 +1223,7 @@ export function buildMainCardSkeleton(cardVersion) {
       ["unavailable_to", "When unavailable"],
     ]) {
       const row = document.createElement("label");
-      row.className = "softphone-group-row";
+      row.className = "account-group-row";
       const title = document.createElement("span");
       title.textContent = translate(label);
       const input = document.createElement("input");
@@ -1240,7 +1240,7 @@ export function buildMainCardSkeleton(cardVersion) {
       routingControls[field] = { input, options };
     }
     const trunkRow = document.createElement("label");
-    trunkRow.className = "softphone-group-row";
+    trunkRow.className = "account-group-row";
     const trunkLabel = document.createElement("span");
     trunkLabel.textContent = translate("Outgoing SIP trunk");
     const trunkSelect = document.createElement("select");
@@ -1255,7 +1255,7 @@ export function buildMainCardSkeleton(cardVersion) {
       ["destination", "No-answer destination", "text"],
     ]) {
       const row = document.createElement("label");
-      row.className = type === "checkbox" ? "auto-answer-row" : "softphone-group-row";
+      row.className = type === "checkbox" ? "auto-answer-row" : "account-group-row";
       const title = document.createElement("span");
       title.textContent = translate(label);
       const input = document.createElement(type === "select" ? "select" : "input");
@@ -1318,7 +1318,7 @@ export function buildMainCardSkeleton(cardVersion) {
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
-      softphoneGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates,
+      accountGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates,
       conferenceRingRow, conferenceRingCheckbox,
       stats, err,
     };

@@ -1,5 +1,9 @@
 """SIP login owns the account; native HA IDs own configuration and hardware."""
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 from copy import deepcopy
 from urllib.parse import quote
 
@@ -644,7 +648,7 @@ async def test_legacy_singleton_state_registry_entry_moves_in_the_same_identity_
         'ha_bindings': [{'source': 'migration', 'reference': 'legacy_ha_phone:default'}]})
     hass.config_entries.async_add_subentry(entry, row)
     entities = er.async_get(hass)
-    before = entities.async_get_or_create('sensor', 'voip_stack', 'voip_stack_ha_softphone_call_state',
+    before = entities.async_get_or_create('sensor', 'voip_stack', LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
         config_entry=entry, suggested_object_id='my_existing_home_call')
     entities.async_update_entity(before.entity_id, name='My existing call state')
     assert await async_migrate_entry(hass, entry)

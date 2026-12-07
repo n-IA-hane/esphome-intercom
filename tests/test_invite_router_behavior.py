@@ -177,7 +177,7 @@ async def test_local_browser_source_requires_current_account_generation_and_owne
     registry = CallRegistry(allow_dark_sessions=True)
     registry.bind_endpoint_registry(endpoints)
     session = registry.upsert(
-        "call-1", owner="ha_softphone", state="calling", source_endpoint_id="source"
+        "call-1", owner='browser_phone', state="calling", source_endpoint_id="source"
     )
     registry.claim_endpoint(
         session.call_id,
@@ -198,7 +198,7 @@ async def test_local_browser_source_requires_current_account_generation_and_owne
         registry.observe_leg(
             session.call_id,
             "browser:source",
-            kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id="source",
             state="cancelled" if invalid == "retired_browser" else "calling",
         )

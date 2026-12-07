@@ -11,7 +11,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 
 from .test_automation_originate_ha import assert_call_resources_released, lab as lab
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
@@ -34,7 +34,7 @@ async def finished(lab, session, events, reason, *, detail="", status=0, respons
     assert all(event.get("reason") == event.get("terminal_reason") == reason for event in terminal)
     assert all(event.get("terminal_detail", "") == detail for event in terminal)
     assert reason in set(TerminalReason)
-    state = _ha_softphone_state(lab.hass, "browser")
+    state = _account_state(lab.hass, "browser")
     assert state["terminal_reason"] == reason and state["terminal_detail"] == detail
     if status:
         assert all(event["sip_status_code"] == status for event in terminal)
@@ -99,7 +99,7 @@ async def test_authoritative_cause_ignores_stale_phone_view_and_releases_candida
         session = await originate(lab)
         # Features can no longer stage a competing terminal payload. A stale
         # delivered view must likewise never replace the owner's final cause.
-        lab.runtime.softphones["browser"].update(reason="stale feature diagnostic",
+        lab.runtime.browser_phone_states["browser"].update(reason="stale feature diagnostic",
             terminal_reason="stale feature diagnostic", terminal_detail="stale feature diagnostic")
         await EndpointTerminationHandler(lab.hass).terminate(session.call_id, legacy_intent_from(TerminationIntent, raw))
         await finished(lab, session, events, reason, detail=detail)

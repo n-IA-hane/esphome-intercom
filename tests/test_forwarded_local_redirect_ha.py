@@ -104,7 +104,7 @@ async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, 
         session = lab.calls.get_session(call_id)
         task = await lab.runtime.forwarding.forward(call_id=call_id, destination="bedroom0", on_failure="terminate")
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get(target.endpoint_id, {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get(target.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
         await answer_route_document(lab, target, call_id)
         await task
@@ -221,14 +221,14 @@ async def test_failed_forward_reclaims_original_account_before_resuming(lab, mon
         async with asyncio.timeout(3):
             while (session.artifacts.dial_attempt in {None, original_dial}
                     or initial.endpoint_id not in session.endpoint_claims
-                    or lab.runtime.softphones[initial.endpoint_id]["state"] != "ringing"):
+                    or lab.runtime.browser_phone_states[initial.endpoint_id]["state"] != "ringing"):
                 await asyncio.sleep(.005)
         assert len(lab.phones[1].invites) == int(redirect)
         assert lab.calls.get_session(call_id) is session and session.live
         assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         assert not lab.runtime.endpoints.require("bedroom1").active_call_id
         assert lab.runtime.endpoints.require(initial.endpoint_id).active_call_id == call_id
-        assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[initial.endpoint_id]["state"] == "ringing"
         await answer_route_document(lab, initial, call_id)
         assert await caller.wait_for_final(timeout=3) == "in_call"
         result = await asyncio.wait_for(task, 3)
@@ -257,7 +257,7 @@ async def test_failed_forward_does_not_resume_an_ineligible_original_receiver(la
         await asyncio.wait_for(previous_dial.route_retirement.wait(), 3)
         assert not lab.runtime.endpoints.require(initial.endpoint_id).active_call_id
         if blocked == "busy":
-            competing = lab.calls.upsert("competing-call", state="ringing", owner="ha_softphone")
+            competing = lab.calls.upsert("competing-call", state="ringing", owner='browser_phone')
             lab.calls.claim_endpoint(competing.call_id, initial.endpoint_id, role="destination")
         elif blocked == "dnd":
             lab.runtime.endpoints.update(initial.endpoint_id, dnd=True)
@@ -272,7 +272,7 @@ async def test_failed_forward_does_not_resume_an_ineligible_original_receiver(la
         async with asyncio.timeout(3):
             while lab.calls.get_session(call_id) is not None:
                 await asyncio.sleep(.005)
-        assert lab.runtime.softphones[initial.endpoint_id]["state"] != "ringing"
+        assert lab.runtime.browser_phone_states[initial.endpoint_id]["state"] != "ringing"
         if competing is not None:
             assert competing.live
             assert lab.runtime.endpoints.require(initial.endpoint_id).active_call_id == competing.call_id
@@ -377,7 +377,7 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
         assert session.live
         assert closing.closed and closing.leg_id not in session.legs
         assert not lab.runtime.endpoints.require("bedroom1").active_call_id
-        assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[initial.endpoint_id]["state"] == "ringing"
         # A real second INVITE proves that the failed target is reusable while
         # the original group's independent browser offer remains live.
         lab.phones[1].final_status = 200
@@ -392,7 +392,7 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
         assert result == "in_call"
         assert len(lab.phones[1].invites) == 2
         assert lab.calls.get_session(call_id) is session and session.live
-        assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[initial.endpoint_id]["state"] == "ringing"
         await retry.terminate(timeout=1)
         await answer_route_document(lab, initial, call_id)
         assert await caller.wait_for_final(timeout=3) == "in_call"
@@ -484,7 +484,7 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
         assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         assert not lab.runtime.endpoints.require("bedroom1").active_call_id
         assert lab.runtime.endpoints.require(initial.endpoint_id).active_call_id == call_id
-        assert lab.runtime.softphones[initial.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[initial.endpoint_id]["state"] == "ringing"
         if failed_endpoint == "bedroom0":
             assert len(follow_errors) == 1 and isinstance(follow_errors[0], OSError)
             assert not lab.phones[1].invites
@@ -546,9 +546,9 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
         await asyncio.wait_for(lab.phones[0].invited.wait(), 3)
         lab.phones[0].last_request = lab.phones[0].invites[-1]
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get(waiting.endpoint_id, {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get(waiting.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
-        assert lab.runtime.softphones[declined.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[declined.endpoint_id]["state"] == "ringing"
         document = lab.route_documents[declined.endpoint_id]
         session = lab.calls.get_session(call_id)
         await lab.hass.services.async_call("voip_stack", "decline", {
@@ -556,9 +556,9 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
             "expected_generation": session.generation, "dial_id": session.artifacts.dial_attempt.operation.operation_id,
         }, context=document_context(lab.runtime, declined.endpoint_id, document.document_id), blocking=True)
         async with asyncio.timeout(3):
-            while lab.runtime.softphones[declined.endpoint_id]["state"] == "ringing":
+            while lab.runtime.browser_phone_states[declined.endpoint_id]["state"] == "ringing":
                 await asyncio.sleep(.005)
-        assert lab.runtime.softphones[declined.endpoint_id]["state"] != "ringing"
+        assert lab.runtime.browser_phone_states[declined.endpoint_id]["state"] != "ringing"
         assert not lab.runtime.endpoints.require(declined.endpoint_id).active_call_id
         await lab.hass.async_block_till_done()
         events = []
@@ -570,7 +570,7 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
         stop = lab.hass.bus.async_listen(CALL_EVENT, capture)
         lab.phones[0].redirect_response()
         async with asyncio.timeout(3):
-            while lab.runtime.softphones.get(target.endpoint_id, {}).get("state") != "ringing":
+            while lab.runtime.browser_phone_states.get(target.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
         await lab.hass.async_block_till_done()
         assert not [event for event in events if event.get("endpoint_id") == declined.endpoint_id
@@ -579,8 +579,8 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
         # group changes. It must not become a new ringing occurrence.
         assert not [event for event in events if event.get("endpoint_id") == waiting.endpoint_id
             and automation_event_type(event) == "ringing"], events
-        assert lab.runtime.softphones[declined.endpoint_id]["state"] != "ringing"
-        assert lab.runtime.softphones[waiting.endpoint_id]["state"] == "ringing"
+        assert lab.runtime.browser_phone_states[declined.endpoint_id]["state"] != "ringing"
+        assert lab.runtime.browser_phone_states[waiting.endpoint_id]["state"] == "ringing"
         assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == call_id
         session = lab.calls.get_session(call_id)
         assert {waiting.endpoint_id, target.endpoint_id} <= set(session.metadata["ring_endpoint_ids"])

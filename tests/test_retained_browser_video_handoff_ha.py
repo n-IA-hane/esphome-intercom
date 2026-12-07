@@ -203,7 +203,7 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
         "destination": recipient.username}, blocking=True, return_response=True, context=state.context))
     state.tasks.append(transfer)
     try:
-        await wait_until(lambda: runtime.softphones.get(recipient.endpoint_id, {}).get("state") == "ringing")
+        await wait_until(lambda: runtime.browser_phone_states.get(recipient.endpoint_id, {}).get("state") == "ringing")
         answer = asyncio.create_task(state.lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": recipient.device_id, "call_id": state.call_id,
             "media_client_id": "transfer-video-owner", "send_video": send_video,
@@ -277,14 +277,14 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
         if both_off:
             from .retained_video_peer import remote_video_offer
             from custom_components.voip_stack.core import sdp
-            from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
+            from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
             reply = await remote_video_offer(state, monkeypatch, enabled=False, sequence=57)
             (tmp_path / "remote-camera-off-response.sdp").write_bytes(reply.body)
             assert reply.status_code == 200, reply.body.decode()
             _host, _direction, sections = sdp.parse_media_sections(reply.body)
             assert next(section for section in sections if section["media"] == "video")["port"] == 0
             assert state.client.dialog.video_format is None
-            assert not _ha_softphone_store(state.lab.hass, recipient.endpoint_id)["video_negotiated"]
+            assert not _browser_phone_store(state.lab.hass, recipient.endpoint_id)["video_negotiated"]
             await verify_pcm_only(state)
         for enabled in (False, True):
             before_invites = len(state.peer.phone.invites)
@@ -354,14 +354,14 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
             from custom_components.voip_stack.pbx.call.causes import TerminalReason
             with registry.state_operation():
                 newer = registry.upsert("newer-browser-call", state="in_call",
-                    owner="ha_softphone", caller="New caller", callee=recipient.name,
+                    owner='browser_phone', caller="New caller", callee=recipient.name,
                     endpoint_id=recipient.endpoint_id, source_endpoint_id=recipient.endpoint_id)
                 registry.claim_endpoint(newer.call_id, recipient.endpoint_id, role="source")
                 registry.observe_leg(newer.call_id, f"browser:{recipient.endpoint_id}",
-                    kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id=recipient.endpoint_id,
+                    kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id=recipient.endpoint_id,
                     state="in_call", generation=newer.generation)
             try:
-                store = _ha_softphone_store(state.lab.hass, recipient.endpoint_id)
+                store = _browser_phone_store(state.lab.hass, recipient.endpoint_id)
                 assert store["call_id"] == newer.call_id
                 assert find_document_participant(newer, recipient.endpoint_id) is not None
                 snapshot = dict(store)
@@ -394,7 +394,7 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
             if any("reinvite" in name or "dialog_request" in name or "video_hold" in name for name in chain):
                 pending.append({"task": task.get_name(), "stack": chain})
         (tmp_path / "retained-browser-transfer-wire.json").write_text(json.dumps({
-            "offers": state.peer.events, "recipient": runtime.softphones.get(recipient.endpoint_id),
+            "offers": state.peer.events, "recipient": runtime.browser_phone_states.get(recipient.endpoint_id),
             "call_id": state.call_id, "pending": pending, "source_dialogs": source_dialogs,
             "requests": [{"method": item.method, "cseq": item.header("CSeq")} for item in state.peer.phone.requests],
         }, indent=2, default=str) + "\n")
@@ -433,7 +433,7 @@ async def offer_transfer(state):
         "device_id": state.endpoint.device_id, "call_id": state.call_id,
         "destination": recipient.username}, blocking=True, return_response=True, context=state.context))
     state.tasks.append(task)
-    await wait_until(lambda: runtime.softphones.get(recipient.endpoint_id, {}).get("state") == "ringing")
+    await wait_until(lambda: runtime.browser_phone_states.get(recipient.endpoint_id, {}).get("state") == "ringing")
     return recipient, task
 
 

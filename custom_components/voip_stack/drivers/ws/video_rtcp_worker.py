@@ -64,7 +64,7 @@ class VideoRtcpWorkers:
         # loss or five-second report interval indefinitely.
         if failures & (failures - 1) == 0:
             _LOGGER.warning(
-                "HA softphone video RTCP %s failed call_id=%s failures=%d error=%s",
+                "Browser phone video RTCP %s failed call_id=%s failures=%d error=%s",
                 context,
                 self.session.call_id,
                 failures,

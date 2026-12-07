@@ -74,7 +74,7 @@ async def test_account_snapshots_and_queued_pushes_exclude_foreign_owners(
 ):
     from custom_components.voip_stack.ha.web import websocket_api as api
     from custom_components.voip_stack.ha.presentation import browser_phone_projection
-    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import ACCOUNT_STATE_EVENT
 
     connection, events, results, own, denied = connection_for(
         hass, phones, control=role == "controller", admin=hass_admin_user if role == "admin" else None)
@@ -83,29 +83,29 @@ async def test_account_snapshots_and_queued_pushes_exclude_foreign_owners(
         assert not connection.user.permissions.check_entity(denied.entity_id, "read")
     phones.runtime.debug_mode = debug
     own_call, own_wire = add_dialog(phones, "kitchen", "visible-kitchen", pending=pending)
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
+    api.websocket_subscribe_account_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
     try:
         # Opening a controller stream adds its own presence after its initial
         # payload. Settle that local update before the foreign-call comparison.
-        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, browser_phone_projection._ha_softphone_state(hass, "kitchen"))
+        hass.bus.async_fire(ACCOUNT_STATE_EVENT, browser_phone_projection._account_state(hass, "kitchen"))
         await hass.async_block_till_done()
         before = deepcopy(events[-1])
         assert own_wire in before["pending_call_ids" if pending else "active_call_ids"]
         foreign, foreign_wire = add_dialog(phones, "office", "denied-office", pending=pending)
         await hass.async_block_till_done()
-        assert browser_phone_projection._ha_softphone_state(hass, "kitchen") == {
+        assert browser_phone_projection._account_state(hass, "kitchen") == {
             key: value for key, value in before.items() if key != "can_control"
         }, "A denied account must not change an account snapshot or its counts"
         assert events[-1] == before
         # A previously constructed bus snapshot must be reprojected too.
         stale = {**before, "active_call_ids": [foreign_wire],
                  "media_debug": {"foreign_owner": foreign.call_id}}
-        hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, stale)
+        hass.bus.async_fire(ACCOUNT_STATE_EVENT, stale)
         await hass.async_block_till_done()
         assert events[-1] == before
         assert foreign.call_id not in json.dumps(events)
         assert foreign_wire not in json.dumps(events)
-        api.websocket_ha_softphone_state(hass, connection, {"id": 2, "endpoint_id": "kitchen"})
+        api.websocket_account_state(hass, connection, {"id": 2, "endpoint_id": "kitchen"})
         await hass.async_block_till_done()
         assert results[-1][1] == before
         assert before["can_control"] == (role != "reader")
@@ -119,15 +119,15 @@ async def test_account_snapshots_and_queued_pushes_exclude_foreign_owners(
 
 async def test_native_access_revocation_closes_account_stream_before_push(hass, phones):
     from custom_components.voip_stack.ha.web import websocket_api as api
-    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import ACCOUNT_STATE_EVENT
 
     connection, events, _, own, _ = connection_for(hass, phones)
-    api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 3, "endpoint_id": "kitchen"})
+    api.websocket_subscribe_account_state(hass, connection, {"id": 3, "endpoint_id": "kitchen"})
     connection.user.is_active = False
     hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": connection.user.id})
     await hass.async_block_till_done()
     assert events[-1]["kind"] == "closed" and events[-1]["reason"] == "permissions_revoked"
     closed = deepcopy(events)
-    hass.bus.async_fire(HA_SOFTPHONE_STATE_EVENT, {"endpoint_id": "kitchen", "call_id": "foreign"})
+    hass.bus.async_fire(ACCOUNT_STATE_EVENT, {"endpoint_id": "kitchen", "call_id": "foreign"})
     await hass.async_block_till_done()
     assert events == closed

@@ -23,7 +23,7 @@ async def async_forward_browser_call(call: ServiceCall, *, selection=None) -> No
     await async_require_phone_service_control(call.hass, call, endpoint=endpoint)
 
     async def active_call():
-        from .softphone_commands import async_resolve_browser_call_command
+        from .browser_commands import async_resolve_browser_call_command
         command = await async_resolve_browser_call_command(call.hass, call,
             endpoint_id=endpoint_id, endpoint=endpoint)
         return command.call_id

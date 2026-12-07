@@ -669,7 +669,7 @@ async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_d
 async def test_external_call_distinguishes_no_line_selection_from_unavailable_line(trunks,monkeypatch,source,missing):
     from unittest.mock import AsyncMock
     from homeassistant.core import ServiceCall
-    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint,EndpointKind
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     lab=trunks
@@ -686,9 +686,9 @@ async def test_external_call_distinguishes_no_line_selection_from_unavailable_li
                 device_id='browser-device',availability='available')
             lab.runtime.endpoints.register(phone)
             lab.hass.states.async_set('sensor.voip_phonebook','ready',{'roster_json':dump_roster_json(lab.roster)})
-            monkeypatch.setattr(softphone_originate,'_resolve_target_device',AsyncMock(return_value=None))
+            monkeypatch.setattr(browser_originate,'_resolve_target_device',AsyncMock(return_value=None))
             call=ServiceCall(lab.hass,'voip_stack','call',{'device_id':'browser-device','destination':'External'})
-            await softphone_originate.async_originate_browser_call(call,endpoint_id='browser',browser_endpoint=phone)
+            await browser_originate.async_originate_browser_call(call,endpoint_id='browser',browser_endpoint=phone)
     assert caught.value.translation_key==expected
     assert not any(phone.invites for phone in lab.phones)
     assert not lab.calls.sessions
@@ -1250,7 +1250,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 from custom_components.voip_stack.pbx.bridge.pcm_connection import PcmDuplexConnection
                 from .native_document_test_inputs import answer_call
                 async with asyncio.timeout(2):
-                    while lab.runtime.softphones.get(endpoint.endpoint_id, {}).get("state") != "ringing":
+                    while lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") != "ringing":
                         await asyncio.sleep(0)
                 document = await answer_call(lab, session, endpoint, "early-browser-owner",
                     browser_context, browser_tasks)
@@ -1272,7 +1272,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 assert source_identity == (source_media.sender, source_media.encoder, source_media.receiver,
                     source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
                     source_media.stream.rtcp_socket.fileno())
-                assert session.generation == generation and session.owner == "ha_softphone" and not replacement.invites
+                assert session.generation == generation and session.owner == 'browser_phone' and not replacement.invites
                 assert find_document_participant(session, endpoint.endpoint_id).driver.current()
                 capture = parse_audio_format_token(browser.contracts[-1]["tx_format"])
                 speaker = parse_audio_format_token(browser.contracts[-1]["rx_format"])

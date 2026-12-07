@@ -44,7 +44,7 @@ pytestmark = pytest.mark.ha
 async def test_source_selection_requires_an_actual_participation(queue_lab, control):
     from custom_components.voip_stack.pbx.bridge.participation import select_participant
     runtime = queue_lab
-    session = runtime.calls.upsert("capture-admission", owner="ha_softphone", state="in_call")
+    session = runtime.calls.upsert("capture-admission", owner='browser_phone', state="in_call")
     try:
         if control in {"ambiguous", "claims-only"}:
             for identity in ("capture-card-a", "capture-card-b"):
@@ -53,7 +53,7 @@ async def test_source_selection_requires_an_actual_participation(queue_lab, cont
                 runtime.calls.claim_endpoint(session.call_id, identity, role="destination")
                 if control == "ambiguous":
                     runtime.calls.observe_leg(session.call_id, f"browser:{identity}",
-                        kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id=identity, state="in_call")
+                        kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id=identity, state="in_call")
         elif control:
             runtime.runtime.endpoints.update(control, kind=EndpointKind.ESPHOME)
             runtime.calls.claim_endpoint(session.call_id, control, role="caller")
@@ -84,7 +84,7 @@ async def test_connection_preserves_actual_stateful_codecs_and_retargets_only_pc
     owner = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], fmt.payload_type,
         fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt,
         inbound_rtp_formats=(fmt,), outbound_rtp_formats=(fmt,)))
-    session = lab.calls.upsert(owner.contract.call_id, owner="ha_softphone", state="in_call",
+    session = lab.calls.upsert(owner.contract.call_id, owner='browser_phone', state="in_call",
         caller="codec-peer", callee="application")
     assert lab.calls.observe_leg(session.call_id, owner.contract.call_id,
         kind=LegKind.SIP, role="caller", state="in_call")
@@ -468,7 +468,7 @@ async def test_public_uac_transfer_to_browser_keeps_real_sip_peer_and_duplex_aud
                 blocking=True, return_response=True, context=operator_context))
             commands.append(transfer)
             async with asyncio.timeout(2):
-                while runtime.runtime.softphones.get(recipient.endpoint_id, {}).get("state") != "ringing":
+                while runtime.runtime.browser_phone_states.get(recipient.endpoint_id, {}).get("state") != "ringing":
                     if transfer.done():
                         pytest.fail(f"Transfer ended before offering the document: {await transfer}")
                     await asyncio.sleep(0)

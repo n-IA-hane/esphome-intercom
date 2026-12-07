@@ -59,7 +59,7 @@ def abort_env(hass, routing, monkeypatch):
 
 def admitted_call(env, *, answered=True):
     registry = env.registry
-    session = registry.upsert("call-1", owner="ha_softphone", state="ringing", callee="Casa")
+    session = registry.upsert("call-1", owner='browser_phone', state="ringing", callee="Casa")
     control = session.control
     registry.transition(session.call_id, owner="router", state="connecting")
     invite = _invite()
@@ -104,7 +104,7 @@ async def test_resume_preserves_invite_and_media(abort_env):
         route_abort.RouteAbortIntent(route_abort.TerminalReason.PROTOCOL_ERROR, "resume", detail="failed"),
     )
     assert resumed
-    assert session.control is control and session.owner == "ha_softphone"
+    assert session.control is control and session.owner == 'browser_phone'
     assert session.live and session.state == "ringing"
     assert env.registry.resource_for(session.call_id, "preanswered") is media
     assert env.registry.artifact_for(session.call_id, "pending_invite") is invite
@@ -229,7 +229,7 @@ async def test_route_abort_retains_the_original_local_source(abort_env, monkeypa
     participants = []
     for endpoint_id in ("default", "browser"):
         leg_id = f"browser:{endpoint_id}"
-        env.registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+        env.registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone',
             state="ringing", endpoint_id=endpoint_id, generation=session.generation)
         leg = session.legs[leg_id]
         bind_document_audio(leg, FrameAudioPort(input_format=AudioFormat(48000, "s16le", 1, 10),

@@ -195,7 +195,7 @@ async def test_application_retirement_cannot_consume_replaced_document_identity(
     fixture = DialFixture()
     registry, session = fixture.registry, fixture.session
     registry.bind_endpoint_registry(endpoints)
-    participant = registry.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role="ha_softphone",
+    participant = registry.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role='browser_phone',
         endpoint_id="account", state="ringing")
     participant.media_client_id = "old-document"
     assert registry.claim_endpoint(session.call_id, "account", role="group_candidate")
@@ -209,7 +209,7 @@ async def test_application_retirement_cannot_consume_replaced_document_identity(
     control = session.control
     if replacement == "leg":
         registry.remove_leg(session.call_id, participant.leg_id)
-        successor = registry.add_leg(session.call_id, participant.leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+        successor = registry.add_leg(session.call_id, participant.leg_id, kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id="account", state="ringing")
     else:
         successor = participant
@@ -252,7 +252,7 @@ async def test_application_retirement_releases_only_departed_account_at_commit(o
     fixture = DialFixture()
     registry, session = fixture.registry, fixture.session
     registry.bind_endpoint_registry(endpoints)
-    participant = registry.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role="ha_softphone",
+    participant = registry.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role='browser_phone',
         endpoint_id="account", state="ringing")
     assert registry.claim_endpoint(session.call_id, "account", role="group_candidate")
     fixture.document("offered-document")
@@ -711,7 +711,7 @@ async def test_failed_document_offer_cannot_retire_a_successor_participant(repla
     fixture = DialFixture()
     registry, session = fixture.registry, fixture.session
     registry.bind_endpoint_registry(endpoints)
-    participant = registry.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role="ha_softphone",
+    participant = registry.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role='browser_phone',
         endpoint_id="account", state="ringing")
     participant.media_client_id = "old-document"
     assert registry.claim_endpoint(session.call_id, "account", role="group_candidate")
@@ -723,7 +723,7 @@ async def test_failed_document_offer_cannot_retire_a_successor_participant(repla
     assert fixture.respond(payload, action="decline")
     if replacement == "leg":
         registry.remove_leg(session.call_id, participant.leg_id)
-        successor = registry.add_leg(session.call_id, participant.leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+        successor = registry.add_leg(session.call_id, participant.leg_id, kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id="account", state="ringing")
     else:
         successor = participant

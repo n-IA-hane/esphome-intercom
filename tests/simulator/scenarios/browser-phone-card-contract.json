@@ -1,6 +1,6 @@
 {
-  "name": "ha-softphone-card-contract",
-  "description": "HA softphone card controls only HA softphone and renders authoritative softphone state.",
+  "name": "browser-phone-card-contract",
+  "description": "SIP account browser client card controls only SIP account browser client and renders authoritative softphone state.",
   "steps": [
     {
       "inject_event": {
@@ -13,11 +13,11 @@
     {
       "expect": {
         "card": {
-          "mode": "ha_softphone",
+          "mode": "sip_account",
           "rendered_state": "ringing",
-          "source": "ha_softphone_snapshot"
+          "source": "account_snapshot"
         },
-        "softphone": {
+        "account": {
           "state": "ringing"
         }
       }
@@ -30,7 +30,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "idle"
         },
         "card": {

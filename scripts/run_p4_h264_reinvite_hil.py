@@ -627,7 +627,7 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
                                     "cycle": cycle,
                                     "termination_owner": owner,
                                     "cleanup": cleanup_evidence(
-                                        await measured.snapshot() if measured else await ws.softphone_state(),
+                                        await measured.snapshot() if measured else await ws.account_state(),
                                         p4.values.get("voip_state"),
                                     ),
                                     "artifacts": {

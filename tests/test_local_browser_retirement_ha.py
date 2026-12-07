@@ -162,7 +162,7 @@ async def test_outgoing_browser_redirect_fault_preserves_exact_sip_receiver_and_
             destination="kitchen", on_failure="resume",
             **({"control_endpoint_id": "bedroom0"} if session.state == "in_call" else {}))
         tasks.append(route)
-        await until(lambda: lab.runtime.softphones.get("kitchen", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("kitchen", {}).get("state") == "ringing",
             command=route)
         answer = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": "device-kitchen", "call_id": session.call_id,

@@ -196,13 +196,13 @@ with sync_playwright() as runner:
             window.card=dashboard._phoneView;
           }else{
             const card=window.card=document.createElement('voip-stack-card');
-            card.setConfig({mode:'ha_softphone',device_id:'browser-casa',name:'Home reception'});
+            card.setConfig({mode:'sip_account',device_id:'browser-casa',name:'Home reception'});
             card.hass=hass;document.getElementById('card').append(card);
           }
           const card=window.card;
           window.engine=(await import('/voip-stack/voip-stack-engine.js?v=dev')).voipStackEngine;
-          const ensure=card._ensureHaSoftphoneAudioPath;
-          card._ensureHaSoftphoneAudioPath=function(snapshot){
+          const ensure=card._ensureBrowserAudioPath;
+          card._ensureBrowserAudioPath=function(snapshot){
             const result=ensure.call(this,snapshot);
             if(window.audioPathObservations.length<500)window.audioPathObservations.push({
               media_prepared:snapshot.media_prepared,last_sip_event:snapshot.last_sip_event,call_id:snapshot.call_id,
@@ -218,11 +218,11 @@ with sync_playwright() as runner:
             page.evaluate("""() => {
               let count = 0;
               const snapshot = () => ({call: engine._callId,
-                claim: engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
+                claim: engine.localMediaCallIdFor(card._accountSnapshot?.endpoint_id), attach: engine._sessionAttachKey?.callKey,
                 cleanup: !!engine._mediaCleanupPromise, socket: engine._ws?.readyState,
                 direction:engine._audioDirection, mode:engine._audioMode,
                 capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream});
-              for (const name of ['_adoptSoftphoneReplacement','resumeSession','_resumeSessionLocked',
+              for (const name of ['_adoptAccountReplacement','resumeSession','_resumeSessionLocked',
                   '_setupAudioOrAbort','_setupAudio','_reconcileAudioMedia',
                   '_connect','close','_mediaAttachState','_waitForMediaCleanup']) {
                 const original = engine[name];
@@ -312,7 +312,7 @@ with sync_playwright() as runner:
                 elif action == "stats":
                     page.wait_for_timeout(10)
                     browser_state = page.evaluate("""() => {
-                      const state = card._softphoneSnapshot;
+                      const state = card._accountSnapshot;
                       return {
                         requests: requestLog,
                         browser_resources: observeBrowserResources(),
@@ -326,7 +326,7 @@ with sync_playwright() as runner:
                           intent:engine._mediaIntent?.endpointId,
                           phoneOperations:engine._phoneCommands.pendingCount,
                           attachPending:!!engine._sessionAttachPromise,
-                          localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),
+                          localMediaCallId:engine.localMediaCallIdFor(card._accountSnapshot?.endpoint_id),
                           localMediaResources:engine._localMediaResources.size,
                           pending:requestLog.filter(row=>row.pending)},
                         dashboard: window.dashboard ? {
@@ -334,7 +334,7 @@ with sync_playwright() as runner:
                           tiles:[...dashboard._tiles.values()].map(tile=>tile.main.getAttribute('aria-label')),
                           error:dashboard._error} : null,
                         control_events: controlEvents.filter(message=>message.type==='event'||message.success===false),
-                        card: {state:card._softphoneSnapshot?.state,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive}
+                        card: {state:card._accountSnapshot?.state,callId:engine._callId,localMediaCallId:engine.localMediaCallIdFor(card._accountSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._accountSnapshot?.caller,callee:card._accountSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive}
                       };
                     }""")
                     observer.check()

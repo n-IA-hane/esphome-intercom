@@ -137,7 +137,7 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
 async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypatch, field):
     """A retained Welcome application must not select the forwarded card's ringing."""
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.pbx.call.phases import LegPhase, SessionPhase
 
     entry = lab.hass.config_entries.async_entries(DOMAIN)[0]
@@ -218,7 +218,7 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
         assert offered is not None and offered.phase is LegPhase.RINGING
         assert not application.commit_receipt.current
         assert lab.calls.resolve_session_id(call_id) == session.call_id
-        state = _ha_softphone_state(lab.hass, endpoint.endpoint_id)
+        state = _account_state(lab.hass, endpoint.endpoint_id)
         assert state["state"] == "ringing" and state["call_id"] == session.call_id
         assert len(runs) == 1, events
     finally:

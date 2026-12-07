@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runtime anti-regressions for browser softphone ownership and permission gates."""
+"""Runtime anti-regressions for browser client ownership and permission gates."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ globalThis.window={location:{protocol:'https:',host:'ha.example'},AudioContext,
   addEventListener(){},setTimeout,clearTimeout,setInterval,clearInterval};
 installAudioWorkerPlatform();
 const {voipStackEngine:engine}=await import(pathToFileURL(ENGINE));
-engine.rememberSoftphoneState({endpoint_id:'desk',call_id:'wire-call',state:'in_call',
+engine.rememberAccountState({endpoint_id:'desk',call_id:'wire-call',state:'in_call',
   can_attach_media:true,media_owner:'self'});
 engine.retainLocalMedia('wire-call','desk');engine._callId='wire-call';engine._endpointId='desk';
 const wire=[];const socket={readyState:1,bufferedAmount:0,
@@ -158,19 +158,19 @@ const {{ normaliseCardConfig }} = await import(
   pathToFileURL({json.dumps(str(CARD_MODEL))})
 );
 const legacy = normaliseCardConfig({{
-  mode: "ha_softphone",
+  mode: "sip_account",
   endpoint_id: "default",
 }});
-assert.deepEqual(legacy.config, {{ mode: "ha_softphone" }});
+assert.deepEqual(legacy.config, {{ mode: "sip_account" }});
 assert.equal("legacyEndpointId" in legacy, false);
 
 const current = normaliseCardConfig({{
-  mode: "ha_softphone",
+  mode: "sip_account",
   endpoint_id: "stale",
   device_id: "device-casa",
 }});
 assert.deepEqual(current.config, {{
-  mode: "ha_softphone",
+  mode: "sip_account",
   device_id: "device-casa",
 }});
 assert.equal("legacyEndpointId" in current, false);
@@ -183,7 +183,7 @@ assert.equal("legacyEndpointId" in current, false);
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
-def test_softphone_engine_runtime_ownership_and_permission_contracts() -> None:
+def test_account_engine_runtime_ownership_and_permission_contracts() -> None:
     script = rf"""
 import fs from "fs";
 import vm from "vm";
@@ -367,7 +367,7 @@ for (const mode of ["retry", "already-ended", "new-call", "offline", "denied"]) 
         state: mode === "already-ended" ? "idle" : "in_call" }};
     }},
   }};
-  const operation = control.terminateSoftphoneCall("hangup", {{
+  const operation = control.terminateAccountCall("hangup", {{
     call_id: "control-A", endpoint_id: "control-endpoint", device_id: "control-device",
   }});
   if (mode === "denied" || mode === "offline") {{
@@ -392,16 +392,16 @@ for (const mode of ["retry", "already-ended", "new-call", "offline", "denied"]) 
 const presentation = new Engine();
 const cardOwner = {{ isConnected: true }};
 const popupOwner = {{ isConnected: true }};
-assert.equal(presentation.claimSoftphoneController(cardOwner, "device:default"), true);
-assert.equal(presentation.claimSoftphoneController(popupOwner, "device:default"), false);
-assert.equal(presentation.activateSoftphoneController(popupOwner, "device:default", "default"), true);
+assert.equal(presentation.claimAccountController(cardOwner, "device:default"), true);
+assert.equal(presentation.claimAccountController(popupOwner, "device:default"), false);
+assert.equal(presentation.activateAccountController(popupOwner, "device:default", "default"), true);
 presentation.retainLocalMedia("popup-call", "default");
-assert.equal(presentation.claimSoftphoneController(cardOwner, "device:default"), false);
-assert.equal(presentation.activateSoftphoneController(cardOwner, "device:default", "default"), false);
+assert.equal(presentation.claimAccountController(cardOwner, "device:default"), false);
+assert.equal(presentation.activateAccountController(cardOwner, "device:default", "default"), false);
 presentation.releaseLocalMedia("popup-call", "default");
-assert.equal(presentation.activateSoftphoneController(cardOwner, "device:default", "default"), true);
+assert.equal(presentation.activateAccountController(cardOwner, "device:default", "default"), true);
 presentation.retainLocalMedia("card-call", "default");
-assert.equal(presentation.activateSoftphoneController(popupOwner, "device:default", "default"), false);
+assert.equal(presentation.activateAccountController(popupOwner, "device:default", "default"), false);
 presentation.releaseLocalMedia("card-call", "default");
 
 const audioPreflight = new Engine();
@@ -701,9 +701,9 @@ const isolated = new Engine();
 const defaultStates = [];
 const kitchenStates = [];
 const kitchenDeviceStates = [];
-isolated.subscribeSoftphoneState((state) => defaultStates.push(state.call_id), {{ endpoint_id: "default" }});
-isolated.subscribeSoftphoneState((state) => kitchenStates.push(state.call_id), {{ endpoint_id: "kitchen" }});
-isolated.subscribeSoftphoneState(
+isolated.subscribeAccountState((state) => defaultStates.push(state.call_id), {{ endpoint_id: "default" }});
+isolated.subscribeAccountState((state) => kitchenStates.push(state.call_id), {{ endpoint_id: "kitchen" }});
+isolated.subscribeAccountState(
   (state) => kitchenDeviceStates.push(state.call_id),
   {{ device_id: "kitchen-device" }},
 );
@@ -713,9 +713,9 @@ const kitchenSnapshot = {{
   call_id: "K",
   state: "ringing",
 }};
-isolated._onSoftphoneState(kitchenSnapshot, {{ endpoint_id: "kitchen" }});
-isolated._onSoftphoneState(kitchenSnapshot, {{ device_id: "kitchen-device" }});
-isolated._onSoftphoneState({{ call_id: "D", state: "ringing" }}, {{ endpoint_id: "default" }});
+isolated._onAccountState(kitchenSnapshot, {{ endpoint_id: "kitchen" }});
+isolated._onAccountState(kitchenSnapshot, {{ device_id: "kitchen-device" }});
+isolated._onAccountState({{ call_id: "D", state: "ringing" }}, {{ endpoint_id: "default" }});
 assert.deepEqual(kitchenStates, ["K"]);
 assert.deepEqual(kitchenDeviceStates, ["K"]);
 assert.deepEqual(defaultStates, []);
@@ -738,9 +738,9 @@ assert.deepEqual(defaultStates, []);
           queueMicrotask(()=>callback({{endpoint_id:request.device_id==='other-device'?'browser:other':'browser:casa',renew_after:60}}));
           return Promise.resolve(()=>{{}});
         }}
-        if(request.type!=='voip_stack/subscribe_ha_softphone_state')return Promise.resolve(()=>{{}});
+        if(request.type!=='voip_stack/subscribe_account_state')return Promise.resolve(()=>{{}});
         connection.requests++;connection.activeSubscriptions++;
-        connection.softphoneCallback=callback;
+        connection.accountCallback=callback;
         const snapshot=request.device_id==='other-device'
           ? {{endpoint_id:"browser:other",device_id:"other-device",state:"idle",call_id:""}} : {{...state}};
         const acknowledge=()=>{{queueMicrotask(()=>callback(snapshot));return()=>{{connection.activeSubscriptions--;}};}};
@@ -749,13 +749,13 @@ assert.deepEqual(defaultStates, []);
       }},
     }};
     observer.configure({{connection,callWS:async()=>{{throw Error('Unexpected bootstrap GET');}}}});
-    const release=observer.subscribeSoftphoneState(value=>seen[index].push(value),{{device_id:"device-casa"}});
+    const release=observer.subscribeAccountState(value=>seen[index].push(value),{{device_id:"device-casa"}});
     return {{connection,listeners,release}};
   }});
   await new Promise(resolve=>setImmediate(resolve));
   connections[1].listeners.get("disconnected")();
   Object.assign(state,{{state:"idle",sequence:11,revision:13,terminal_reason:"local_hangup"}});
-  connections[0].connection.softphoneCallback({{...state}});
+  connections[0].connection.accountCallback({{...state}});
   assert.equal(seen[1].at(-1).state,"in_call");
   connections[1].listeners.get("ready")();
   await new Promise(resolve=>setImmediate(resolve));
@@ -769,13 +769,13 @@ assert.deepEqual(defaultStates, []);
   connections[1].connection.finishAck();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(connections[1].connection.activeSubscriptions,1);
-  connections[1].connection.softphoneCallback({{...state,state:"in_call",call_id:"new-call-B",sequence:1,revision:1}});
-  const oldCallback=connections[1].connection.softphoneCallback;
+  connections[1].connection.accountCallback({{...state,state:"in_call",call_id:"new-call-B",sequence:1,revision:1}});
+  const oldCallback=connections[1].connection.accountCallback;
   connections[1].release();
   const seenCount=seen[1].length;
   connections[1].connection.holdAck=false;
   const otherSeen=[];
-  const releaseOther=observers[1].subscribeSoftphoneState(value=>otherSeen.push(value),{{device_id:"other-device"}});
+  const releaseOther=observers[1].subscribeAccountState(value=>otherSeen.push(value),{{device_id:"other-device"}});
   await new Promise(resolve=>setImmediate(resolve));
   oldCallback({{...state,state:"in_call"}});
   assert.equal(seen[1].length,seenCount,'retired callback cannot reach a new account');
@@ -785,7 +785,7 @@ assert.deepEqual(defaultStates, []);
     'The document keeps both selected account streams after views unmount');
   for(const observer of observers){{
     observer._documentContacts.dispose();
-    observer._releaseUnusedSoftphoneScopes();
+    observer._releaseUnusedAccountScopes();
   }}
   assert.equal(connections[1].connection.activeSubscriptions,0);
 }}
@@ -799,8 +799,8 @@ assert.equal(isolated.hasLocalMedia("call-default", "default"), false);
 assert.equal(isolated.hasLocalMedia("call-kitchen", "kitchen"), true);
 const controllerDefault = {{ isConnected: true }};
 const controllerKitchen = {{ isConnected: true }};
-assert.equal(isolated.claimSoftphoneController(controllerDefault, "default"), true);
-assert.equal(isolated.claimSoftphoneController(controllerKitchen, "kitchen"), true);
+assert.equal(isolated.claimAccountController(controllerDefault, "default"), true);
+assert.equal(isolated.claimAccountController(controllerKitchen, "kitchen"), true);
 
 // Register the in-flight media attach before its body starts. Engine state
 // listeners can synchronously re-enter resumeSession() while _connect() tears
@@ -856,11 +856,11 @@ const recovered = new Engine();
 assert.equal(recovered.hasLocalMedia("fresh-call", "kitchen"), false);
 assert.equal(recovered.tryRetainAuthorizedMedia("fresh-call", "kitchen"), false,
   "An account observer cannot manufacture a media claim");
-recovered.rememberSoftphoneState({{endpoint_id:"kitchen",call_id:"fresh-call",state:"in_call",
+recovered.rememberAccountState({{endpoint_id:"kitchen",call_id:"fresh-call",state:"in_call",
   media_owner:"self",can_attach_media:true}});
 assert.equal(recovered.tryRetainAuthorizedMedia("fresh-call", "kitchen"), true);
 assert.equal(recovered.hasLocalMedia("fresh-call", "kitchen"), true);
-recovered.rememberSoftphoneState({{endpoint_id:"kitchen",call_id:"replacement-call",state:"in_call",
+recovered.rememberAccountState({{endpoint_id:"kitchen",call_id:"replacement-call",state:"in_call",
   media_owner:"self",can_attach_media:true}});
 assert.equal(recovered.tryRetainAuthorizedMedia("replacement-call", "kitchen"), true);
 assert.equal(recovered.hasLocalMedia("fresh-call", "kitchen"), false);
@@ -870,11 +870,11 @@ assert.equal(recovered.hasLocalMedia("replacement-call", "kitchen"), true);
 // retried forever by the global subscription timer.
 const missing = new Engine();
 const missingStates = [];
-missing.subscribeSoftphoneState(
+missing.subscribeAccountState(
   (state) => missingStates.push(state),
   {{ endpoint_id: "removed-phone" }},
 );
-const missingRecord = missing._softphoneScopeSubscriptions.get("endpoint:removed-phone");
+const missingRecord = missing._accountScopeSubscriptions.get("endpoint:removed-phone");
 let missingSubscribeAttempts = 0;
 let missingRetrySchedules = 0;
 const missingConnection = {{
@@ -887,7 +887,7 @@ const missingConnection = {{
 }};
 missing._busConnection = missingConnection;
 missing._scheduleBusSubscriptionRetry = () => {{ missingRetrySchedules++; }};
-missing._ensureSoftphoneScopeSubscription(missingConnection, missingRecord);
+missing._ensureAccountScopeSubscription(missingConnection, missingRecord);
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(missingRecord.invalid, true);
 assert.equal(missingSubscribeAttempts, 1);
@@ -908,8 +908,8 @@ const revocationConnection = {{ subscribeMessage: async (cb, request) => {{
   return () => {{ detached++; }};
 }} }};
 revoked._busConnection = revocationConnection;
-revoked.subscribeSoftphoneState(state => revokedStates.push(state), {{ endpoint_id: "private" }});
-revoked.subscribeSoftphoneState(state => keepStates.push(state), {{ endpoint_id: "other" }});
+revoked.subscribeAccountState(state => revokedStates.push(state), {{ endpoint_id: "private" }});
+revoked.subscribeAccountState(state => keepStates.push(state), {{ endpoint_id: "other" }});
 await new Promise(resolve => setTimeout(resolve, 0));
 callbacks.get("private")({{ endpoint_id: "private", device_id: "private-device", state: "ringing",
   call_id: "secret-call", caller: "secret-number", generation: 99 }});
@@ -1246,7 +1246,7 @@ assert.equal(services[0][1], "hangup");
 assert.equal(services[0][2].call_id, "call-B");
 
 // Canvas ownership is explicit. A mirror/second card cannot silently redirect
-// decoded frames away from the current HA softphone card.
+// decoded frames away from the current SIP account card.
 const canvas = new Engine();
 const ownerA = {{ id: "A" }};
 const ownerB = {{ id: "B" }};
@@ -1259,7 +1259,7 @@ assert.equal(canvas.releaseVideoCanvas(ownerB), false);
 assert.equal(canvas.releaseVideoCanvas(ownerA), true);
 assert.equal(canvas.claimVideoCanvas(ownerB, canvasB, "kitchen"), true);
 assert.equal(canvas._videoCanvas, canvasB);
-assert.equal(canvas.claimSoftphoneController({{ isConnected: false }}, "kitchen"), false);
+assert.equal(canvas.claimAccountController({{ isConnected: false }}, "kitchen"), false);
 assert.equal(canvas.claimVideoCanvas({{ isConnected: false }}, {{}}, "kitchen"), false);
 canvas._endpointId = "kitchen";
 assert.equal(canvas.claimVideoCanvas(ownerA, canvasA, "kitchen"), false);
@@ -1424,7 +1424,7 @@ canonical._hass = {{ callWS: async () => ({{ response: {{
 }} }}) }};
 const resumed = [];
 canonical.resumeSession = async (...args) => resumed.push(args);
-const canonicalReply = await canonical.startHaSoftphone(
+const canonicalReply = await canonical.startAccountCall(
   {{name: "*97"}}, {{endpoint_id: "kitchen", device_id: "canonical-device"}},
 );
 assert.equal(canonicalReply.call_id, "canonical-call");
@@ -1433,7 +1433,7 @@ assert.equal(canonical.hasLocalMedia("canonical-call", "kitchen"), true);
 assert.equal(resumed.length, 1);
 assert.equal(resumed[0][2].call_id, "canonical-call");
 
-const staleReply = await superseded.startHaSoftphone(
+const staleReply = await superseded.startAccountCall(
   {{ name: "peer" }},
   {{ endpoint_id: "kitchen", device_id: "kitchen-device" }},
   {{ shouldAbort: () => true }},
@@ -1447,7 +1447,7 @@ assert.equal(supersededRequests[0].return_response, true);
 assert.equal(supersededRequests[0].service_data.destination, "peer");
 assert.equal(supersededServices.length, 1);
 assert.equal(supersededServices[0][2].call_id, "orphan-B");
-await superseded.startHaSoftphone(
+await superseded.startAccountCall(
   {{name:"Reception@Hotel", device_id:"receiver-device", endpoint_id:"sip:receiver"}},
   {{endpoint_id:"kitchen", device_id:"kitchen-device"}},
   {{callee:"Reception@Hotel", shouldAbort:()=>true}},
@@ -1727,7 +1727,7 @@ serialized._video = {{
 }};
 serialized.configure({{
   callWS: async (request) => {{
-    if (request.type === "voip_stack/ha_softphone_state") {{
+    if (request.type === "voip_stack/account_state") {{
         return {{ state: "idle", call_id: "", endpoint_id: "default", device_id: "phone-device" }};
     }}
     outboundStarts++;
@@ -1736,7 +1736,7 @@ serialized.configure({{
 }});
 const closingVideo = serialized.close("terminal");
 await Promise.resolve();
-const startingAudio = serialized.startHaSoftphone(
+const startingAudio = serialized.startAccountCall(
   {{ name: "Audio endpoint", device_id: "audio-device" }},
   {{ endpoint_id: "default" }},
   {{ endpoint_id: "default", sendVideo: false }},
@@ -1818,8 +1818,8 @@ await asymmetric.close("test-complete");
 // Only a terminal observation of the exact owned dialog may release its media.
 const cleanupSessionBackup = new Map(session);
 const dashboardCleanup = new Engine();
-const cleanupOwner = {{device_id:"cleanup-device",endpoint_id:"cleanup",softphone:true}};
-dashboardCleanup.rememberSoftphoneState({{...cleanupOwner,state:"in_call",call_id:"new-dialog",
+const cleanupOwner = {{device_id:"cleanup-device",endpoint_id:"cleanup",browser_client:true}};
+dashboardCleanup.rememberAccountState({{...cleanupOwner,state:"in_call",call_id:"new-dialog",
   can_attach_media:true,media_owner:"self",sequence:1,revision:1}});
 dashboardCleanup.retainLocalMedia("new-dialog","cleanup");
 let dashboardSocketCloses=0;
@@ -1835,12 +1835,12 @@ for(const snapshot of [
 assert.equal(dashboardSocketCloses,0);
 await dashboardCleanup.dashboardSyncOwner(cleanupOwner,{{endpoint_id:"cleanup",state:"ended",call_id:"new-dialog"}});
 assert.equal(dashboardSocketCloses,0,"A view's unadmitted terminal payload cannot retire media");
-dashboardCleanup._onSoftphoneState({{...cleanupOwner,state:"ended",call_id:"new-dialog",
+dashboardCleanup._onAccountState({{...cleanupOwner,state:"ended",call_id:"new-dialog",
   can_attach_media:false,sequence:2,revision:2,terminal_reason:"remote_hangup"}});
 await dashboardCleanup._waitForMediaCleanup();
 assert.equal(dashboardSocketCloses,1);
 assert.equal(dashboardCleanup.localMediaCallIdFor("cleanup"),"");
-assert.equal(dashboardCleanup.softphoneStateFor(cleanupOwner).terminal_reason,"remote_hangup");
+assert.equal(dashboardCleanup.accountStateFor(cleanupOwner).terminal_reason,"remote_hangup");
 dashboardCleanup.releaseLocalMedia("new-dialog","cleanup");
 session.clear();for(const [key,value] of cleanupSessionBackup)session.set(key,value);
 
@@ -1892,7 +1892,7 @@ releaseSecondMonitor();
 assert.equal(monitorUnsubscribed,1);
 assert.equal(monitorBusStops,1);
 assert.equal(dashboard._phoneStates.size,0);
-assert.equal(dashboard._softphoneScopeSubscriptions.size,0);
+assert.equal(dashboard._accountScopeSubscriptions.size,0);
 
 // Losing a delta requires a new full snapshot; the old callback cannot revive state.
 const reconnectEvents=[];
@@ -1958,7 +1958,7 @@ assert.equal(firstStore,secondStore,"Both views read the same accepted runtime p
 const owner=ownerDeviceInfo([freshPhone],firstStore.phones,selectedDevice);
 assert.equal(owner.device_id,selectedDevice);
 assert.equal(dashboardCanCall(owner,{{kind:"contact",name:"Support",state:"unknown"}},firstStore.ready),true);
-assert.equal(runtimeDashboard._softphoneScopeSubscriptions.size,0);
+assert.equal(runtimeDashboard._accountScopeSubscriptions.size,0);
 runtimeObservers[1].listener({{kind:"closed",reason:"permissions_revoked"}});
 assert.equal(firstStore.phones.size,0);
 assert.equal(secondStore.ready,false);
@@ -2016,7 +2016,7 @@ releasePendingDashboard();
 const ownedView = new Engine();
 let viewUnsubscribe=0;
 ownedView._busConnection={{subscribeMessage:async()=>()=>{{viewUnsubscribe++;}}}};
-const releaseView=ownedView.subscribeSoftphoneState(()=>{{}},{{endpoint_id:"desk"}});
+const releaseView=ownedView.subscribeAccountState(()=>{{}},{{endpoint_id:"desk"}});
 await new Promise(resolve => setImmediate(resolve));
 ownedView.retainLocalMedia("view-call","desk");
 releaseView();
@@ -2024,15 +2024,15 @@ assert.equal(viewUnsubscribe,0);
 assert.equal(ownedView.localMediaCallIdFor("desk"),"view-call");
 ownedView.releaseLocalMedia("view-call","desk");
 assert.equal(viewUnsubscribe,0,'Ending media does not withdraw the live document');
-assert.equal(ownedView._softphoneScopeSubscriptions.size,1);
+assert.equal(ownedView._accountScopeSubscriptions.size,1);
 ownedView._documentContacts.dispose();
-ownedView._releaseUnusedSoftphoneScopes();
+ownedView._releaseUnusedAccountScopes();
 assert.equal(viewUnsubscribe,2,'Document disposal releases presence and its state stream');
-assert.equal(ownedView._softphoneScopeSubscriptions.size,0);
+assert.equal(ownedView._accountScopeSubscriptions.size,0);
 
 // Permission preflight may take time: never answer the next caller by accident.
 const guarded = new Engine();
-const guardedOwner={{device_id:"desk-device",endpoint_id:"desk",softphone:true}};
+const guardedOwner={{device_id:"desk-device",endpoint_id:"desk",browser_client:true}};
 let guardedState={{endpoint_id:"desk",call_id:"incoming-A",state:"ringing"}};
 let guardedCommands=0;
 guarded._hass={{callWS:async()=>guardedState,callService:async()=>{{guardedCommands++;}}}};
@@ -2058,14 +2058,14 @@ for (const patch of [{{direction:"outgoing",role:"caller"}},{{direction:"incomin
 
 // A callee can answer before the originate service returns to the browser.
 const immediate = new Engine();
-const immediateOwner={{device_id:"fast-device",endpoint_id:"fast",softphone:true}};
+const immediateOwner={{device_id:"fast-device",endpoint_id:"fast",browser_client:true}};
 let immediateResumes=0;
 immediate._hass={{callWS:async()=>({{endpoint_id:"fast",device_id:"fast-device",state:"idle"}})}};
 immediate.prepareAudioCall=async()=>{{}};
 immediate.resumeSession=async()=>{{immediateResumes++;}};
 immediate._phoneCommands.startPrepared=async()=>{{
   immediate.retainLocalMedia("fast-call","fast");
-  immediate._onSoftphoneState({{endpoint_id:"fast",device_id:"fast-device",state:"in_call",call_id:"fast-call",
+  immediate._onAccountState({{endpoint_id:"fast",device_id:"fast-device",state:"in_call",call_id:"fast-call",
     can_attach_media:true,media_owner:"self"}});
   return {{state:"calling",call_id:"fast-call"}};
 }};
@@ -2094,7 +2094,7 @@ for (const browser of [false,true]) {{
   ]) {{
     session.clear();
     const named=new Engine();const sent=[];
-    const who={{device_id:"named-device",endpoint_id:"named",softphone:browser}};
+    const who={{device_id:"named-device",endpoint_id:"named",browser_client:browser}};
     named._phoneStates.set("named",{{state:"idle",calls:[]}});
     named.prepareAudioCall=async()=>{{}};
     named._hass={{callWS:async request=>{{
@@ -2110,18 +2110,18 @@ for (const browser of [false,true]) {{
 session.clear();
 const manualDial=new Engine();let manualRequest;
 manualDial._hass={{callWS:async request=>{{manualRequest=request;return {{state:"idle",device_id:"manual-device",endpoint_id:"manual"}};}}}};
-await manualDial.startHaSoftphone({{name:"101",manual:true}},{{device_id:"manual-device",endpoint_id:"manual"}},{{callee:"101"}});
+await manualDial.startAccountCall({{name:"101",manual:true}},{{device_id:"manual-device",endpoint_id:"manual"}},{{callee:"101"}});
 assert.equal(manualRequest.service_data.destination,"101","Explicit keypad numbers retain their own meaning");
 for (const destination of ["Kitchen", "alice", "sip:MiXeD%20User@pbx.example;transport=tcp", "*42#"]) {{
-  await manualDial.startHaSoftphone(destination,{{device_id:"manual-device",endpoint_id:"manual"}});
+  await manualDial.startAccountCall(destination,{{device_id:"manual-device",endpoint_id:"manual"}});
   assert.equal(manualRequest.service_data.destination,destination,"Manual strings retain their spelling and alias meaning");
 }}
 session.clear();for(const [key,value] of namedSessionBackup)session.set(key,value);
 
 const fullVideoSnapshot={{capabilities:["audio","video"],video_camera_send_enabled:true,send_video:false}};
-assert.deepEqual(cardModel.softphoneOutgoingVideoIntent(fullVideoSnapshot,{{manual:true}},{{sendVideo:true,receiveVideo:false}}),
+assert.deepEqual(cardModel.browserOutgoingVideoIntent(fullVideoSnapshot,{{manual:true}},{{sendVideo:true,receiveVideo:false}}),
   {{sendVideo:true,receiveVideo:false}},"Explicit card overrides retain their meaning");
-assert.deepEqual(cardModel.softphoneOutgoingVideoIntent({{...fullVideoSnapshot,send_video:true}},null,{{sendVideo:false}}),
+assert.deepEqual(cardModel.browserOutgoingVideoIntent({{...fullVideoSnapshot,send_video:true}},null,{{sendVideo:false}}),
   {{sendVideo:false,receiveVideo:true}},"Unknown targets preserve the normal card's receive capability");
 const outboundSessionBackup=new Map(session);session.clear();
 // Dashboard outbound video uses the same account and target policy as a phone card.
@@ -2138,7 +2138,7 @@ for (const [patch,target,wantSend,wantReceive] of [
 ]) {{
   const outgoing=new Engine();const sent=[];let permissions=0;
   outgoing.setCameraSendPreference(true);
-  const owner={{device_id:"outgoing-device",endpoint_id:"outgoing",softphone:true}};
+  const owner={{device_id:"outgoing-device",endpoint_id:"outgoing",browser_client:true}};
   let snapshot={{...owner,state:"idle",send_video:true,video_camera_send_enabled:true,capabilities:["audio","video"],...patch}};
   outgoing.prepareAudioCall=async()=>{{}};
   outgoing.prepareVideoCameraPermission=async()=>{{permissions++;return true;}};
@@ -2156,7 +2156,7 @@ for (const [patch,target,wantSend,wantReceive] of [
 for (const changed of ["before-audio","camera-revoked","preference-off","permission-denied","busy"]) {{
   const outgoing=new Engine();const sent=[];let permissions=0;
   outgoing.setCameraSendPreference(changed!=="before-audio");
-  const owner={{device_id:"fresh-device",endpoint_id:"fresh",softphone:true,send_video:true}};
+  const owner={{device_id:"fresh-device",endpoint_id:"fresh",browser_client:true,send_video:true}};
   let snapshot={{...owner,state:"idle",send_video:changed==="before-audio"?false:true,
     video_camera_send_enabled:true,capabilities:["audio","video"]}};
   outgoing.prepareAudioCall=async()=>{{
@@ -2189,7 +2189,7 @@ session.clear();for(const [key,value] of outboundSessionBackup)session.set(key,v
 // unmounts. Keeping browser presence alone does not attach the call's audio.
 const unmounted = new Engine();
 let unmountedResumes = 0;
-const releaseUnmounted = unmounted.subscribeSoftphoneState(() => {{}}, {{device_id:"unmounted-device"}});
+const releaseUnmounted = unmounted.subscribeAccountState(() => {{}}, {{device_id:"unmounted-device"}});
 unmounted._snapshotStore.remember({{
   endpoint_id:"unmounted-desk",device_id:"unmounted-device",state:"calling",call_id:"unmounted-call",
 }});
@@ -2201,9 +2201,9 @@ unmounted.resumeSession = async (owner, deviceId, state) => {{
   unmountedResumes++;
 }};
 releaseUnmounted();
-assert.equal(unmounted._softphoneSubscribers.size,0);
-assert.equal(unmounted._softphoneScopeSubscriptions.size,1);
-unmounted._onSoftphoneState({{
+assert.equal(unmounted._accountSubscribers.size,0);
+assert.equal(unmounted._accountScopeSubscriptions.size,1);
+unmounted._onAccountState({{
   endpoint_id:"unmounted-desk",device_id:"unmounted-device",state:"in_call",call_id:"unmounted-call",
   can_attach_media:true,media_owner:"self",
 }}, {{device_id:"unmounted-device"}});
@@ -2215,16 +2215,16 @@ const preferred = new Engine();
 preferred.retainLocalMedia("preferred-call","preferred-desk");
 const preferredAttachments=[];
 preferred.resumeSession=async(owner)=>{{preferredAttachments.push(owner.microphone_anti_alias);}};
-const releasePreferred=preferred.subscribeSoftphoneState((snapshot)=>{{
+const releasePreferred=preferred.subscribeAccountState((snapshot)=>{{
   assert.equal(snapshot.endpoint_id,"preferred-desk");
 }},{{device_id:"preferred-device"}});
 storage.set("voip_microphone_anti_alias_preferred-device","false");
-preferred._onSoftphoneState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call",
+preferred._onAccountState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call",
   can_attach_media:true,media_owner:"self"}});
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.deepEqual(preferredAttachments,[false]);
 releasePreferred();
-preferred._onSoftphoneState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call",
+preferred._onAccountState({{endpoint_id:"preferred-desk",device_id:"preferred-device",call_id:"preferred-call",state:"in_call",
   can_attach_media:true,media_owner:"self"}});
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.deepEqual(preferredAttachments,[false,false],"An unmounted phone keeps its saved filtering preference");
@@ -2302,51 +2302,51 @@ assert.equal(model.sameAudioFormat(format, {{ ...format, channels: 1 }}), false)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
-def test_softphone_session_model_isolates_logical_phone_state() -> None:
+def test_account_session_model_isolates_logical_phone_state() -> None:
     script = rf"""
 import assert from "assert/strict";
 import {{ pathToFileURL }} from "url";
 const model = await import(pathToFileURL({json.dumps(str(SESSION_MODEL))}));
 
-assert.deepEqual(model.normaliseSoftphoneSelector({{}}), {{
+assert.deepEqual(model.normaliseAccountSelector({{}}), {{
   endpoint_id: "", device_id: "",
 }});
-assert.deepEqual(model.normaliseSoftphoneSelector({{ device_id: " kiosk " }}), {{
+assert.deepEqual(model.normaliseAccountSelector({{ device_id: " kiosk " }}), {{
   endpoint_id: "", device_id: "kiosk",
 }});
-assert.equal(model.softphoneScopeKey({{ endpoint_id: "kitchen" }}), "endpoint:kitchen");
-assert.equal(model.softphoneScopeKey({{ device_id: "kiosk" }}), "device:kiosk");
-assert.equal(model.softphoneScopeKey({{}}), "preferred");
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountScopeKey({{ endpoint_id: "kitchen" }}), "endpoint:kitchen");
+assert.equal(model.accountScopeKey({{ device_id: "kiosk" }}), "device:kiosk");
+assert.equal(model.accountScopeKey({{}}), "preferred");
+assert.equal(model.accountStateMatches(
   {{ endpoint_id: "default", device_id: "preferred-device", call_id: "P" }},
   {{}},
 ), true);
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ call_id: "identity-missing" }},
   {{}},
 ), false);
 
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ endpoint_id: "kitchen", call_id: "K" }},
   {{ endpoint_id: "kitchen" }},
 ), true);
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ endpoint_id: "default", call_id: "D" }},
   {{ endpoint_id: "kitchen" }},
 ), false);
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ call_id: "legacy" }},
   {{ endpoint_id: "default" }},
 ), false);
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ call_id: "legacy" }},
   {{ endpoint_id: "kitchen" }},
 ), false);
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ endpoint_id: "kitchen", endpoint_device_id: "device-kitchen" }},
   {{ device_id: "device-kitchen" }},
 ), true);
-assert.equal(model.softphoneStateMatches(
+assert.equal(model.accountStateMatches(
   {{ endpoint_id: "kitchen", endpoint_device_id: "device-kitchen" }},
   {{ device_id: "device-hall" }},
 ), false);
@@ -2374,43 +2374,43 @@ const {voipStackEngine:engine}=await import(pathToFileURL(ENGINE));
 let calls=0,resumed=[];
 const proof={previous_call_id:'old-consultation',endpoint_id:'casa'};
 const state={endpoint_id:'casa',device_id:'browser-casa',call_id:'new-dialog',state:'in_call',can_attach_media:true,media_handoff:proof};
-engine.rememberSoftphoneState(state);
+engine.rememberAccountState(state);
 let authorized={...state,media_owner:'self'};
 engine._hass={callWS:async request=>{calls++;assert.equal(request.media_client_id,engine.mediaClientId);return authorized;}};
 engine.resumeSession=async (...args)=>resumed.push(args);
-assert.equal(await engine._adoptSoftphoneReplacement(state),false);
+assert.equal(await engine._adoptAccountReplacement(state),false);
 assert.equal(calls,0,'A spectator has no predecessor claim and cannot request adoption');
 assert.equal(engine.tryRetainAuthorizedMedia('new-dialog','casa'),false,
   'Generic recovery must not give an observer a replacement claim');
 engine._snapshotStore.clear();
-engine.rememberSoftphoneState(state);
+engine.rememberAccountState(state);
 engine.retainLocalMedia('old-consultation','casa');
-assert.equal(await engine._adoptSoftphoneReplacement({...state,media_handoff:{...proof,endpoint_id:'foreign'}}),false);
+assert.equal(await engine._adoptAccountReplacement({...state,media_handoff:{...proof,endpoint_id:'foreign'}}),false);
 assert.equal(calls,0);
 authorized={...state,media_owner:'other'};
-assert.equal(await engine._adoptSoftphoneReplacement(state),false);
+assert.equal(await engine._adoptAccountReplacement(state),false);
 assert.equal(engine.localMediaCallIdFor('casa'),'old-consultation');
 authorized={...state,call_id:'unrelated',media_owner:'self'};
-assert.equal(await engine._adoptSoftphoneReplacement(state),false);
+assert.equal(await engine._adoptAccountReplacement(state),false);
 // The unrelated authoritative query replaces the observed account state;
 // a later server offer must restore this handoff before it can be adopted.
-engine.rememberSoftphoneState(state);
+engine.rememberAccountState(state);
 authorized={...state,media_owner:'self'};
-assert.equal(await engine._adoptSoftphoneReplacement(state),true);
+assert.equal(await engine._adoptAccountReplacement(state),true);
 assert.equal(engine.localMediaCallIdFor('casa'),'new-dialog');
 assert.equal(resumed.length,1);assert.equal(resumed[0][2].call_id,'new-dialog');
-assert.equal(await engine._adoptSoftphoneReplacement(state),false,'A replay cannot adopt twice');
+assert.equal(await engine._adoptAccountReplacement(state),false,'A replay cannot adopt twice');
 engine.releaseLocalMedia('new-dialog','casa');
 // The local hint follows committed call correlation immediately. A mounted
 // card still cannot attach media before its exact document grant is confirmed.
 const mounted=()=>{};
-engine._softphoneSubscribers.add(mounted);
-engine._softphoneSubscriberSelectors.set(mounted,{endpoint_id:'casa'});
-engine.rememberSoftphoneState(state);
+engine._accountSubscribers.add(mounted);
+engine._accountSubscriberSelectors.set(mounted,{endpoint_id:'casa'});
+engine.rememberAccountState(state);
 engine.retainLocalMedia('old-consultation','casa');
 let completeGuard;
 engine._hass.callWS=()=>new Promise(resolve=>{completeGuard=resolve;});
-const adopting=engine._adoptSoftphoneReplacement(state);
+const adopting=engine._adoptAccountReplacement(state);
 assert.equal(typeof completeGuard,'function');
 assert.equal(engine.localMediaCallIdFor('casa'),'new-dialog');
 assert.equal(resumed.length,1,'A recovery hint alone cannot request replacement media');
@@ -2446,7 +2446,7 @@ for(const [intent,expected] of [
  [{receiveVideo:true,sendVideo:true},{receive_video:true,send_video:true}],
  [{sendVideo:true},{receive_video:true,send_video:true}],
 ]){
- await engine.startHaSoftphone('Caffè @ Office',source,intent);
+ await engine.startAccountCall('Caffè @ Office',source,intent);
  const actual=requests.at(-1);
  assert.equal(actual.destination,'Caffè @ Office');
  assert.equal(actual.receive_video,expected.receive_video);

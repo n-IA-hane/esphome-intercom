@@ -11,7 +11,7 @@ def bind_entry_documents(hass, runtime):
         if runtime_data(hass) is not runtime:
             return
         from ..directory.account_runtime import recompute_account_availability
-        from ..presentation.browser_phone_runtime import _publish_ha_softphone_state
+        from ..presentation.browser_phone_runtime import _publish_account_state
 
         recompute_account_availability(hass, identities)
         if runtime.sip is None:
@@ -20,7 +20,7 @@ def bind_entry_documents(hass, runtime):
             return
         for identity in identities:
             if runtime.endpoints.get(identity) is not None:
-                _publish_ha_softphone_state(hass, endpoint_id=identity)
+                _publish_account_state(hass, endpoint_id=identity)
 
     documents.bind(hass.loop.call_later, changed)
     return documents

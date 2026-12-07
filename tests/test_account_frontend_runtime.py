@@ -42,12 +42,12 @@ await loaded.link(()=>{throw new Error("Unexpected static import");});await load
 assert.deepEqual(dynamicImports,[new URL("./voip-stack-form.js", editorURL).pathname]);
 const editor = types.get("voip-stack-card-editor").prototype;
 const account = {kind:"sip_account",device_id:"device-sip",endpoint_id:"sip:desk",name:"Desk",availability:"offline"};
-assert.equal(editor._isSoftphoneDevice(account), true, "An unbound authorized SIP account must be selectable");
-assert.equal(editor._isSoftphoneDevice({kind:"esphome",device_id:"esp"}), false);
+assert.equal(editor._isAccountDevice(account), true, "An unbound authorized SIP account must be selectable");
+assert.equal(editor._isAccountDevice({kind:"esphome",device_id:"esp"}), false);
 const selected = dashboard.ownerDeviceInfo([account],new Map(),"device-sip");
-assert.equal(selected.endpoint_id,"sip:desk");assert.equal(selected.softphone,true);
-assert.deepEqual(model.normaliseCardConfig({mode:"ha_softphone",device_id:"device-sip",endpoint_id:"old"}).config,
-  {mode:"ha_softphone",device_id:"device-sip"});
+assert.equal(selected.endpoint_id,"sip:desk");assert.equal(selected.browser_client,true);
+assert.deepEqual(model.normaliseCardConfig({mode:"sip_account",device_id:"device-sip",endpoint_id:"old"}).config,
+  {mode:"sip_account",device_id:"device-sip"});
 '''.replace('MODEL', json.dumps(str(FRONT / 'voip-stack-card-model.js'))).replace('DASHBOARD', json.dumps(str(FRONT / 'voip-stack-dashboard-model.js'))).replace('EDITOR', json.dumps(str(editor or FRONT / 'voip-stack-card-editor.js')))
 
 
@@ -59,7 +59,7 @@ def test_snapshot_order_uses_generation_before_per_call_sequence():
     script = '''
 import assert from "assert/strict";
 import {pathToFileURL} from "url";
-const {softphoneSnapshotSupersedes:accept} = await import(pathToFileURL(MODEL));
+const {accountSnapshotSupersedes:accept} = await import(pathToFileURL(MODEL));
 const current={call_id:"reused-id",state:"in_call",generation:5,sequence:8,revision:9};
 assert.equal(accept(current,{...current,generation:4,sequence:100}),false);
 assert.equal(accept(current,{...current,generation:6,sequence:1,revision:1}),true);

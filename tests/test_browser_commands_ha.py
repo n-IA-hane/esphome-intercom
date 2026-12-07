@@ -4,7 +4,7 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.voip_stack.ha.services import softphone_commands as commands
+from custom_components.voip_stack.ha.services import browser_commands as commands
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from .command_test_inputs import command_runtime as command_runtime
@@ -40,7 +40,7 @@ async def test_browser_command_rejects_foreign_call(command_runtime):
 async def test_forwarded_answer_reports_state_without_reauthorizing_callee(command_runtime, projection_id_field):
     lab = command_runtime
     session, _ = lab.create("forwarded-call", endpoint_id="bedroom")
-    lab.runtime.softphones["kitchen"] = {projection_id_field: session.call_id,
+    lab.runtime.browser_phone_states["kitchen"] = {projection_id_field: session.call_id,
         "state": "idle", "terminal_reason": "forwarded"}
     control, revision = session.control, session.revision
     with pytest.raises(ServiceValidationError, match="no longer ringing") as failure:
@@ -61,7 +61,7 @@ async def test_forwarded_answer_reports_state_without_reauthorizing_callee(comma
 async def test_foreign_guard_is_unchanged_outside_same_forwarded_answer(command_runtime, service, changes):
     lab = command_runtime
     session, _ = lab.create("foreign-call", endpoint_id="bedroom")
-    lab.runtime.softphones["kitchen"] = {"last_terminal_call_id": session.call_id,
+    lab.runtime.browser_phone_states["kitchen"] = {"last_terminal_call_id": session.call_id,
         "state": "idle", "terminal_reason": "forwarded", **changes}
     control, revision = session.control, session.revision
     with pytest.raises(ServiceValidationError, match="another phone endpoint") as failure:

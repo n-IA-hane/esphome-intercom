@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real two-browser HA softphone audio/video qualification matrix."""
+"""Real two-browser Browser phone audio/video qualification matrix."""
 
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ SET_TARGET = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
-  const target = (card?._softphoneTargets?.() || []).find((item) => String(item.name || "") === name);
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+  const target = (card?._accountTargets?.() || []).find((item) => String(item.name || "") === name);
   if (!card || !target?.device_id) return false;
-  card._setSoftphoneTarget(target.device_id);
-  return card._getSoftphoneTargetDevice?.()?.device_id === target.device_id;
+  card._setAccountTarget(target.device_id);
+  return card._getAccountTargetDevice?.()?.device_id === target.device_id;
 }
 """
 
@@ -47,9 +47,9 @@ SET_MANUAL_TARGET = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card) return false;
-  card._softphoneKeypadOpen = true;
+  card._accountKeypadOpen = true;
   card._setManualTarget(name);
   card._render();
   return card._manualTarget() === name;
@@ -71,7 +71,7 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card?._hangup) return false;
   await card._hangup();
   return true;
@@ -86,12 +86,12 @@ BROWSER_MEDIA_BUSY = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "ha_softphone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
   if (!card?.shadowRoot) return null;
   return {
     busy: Boolean(card._otherPhoneOwnsBrowserMedia?.()),
     call_disabled: Boolean(card.shadowRoot.querySelector(".voip-button.call")?.disabled),
-    state: String(card._softphoneSnapshot?.state || ""),
+    state: String(card._accountSnapshot?.state || ""),
     error: String(card._errorMsg || ""),
   };
 }
@@ -107,7 +107,7 @@ def _load_runtime_dependencies() -> None:
     try:
         from playwright.sync_api import sync_playwright as playwright_factory
         from ha_playwright_auth import context_kwargs as browser_context_kwargs
-        from ha_softphone_matrix import (
+        from browser_phone_matrix import (
             CLICK as click_script,
             HA_BASE as matrix_ha_base,
             SET_AUTO_ANSWER as set_auto_answer_script,

@@ -243,8 +243,8 @@ async def test_three_chromium_conference_documents_mix_n_minus_one_and_reload_sa
         assert not any(phone.invites for phone in runtime.phones)
         evidence["cleanup"] = resources(runtime)
     finally:
-        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
-        evidence["backend"] = {account.endpoint_id: _ha_softphone_state(runtime.hass, account.endpoint_id)
+        from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+        evidence["backend"] = {account.endpoint_id: _account_state(runtime.hass, account.endpoint_id)
             for account in accounts}
         await asyncio.gather(*(cards[index].close() for index in range(len(cards))))
         for session in list(runtime.calls.sessions.values()):

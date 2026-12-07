@@ -242,9 +242,9 @@ async def test_native_sip_noanswer_reaches_own_mailbox(
             from custom_components.voip_stack.ha.presentation import esphome_state_bridge
 
             async with asyncio.timeout(2):
-                while runtime.runtime.softphones.get(destination_id, {}).get("state") != "ringing":
+                while runtime.runtime.browser_phone_states.get(destination_id, {}).get("state") != "ringing":
                     await asyncio.sleep(0.01)
-            incoming = runtime.runtime.softphones[destination_id]
+            incoming = runtime.runtime.browser_phone_states[destination_id]
             source = runtime.calls.get_session(incoming["call_id"])
             assert source is not None and source.state == "remote_ringing"
             monkeypatch.setattr(esphome_state_bridge, "_get_voip_devices", AsyncMock(return_value=[{
@@ -714,7 +714,7 @@ async def test_native_sip_busy_response_uses_phone_busy_destination(
     async with AsyncExitStack() as documents:
         if source_kind == "browser":
             from unittest.mock import AsyncMock
-            from custom_components.voip_stack.ha.services import softphone_originate
+            from custom_components.voip_stack.ha.services import browser_originate
             from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
             from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
             from .test_udp_outbound_flow_ha import document_contact, call_from_document
@@ -729,7 +729,7 @@ async def test_native_sip_busy_response_uses_phone_busy_destination(
                 {"roster_json": dump_roster_json(runtime.roster)})
             context = await documents.enter_async_context(document_contact(
                 runtime, source, hass_admin_user, "browser-owner"))
-            monkeypatch.setattr(softphone_originate, "_resolve_target_device",
+            monkeypatch.setattr(browser_originate, "_resolve_target_device",
                 AsyncMock(return_value=None))
             await call_from_document(runtime, source, "browser-owner", context, documents,
                 {"device_id": source.device_id, "destination": "transfer_b"})
@@ -828,7 +828,7 @@ async def test_immediate_sip_failure_obeys_only_matching_phone_policy(
     async with AsyncExitStack() as documents:
         if source_kind == "browser":
             from unittest.mock import AsyncMock
-            from custom_components.voip_stack.ha.services import softphone_originate
+            from custom_components.voip_stack.ha.services import browser_originate
             from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
             from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
             from .test_udp_outbound_flow_ha import document_contact, call_from_document
@@ -843,7 +843,7 @@ async def test_immediate_sip_failure_obeys_only_matching_phone_policy(
                 {"roster_json": dump_roster_json(runtime.roster)})
             context = await documents.enter_async_context(document_contact(
                 runtime, source, hass_admin_user, "browser-owner"))
-            monkeypatch.setattr(softphone_originate, "_resolve_target_device",
+            monkeypatch.setattr(browser_originate, "_resolve_target_device",
                 AsyncMock(return_value=None))
             await call_from_document(runtime, source, "browser-owner", context, documents,
                 {"device_id": source.device_id, "destination": "bedroom0"})

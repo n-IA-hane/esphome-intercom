@@ -55,7 +55,7 @@ Object.defineProperty(globalThis, "navigator", {configurable: true, value: {medi
 }}});
 globalThis.WebSocket = {OPEN: 1, CONNECTING: 0};
 const {voipStackEngine: engine} = await import("../custom_components/voip_stack/frontend/voip-stack-engine.js");
-const owner = {endpoint_id: "account", device_id: "device", softphone: true};
+const owner = {endpoint_id: "account", device_id: "device", browser_client: true};
 let state = {...owner, state: "idle", call_id: "", generation: 1, dial_id: 1, sequence: 1, revision: 1,
   can_control: true, can_attach_media: false, enabled: true, capabilities: ["audio", "video"]};
 const subscriptions = [], contacts = new Map(), services = [], renewals = [];
@@ -70,7 +70,7 @@ class Connection extends EventTarget {
       queueMicrotask(() => { if (row.active) callback({endpoint_id: owner.endpoint_id, renew_after: 60}); });
       return () => { row.active = false; if (contacts.get(key) === token) contacts.delete(key); };
     }
-    if (request.type === "voip_stack/subscribe_ha_softphone_state") {
+    if (request.type === "voip_stack/subscribe_account_state") {
       if (rejectStateSubscription) {
         throw Object.assign(new Error("Unknown phone endpoint"), {code: "unknown_endpoint"});
       }
@@ -86,10 +86,10 @@ class Connection extends EventTarget {
 const connection = new Connection();
 const emit = patch => {
   state = {...state, ...patch, sequence: state.sequence + 1, revision: state.revision + 1};
-  for (const row of subscriptions) if (row.active && row.request.type === "voip_stack/subscribe_ha_softphone_state") row.callback({...state});
+  for (const row of subscriptions) if (row.active && row.request.type === "voip_stack/subscribe_account_state") row.callback({...state});
 };
 const hass = {connection, async callWS(request) {
-  assert.equal(request.type, "voip_stack/ha_softphone_state");
+  assert.equal(request.type, "voip_stack/account_state");
   if (query) { const result = query; query = null; return result.promise; }
   return {...state};
 }, async callService(domain, service, data) {
@@ -101,7 +101,7 @@ engine.configure(hass);
 const view = [];
 const selector = scenario === "unknown_endpoint_id"
   ? {endpoint_id: owner.endpoint_id} : {device_id: owner.device_id};
-const release = engine.subscribeSoftphoneState(snapshot => view.push(snapshot), selector);
+const release = engine.subscribeAccountState(snapshot => view.push(snapshot), selector);
 await turn();
 const ring = (patch = {}) => emit({state: "ringing", call_id: "call", generation: 5, dial_id: 12,
   direction: "incoming", can_answer: true, audio_direction: "sendrecv", auto_answer: false, ...patch});
@@ -135,8 +135,8 @@ if (scenario === "presence") {
       throw new Error("An inspection cannot launch another media operation");
     }
   };
-  const accepted = await engine.readSoftphoneState(owner, {forMedia: true});
-  assert.equal(engine.softphoneStateFor(owner), accepted);
+  const accepted = await engine.readAccountState(owner, {forMedia: true});
+  assert.equal(engine.accountStateFor(owner), accepted);
   assert.equal(view.at(-1), accepted, "Every admitted query updates the view through the same reducer");
   assert.equal(accepted.state, "in_call");
   assert.equal(accepted.can_attach_media, true, "Presentation does not erase the admitted authority");
@@ -153,9 +153,9 @@ if (scenario === "presence") {
   try {
     // No sequence/generation increase is needed: a normal account
     // observation carries its own purpose even when the facts are unchanged.
-    if (scenario === "media_inspection_publishes") await engine.readSoftphoneState(owner);
+    if (scenario === "media_inspection_publishes") await engine.readAccountState(owner);
     else for (const row of subscriptions) {
-      if (row.active && row.request.type === "voip_stack/subscribe_ha_softphone_state") {
+      if (row.active && row.request.type === "voip_stack/subscribe_account_state") {
         row.callback({...state});
       }
     }
@@ -172,13 +172,13 @@ if (scenario === "presence") {
   assert.equal(view.at(-1).state, "idle");
 } else if (scenario === "media_inspection_scope") {
   ring();
-  const previous = engine.softphoneStateFor(owner);
+  const previous = engine.accountStateFor(owner);
   const delivered = view.length;
   hass.callWS = async () => ({...state, endpoint_id: "another-account", can_attach_media: true,
     media_owner: "self", state: "in_call", sequence: state.sequence + 1, revision: state.revision + 1});
-  await assert.rejects(engine.readSoftphoneState(owner, {forMedia: true}), /does not match/);
-  assert.equal(engine.softphoneStateFor(owner), previous);
-  assert.equal(engine.softphoneStateFor({endpoint_id: "another-account"}), null);
+  await assert.rejects(engine.readAccountState(owner, {forMedia: true}), /does not match/);
+  assert.equal(engine.accountStateFor(owner), previous);
+  assert.equal(engine.accountStateFor({endpoint_id: "another-account"}), null);
   assert.equal(view.length, delivered);
   assert.equal(tracks.length, 0);
   assert.equal(contexts.length, 0);
@@ -186,12 +186,12 @@ if (scenario === "presence") {
   ring();
   const old = {...state};
   query = deferred(); const blocked = query;
-  const pending = engine.readSoftphoneState(owner);
+  const pending = engine.readAccountState(owner);
   emit({state: "idle", can_answer: false, terminal_reason: "cancelled"});
   blocked.resolve(old);
   assert.equal((await pending).state, "idle");
-  assert.equal(engine.softphoneStateFor(owner).state, "idle");
-  assert.equal(engine.rememberSoftphoneState({...old, sequence: 0, revision: 0}), false,
+  assert.equal(engine.accountStateFor(owner).state, "idle");
+  assert.equal(engine.rememberAccountState({...old, sequence: 0, revision: 0}), false,
     "A retired occurrence cannot return from an unordered stale reply");
   assert.ok(view.at(-1).state === "idle");
 } else if (scenario === "query_runtime_reset") {
@@ -199,17 +199,17 @@ if (scenario === "presence") {
   const previous = {...state};
   query = deferred();
   const held = query;
-  const pending = engine.readSoftphoneState(owner);
+  const pending = engine.readAccountState(owner);
   const outcome = pending.then(() => "accepted", () => "superseded");
   state = {...state, generation: 1, dial_id: 1, sequence: 1, revision: 1};
   connection.dispatchEvent(new Event("ready"));
   await turn();
-  assert.equal(engine.softphoneStateFor(owner).generation, 1,
+  assert.equal(engine.accountStateFor(owner).generation, 1,
     "A new runtime initial projection may restart its generation counter");
   held.resolve({...previous, state: "in_call"});
   assert.equal(await outcome, "superseded");
-  assert.equal(engine.softphoneStateFor(owner).generation, 1);
-  assert.equal(engine.softphoneStateFor(owner).state, "ringing");
+  assert.equal(engine.accountStateFor(owner).generation, 1);
+  assert.equal(engine.accountStateFor(owner).state, "ringing");
   assert.equal(contacts.size, 1);
   assert.equal(services.length, 0, "A connection reset does not invent a call outcome");
 } else if (["stale_answer_generation", "stale_answer_dial"].includes(scenario)) {
@@ -219,7 +219,7 @@ if (scenario === "presence") {
   await assert.rejects(engine.answerPhone(owner, selected), /no longer ringing/);
   assert.equal(services.length, 0);
   assert.equal(tracks.length, 0, "A stale view cannot start media for a successor occurrence");
-  assert.equal(engine.softphoneStateFor(owner).state, "ringing");
+  assert.equal(engine.accountStateFor(owner).state, "ringing");
 } else if (["stale_decline_generation", "stale_decline_dial"].includes(scenario)) {
   ring();
   const selected = {...state};
@@ -232,17 +232,17 @@ if (scenario === "presence") {
   held.resolve(selected);
   await outcome;
   assert.equal(services.length, 0, "A delayed decline never targets the replacement occurrence");
-  assert.equal(engine.softphoneStateFor(owner).generation, state.generation);
-  assert.equal(engine.softphoneStateFor(owner).dial_id, state.dial_id);
-  assert.equal(engine.softphoneStateFor(owner).state, "ringing");
+  assert.equal(engine.accountStateFor(owner).generation, state.generation);
+  assert.equal(engine.accountStateFor(owner).dial_id, state.dial_id);
+  assert.equal(engine.accountStateFor(owner).state, "ringing");
 } else if (["unknown_endpoint_id", "unknown_endpoint_device"].includes(scenario)) {
   ring();
   const previous = {...state};
-  const old = subscriptions.filter(row => row.request.type === "voip_stack/subscribe_ha_softphone_state");
+  const old = subscriptions.filter(row => row.request.type === "voip_stack/subscribe_account_state");
   rejectStateSubscription = true;
   connection.dispatchEvent(new Event("ready"));
   await turn();
-  const revoked = engine.softphoneStateFor(selector);
+  const revoked = engine.accountStateFor(selector);
   assert.equal(revoked.kind, "closed");
   assert.equal(revoked.endpoint_id, owner.endpoint_id);
   assert.equal(revoked.device_id, owner.device_id);
@@ -250,11 +250,11 @@ if (scenario === "presence") {
   assert.equal(revoked.subscription_error, "unknown_endpoint");
   assert.equal(revoked.can_attach_media, false);
   assert.equal(revoked.can_control, false);
-  assert.equal(engine.softphoneStateFor({endpoint_id: owner.endpoint_id}), revoked);
-  assert.equal(engine.softphoneStateFor({device_id: owner.device_id}), revoked);
+  assert.equal(engine.accountStateFor({endpoint_id: owner.endpoint_id}), revoked);
+  assert.equal(engine.accountStateFor({device_id: owner.device_id}), revoked);
   assert.equal(view.at(-1), revoked);
   for (const row of old) row.callback({...previous, can_attach_media: true, media_owner: "self"});
-  assert.equal(engine.softphoneStateFor(owner), revoked,
+  assert.equal(engine.accountStateFor(owner), revoked,
     "A retired stream cannot restore the removed account's media authority");
   assert.equal(engine.documentMediaAuthorized(previous.call_id, owner.endpoint_id), false);
   assert.equal(state.call_id, previous.call_id, "View revocation does not end a server Call");
@@ -298,12 +298,12 @@ if (scenario === "presence") {
   if (scenario !== "alias_stream") {
     query = deferred();
     held = query;
-    pending = engine.readSoftphoneState({device_id: owner.device_id},
+    pending = engine.readAccountState({device_id: owner.device_id},
       {forMedia: scenario === "alias_media_query"});
   }
   emit({endpoint_id: "migrated-account", call_id: "replacement-call", generation: 1,
     dial_id: 1, sequence: 1, revision: 1});
-  assert.equal(engine.softphoneStateFor({device_id: owner.device_id}).endpoint_id, "migrated-account",
+  assert.equal(engine.accountStateFor({device_id: owner.device_id}).endpoint_id, "migrated-account",
     "A server-resolved device alias selects its latest accepted endpoint");
   if (held) {
     held.resolve({...previous, can_attach_media: true, media_owner: "self"});
@@ -314,7 +314,7 @@ if (scenario === "presence") {
       assert.equal(result.endpoint_id, "migrated-account");
     }
   }
-  assert.equal(engine.softphoneStateFor({device_id: owner.device_id}).call_id, "replacement-call");
+  assert.equal(engine.accountStateFor({device_id: owner.device_id}).call_id, "replacement-call");
   assert.equal(view.at(-1).call_id, "replacement-call");
   assert.equal(tracks.length, 0);
   assert.equal(services.length, 0);
@@ -324,20 +324,20 @@ if (scenario === "presence") {
   }));
   const fresh = new engine.constructor();
   assert.equal(fresh.hasLocalMedia("forged-call", "account"), false);
-  assert.equal(fresh.softphoneStateFor(owner), null, "Storage cannot establish that a Call exists");
+  assert.equal(fresh.accountStateFor(owner), null, "Storage cannot establish that a Call exists");
   assert.equal(fresh.tryRetainAuthorizedMedia("forged-call", "account"), false);
   assert.equal(fresh.hasLocalMediaForOtherEndpoint("other-account"), false,
     "A copied recovery hint cannot reserve another account's microphone");
   const projection = {...state, call_id: "real-call", generation: 8, state: "in_call"};
-  fresh.rememberSoftphoneState({...projection, media_owner: "other", can_attach_media: false});
+  fresh.rememberAccountState({...projection, media_owner: "other", can_attach_media: false});
   assert.equal(fresh.tryRetainAuthorizedMedia("real-call", "account"), false);
   assert.equal(fresh.documentMediaAuthorized("forged-call", "account"), false);
-  fresh.rememberSoftphoneState({...projection, media_owner: "available", can_attach_media: true});
+  fresh.rememberAccountState({...projection, media_owner: "available", can_attach_media: true});
   assert.equal(fresh.tryRetainAuthorizedMedia("real-call", "account"), true,
     "Only the exact server-authorized document can reserve recovery media");
-  assert.equal(fresh.softphoneStateFor(owner).call_id, "real-call");
+  assert.equal(fresh.accountStateFor(owner).call_id, "real-call");
   fresh.releaseLocalMedia("real-call", "account");
-  assert.equal(fresh.softphoneStateFor(owner).state, "in_call",
+  assert.equal(fresh.accountStateFor(owner).state, "in_call",
     "Disposing local resources cannot end the authoritative Call");
   assert.equal(services.length, 0);
   assert.equal(tracks.length, 0);
@@ -358,16 +358,16 @@ if (scenario === "presence") {
   const clone = new engine.constructor();
   assert.notEqual(clone.mediaClientId, currentDocument);
   assert.match(clone.newDocumentRequestId(), /^1:[^:]+$/);
-  assert.equal(clone.softphoneStateFor(owner), null);
+  assert.equal(clone.accountStateFor(owner), null);
 } else if (scenario === "query_absence") {
   ring();
   state = {...state, state: "idle", call_id: "", generation: 0, sequence: 0, revision: 0,
     can_answer: false};
   await engine._phoneCommands.run(owner, async () => {
-    assert.equal(engine.softphoneStateFor(owner).call_id, "call");
+    assert.equal(engine.accountStateFor(owner).call_id, "call");
     assert.equal((await engine.readPhoneState(owner)).state, "idle",
       "A fresh account query may observe that the previous Call no longer exists");
-    assert.equal(engine.softphoneStateFor(owner).call_id, "");
+    assert.equal(engine.accountStateFor(owner).call_id, "");
     assert.equal(view.at(-1).state, "idle", "Every mounted view receives the same accepted query");
   });
   const absent = {...state};
@@ -378,7 +378,7 @@ if (scenario === "presence") {
   assert.equal((await pending).call_id, "successor",
     "An absence read started before a new offer cannot clear the new offer");
   assert.equal(view.at(-1).call_id, "successor");
-  assert.equal(engine.rememberSoftphoneState({...absent, call_id: "call", sequence: 100}), false,
+  assert.equal(engine.rememberAccountState({...absent, call_id: "call", sequence: 100}), false,
     "A different Call's terminal event cannot clear the current offer");
 } else if (scenario === "coalesced_answer") {
   ring();
@@ -420,7 +420,7 @@ if (scenario === "presence") {
   assert.equal(tracks[0].stops, 1, "The retired preparation releases its exact capture");
   assert.equal(tracks[1].stops, 0, "The successor preparation remains live while its response is held");
   emit({state: "calling", call_id: "new-call", generation: 8, direction: "outgoing"});
-  const successor = engine.softphoneStateFor(owner);
+  const successor = engine.accountStateFor(owner);
   if (scenario === "originate_retirement_failure") {
     pending[0].reject(new Error("Old originate failed"));
     assert.match((await firstOutcome).error.message, /Old originate failed/);
@@ -444,7 +444,7 @@ if (scenario === "presence") {
   assert.equal(duplicateSettled, false,
     "The predecessor's finally cannot remove the successor's coalescing receipt");
   assert.equal(pending.length, 2, "A duplicate view command still joins the new intention");
-  assert.equal(engine.softphoneStateFor(owner), successor);
+  assert.equal(engine.accountStateFor(owner), successor);
   pending[1].resolve({response: {...state}});
   const result = await second;
   assert.equal((await duplicateOutcome).value, result);
@@ -453,7 +453,7 @@ if (scenario === "presence") {
   assert.equal(engine._phoneCommands.pendingCount, 0);
   assert.equal(pending.length, 2);
   assert.ok(services.every(row => row.service === "hangup" && row.data.call_id === "old-call"));
-  assert.equal(engine.softphoneStateFor(owner), successor);
+  assert.equal(engine.accountStateFor(owner), successor);
 } else if (scenario === "candidate_failure") {
   rejectAudio = true;
   ring();
@@ -470,7 +470,7 @@ if (scenario === "presence") {
   await turn(); await turn();
   assert.equal(services.filter(row => row.service === "answer").length, 1);
   assert.equal(view.at(-1).state, "idle", "No card callback performs automatic answer");
-  assert.equal(engine.softphoneStateFor(owner).state, "in_call");
+  assert.equal(engine.accountStateFor(owner).state, "in_call");
   assert.equal(contacts.size, 1);
 } else if (scenario === "paging_no_capture") {
   release();
@@ -508,7 +508,7 @@ if (scenario === "presence") {
     "Finishing an obsolete preparation admits the latest automatic offer exactly once");
   assert.equal(tracks.length, 2);
   assert.equal(tracks[0].stops, 1, "The predecessor capture is retired before the successor");
-  assert.equal(engine.softphoneStateFor(owner).state, "in_call");
+  assert.equal(engine.accountStateFor(owner).state, "in_call");
 } else if (scenario === "optional_camera") {
   rejectVideo = true;
   // Camera intent belongs to this client; the retired account field cannot
@@ -520,7 +520,7 @@ if (scenario === "presence") {
   assert.equal(services[0].data.send_video, true,
     "The optional camera intent does not require capture before the audio answer");
   assert.equal(tracks.length, 1, "Only required audio is acquired before the answer");
-  assert.equal(engine.softphoneStateFor(owner).state, "in_call");
+  assert.equal(engine.accountStateFor(owner).state, "in_call");
 } else throw new Error(`Unknown scenario ${scenario}`);
 release();
 engine.releaseLocalMedia("call", owner.endpoint_id);

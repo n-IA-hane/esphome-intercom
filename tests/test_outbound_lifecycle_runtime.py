@@ -103,10 +103,10 @@ class ControlledClient(SipCallClient):
 def start(runtime, client, endpoint="default", *, leg_id=""):
     registry = runtime.sip
     with registry.state_operation():
-        session = registry.upsert(client.dialog_ids.call_id, owner="ha_softphone", state="calling",
+        session = registry.upsert(client.dialog_ids.call_id, owner='browser_phone', state="calling",
             endpoint_id=endpoint, source_endpoint_id=endpoint, caller="Card", callee="Kitchen")
         registry.claim_endpoint(session.call_id, endpoint, role="source")
-        registry.observe_leg(session.call_id, f"browser:{endpoint}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        registry.observe_leg(session.call_id, f"browser:{endpoint}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id=endpoint, state="calling")
         sip_calls.attach_sip_client(registry, session.call_id, leg_id or client.dialog_ids.call_id, client,
             role="callee", state="calling", endpoint_id="native-peer")
@@ -128,7 +128,7 @@ async def admit_driver(runtime, session, client):
     driver = sip_calls.client_leg_for(runtime.sip, client).driver
     await driver.acquire_source()
     await driver.prepare_answer()
-    result = await driver.answer(connected_party="Kitchen", route_kind="ha_softphone")
+    result = await driver.answer(connected_party="Kitchen", route_kind='browser_phone')
     assert result.committed
     driver.activate_membership()
     return driver
@@ -362,7 +362,7 @@ async def test_answer_publication_follows_permanent_audio_admission(
     observed_outbound, monkeypatch, immediate_answer,
 ):
     """Neither immediate nor delayed 200 exposes an unowned browser stream."""
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from .native_document_test_inputs import until
 
     lab = observed_outbound
@@ -395,7 +395,7 @@ async def test_answer_publication_follows_permanent_audio_admission(
         session = lab.calls.control_session(lab.runtime.endpoints.require("browser").active_call_id)
         client = outgoing_client(lab, session)
         assert find_document_participant(session, "browser").state != "in_call"
-        assert _ha_softphone_state(lab.hass, "browser")["state"] != "in_call"
+        assert _account_state(lab.hass, "browser")["state"] != "in_call"
         assert not observations
         if not immediate_answer:
             assert tracking.done(), "A provisional result blocked on its final media admission"
@@ -404,7 +404,7 @@ async def test_answer_publication_follows_permanent_audio_admission(
         await until(lambda: session.state == "in_call")
         assert observations and all(audio is client.audio_media and transport is not None
             and not transport.is_closing() for audio, transport in observations)
-        assert _ha_softphone_state(lab.hass, "browser")["state"] == "in_call"
+        assert _account_state(lab.hass, "browser")["state"] == "in_call"
         assert sip_calls.client_leg_for(lab.calls, client).media.audio is client.audio_media
     finally:
         release.set()
@@ -599,7 +599,7 @@ async def test_ui_cache_cannot_allow_another_originate_or_block_current_connecte
     session = await originate(lab)
     client = outgoing_client(lab, session)
     control = session.control
-    runtime.softphones["browser"].update(call_id="obsolete-cache", state="idle")
+    runtime.browser_phone_states["browser"].update(call_id="obsolete-cache", state="idle")
     with pytest.raises(ServiceValidationError, match="already has"):
         await outbound_lifecycle.async_prepare_ha_outbound_call(hass, "browser")
     participant = find_document_participant(session, "browser")
@@ -609,9 +609,9 @@ async def test_ui_cache_cannot_allow_another_originate_or_block_current_connecte
     assert session.metadata["connected_party"] == "Current Peer"
     assert session.metadata["connected_uri"] == "sip:current@127.0.0.1"
     assert session.control is control and session.live
-    assert runtime.softphones["browser"]["call_id"] == session.call_id
-    assert runtime.softphones["browser"]["state"] == "in_call"
-    assert runtime.softphones["browser"]["last_sip_event"] == "UPDATE"
+    assert runtime.browser_phone_states["browser"]["call_id"] == session.call_id
+    assert runtime.browser_phone_states["browser"]["state"] == "in_call"
+    assert runtime.browser_phone_states["browser"]["last_sip_event"] == "UPDATE"
     assert participant.media_observation == MediaObservation("UPDATE", True, "retained-video-diagnosis", 7)
     runtime.sip.release_endpoint_claim(session.call_id, "browser")
     observed, committed = participant.media_observation, session.committed_state

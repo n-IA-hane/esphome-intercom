@@ -27,7 +27,7 @@ from custom_components.voip_stack.ha.configuration.const import (
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.ha.configuration.store import config_entry
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from .test_local_video_parking_ha import until, assert_color
 from .native_document_test_inputs import (register_documents, connect_pair, connect_video,
     ready_audio, exchange_pcm, drain_tasks)
@@ -218,7 +218,7 @@ async def test_public_card_dial_parking_slot_preserves_new_video_and_PCM(
     audio_documents = {}
     tasks, browsers = [], []
     receipt = {"endpoint_kind": endpoint_kind, "route_window": route_window}
-    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT, HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT, ACCOUNT_STATE_EVENT
     from custom_components.voip_stack.ha.automation.automation_routing import automation_event_type
     from .test_browser_logical_availability_ha import resources
 
@@ -231,7 +231,7 @@ async def test_public_card_dial_parking_slot_preserves_new_video_and_PCM(
 
     remove_calls = lab.hass.bus.async_listen(CALL_EVENT, on_call)
     remove_phones = lab.hass.bus.async_listen(
-        HA_SOFTPHONE_STATE_EVENT,
+        ACCOUNT_STATE_EVENT,
         lambda event: phone_events.append(deepcopy(event.data)),
     )
     detach = None
@@ -349,12 +349,12 @@ async def test_public_card_dial_parking_slot_preserves_new_video_and_PCM(
         audio_documents[("local-a", "owner-a-new")] = await ready_audio(lab, "local-a", "owner-a-new",
             tasks, call_id=call_id, command=command)
         await command
-        await until(lambda: all(_ha_softphone_state(lab.hass, name)["video_direction"] == direction
+        await until(lambda: all(_account_state(lab.hass, name)["video_direction"] == direction
             for name, direction in expected_directions.items()))
         receipt["call_events"] = call_events
         receipt["phone_events"] = phone_events
         receipt["after_native"] = {
-            name: _ha_softphone_state(lab.hass, name) for name in ("local-a", "local-b")
+            name: _account_state(lab.hass, name) for name in ("local-a", "local-b")
         }
         assert lab.calls.get_session(call_id) is session
         assert (find_document_participant(session, "local-b"), retained.driver,
@@ -437,8 +437,8 @@ async def test_public_card_dial_parking_slot_preserves_new_video_and_PCM(
         )
         await until(lambda: not lab.calls.sessions)
         assert all(
-            _ha_softphone_state(lab.hass, name)["state"] == "idle"
-            and not _ha_softphone_state(lab.hass, name)["video_active"]
+            _account_state(lab.hass, name)["state"] == "idle"
+            and not _account_state(lab.hass, name)["video_active"]
             for name in ("local-a", "local-b")
         )
         terminal = [

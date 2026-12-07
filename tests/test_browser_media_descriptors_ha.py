@@ -53,7 +53,7 @@ class VideoBrowser:
 
 async def test_two_browser_video_descriptors_keep_sockets_identity_and_consent(lab):
     call_id = "two-browser-media"
-    call = lab.calls.upsert(call_id, owner="ha_softphone", state="in_call",
+    call = lab.calls.upsert(call_id, owner='browser_phone', state="in_call",
         endpoint_id="target", source_endpoint_id="source", dest_endpoint_id="target",
         media_client_id="target-document", source_media_client_id="source-document")
     descriptors, peers, workers, browsers = {}, {}, {}, {}
@@ -63,7 +63,7 @@ async def test_two_browser_video_descriptors_keep_sockets_identity_and_consent(l
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=endpoint, name=endpoint,
             kind=EndpointKind.BROWSER, device_id=f"device-{endpoint}", availability="available"))
         lab.calls.claim_endpoint(call_id, endpoint, role="source" if endpoint == "source" else "destination")
-        lab.calls.observe_leg(call_id, f"browser:{endpoint}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+        lab.calls.observe_leg(call_id, f"browser:{endpoint}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
             endpoint_id=endpoint, state="in_call", generation=call.generation)
         assert find_document_participant(call, endpoint) is call.legs[f"browser:{endpoint}"]
         peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -114,7 +114,7 @@ async def test_video_uses_committed_transcoder_direction_and_hold(monkeypatch):
 def attach(phones, media, call_id="one", *, source="office", target="kitchen", source_role="caller"):
     calls = phones.calls
     session = calls.upsert(call_id, state="in_call", source_endpoint_id=source, dest_endpoint_id=target)
-    calls.observe_leg(call_id, call_id + "-source", kind=LegKind.BROWSER if source_role == "ha_softphone" else LegKind.SIP, role=source_role, state="in_call", endpoint_id=source,
+    calls.observe_leg(call_id, call_id + "-source", kind=LegKind.BROWSER if source_role == 'browser_phone' else LegKind.SIP, role=source_role, state="in_call", endpoint_id=source,
                       sip_call_id=call_id + "-source")
     calls.observe_leg(call_id, call_id + "-dest", kind=LegKind.SIP, role="callee", state="in_call", endpoint_id=target,
                       sip_call_id=call_id + "-dest")
@@ -207,7 +207,7 @@ async def test_multiple_calls_stay_distinct_and_unsupported_adapters_stay_unknow
     assert attributes["call_count"] == 2
     await phones.calls.request_termination(one.call_id, legacy_intent_from(TerminationIntent, "done"))
     await phones.calls.request_termination(two.call_id, legacy_intent_from(TerminationIntent, "done"))
-    browser = attach(phones, relay(), "browser", source_role="ha_softphone")
+    browser = attach(phones, relay(), "browser", source_role='browser_phone')
     state, attributes = diagnostics.account_media_processing(phones.runtime, "office", phone_states(hass)["office"]["calls"])
     assert state == "unknown"
     call = phone_states(hass)["office"]["calls"][0]

@@ -80,7 +80,7 @@ def _record_suite_call(tmp_path: Path, mode: str, *options: str) -> dict:
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
         "if sys.argv[1:] == ['scripts/pbx_test_scope.py']:\n"
-        "    print('tests/test_ha_softphone_backend_contract.py')\n"
+        "    print('tests/test_browser_phone_backend_contract.py')\n"
         "elif sys.argv[1:3] == ['-m', 'pytest']:\n"
         "    call = dict(arguments=sys.argv[3:], python=sys.argv[0], "
         "browser_python=os.environ.get('VOIP_BROWSER_PYTHON'))\n"

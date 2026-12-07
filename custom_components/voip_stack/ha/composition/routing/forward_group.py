@@ -315,7 +315,7 @@ class ForwardGroup:
                     route_kind=self.route_kind)
             for leg in {leg.endpoint_id: leg for leg in browser_legs}.values():
                 registry.observe_leg(session.call_id, f"browser:{leg.endpoint_id}",
-                    kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, state=CallState.RINGING,
+                    kind=LegKind.BROWSER, role='browser_phone', projects_account=True, state=CallState.RINGING,
                     endpoint_id=leg.endpoint_id, selection=leg.selection,
                     offer_peer_leg_id=self.operation.source.driver.leg_id,
                     generation=session.generation)

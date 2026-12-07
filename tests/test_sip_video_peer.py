@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "sip_video_peer.py"
-SOFTPHONE_MATRIX = ROOT / "tools" / "ha_softphone_matrix.py"
+SOFTPHONE_MATRIX = ROOT / "tools" / "browser_phone_matrix.py"
 
 
 def _load_tool():

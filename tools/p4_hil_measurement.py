@@ -118,7 +118,7 @@ class P4HilMeasurement:
         self.directory_before = await self.directory("pre")
 
     async def snapshot(self):
-        public = await self.ws.softphone_state()
+        public = await self.ws.account_state()
         diagnostics = await self.ha.diagnostics(self.args.ha_entry_id)
         runtime = diagnostics["data"]["runtime"]
         resources = runtime["resources"]

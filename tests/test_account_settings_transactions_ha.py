@@ -18,7 +18,7 @@ pytestmark = pytest.mark.ha
 
 async def account(lab, identity, username, extension, **settings):
     from custom_components.voip_stack.ha.configuration.phone_config import endpoint_from_subentry, phone_subentry_data
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_ha_softphone_store
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _async_load_browser_phone_store
 
     data = {"endpoint_id": identity, "kind": "sip_account", "name": username.title(),
             "username": username, "extension": extension,
@@ -27,7 +27,7 @@ async def account(lab, identity, username, extension, **settings):
                          unique_id="phone:" + identity, data={key:value for key,value in data.items() if key!='endpoint_id'})
     lab.hass.config_entries.async_add_subentry(lab.entry, sub)
     lab.runtime.endpoints.register(endpoint_from_subentry(lab.entry, sub))
-    await _async_load_ha_softphone_store(lab.hass, lab.entry, endpoint_id=identity,
+    await _async_load_browser_phone_store(lab.hass, lab.entry, endpoint_id=identity,
                                         endpoint_data=phone_subentry_data(sub))
     return sub
 
@@ -43,7 +43,7 @@ async def test_account_preferences_service_persists_and_requires_admin(phone_lab
     device = async_ensure_endpoint_device(lab.hass, lab.entry, lab.runtime.endpoints.require("201"), lab.runtime.endpoints)
     payload = {"device_id": device.id, "auto_answer": True}
     await _async_register_services(lab.hass)
-    assert not lab.hass.services.has_service("voip_stack", "set_ha_softphone_settings")
+    assert not lab.hass.services.has_service("voip_stack", "set_browser_phone_settings")
     user = await lab.hass.auth.async_create_user("Phone user")
     with pytest.raises(Unauthorized):
         await lab.hass.services.async_call(
@@ -86,10 +86,10 @@ async def test_camera_action_rejects_ambiguous_calls_before_changing_the_account
     registry = lab.runtime.sip
     sessions = []
     for label in ("original", "consultation"):
-        session = registry.upsert(label, state="in_call", owner="ha_softphone",
+        session = registry.upsert(label, state="in_call", owner='browser_phone',
             endpoint_id=phone.endpoint_id, source_endpoint_id=phone.endpoint_id)
         assert registry.claim_endpoint(label, phone.endpoint_id, role="source")
-        registry.observe_leg(label, "document-" + label, kind=LegKind.BROWSER, role="ha_softphone",
+        registry.observe_leg(label, "document-" + label, kind=LegKind.BROWSER, role='browser_phone',
             projects_account=True, endpoint_id=phone.endpoint_id, state="in_call")
         leg = session.legs["document-" + label]
         leg.media_client_id = "same-account-browser-" + label
@@ -137,13 +137,13 @@ async def test_rejected_account_setting_keeps_saved_runtime_and_client_state(pho
     first = await account(lab, "201", "201", "201")
     await account(lab, "202", "202", "202")
     before = deepcopy(dict(first.data))
-    projection = deepcopy(lab.runtime.softphones["201"])
+    projection = deepcopy(lab.runtime.browser_phone_states["201"])
     endpoint = lab.runtime.endpoints.require("201")
     with pytest.raises(ValueError):
         await async_set_account_settings(lab.hass, endpoint_id=endpoint.endpoint_id, **{field: "202"})
     assert dict(first.data) == before
     assert lab.runtime.endpoints.require("201") == endpoint
-    assert lab.runtime.softphones["201"] == projection
+    assert lab.runtime.browser_phone_states["201"] == projection
     rebuilt = EndpointRegistry()
     for sub in lab.entry.subentries.values():
         rebuilt.register(endpoint_from_subentry(lab.entry, sub))
@@ -171,7 +171,7 @@ async def test_preference_patch_preserves_native_edit_while_listener_waits(phone
         for _ in range(4):
             await asyncio.sleep(0)
         assert not listener.done()
-        assert lab.runtime.softphones["201"]["extension"] == "201"
+        assert lab.runtime.browser_phone_states["201"]["extension"] == "201"
         kind = {"auto_answer": PhoneEndpointAutoAnswerSwitch, "dnd": PhoneEndpointDndSwitch}[preference]
         switch = kind(lab.hass, lab.runtime.endpoints.require("201"), lab.runtime.endpoints)
         switch.hass = lab.hass
@@ -471,11 +471,11 @@ async def test_configured_settings_use_the_canonical_entry_before_projection_boo
     sub = _add_phone_subentry(lab.hass, lab.entry, title="Desk", data={"endpoint_id": "desk",
         "kind": "sip_account", "name": "Desk", "username": "desk", "password": "fixture-kept-password"})
     sync_registry_from_entry(lab.hass, lab.entry)
-    assert "desk" not in lab.runtime.softphones
+    assert "desk" not in lab.runtime.browser_phone_states
     await async_set_account_settings(lab.hass, endpoint_id="desk", auto_answer=True)
     assert sub.data["auto_answer"] is True
     assert sub.data["password"] == "fixture-kept-password"
-    assert lab.runtime.softphones["desk"]["auto_answer"] is True
+    assert lab.runtime.browser_phone_states["desk"]["auto_answer"] is True
 
 
 async def test_unconfigured_settings_have_a_service_error_and_create_no_hidden_configuration(phone_lab):
@@ -489,4 +489,4 @@ async def test_unconfigured_settings_have_a_service_error_and_create_no_hidden_c
     with pytest.raises(ServiceValidationError, match="configured"):
         await async_set_account_settings(lab.hass, endpoint_id="retired", auto_answer=True)
     assert not lab.entry.subentries
-    assert "retired" not in lab.runtime.softphones
+    assert "retired" not in lab.runtime.browser_phone_states

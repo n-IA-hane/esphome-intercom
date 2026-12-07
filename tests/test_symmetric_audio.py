@@ -167,7 +167,7 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
     session = media_owners.registry.upsert("browser", state="in_call", owner="bridge")
     browser = _load_intercom_module("drivers.ws.frame_audio_port").FrameAudioPort(
         input_format=mixer_room.CONFERENCE_FORMAT, output_format=mixer_room.CONFERENCE_FORMAT)
-    participant = media_owners.registry.add_leg("browser", "browser:phone", kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+    participant = media_owners.registry.add_leg("browser", "browser:phone", kind=LegKind.BROWSER, role='browser_phone', state="in_call")
     bind_document_audio(participant, browser)
     other = mixer_room.ConferenceLeg("browser", "Browser", "local", media=browser,
         control=session.control)

@@ -99,7 +99,7 @@ await import(pathToFileURL(POPUP));
 await turn();await turn();
 const presenter=globalThis.__voipStackPopup;
 assert.ok(presenter?.isConnected,'The initial presenter must be connected');
-const relevant=()=>streams.filter(s=>s.request.type==='voip_stack/subscribe_ha_softphone_state');
+const relevant=()=>streams.filter(s=>s.request.type==='voip_stack/subscribe_account_state');
 const contacts=()=>streams.filter(s=>s.request.type==='voip_stack/subscribe_browser_terminal'&&s.active);
 assert.equal(relevant().filter(s=>s.active).length,1,'Saved association must receive calls');
 assert.equal(contacts().length,1,'The live document contributes one account contact');

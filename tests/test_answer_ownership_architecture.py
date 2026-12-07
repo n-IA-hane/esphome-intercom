@@ -11,7 +11,7 @@ APPLICATION_MODULES = (
     "ha/composition/routing/call_forwarder.py",
     "ha/composition/routing/forward_operation.py",
     "ha/composition/routing/forward_group.py",
-    "ha/services/softphone_answer.py",
+    "ha/services/browser_answer.py",
     "ha/sip/plan_execution.py",
     "pbx/bridge/connection.py",
     "pbx/application.py",

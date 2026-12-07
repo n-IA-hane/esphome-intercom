@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fast SIP/PBX behavior matrix for group calls and HA softphone state."""
+"""Fast SIP/PBX behavior matrix for group calls and Browser phone state."""
 
 from __future__ import annotations
 
@@ -233,7 +233,7 @@ def _admit_browser_participants(hass, registry, call_id, *endpoint_ids):
             hass.runtime.endpoints.register(phone_type(
                 endpoint_id=endpoint_id, name=endpoint_id.title(), kind="browser"))
             registry.claim_endpoint(call_id, endpoint_id, role="callee")
-            registry.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+            registry.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
                 endpoint_id=endpoint_id, state="ringing")
 
 
@@ -279,7 +279,7 @@ class GroupCallMatrixTest(unittest.TestCase):
 
         self.assertEqual(future.result().action, "default")
         self.assertFalse(registry.get_session("default-route").endpoint_claims)
-        self.assertFalse(hass.runtime.softphones)
+        self.assertFalse(hass.runtime.browser_phone_states)
 
     def test_debug_snapshot_exposes_cleanup_ownership_only_when_enabled(self) -> None:
         hass = _FakeHass()
@@ -308,12 +308,12 @@ class GroupCallMatrixTest(unittest.TestCase):
         }
         hass.runtime.media.transcoders = {1: (types.SimpleNamespace(call_id="transcoded-call"), None)}
 
-        normal = browser_phone_projection._ha_softphone_state(hass, "default")
+        normal = browser_phone_projection._account_state(hass, "default")
         self.assertFalse(normal["debug_mode"])
         self.assertEqual(normal["media_debug"], {})
 
         with patch.object(browser_phone_projection, "current_debug_mode", return_value=True):
-            debug = browser_phone_projection._ha_softphone_state(hass, "default")
+            debug = browser_phone_projection._account_state(hass, "default")
 
         self.assertTrue(debug["debug_mode"])
         self.assertEqual(debug["media_debug"]["audio_ws_owner_call_ids"], ["audio-call"])
@@ -328,7 +328,7 @@ class GroupCallMatrixTest(unittest.TestCase):
         )
         hass.runtime.media.transcoders = {1: (types.SimpleNamespace(call_id="foreign-transcoded-call"), None)}
         with patch.object(browser_phone_projection, "current_debug_mode", return_value=True):
-            foreign_transcoder = browser_phone_projection._ha_softphone_state(hass, "default")
+            foreign_transcoder = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(foreign_transcoder["media_debug"]["video_transcoder_call_ids"], [])
         self.assertEqual(foreign_transcoder["media_debug"]["audio_ws_owner_call_ids"], ["audio-call"])
         self.assertEqual(foreign_transcoder["media_debug"]["video_ws_owner_call_ids"], ["video-call"])
@@ -366,7 +366,7 @@ class GroupCallMatrixTest(unittest.TestCase):
 
     def test_video_degradation_is_explicit_and_can_recover(self) -> None:
         hass = _FakeHass()
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.RINGING.value,
             endpoint_id="default",
@@ -376,12 +376,12 @@ class GroupCallMatrixTest(unittest.TestCase):
             callee="Casa",
             video_offered=True,
         )
-        offered = browser_phone_projection._ha_softphone_state(hass, "default")
+        offered = browser_phone_projection._account_state(hass, "default")
         self.assertTrue(offered["video_requested"])
         self.assertFalse(offered["video_negotiated"])
         self.assertEqual(offered["video_status"], "offered")
 
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
@@ -394,14 +394,14 @@ class GroupCallMatrixTest(unittest.TestCase):
             video_status="degraded",
             video_failure_reason="local_video_resources_unavailable",
         )
-        degraded = browser_phone_projection._ha_softphone_state(hass, "default")
+        degraded = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(degraded["video_status"], "degraded")
         self.assertEqual(
             degraded["video_failure_reason"],
             "local_video_resources_unavailable",
         )
 
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
@@ -414,7 +414,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             video_status="active",
             video_failure_reason="",
         )
-        recovered = browser_phone_projection._ha_softphone_state(hass, "default")
+        recovered = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(recovered["video_status"], "active")
         self.assertEqual(recovered["video_failure_reason"], "")
 
@@ -565,11 +565,11 @@ class GroupCallMatrixTest(unittest.TestCase):
             )
             self.assertFalse(future.done())
             self.assertEqual(
-                hass.runtime.softphones["kitchen"]["state"],
+                hass.runtime.browser_phone_states["kitchen"]["state"],
                 "idle",
             )
             self.assertEqual(
-                hass.runtime.softphones["kitchen"][
+                hass.runtime.browser_phone_states["kitchen"][
                     "terminal_reason"
                 ],
                 "declined",
@@ -641,7 +641,7 @@ class GroupCallMatrixTest(unittest.TestCase):
 
         self.assertEqual(registry.get_session("group-call").state, "ringing")
         self.assertEqual(future.result().endpoint_id, "test")
-        self.assertEqual(hass.runtime.softphones["test"]["state"], "ringing")
+        self.assertEqual(hass.runtime.browser_phone_states["test"]["state"], "ringing")
         self.assertFalse(any(event.get("state") == "in_call" for _, event in hass.bus.events))
 
     def test_losing_group_participant_publishes_only_its_committed_outcome(self) -> None:
@@ -662,8 +662,8 @@ class GroupCallMatrixTest(unittest.TestCase):
                     registry, legs, dial=dial,
                     call_id=session.call_id,   state="cancelled",
                     reason=causes.TerminalReason.CANCELLED,  keep_endpoint_id="hall")
-                self.assertEqual(hass.runtime.softphones["kitchen"]["terminal_reason"], "cancelled")
-                self.assertEqual(hass.runtime.softphones["hall"]["state"], "ringing")
+                self.assertEqual(hass.runtime.browser_phone_states["kitchen"]["terminal_reason"], "cancelled")
+                self.assertEqual(hass.runtime.browser_phone_states["hall"]["state"], "ringing")
                 self.assertEqual(set(registry.get_session("settle-call").endpoint_claims), {"hall"})
                 self.assertEqual([
                     event["terminal_reason"] for event_type, event in hass.bus.events
@@ -680,7 +680,7 @@ class GroupCallMatrixTest(unittest.TestCase):
         registry = websocket_api.call_registry(hass)
         context = types.SimpleNamespace(user_id="user-a", id="context-a")
         with registry.state_operation():
-            registry.upsert("call-1", state="calling", owner="ha_softphone")
+            registry.upsert("call-1", state="calling", owner='browser_phone')
             registry.bind_controller("call-1", context=context)
 
         call_events.fire_call_event(
@@ -688,7 +688,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             {"call_id": "call-1", "state": "calling", "direction": "outgoing"},
             "session",
         )
-        browser_phone_runtime._publish_ha_softphone_state(
+        browser_phone_runtime._publish_account_state(
             hass,
             {"call_id": "call-1", "state": "calling"},
             endpoint_id="default",
@@ -927,13 +927,13 @@ class GroupCallMatrixTest(unittest.TestCase):
                 if sip_uri:
                     self.assertEqual(decision.sip_uri, sip_uri)
 
-    def test_ha_softphone_state_can_show_ring_group_winner_without_losing_dialed_target(self) -> None:
+    def test_account_state_can_show_ring_group_winner_without_losing_dialed_target(self) -> None:
         hass = _FakeHass()
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
-            session_device_id=const.HA_SOFTPHONE_DEVICE_ID,
+            session_device_id=const.LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
             caller="Casa",
             callee="RG Casa",
             peer_name="Spotpear",
@@ -946,7 +946,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             last_sip_event="SIP_RESPONSE",
             sip_status_code=200,
         )
-        state = browser_phone_projection._ha_softphone_state(hass, "default")
+        state = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(state["callee"], "RG Casa")
         self.assertEqual(state["peer_name"], "Spotpear")
         self.assertEqual(state["dialed_target"], "RG Casa")
@@ -954,25 +954,25 @@ class GroupCallMatrixTest(unittest.TestCase):
         self.assertEqual(state["answered_by"], "Spotpear")
         self.assertEqual(state["contact"], "Spotpear")
 
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IDLE.value,
             endpoint_id="default",
             reason="local_hangup",
         )
-        idle = browser_phone_projection._ha_softphone_state(hass, "default")
+        idle = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(idle["state"], observations.CallState.IDLE.value)
         self.assertEqual(idle["dialed_target"], "RG Casa")
         self.assertEqual(idle["connected_party"], "")
         self.assertEqual(idle["answered_by"], "")
 
-    def test_ha_softphone_state_prefers_connected_party_over_group_peer_in_call(self) -> None:
+    def test_account_state_prefers_connected_party_over_group_peer_in_call(self) -> None:
         hass = _FakeHass()
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
-            session_device_id=const.HA_SOFTPHONE_DEVICE_ID,
+            session_device_id=const.LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
             caller="Casa",
             callee="RG Casa",
             peer_name="RG Casa",
@@ -985,7 +985,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             last_sip_event="SIP_RESPONSE",
             sip_status_code=200,
         )
-        state = browser_phone_projection._ha_softphone_state(hass, "default")
+        state = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(state["callee"], "RG Casa")
         self.assertEqual(state["peer_name"], "Waveshare S3 Audio")
         self.assertEqual(state["dialed_target"], "RG Casa")
@@ -993,11 +993,11 @@ class GroupCallMatrixTest(unittest.TestCase):
 
     def test_incoming_forward_keeps_remote_caller_as_card_peer(self) -> None:
         hass = _FakeHass()
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
-            session_device_id=const.HA_SOFTPHONE_DEVICE_ID,
+            session_device_id=const.LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
             caller="n-IA-hane",
             callee="Waveshare P4 Touch",
             peer_name="Waveshare P4 Touch",
@@ -1010,30 +1010,30 @@ class GroupCallMatrixTest(unittest.TestCase):
             sip_status_code=200,
         )
 
-        state = browser_phone_projection._ha_softphone_state(hass, "default")
+        state = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(state["caller"], "n-IA-hane")
         self.assertEqual(state["peer_name"], "n-IA-hane")
         self.assertEqual(state["contact"], "n-IA-hane")
         self.assertEqual(state["connected_party"], "Waveshare P4 Touch")
 
-    def test_ha_softphone_terminal_state_preserves_incoming_dialed_extension(self) -> None:
+    def test_browser_phone_terminal_state_preserves_incoming_dialed_extension(self) -> None:
         hass = _FakeHass()
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.RINGING.value,
             endpoint_id="default",
-            session_device_id=const.HA_SOFTPHONE_DEVICE_ID,
+            session_device_id=const.LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
             caller="Waveshare S3 Audio",
             callee="666",
             peer_name="Waveshare S3 Audio",
             direction="incoming",
             call_id="ws3-666",
         )
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
-            session_device_id=const.HA_SOFTPHONE_DEVICE_ID,
+            session_device_id=const.LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
             caller="Waveshare S3 Audio",
             callee="666",
             peer_name="Waveshare S3 Audio",
@@ -1041,11 +1041,11 @@ class GroupCallMatrixTest(unittest.TestCase):
             call_id="ws3-666",
             dialed_target="666",
         )
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IDLE.value,
             endpoint_id="default",
-            session_device_id=const.HA_SOFTPHONE_DEVICE_ID,
+            session_device_id=const.LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
             caller="Waveshare S3 Audio",
             callee="666",
             peer_name="Waveshare S3 Audio",
@@ -1053,7 +1053,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             call_id="ws3-666",
             reason="local_hangup",
         )
-        idle = browser_phone_projection._ha_softphone_state(hass, "default")
+        idle = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(idle["peer_name"], "Waveshare S3 Audio")
         self.assertEqual(idle["dialed_target"], "666")
         self.assertEqual(idle["terminal_reason"], "local_hangup")
@@ -1064,9 +1064,9 @@ class GroupCallMatrixTest(unittest.TestCase):
         session = registry.upsert(
             "finished-call",
             state=observations.CallState.IN_CALL.value,
-            owner="ha_softphone",
+            owner='browser_phone',
         )
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IN_CALL.value,
             endpoint_id="default",
@@ -1081,7 +1081,7 @@ class GroupCallMatrixTest(unittest.TestCase):
                 intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"),
             )
         )
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IDLE.value,
             endpoint_id="default",
@@ -1101,14 +1101,14 @@ class GroupCallMatrixTest(unittest.TestCase):
             )
         )
 
-        state = browser_phone_projection._ha_softphone_state(hass, "default")
+        state = browser_phone_projection._account_state(hass, "default")
         self.assertEqual(state["state"], observations.CallState.IDLE.value)
         self.assertEqual(state["call_id"], "finished-call")
         self.assertEqual(state["terminal_reason"], "remote_hangup")
 
     def test_new_call_replaces_orphaned_ringing_projection(self) -> None:
         hass = _FakeHass()
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.RINGING.value,
             call_id="orphaned-call",
@@ -1116,7 +1116,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             direction="incoming",
         )
 
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.RINGING.value,
             call_id="current-call",
@@ -1124,7 +1124,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             direction="incoming",
         )
 
-        state = browser_phone_projection._ha_softphone_state(hass, "test")
+        state = browser_phone_projection._account_state(hass, "test")
         self.assertEqual(state["state"], observations.CallState.RINGING.value)
         self.assertEqual(state["call_id"], "current-call")
 
@@ -1140,13 +1140,13 @@ class GroupCallMatrixTest(unittest.TestCase):
         live = registry.upsert(
             "live-call",
             state=observations.CallState.RINGING.value,
-            owner="ha_softphone",
+            owner='browser_phone',
         )
-        registry.claim_endpoint("live-call", "test", role="ha_softphone")
+        registry.claim_endpoint("live-call", "test", role='browser_phone')
         competing = registry.upsert(
             "competing-call",
             state=observations.CallState.RINGING.value,
-            owner="ha_softphone",
+            owner='browser_phone',
         )
         self.assertTrue(
             call_projection.publish_phone_projection(hass, live, "test")
@@ -1156,7 +1156,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             call_projection.publish_phone_projection(hass, competing, "test")
         )
 
-        state = browser_phone_projection._ha_softphone_state(hass, "test")
+        state = browser_phone_projection._account_state(hass, "test")
         self.assertEqual(state["call_id"], "live-call")
 
     def test_softphone_sink_never_changes_endpoint_ownership(self) -> None:
@@ -1168,10 +1168,10 @@ class GroupCallMatrixTest(unittest.TestCase):
             kind="browser",
         )
         hass.runtime.endpoints.register(endpoint)
-        registry.upsert("owner-call", state="ringing", owner="ha_softphone")
-        registry.claim_endpoint("owner-call", "test", role="ha_softphone")
+        registry.upsert("owner-call", state="ringing", owner='browser_phone')
+        registry.claim_endpoint("owner-call", "test", role='browser_phone')
 
-        browser_phone_runtime._set_ha_softphone_call_state(
+        browser_phone_runtime._set_browser_phone_call_state(
             hass,
             observations.CallState.IDLE.value,
             call_id="competing-view",

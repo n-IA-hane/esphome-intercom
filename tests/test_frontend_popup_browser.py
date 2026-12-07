@@ -17,14 +17,14 @@ BOOTSTRAP = """async () => {
           window.AudioContext=class extends Context {constructor(...args){super(...args);contexts++;}};
           navigator.mediaDevices={enumerateDevices:async()=>[],addEventListener(){},
             getUserMedia:async()=>{mics++;throw Error('No media requested by this presentation test');}};
-          window.phone={softphone:true,device_id:'desk-device',endpoint_id:'browser:desk',name:'Desk',capabilities:['audio','video']};
+          window.phone={browser_client:true,device_id:'desk-device',endpoint_id:'browser:desk',name:'Desk',capabilities:['audio','video']};
           window.current={state:'idle',call_id:'',device_id:phone.device_id,endpoint_id:phone.endpoint_id,
             enabled:true,available:true,sequence:1,revision:1,capabilities:['audio','video']};
           const connection=new EventTarget();
           connection.subscribeMessage=async(callback,request)=>{
             const record={callback,request,active:true};streams.push(record);
             if(request.type==='voip_stack/subscribe_browser_terminal')queueMicrotask(()=>callback({endpoint_id:request.endpoint_id||phone.endpoint_id,renew_after:60}));
-            if(request.type==='voip_stack/subscribe_ha_softphone_state')queueMicrotask(()=>callback(current));
+            if(request.type==='voip_stack/subscribe_account_state')queueMicrotask(()=>callback(current));
             if(request.type==='voip_stack/subscribe_phone_states')queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[]}));
             return()=>{record.active=false;};
           };
@@ -33,7 +33,7 @@ BOOTSTRAP = """async () => {
             if(request.type==='voip_stack/set_ha_popup_binding'){bindingRequests.push(request);return popupBindings[request.binding_id]={...request};}
             if(request.type==='voip_stack/renew_browser_terminal')return {endpoint_ids:[phone.endpoint_id],renew_after:60};
             if(request.type==='voip_stack/list_devices')return {devices:[phone],entity_ids:{}};
-            if(request.type==='voip_stack/ha_softphone_state')return current;
+            if(request.type==='voip_stack/account_state')return current;
             throw Error('Unexpected WS request '+request.type);
           };
           window.hass={connection,user:{id:'ordinary-user',is_admin:true},language:'en',states:{},
@@ -42,7 +42,7 @@ BOOTSTRAP = """async () => {
             callService:async(domain,service,data)=>{services.push({domain,service,data});}};
           window.push=patch=>{
             current={...current,...patch,sequence:current.sequence+1,revision:current.revision+1};
-            for(const item of [...streams])if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
+            for(const item of [...streams])if(item.active&&item.request.type==='voip_stack/subscribe_account_state')item.callback(current);
           };
           class HA extends HTMLElement {
             constructor(){super();this.attachShadow({mode:'open'});this.consumers=[];this.updateComplete=Promise.resolve();
@@ -190,7 +190,7 @@ def setup_camera_sender(page, request):
       paint();const timer=setInterval(paint,40);
       const capture=async options=>{
         if(!options.video||options.audio!==false)throw Error('Unexpected microphone acquisition');
-        const snapshot=engine.softphoneStateFor({endpoint_id:engine.endpointId});
+        const snapshot=engine.accountStateFor({endpoint_id:engine.endpointId});
         cameraCaptureFacts.push({call_id:engine.callId,generation:snapshot?.generation,
           audio_ready:cameraAudioReady.includes(engine.callId),audio_running:engine._audioSession.audioContext?.state==='running',
           authorized:engine.documentMediaAuthorized(engine.callId,engine.endpointId),
@@ -305,13 +305,13 @@ def enable(page):
     page.locator("voip-stack-popup-settings select").select_option("desk-device")
     page.get_by_label("Receive call popups on this device").check()
     page.get_by_role("button", name="Save", exact=True).click()
-    page.wait_for_function("streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state')")
+    page.wait_for_function("streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state')")
 
 
 def incoming(page, call_id="incoming-A"):
     page.evaluate("call=>push({state:'ringing',call_id:call,direction:'incoming',caller:'Front door'})", call_id)
     page.wait_for_function("!!__voipStackPopup.dialog?._dialog.open")
-    page.wait_for_function("!!__voipStackPopup.dialog?._phone?._softphoneSnapshot?.call_id")
+    page.wait_for_function("!!__voipStackPopup.dialog?._phone?._accountSnapshot?.call_id")
 
 
 @pytest.mark.parametrize("saved", [False, True])
@@ -394,8 +394,8 @@ def test_popup_subscription_survives_ha_loading_render(popup_page, return_from_m
     }""", return_from_modal)
     page.wait_for_function("__voipStackPopup.isConnected")
     assert page.evaluate("presenterBefore===__voipStackPopup")
-    assert page.evaluate("streams.filter(s=>s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
-    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.request.type==='voip_stack/subscribe_account_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length") == 1
     incoming(page, "first-call-after-loading")
 
 
@@ -417,10 +417,10 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
     page.evaluate("""async () => {
       await import('/voip-stack-card.js');
       window.card=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});
       document.body.append(card);root.provideHass(card);
     }""")
-    page.wait_for_function("card._softphoneSnapshot?.endpoint_id==='sip:tecnodata'")
+    page.wait_for_function("card._accountSnapshot?.endpoint_id==='sip:tecnodata'")
     page.evaluate("""() => {
       push({state:'ringing',call_id:'application-source',direction:'outgoing',role:'caller',
         owner:'automation',caller:'Tecnodata',callee:'Annunci ufficio',peer_name:'Annunci ufficio',
@@ -454,7 +454,7 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
     # Connecting the caller to an application must not manufacture a
     # minimized incoming popup beside its already-visible calling card.
     page.evaluate("push({state:'in_call',connected_at:Date.now()/1000})")
-    page.wait_for_function("card._softphoneSnapshot.state==='in_call'")
+    page.wait_for_function("card._accountSnapshot.state==='in_call'")
     expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_hidden()
     assert page.evaluate("!!__voipStackPopup.dialog?._dialog.open") is False
     page.get_by_role("button", name="Options", exact=True).click()
@@ -477,7 +477,7 @@ def test_application_caller_cannot_answer_or_ring_and_next_incoming_remains_answ
       window.prepares=[];
       __voipStackEngine.prepareAudioCall=async options=>{prepares.push(options.needsMicrophone);};
       push({state:'ringing',call_id:'genuine-incoming',direction:'incoming',role:'callee',
-        owner:'ha_softphone',caller:'Front door',callee:'Tecnodata',peer_name:'Front door',
+        owner: 'browser_phone',caller:'Front door',callee:'Tecnodata',peer_name:'Front door',
         can_answer:true,auto_answer:false,audio_direction:direction});
     }""", audio_direction)
     page.wait_for_function("!!__voipStackPopup.dialog?._dialog.open")
@@ -519,7 +519,7 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
       window.dashboard=document.createElement('voip-stack-dashboard-card');
       dashboard.setConfig({device_id:phone.device_id});document.body.append(dashboard);root.provideHass(dashboard);
     }""")
-    page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.endpoint_id==='sip:tecnodata'&&dashboard._store.ready")
+    page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id==='sip:tecnodata'&&dashboard._store.ready")
     page.evaluate("""() => {
       push({state:'ringing',call_id:'application-source',direction:'outgoing',role:'caller',owner:'automation',
         caller:'Tecnodata',callee:'Annunci ufficio',peer_name:'Annunci ufficio',can_answer:false,auto_answer:true});
@@ -542,7 +542,7 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
     assert page.evaluate("services") == []
     assert page.evaluate("__voipStackEngine._ringtoneRequests.size") == 0
     page.evaluate("""() => {
-      push({state:'ringing',call_id:'genuine-incoming',direction:'incoming',role:'callee',owner:'ha_softphone',
+      push({state:'ringing',call_id:'genuine-incoming',direction:'incoming',role:'callee',owner: 'browser_phone',
         caller:'Customer',callee:'Tecnodata',peer_name:'Customer',can_answer:true,auto_answer:false});
       pushOwner({state:'ringing',calls:[{id:'genuine-incoming',state:'early',direction:'incoming',
         peer_name:'Customer',generation:2}]});
@@ -611,10 +611,10 @@ def test_standalone_esp_mirror_observes_queue_states_without_another_card(popup_
       visible:!mirror._els.queueStates.hidden,
       cards:root.shadowRoot.querySelectorAll('voip-stack-card').length,
       popup:__voipStackPopup.receivingPopups,
-      softphoneStreams:streams.filter(s=>s.request.type==='voip_stack/subscribe_ha_softphone_state').length
+      accountStreams:streams.filter(s=>s.request.type==='voip_stack/subscribe_account_state').length
     })""")
     assert witness == {"active": 1, "states": ["available", "paused", "logged_out"],
-        "visible": True, "cards": 1, "popup": False, "softphoneStreams": 0}
+        "visible": True, "cards": 1, "popup": False, "accountStreams": 0}
     card.get_by_role("combobox", name="First queue", exact=True).select_option("logged_out")
     page.wait_for_function("services.some(s=>s.service==='set_queue_agent_state')")
     assert page.evaluate("services") == [{"domain": "voip_stack", "service": "set_queue_agent_state",
@@ -638,19 +638,19 @@ def test_cards_share_initial_stream_and_read_only_controls_do_not_open_media(pop
       window.bootstrapReads=0;
       const original=hass.callWS;
       hass.callWS=request=>{
-        if(request.type==='voip_stack/ha_softphone_state'&&!request.media_client_id){bootstrapReads++;throw Error('Redundant initial GET');}
+        if(request.type==='voip_stack/account_state'&&!request.media_client_id){bootstrapReads++;throw Error('Redundant initial GET');}
         return original(request);
       };
       await import('/voip-stack-card.js');
       window.cards=[0,1].map(()=>{
         const card=document.createElement('voip-stack-card');
-        card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+        card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
         root.shadowRoot.append(card);return card;
       });
     }""")
-    page.wait_for_function("cards.every(card=>card._softphoneSnapshot?.state==='idle')")
+    page.wait_for_function("cards.every(card=>card._accountSnapshot?.state==='idle')")
     assert page.evaluate("bootstrapReads") == 0
-    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length") == 1
     page.evaluate("push({state:'ringing',direction:'incoming',call_id:'readonly-A',can_control:false,auto_answer:true})")
     page.wait_for_function("cards.every(card=>card._els.answerBtn.disabled&&card._els.declineBtn.disabled)")
     page.evaluate("async()=>{await cards[0]._answer();await cards[0]._tryAutoAnswer();}")
@@ -665,14 +665,14 @@ def test_card_setting_request_contains_only_the_changed_fields(popup_page):
     page.evaluate("""async()=>{
       await import('/voip-stack-card.js');
       const card=window.settingCard=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
       root.shadowRoot.append(card);
     }""")
-    page.wait_for_function("settingCard._softphoneSnapshot?.state==='idle'")
+    page.wait_for_function("settingCard._accountSnapshot?.state==='idle'")
     page.evaluate("""async()=>{
-      settingCard._softphoneExtension='stale-extension';
-      settingCard._softphoneGroups={ring_group:'stale-group',conference_group:'conference',conference_ring:false};
-      await settingCard._setHaSoftphoneSettings({conference_ring:true});
+      settingCard._accountExtension='stale-extension';
+      settingCard._accountGroups={ring_group:'stale-group',conference_group:'conference',conference_ring:false};
+      await settingCard._setAccountSettings({conference_ring:true});
     }""")
     settings = page.evaluate("services.filter(s=>s.service==='set_account_settings')")
     assert len(settings) == 1
@@ -703,9 +703,9 @@ def test_changed_popup_account_resolves_after_previous_request_finishes(popup_pa
       finishFirstBinding(null);
     }""")
     page.wait_for_function("""__voipStackPopup.phone?.endpoint_id===secondPhone.endpoint_id &&
-      streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state'&&s.request.device_id===secondPhone.device_id)""")
+      streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state'&&s.request.device_id===secondPhone.device_id)""")
     assert page.evaluate("JSON.parse(localStorage.getItem('voip_stack_popup_phone')).endpoint_id") == "sip:second"
-    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length") == 1
     assert page.evaluate("mics") == 0
 
 
@@ -730,35 +730,35 @@ def test_shared_phone_terminal_resyncs_passive_browser_without_reload(popup_page
           connection.subscribeMessage=async(callback,request)=>{
             const item={callback,request,active:true};streams.push(item);
             if(request.type==='voip_stack/subscribe_browser_terminal')queueMicrotask(()=>callback({endpoint_id:request.endpoint_id||phone.endpoint_id,renew_after:60}));
-            if(request.type==='voip_stack/subscribe_ha_softphone_state')queueMicrotask(()=>callback(current));
+            if(request.type==='voip_stack/subscribe_account_state')queueMicrotask(()=>callback(current));
             if(request.type==='voip_stack/subscribe_phone_states')queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[]}));
             return()=>{item.active=false;};
           };
           const query=connection.sendMessagePromise;
           connection.sendMessagePromise=async request=>{
-            if(request.type==='voip_stack/ha_softphone_state'&&request.media_client_id)
+            if(request.type==='voip_stack/account_state'&&request.media_client_id)
               return {...current,media_owner:'other'};
             return query(request);
           };
           await import('/voip-stack-card.js');
           const card=window.card=document.createElement('voip-stack-card');
-          card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+          card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
           root.shadowRoot.append(card);
         }""")
-        page.wait_for_function("card._softphoneSnapshot?.state==='idle'")
+        page.wait_for_function("card._accountSnapshot?.state==='idle'")
         page.evaluate("push({state:'in_call',call_id:'shared-A',send_video:true,video_active:true})")
-        page.wait_for_function("card._softphoneSnapshot.state==='in_call'")
+        page.wait_for_function("card._accountSnapshot.state==='in_call'")
     second.evaluate("hass.connection.dispatchEvent(new Event('disconnected'))")
     first.evaluate("push({state:'idle',call_id:'shared-A',terminal_reason:'local_hangup'})")
-    first.wait_for_function("card._softphoneSnapshot.state==='idle'")
+    first.wait_for_function("card._accountSnapshot.state==='idle'")
     second.evaluate("current={...current,state:'idle',call_id:'shared-A',terminal_reason:'local_hangup',revision:99}")
-    assert second.evaluate("card._softphoneSnapshot.state") == 'in_call'
+    assert second.evaluate("card._accountSnapshot.state") == 'in_call'
     second.evaluate("hass.connection.dispatchEvent(new Event('ready'))")
-    second.wait_for_function("card._softphoneSnapshot.state==='idle'")
+    second.wait_for_function("card._accountSnapshot.state==='idle'")
     assert 'In Call' not in second.evaluate("card._els.statusText.textContent")
     # HA restart may lose last-terminal history while retaining device identity.
     second.evaluate("push({state:'in_call',call_id:'shared-B'});hass.connection.dispatchEvent(new Event('disconnected'));current={...current,state:'idle',call_id:'',sequence:0,revision:0};hass.connection.dispatchEvent(new Event('ready'))")
-    second.wait_for_function("card._softphoneSnapshot.state==='idle'&&card._softphoneSnapshot.call_id===''")
+    second.wait_for_function("card._accountSnapshot.state==='idle'&&card._accountSnapshot.call_id===''")
     for page in (first, second):
         assert page.evaluate('mics') == 0
         assert page.evaluate('services') == []
@@ -784,7 +784,7 @@ def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsu
         page.evaluate("""async()=>{
           await import('/voip-stack-card.js');
           const card=window.cameraCard=document.createElement('voip-stack-card');
-          card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+          card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
           root.shadowRoot.append(card);
         }""")
     page.evaluate("""automatic=>push({state:'ringing',direction:'incoming',call_id:'camera-A',generation:7,dial_id:3,
@@ -877,9 +877,9 @@ def setup_mailbox(page, outcome='success'):
         return true;
       };
       const card=window.mailboxCard=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;root.shadowRoot.append(card);
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;root.shadowRoot.append(card);
     }""", outcome)
-    page.wait_for_function("mailboxCard._softphoneSnapshot?.voicemail?.total===1")
+    page.wait_for_function("mailboxCard._accountSnapshot?.voicemail?.total===1")
     page.get_by_role('button', name='Voicemail', exact=True).click()
     page.get_by_role('button', name='Delete: Fixture,').wait_for(state='visible')
 
@@ -888,9 +888,9 @@ def test_mailbox_last_delete_hides_message_indicator_from_authoritative_zero(pop
     page = popup_page
     setup_mailbox(page)
     page.get_by_role('button', name='Delete: Fixture,').click()
-    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._softphoneSnapshot.state==='idle'")
+    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
     assert page.evaluate('digits.join("")') == '01#2'
-    assert page.evaluate('mailboxCard._softphoneSnapshot.voicemail.total') == 0
+    assert page.evaluate('mailboxCard._accountSnapshot.voicemail.total') == 0
     assert page.evaluate('mailboxCard._els.voicemailBtn.hidden') is True
     assert page.evaluate('mailboxCard._els.voicemailPanel.hidden') is True
 
@@ -899,10 +899,10 @@ def test_mailbox_dtmf_call_never_requests_camera_with_global_send_camera_enabled
     page = popup_page
     setup_mailbox(page)
     page.get_by_role('button', name='Delete: Fixture,').click()
-    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._softphoneSnapshot.state==='idle'")
+    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
     assert page.evaluate('cameraRequests') == 0
     assert page.evaluate('originations[0].send_video') is False
-    assert page.evaluate('mailboxCard._softphoneSnapshot.send_video') is True
+    assert page.evaluate('mailboxCard._accountSnapshot.send_video') is True
 
 
 def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_page, request):
@@ -911,7 +911,7 @@ def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_p
     page.evaluate("__voipStackEngine.setCameraSendPreference(true)")
     setup_mailbox(page)
     page.get_by_role('button', name='Delete: Fixture,').click()
-    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._softphoneSnapshot.state==='idle'")
+    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
     assert page.evaluate('originations[0].send_video') is False
     assert page.evaluate('cameraRequests') == 0
     page.evaluate("""()=>{
@@ -944,7 +944,7 @@ def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_p
         "call_id": "ordinary-after-mailbox", "generation": 8, "audio_ready": True,
         "audio_running": True, "authorized": True, "can_send": True,
     }]
-    assert page.evaluate('mailboxCard._softphoneSnapshot.send_video') is True
+    assert page.evaluate('mailboxCard._accountSnapshot.send_video') is True
     retire_camera_media(page, peer, 'ordinary-after-mailbox')
     page.evaluate("cameraHarness.restore()")
 
@@ -957,7 +957,7 @@ def test_mailbox_failed_delete_keeps_authoritative_message_count(popup_page):
     page.wait_for_function("digits.join('')==='01#2'")
     page.clock.fast_forward(10001)
     page.wait_for_function('!mailboxCard._mailboxBusy')
-    assert page.evaluate('mailboxCard._softphoneSnapshot.voicemail.total') == 1
+    assert page.evaluate('mailboxCard._accountSnapshot.voicemail.total') == 1
     assert page.evaluate('mailboxCard._els.voicemailBtn.hidden') is False
     assert 'not confirmed' in page.evaluate('mailboxCard._errorMsg')
 
@@ -1016,7 +1016,7 @@ def test_popup_has_one_themed_glass_surface(popup_page):
 
     page.evaluate("""() => {
       const ordinary=document.createElement('voip-stack-card');window.ordinary=ordinary;
-      ordinary.setConfig({mode:'ha_softphone',device_id:phone.device_id});ordinary.hass=hass;
+      ordinary.setConfig({mode:'sip_account',device_id:phone.device_id});ordinary.hass=hass;
       root.shadowRoot.append(ordinary);themeCard(ordinary);
     }""")
     assert page.evaluate("getComputedStyle(ordinary._els.card,'::before').content") == '\"\"'
@@ -1041,16 +1041,16 @@ def test_preferred_phone_restores_its_ringtone_after_dashboard_reload(popup_page
         page.evaluate("""async () => {
           await import('/voip-stack-card.js');
           const card = document.createElement('voip-stack-card');
-          card.setConfig({mode: 'ha_softphone'});
+          card.setConfig({mode: 'sip_account'});
           root.shadowRoot.append(card);
           root.provideHass(card);
         }""")
         card = page.locator("voip-stack-card")
         page.wait_for_function(
-            "streams.some(s => s.active && s.request.type === 'voip_stack/subscribe_ha_softphone_state')"
+            "streams.some(s => s.active && s.request.type === 'voip_stack/subscribe_account_state')"
         )
         card.get_by_role("button", name="Options", exact=True).click()
-        return card.locator("#ha-softphone-ringtone-cb")
+        return card.locator("#sip-account-ringtone-cb")
 
     checkbox = open_preferences()
     expect(checkbox).not_to_be_checked()
@@ -1076,11 +1076,11 @@ def test_cold_without_card_persistence_and_shared_owner(popup_page):
     incoming(page)
     page.evaluate("""() => {
       const card=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
       root.shadowRoot.append(card);window.visibleCard=card;
     }""")
-    page.wait_for_function("!!visibleCard._softphoneSnapshot?.call_id")
-    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    page.wait_for_function("!!visibleCard._accountSnapshot?.call_id")
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length") == 1
     assert page.evaluate("__voipStackEngine._ringtoneTimer!==null")
     assert page.evaluate("contexts") == 1
     assert page.evaluate("mics") == 0
@@ -1192,7 +1192,7 @@ def test_saved_phone_bootstraps_after_reopen_without_a_card(popup_page):
     enable(page)
     page.reload()
     page.evaluate(BOOTSTRAP)
-    page.wait_for_function("streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state')")
+    page.wait_for_function("streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state')")
     assert page.locator("voip-stack-card").count() == 0
     assert page.locator("voip-stack-popup button:visible").count() == 0
     saved = page.evaluate("__voipStackPopup.binding")
@@ -1208,7 +1208,7 @@ def test_migrated_popup_preference_keeps_native_device_and_receives_calls(popup_
     """An account migration preserves browser opt-in without another settings save."""
     page = popup_page
     page.evaluate("""async legacy => {
-      phone={...phone,softphone:false,endpoint_id:'Desk',kind:'sip_account',ha_client_supported:true};
+      phone={...phone,browser_client:false,endpoint_id:'Desk',kind:'sip_account',ha_client_supported:true};
       current={...current,endpoint_id:phone.endpoint_id};
       const saved={device_id:phone.device_id,endpoint_id:'browser:desk',enabled:true,
         binding_id:'browser-migration-1234567890'};
@@ -1232,7 +1232,7 @@ def test_migrated_popup_preference_keeps_native_device_and_receives_calls(popup_
     if not legacy_optin:
         assert saved["binding_id"] == "browser-migration-1234567890"
         assert page.evaluate("bindingRequests.filter(r=>r.type==='voip_stack/set_ha_popup_binding')") == []
-    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length") == 1
     assert page.evaluate("mics") == 0
     incoming(page, "incoming-after-migration")
     assert page.evaluate("__voipStackPopup.state.endpoint_id") == "Desk"
@@ -1311,14 +1311,14 @@ def test_disabled_popup_does_not_block_scoped_notification_on_mounted_card(popup
       await import('/voip-stack-card.js');
       await __voipStackPopup.bindPhone(phone,false);
       const card=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
       root.shadowRoot.append(card);window.visibleCard=card;
       window.prepares=0;
       __voipStackEngine.prepareAudioCall=()=>{prepares++;return new Promise(resolve=>{window.allow=resolve;});};
       window.link=id=>{history.pushState({},'', '/?voip_answer=1&voip_endpoint=browser%3Adesk&voip_call_id='+id);
         window.dispatchEvent(new CustomEvent('location-changed'));};
     }""")
-    page.wait_for_function("visibleCard._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    page.wait_for_function("visibleCard._accountSnapshot?.endpoint_id===phone.endpoint_id")
     page.evaluate("push({state:'ringing',direction:'incoming',call_id:'mounted-A'});link('stale-A')")
     assert page.evaluate("prepares") == 0
     page.evaluate("link('mounted-A')")
@@ -1515,7 +1515,7 @@ def setup_answer_url_accounts(page, *, cards, popup=None, states=("ringing", "ri
         {...phone,name:'Reception',extension:'412',device_id:'reception-device',endpoint_id:'browser:reception'}];
       window.accountStates=accounts.map((p,index)=>({...current,...p,state:states[index],
         call_id:states[index]==='ringing'?(index?'reception-A':'desk-A'):'',
-        direction:'incoming',role:'callee',owner:'ha_softphone',caller:'Front door',
+        direction:'incoming',role:'callee',owner: 'browser_phone',caller:'Front door',
         can_answer:states[index]==='ringing',auto_answer:false,generation:7,dial_id:3}));
       window.deferInitial=defer;window.pendingInitial=[];window.mountedCards=[];
       const accountIndex=request=>accounts.findIndex(p=>
@@ -1524,7 +1524,7 @@ def setup_answer_url_accounts(page, *, cards, popup=None, states=("ringing", "ri
       const connection=hass.connection,subscribe=connection.subscribeMessage.bind(connection);
       const request=connection.sendMessagePromise.bind(connection);
       connection.subscribeMessage=async(callback,message)=>{
-        if(message.type!=='voip_stack/subscribe_ha_softphone_state')return subscribe(callback,message);
+        if(message.type!=='voip_stack/subscribe_account_state')return subscribe(callback,message);
         const index=accountIndex(message);if(index<0)throw Error('Unknown account subscription');
         const record={callback,request:message,active:true};streams.push(record);
         const deliver=()=>{if(record.active)callback(accountStates[index]);};
@@ -1533,14 +1533,14 @@ def setup_answer_url_accounts(page, *, cards, popup=None, states=("ringing", "ri
       };
       connection.sendMessagePromise=async message=>{
         if(message.type==='voip_stack/list_devices')return {devices:accounts,entity_ids:{}};
-        if(message.type==='voip_stack/ha_softphone_state')return accountStates[accountIndex(message)];
+        if(message.type==='voip_stack/account_state')return accountStates[accountIndex(message)];
         return request(message);
       };
       window.pushAccount=(index,patch)=>{
         accountStates[index]={...accountStates[index],...patch,
           sequence:accountStates[index].sequence+1,revision:accountStates[index].revision+1};
         for(const record of [...streams])if(record.active&&
-          record.request.type==='voip_stack/subscribe_ha_softphone_state'&&accountIndex(record.request)===index)
+          record.request.type==='voip_stack/subscribe_account_state'&&accountIndex(record.request)===index)
           record.callback(accountStates[index]);
       };
       window.prepares=0;window.releaseReady=null;
@@ -1550,7 +1550,7 @@ def setup_answer_url_accounts(page, *, cards, popup=None, states=("ringing", "ri
       await import('/voip-stack-card.js');
       for(const index of cards){
         const card=document.createElement('voip-stack-card');
-        card.setConfig({mode:'ha_softphone',device_id:accounts[index].device_id});
+        card.setConfig({mode:'sip_account',device_id:accounts[index].device_id});
         root.shadowRoot.append(card);root.provideHass(card);mountedCards.push(card);
       }
       if(popup!==null)await __voipStackPopup.bindPhone(accounts[popup],true);
@@ -1563,7 +1563,7 @@ def setup_answer_url_accounts(page, *, cards, popup=None, states=("ringing", "ri
     if defer:
         page.wait_for_function("pendingInitial.length>0")
         return
-    page.wait_for_function("mountedCards.every(card=>!!card._softphoneSnapshot?.endpoint_id)")
+    page.wait_for_function("mountedCards.every(card=>!!card._accountSnapshot?.endpoint_id)")
     if popup is not None:
         page.wait_for_function("!!__voipStackPopup.state?.endpoint_id&&!!__voipStackPopup._unsubscribe")
 
@@ -1586,7 +1586,7 @@ def test_answer_url_uses_unique_ringing_card_when_enabled_popup_is_idle(popup_pa
     setup_answer_url_accounts(page, cards=[1], popup=0, states=("idle", "ringing"))
     page.evaluate("answerLink('')")
     finish_answer_url_ready(page, device_id="reception-device", call_id="reception-A")
-    assert page.evaluate("__voipStackEngine._softphoneControllers.get(mountedCards[0]._softphoneRuntimeKey())===mountedCards[0]")
+    assert page.evaluate("__voipStackEngine._accountControllers.get(mountedCards[0]._accountRuntimeKey())===mountedCards[0]")
 
 
 def test_answer_url_unscoped_uses_legacy_preferred_card_without_device_selector(popup_page):
@@ -1594,18 +1594,18 @@ def test_answer_url_unscoped_uses_legacy_preferred_card_without_device_selector(
     page.evaluate("""async()=>{
       await import('/voip-stack-card.js');
       window.preferredCard=document.createElement('voip-stack-card');
-      preferredCard.setConfig({mode:'ha_softphone'});
+      preferredCard.setConfig({mode:'sip_account'});
       root.shadowRoot.append(preferredCard);root.provideHass(preferredCard);
       window.prepares=0;window.releaseReady=null;
       __voipStackEngine.prepareAudioCall=()=>{
         prepares++;return new Promise(resolve=>{window.releaseReady=resolve;});
       };
     }""")
-    page.wait_for_function("preferredCard._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    page.wait_for_function("preferredCard._accountSnapshot?.endpoint_id===phone.endpoint_id")
     assert page.evaluate("__voipStackPopup.receivingPopups") is False
-    assert page.evaluate("streams.some(x=>x.active&&x.request.type==='voip_stack/subscribe_ha_softphone_state'&&!x.request.device_id&&!x.request.endpoint_id)")
+    assert page.evaluate("streams.some(x=>x.active&&x.request.type==='voip_stack/subscribe_account_state'&&!x.request.device_id&&!x.request.endpoint_id)")
     page.evaluate("""()=>{
-      push({state:'ringing',direction:'incoming',role:'callee',owner:'ha_softphone',
+      push({state:'ringing',direction:'incoming',role:'callee',owner: 'browser_phone',
         call_id:'preferred-A',can_answer:true,auto_answer:false,generation:7,dial_id:3});
       history.pushState({},'','/?voip_answer=1');
       dispatchEvent(new CustomEvent('location-changed'));
@@ -1647,7 +1647,7 @@ def test_answer_url_does_not_create_a_receiver_for_an_unrepresented_account(popu
     page.evaluate("answerLink('voip_account=Reception')")
     assert page.evaluate("prepares") == 0
     assert page.evaluate("services") == []
-    assert page.evaluate("streams.filter(x=>x.request.type==='voip_stack/subscribe_ha_softphone_state').every(x=>x.request.device_id!=='reception-device'&&x.request.endpoint_id!=='browser:reception')")
+    assert page.evaluate("streams.filter(x=>x.request.type==='voip_stack/subscribe_account_state').every(x=>x.request.device_id!=='reception-device'&&x.request.endpoint_id!=='browser:reception')")
 
 
 def test_answer_url_enabled_ringing_popup_takes_precedence_over_fixed_cards(popup_page):
@@ -1657,8 +1657,8 @@ def test_answer_url_enabled_ringing_popup_takes_precedence_over_fixed_cards(popu
     setup_answer_url_accounts(page, cards=[0, 1], popup=0)
     page.evaluate("answerLink('')")
     page.wait_for_function("prepares===1&&typeof releaseReady==='function'")
-    assert page.evaluate("__voipStackEngine._softphoneControllers.get(__voipStackPopup.dialog._phone._softphoneRuntimeKey())===__voipStackPopup.dialog._phone")
-    assert page.evaluate("__voipStackEngine._softphoneControllers.get(mountedCards[0]._softphoneRuntimeKey())!==mountedCards[0]")
+    assert page.evaluate("__voipStackEngine._accountControllers.get(__voipStackPopup.dialog._phone._accountRuntimeKey())===__voipStackPopup.dialog._phone")
+    assert page.evaluate("__voipStackEngine._accountControllers.get(mountedCards[0]._accountRuntimeKey())!==mountedCards[0]")
     finish_answer_url_ready(page, device_id="desk-device", call_id="desk-A")
 
 
@@ -1674,14 +1674,14 @@ def test_answer_url_absent_receiver_is_consumed_before_a_future_call(popup_page,
       pushAccount(0,{state:'ringing',call_id:'future-A',can_answer:true,generation:8,dial_id:4});
       if(!mountedCards.length){
         const card=document.createElement('voip-stack-card');
-        card.setConfig({mode:'ha_softphone',device_id:accounts[0].device_id});
+        card.setConfig({mode:'sip_account',device_id:accounts[0].device_id});
         root.shadowRoot.append(card);root.provideHass(card);mountedCards.push(card);
       }
       dispatchEvent(new CustomEvent('location-changed'));
       dispatchEvent(new PageTransitionEvent('pageshow'));
       await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
     }""")
-    page.wait_for_function("mountedCards.every(card=>!!card._softphoneSnapshot?.endpoint_id)")
+    page.wait_for_function("mountedCards.every(card=>!!card._accountSnapshot?.endpoint_id)")
     assert page.evaluate("prepares") == 0
     assert page.evaluate("services") == []
 
@@ -1695,7 +1695,7 @@ def test_cold_answer_url_waits_for_all_represented_accounts_first_snapshot(popup
     setup_answer_url_accounts(page, cards=[0, 1], popup=popup, states=("ringing", "idle"), defer=True)
     page.wait_for_function("pendingInitial.length===2")
     page.evaluate("pendingInitial.shift()()")
-    page.wait_for_function("mountedCards[0]._softphoneSnapshot?.state==='ringing'")
+    page.wait_for_function("mountedCards[0]._accountSnapshot?.state==='ringing'")
     page.evaluate("async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame)}")
     assert page.evaluate("prepares") == 0
     assert page.evaluate("services") == []
@@ -1818,14 +1818,14 @@ def test_cold_answer_link_focuses_fresh_popup_over_stale_same_device_controller(
       };
       await import('/voip-stack-card.js');
       const card=window.previousView=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});
       root.shadowRoot.append(card);root.provideHass(card);
     }""")
-    page.wait_for_function("previousView._softphoneSnapshot?.endpoint_id==='browser:desk'")
+    page.wait_for_function("previousView._accountSnapshot?.endpoint_id==='browser:desk'")
     # Establish the old view's controller through its ordinary presentation API.
     # Merely mounting an idle card no longer implicitly focuses an Answer URL.
     assert page.evaluate("previousView.focusPhoneView()")
-    page.wait_for_function("previousView._softphoneSnapshot?.endpoint_id==='browser:desk'&&__voipStackEngine._softphoneControllers.get(previousView._softphoneRuntimeKey())===previousView")
+    page.wait_for_function("previousView._accountSnapshot?.endpoint_id==='browser:desk'&&__voipStackEngine._accountControllers.get(previousView._accountRuntimeKey())===previousView")
     assert page.evaluate("prepares") == 0
     assert page.evaluate("services") == []
     page.evaluate("""() => {
@@ -1835,7 +1835,7 @@ def test_cold_answer_link_focuses_fresh_popup_over_stale_same_device_controller(
       phone={...phone,kind:'sip_account',endpoint_type:'sip_account',ha_client_supported:true,
         endpoint_id:'Desk'};
       current={...current,endpoint_id:phone.endpoint_id,state:'ringing',direction:'incoming',
-        role:'callee',owner:'ha_softphone',call_id:'cold-owner-A',generation:7,dial_id:3,
+        role:'callee',owner: 'browser_phone',call_id:'cold-owner-A',generation:7,dial_id:3,
         caller:'Front door',can_answer:true,auto_answer:false};
       const saved={device_id:phone.device_id,endpoint_id:'browser:desk',enabled:true,
         binding_id:'browser-cold-migration-1234567890'};
@@ -1853,16 +1853,16 @@ def test_cold_answer_link_focuses_fresh_popup_over_stale_same_device_controller(
           return {url:location.href,hostOrder,prepares,services,binding:popup.binding,
             state:popup.state,dialogError:popup.dialog?._error?.textContent,
             streams:streams.map(s=>({active:s.active,request:s.request})),
-            previous:{connected:previousView.isConnected,endpoint:previousView._getSoftphoneEndpointId(),
-              controller:engine._softphoneControllers.get(previousView._softphoneRuntimeKey())===previousView},
+            previous:{connected:previousView.isConnected,endpoint:previousView._getAccountEndpointId(),
+              controller:engine._accountControllers.get(previousView._accountRuntimeKey())===previousView},
             popup:{open:popup.dialog?._dialog.open,connected:card?.isConnected,
-              endpoint:card?._getSoftphoneEndpointId(),call:card?._softphoneSnapshot?.call_id,
-              controller:!!card&&engine._softphoneControllers.get(card._softphoneRuntimeKey())===card,
+              endpoint:card?._getAccountEndpointId(),call:card?._accountSnapshot?.call_id,
+              controller:!!card&&engine._accountControllers.get(card._accountRuntimeKey())===card,
               consumed:card?._deepLinkAnswerConsumed,error:card?._errorMsg}};
         }""")
 
     try:
-        page.wait_for_function("__voipStackPopup.binding?.endpoint_id==='Desk'&&__voipStackPopup.dialog?._dialog.open&&__voipStackPopup.dialog?._phone?._softphoneSnapshot?.endpoint_id==='Desk'")
+        page.wait_for_function("__voipStackPopup.binding?.endpoint_id==='Desk'&&__voipStackPopup.dialog?._dialog.open&&__voipStackPopup.dialog?._phone?._accountSnapshot?.endpoint_id==='Desk'")
     finally:
         (tmp_path / "cold-popup-mount-observed.json").write_text(json.dumps(witness(), indent=2) + "\n")
     (tmp_path / "cold-popup-before-ready.json").write_text(json.dumps(witness(), indent=2) + "\n")
@@ -2041,7 +2041,7 @@ def test_popup_labels_follow_existing_italian_catalogue(popup_page):
 def test_sip_popup_binding_is_server_declared_and_stable_without_media(popup_page):
     page = popup_page
     assert page.evaluate("bindingRequests") == []
-    page.evaluate("phone={...phone,softphone:false,kind:'sip_account',ha_client_supported:true}")
+    page.evaluate("phone={...phone,browser_client:false,kind:'sip_account',ha_client_supported:true}")
     enable(page)
     binding = page.evaluate("JSON.parse(localStorage.getItem('voip_stack_popup_phone'))")
     assert binding["binding_id"].startswith("browser-")
@@ -2094,22 +2094,22 @@ def test_explicit_popup_optin_can_reenable_server_optout(popup_page):
     page.wait_for_function("__voipStackPopup.binding.enabled&&!!__voipStackPopup._unsubscribe")
     assert page.evaluate("__voipStackPopup.binding.binding_id") == binding_id
     assert page.evaluate("popupBindings[__voipStackPopup.binding.binding_id].enabled") is True
-    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state').length") == 1
     assert page.evaluate("mics") == 0
 
 
 def test_sip_call_is_shared_observation_without_browser_capture(popup_page):
     page = popup_page
     page.evaluate("""async () => {
-      phone={...phone,softphone:false,kind:'sip_account',ha_client_supported:true};
+      phone={...phone,browser_client:false,kind:'sip_account',ha_client_supported:true};
       await import('/voip-stack-card.js');
       const card=window.observerCard=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
       root.shadowRoot.append(card);
     }""")
-    page.wait_for_function("observerCard._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    page.wait_for_function("observerCard._accountSnapshot?.endpoint_id===phone.endpoint_id")
     page.evaluate("push({state:'in_call',direction:'outgoing',call_id:'native-call',can_attach_media:false,media_is_local:false,media_owner:'other'})")
-    page.wait_for_function("observerCard._softphoneSnapshot?.call_id==='native-call'")
+    page.wait_for_function("observerCard._accountSnapshot?.call_id==='native-call'")
     assert page.evaluate("mics===0 && !__voipStackEngine.active")
     assert page.get_by_role("button", name="Hang up call", exact=True).is_visible()
 
@@ -2120,15 +2120,15 @@ def test_revoked_account_stream_clears_open_popup_and_card_without_hangup(popup_
     page.evaluate("""async () => {
       await import('/voip-stack-card.js');
       window.observedCard = document.createElement('voip-stack-card');
-      observedCard.setConfig({mode:'ha_softphone', device_id:phone.device_id});
+      observedCard.setConfig({mode:'sip_account', device_id:phone.device_id});
       observedCard.hass = hass;
       root.shadowRoot.append(observedCard);
     }""")
     incoming(page, "private-call")
-    page.wait_for_function("observedCard._softphoneSnapshot?.call_id === 'private-call'")
+    page.wait_for_function("observedCard._accountSnapshot?.call_id === 'private-call'")
     page.evaluate("""() => {
       for (const stream of streams) {
-        if (stream.active && stream.request.type === 'voip_stack/subscribe_ha_softphone_state') {
+        if (stream.active && stream.request.type === 'voip_stack/subscribe_account_state') {
           stream.callback({kind:'closed', reason:'permissions_revoked',
             endpoint_id:phone.endpoint_id, device_id:phone.device_id});
         }
@@ -2138,11 +2138,11 @@ def test_revoked_account_stream_clears_open_popup_and_card_without_hangup(popup_
     assert page.evaluate("__voipStackPopup.dialog._phone") is None
     assert page.evaluate("__voipStackPopup.state.state") == "unavailable"
     assert page.evaluate("__voipStackPopup.state.caller || ''") == ""
-    assert page.evaluate("observedCard._softphoneSnapshot?.caller || ''") == ""
-    assert page.evaluate("observedCard._softphoneSnapshot?.call_id || ''") == ""
+    assert page.evaluate("observedCard._accountSnapshot?.caller || ''") == ""
+    assert page.evaluate("observedCard._accountSnapshot?.call_id || ''") == ""
     assert page.evaluate("services") == []
     assert page.evaluate("mics") == 0
-    assert page.evaluate("streams.filter(s=>s.active && s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 0
+    assert page.evaluate("streams.filter(s=>s.active && s.request.type==='voip_stack/subscribe_account_state').length") == 0
 
 
 def test_video_handset_and_each_runtime_icon_keep_independent_native_hit_targets(popup_page):
@@ -2157,7 +2157,7 @@ def test_video_handset_and_each_runtime_icon_keep_independent_native_hit_targets
       const hits=[];window.controlHits=hits;
       view._hangup=()=>hits.push('hangup');view._parkCall=()=>hits.push('park');
       view._toggleKeypad=()=>hits.push('keypad');view._toggleSettings=()=>hits.push('settings');
-      view._sessionCallId=()=>'owned-call';view._getSoftphoneEndpointId=()=>'Desk @ East';
+      view._sessionCallId=()=>'owned-call';view._getAccountEndpointId=()=>'Desk @ East';
       __voipStackEngine.setMicrophoneMuted=()=>hits.push('microphone');
       view._attachEventHandlers=()=>Card.prototype._attachEventHandlers.call(view);
       view._observeLayout=()=>{};view._layoutPhoneActivity=Card.prototype._layoutPhoneActivity;
@@ -2201,7 +2201,7 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
       view._els.callBtn.click();
       phone={...phone,endpoint_id:'Desk'};current={...current,endpoint_id:'Desk',can_control:true};
       const card=window.intentCard=new Card();
-      card.setConfig({mode:'ha_softphone',device_id:'desk-device'});
+      card.setConfig({mode:'sip_account',device_id:'desk-device'});
       root.shadowRoot.append(card);root.provideHass(card);
       window.intentRequests=[];window.intentScopes=[];
       const engine=__voipStackEngine;
@@ -2215,7 +2215,7 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
         return new Promise(resolve=>{window.finishIntentCall=resolve;});
       };
     }""")
-    page.wait_for_function("intentCard._softphoneSnapshot?.endpoint_id==='Desk'")
+    page.wait_for_function("intentCard._accountSnapshot?.endpoint_id==='Desk'")
     # Keep all eight input/payload combinations, but prove acquisition through
     # each call's authorized sender instead of counting permission preflights.
     variants = [
@@ -2237,7 +2237,7 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
           push({state:'idle',call_id:'',generation:value.generation,direction:'outgoing',
             capabilities:['audio','video'],send_video:value.preference,video_camera_send_enabled:value.cameraEnabled,
             can_attach_media:false,media_owner:'other',media_prepared:false,video_active:false});
-          window.intentCall=intentCard._startHaSoftphoneCall({},intentCard._callOperationId,'Peer with video',value.options);
+          window.intentCall=intentCard._startAccountCall({},intentCard._callOperationId,'Peer with video',value.options);
         }""", {"generation": generation, "cameraEnabled": camera_enabled,
                   "preference": preference, "options": options})
         page.wait_for_function("count=>intentRequests.length===count", arg=index + 1)
@@ -2344,7 +2344,7 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
       engine.prepareAudioCall=async()=>{};
       engine._setupAudio=async()=>{audioAttaches.push(engine.callId)};
     }""")
-    page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id===phone.endpoint_id")
     tile = page.locator(".tile[data-key='endpoint:peer'] .tile-main")
     tile.click()
     page.wait_for_function("pendingStarts.length===1")
@@ -2368,9 +2368,9 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
       publish(identity,'calling',8);pendingStarts[1].resolve({response:{...current,state:'calling',can_attach_media:false}});
     }""", replacement_id)
     page.wait_for_function("""identity=>{
-      const snapshot=engine.softphoneStateFor({endpoint_id:phone.endpoint_id});
+      const snapshot=engine.accountStateFor({endpoint_id:phone.endpoint_id});
       return snapshot?.call_id===identity&&snapshot.generation===8&&
-        dashboard._phoneView?._softphoneSnapshot?.call_id===identity&&originateCompletions.includes(1);
+        dashboard._phoneView?._accountSnapshot?.call_id===identity&&originateCompletions.includes(1);
     }""", arg=replacement_id)
     assert page.evaluate("engine.localMediaCallIdFor(phone.endpoint_id)") == ""
     page.evaluate("""lateResult=>{
@@ -2384,8 +2384,8 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
       if(window.finishHangup)finishHangup();
     }""", late_result)
     page.wait_for_function("engine._phoneCommands.pendingCount===0&&originateCompletions.length===2")
-    assert page.evaluate("engine.softphoneStateFor({endpoint_id:phone.endpoint_id}).call_id") == replacement_id
-    assert page.evaluate("dashboard._phoneView._softphoneSnapshot.call_id") == replacement_id
+    assert page.evaluate("engine.accountStateFor({endpoint_id:phone.endpoint_id}).call_id") == replacement_id
+    assert page.evaluate("dashboard._phoneView._accountSnapshot.call_id") == replacement_id
     assert page.evaluate("engine.localMediaCallIdFor(phone.endpoint_id)") == ""
     assert page.evaluate("current.generation") == 8
     assert page.evaluate("replacementTerminated") is False
@@ -2397,8 +2397,8 @@ def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_
     assert page.evaluate("pendingStarts.length") == 2
     # A detached/reconnected view does not abort an otherwise valid call.
     page.evaluate("dashboard.remove();document.body.append(dashboard)")
-    assert page.evaluate("engine.softphoneStateFor({endpoint_id:phone.endpoint_id}).call_id") == replacement_id
-    page.wait_for_function("identity=>dashboard._phoneView?._softphoneSnapshot?.call_id===identity", arg=replacement_id)
+    assert page.evaluate("engine.accountStateFor({endpoint_id:phone.endpoint_id}).call_id") == replacement_id
+    page.wait_for_function("identity=>dashboard._phoneView?._accountSnapshot?.call_id===identity", arg=replacement_id)
     assert page.evaluate("engine.localMediaCallIdFor(phone.endpoint_id)") == ""
 
 
@@ -2419,16 +2419,16 @@ def test_card_park_binds_visible_call_and_ignores_a_late_failure_on_replacement(
         return send(request);
       };
       await import('/voip-stack-card.js');window.card=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});document.body.append(card);root.provideHass(card);
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});document.body.append(card);root.provideHass(card);
     }""")
-    page.wait_for_function("card._softphoneSnapshot?.call_id==='park-A'")
+    page.wait_for_function("card._accountSnapshot?.call_id==='park-A'")
     page.get_by_role("button", name="Park call", exact=True).click()
     page.wait_for_function("!!window.parkRequest")
     payload = page.evaluate("parkRequest.service_data")
     (tmp_path / "park-payload.json").write_text(json.dumps(payload, indent=2))
     assert payload == {"device_id": "desk-device", "call_id": "park-A", "expected_generation": 7}
     page.evaluate("""replacement=>{
-      if(replacement==='account')card.setConfig({mode:'ha_softphone',device_id:'another-device'});
+      if(replacement==='account')card.setConfig({mode:'sip_account',device_id:'another-device'});
       else push(replacement==='idle'?{state:'idle'}:replacement==='generation'?{generation:8}:{call_id:'park-B',generation:8});
       rejectPark(Error('The old park failed'));
     }""", replacement)
@@ -2527,7 +2527,7 @@ def test_midcall_mirror_mount_uses_the_existing_native_phone_snapshot(popup_page
     page = popup_page
     page.evaluate("""async calls=>{
       const state=calls.every(call=>call.held)?'held':'in_call';
-      phone={...phone,softphone:false,ha_client_supported:false,kind:'esphome',state,
+      phone={...phone,browser_client:false,ha_client_supported:false,kind:'esphome',state,
         availability:'available',calls,parking:{enabled:true},entities:{voip_state:'sensor.mirror'}};
       hass.states['sensor.mirror']={state};
       const send=hass.connection.sendMessagePromise;

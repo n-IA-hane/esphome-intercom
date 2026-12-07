@@ -21,7 +21,7 @@ def _idle_state() -> dict[str, Any]:
         "caller": {"state": "idle", "last_reason": ""},
         "callee": {"state": "idle", "caller": "", "last_reason": ""},
         "second": {"state": "idle", "last_reason": ""},
-        "softphone": {"state": "idle", "caller": "", "last_reason": ""},
+        "account": {"state": "idle", "caller": "", "last_reason": ""},
         "bridge": {"state": "idle", "left": "", "right": ""},
         "audio": {
             "tx_ready": False,
@@ -93,12 +93,12 @@ class ContractSimulator:
             self.state["esp"].update({"state": "calling"})
             self.state["backend"]["browser_audio"] = False
         elif button == "answer":
-            if self.state["softphone"]["state"] == "ringing":
+            if self.state["account"]["state"] == "ringing":
                 if not self.state["audio"].get("tx_ready"):
                     self.state["ha_answer_pending"] = True
                     self.state["sip"]["last_status"] = 0
                 else:
-                    self.state["softphone"]["state"] = "in_call"
+                    self.state["account"]["state"] = "in_call"
                     self.state["audio"].update({"rx_ready": True, "owner": "voip", "browser_tx_ready_latency_ms": 0})
                     self.state["sip"]["last_status"] = 200
                     self.state["ha_answer_pending"] = False
@@ -140,7 +140,7 @@ class ContractSimulator:
             codecs = [str(item).upper() for item in event.get("codecs", []) if str(item)]
             if not any(codec in {"L16", "L24"} for codec in codecs):
                 self.state["sip"].update({"last_status": 488, "decline_reason": "media_incompatible"})
-                self.state["softphone"].update({"state": "idle", "last_reason": "media_incompatible"})
+                self.state["account"].update({"state": "idle", "last_reason": "media_incompatible"})
             else:
                 self._sip_invite(str(event.get("caller") or ""), str(event.get("callee") or ""), str(event.get("call_id") or ""))
         elif typ == "sip_auth_challenge":
@@ -148,22 +148,22 @@ class ContractSimulator:
             reason = "proxy_auth_required_unsupported" if status == 407 else "auth_required_unsupported"
             self.state["sip"].update({"last_status": status, "auth_reason": reason})
             self.state["caller"].update({"state": "idle", "last_reason": reason})
-            self.state["softphone"].update({"state": "idle", "last_reason": reason})
+            self.state["account"].update({"state": "idle", "last_reason": reason})
         elif typ == "browser_audio_ready":
             self.state["audio"].update({"tx_ready": True, "rx_ready": True})
             self.state["audio"]["tx_frames"] += 1
             self.state["audio"]["browser_tx_ready_latency_ms"] = 0
             self._write_audio_marker("browser_audio_ready")
-            if self.state.get("ha_answer_pending") and self.state["softphone"]["state"] == "ringing":
-                self.state["softphone"]["state"] = "in_call"
+            if self.state.get("ha_answer_pending") and self.state["account"]["state"] == "ringing":
+                self.state["account"]["state"] = "in_call"
                 self.state["audio"]["owner"] = "voip"
                 self.state["sip"]["last_status"] = 200
                 self.state["ha_answer_pending"] = False
         elif typ in {"esp_bye", "remote_bye"}:
-            self.state["softphone"].update({"state": "idle", "last_reason": "remote_hangup"})
+            self.state["account"].update({"state": "idle", "last_reason": "remote_hangup"})
             self.state["card"].update({"rendered_state": "idle"})
         elif typ == "remote_cancel":
-            self.state["softphone"].update({"state": "idle", "last_reason": "cancelled"})
+            self.state["account"].update({"state": "idle", "last_reason": "cancelled"})
             self.state["card"].update({"rendered_state": "idle"})
         elif typ == "ha_bye":
             self.state["esp"].update({"state": "idle"})
@@ -175,10 +175,10 @@ class ContractSimulator:
             self.state["esp"].update({"state": "idle"})
             self.state["voip"].update({"state": "idle"})
             self.state["led"].update({"effect": None})
-        elif typ == "ha_softphone_decline":
+        elif typ == "browser_phone_decline":
             reason = str(event.get("reason") or "declined")
             self.state["esp"].update({"state": "idle", "last_reason": reason})
-            self.state["softphone"].update({"state": "idle", "last_reason": reason})
+            self.state["account"].update({"state": "idle", "last_reason": reason})
         elif typ == "mww_detected":
             self.state["voice_assistant"].update(
                 {"state": "running", "phase": "wake", "wake_word": str(event.get("wake_word") or "okay_nabu")}
@@ -270,12 +270,12 @@ class ContractSimulator:
 
     def _esp_call(self, source: str, destination: str, route: str) -> None:
         if destination == "Casa":
-            if self.state["softphone"]["state"] in {"ringing", "in_call"}:
+            if self.state["account"]["state"] in {"ringing", "in_call"}:
                 self.state["second"].update({"state": "idle", "last_reason": "busy"})
                 self.state["sip"]["last_status"] = 486
                 return
             self.state["esp"].update({"state": "calling", "destination": "Casa"})
-            self.state["softphone"].update({"state": "ringing", "caller": source})
+            self.state["account"].update({"state": "ringing", "caller": source})
             return
         if destination == "Virtual S3" and self.state["esp"]["state"] in {"ringing", "in_call"}:
             self.state["second"].update({"state": "idle", "last_reason": "busy"})
@@ -288,8 +288,8 @@ class ContractSimulator:
 
     def _sip_invite(self, caller: str, callee: str, call_id: str) -> None:
         if callee == "Casa":
-            self.state["softphone"].update({"state": "ringing", "caller": caller})
-            self.state["card"].update({"mode": "ha_softphone", "rendered_state": "ringing", "source": "ha_softphone_snapshot"})
+            self.state["account"].update({"state": "ringing", "caller": caller})
+            self.state["card"].update({"mode": 'sip_account', "rendered_state": "ringing", "source": "account_snapshot"})
         else:
             self.state["voip"].update({"state": "ringing", "caller": caller})
             self.state["media"]["state"] = "paused"

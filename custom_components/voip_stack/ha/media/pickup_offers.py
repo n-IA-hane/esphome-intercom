@@ -144,7 +144,7 @@ async def prepare_browser_pickup_offer(
         registry.observe_leg(
             session.call_id,
             leg_id,
-            kind=LegKind.BROWSER, role="ha_softphone",
+            kind=LegKind.BROWSER, role='browser_phone',
             projects_account=(leg_id == f"browser:{endpoint.endpoint_id}"),
             endpoint_id=endpoint.endpoint_id,
             state="ringing",

@@ -172,7 +172,7 @@ class VideoReceiveWorkers:
             self.state.counters["video_drop_wait_keyframe"] += 1
             if self.state.counters["video_drop_wait_keyframe"] == 1:
                 _LOGGER.info(
-                    "HA softphone video waiting for key frame call_id=%s "
+                    "Browser phone video waiting for key frame call_id=%s "
                     "codec=%s payload_type=%s key_frame=%s nal_types=%s",
                     self.session.call_id,
                     self.state.browser_format.encoding,
@@ -278,7 +278,7 @@ class VideoReceiveWorkers:
                 drop_logs += 1
                 if drop_logs & (drop_logs - 1) == 0:
                     _LOGGER.debug(
-                        "HA softphone video transcode input drops=%s latest=%s",
+                        "Browser phone video transcode input drops=%s latest=%s",
                         drop_logs,
                         err,
                     )
@@ -377,7 +377,7 @@ class VideoReceiveWorkers:
                 drop_logs += 1
                 if drop_logs & (drop_logs - 1) == 0:
                     _LOGGER.debug(
-                        "HA softphone video RTP RX drops=%s latest=%s",
+                        "Browser phone video RTP RX drops=%s latest=%s",
                         drop_logs,
                         err,
                     )

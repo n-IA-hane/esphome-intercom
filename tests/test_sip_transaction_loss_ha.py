@@ -135,7 +135,7 @@ async def test_lost_byes_outlive_ui_and_media_close_until_real_200(socket_enable
         client.audio_rtp_socket = media
         assert await client.invite(target="peer", remote_host="127.0.0.1",
             remote_sip_port=peer.port, timeout=3) == "in_call"
-        session = calls.upsert(client.dialog_ids.call_id, state="in_call", owner="ha_softphone")
+        session = calls.upsert(client.dialog_ids.call_id, state="in_call", owner='browser_phone')
         # The actual session owns local cleanup; the client retains its one
         # signaling task when close() returns at the UI wait budget.
         session.add_resource("sip-client", client, lambda _reason: client.close(), stage=CleanupStage.LEG)

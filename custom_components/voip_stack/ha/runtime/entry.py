@@ -89,7 +89,7 @@ class VoipStackRuntime:
     device_resolver: NativeDeviceLookup | None = None
     media_streams: PermanentMediaStreams = field(default_factory=PermanentMediaStreams)
     media: BrowserMediaRuntime = field(default_factory=BrowserMediaRuntime)
-    softphones: dict[str, dict[str, Any]] = field(default_factory=dict)
+    browser_phone_states: dict[str, dict[str, Any]] = field(default_factory=dict)
     browser_documents: BrowserDocuments = field(default_factory=BrowserDocuments)
     browser_commands: CommandReceipts[DocumentCommandResult] = field(default_factory=CommandReceipts)
     phonebook: PhonebookRuntimePort | None = None

@@ -139,7 +139,7 @@ Card.prototype._render = function () {
 };
 
 const accounts = new Map(["A", "B"].map(account => [account, {
-  endpoint_id: `account-${account}`, device_id: `device-${account}`, softphone: true,
+  endpoint_id: `account-${account}`, device_id: `device-${account}`, browser_client: true,
   call_id: "", generation: 1, dial_id: 1, sequence: 1, revision: 1, state: "idle",
   can_control: true, can_attach_media: false, media_owner: "other", enabled: true,
 }]));
@@ -163,7 +163,7 @@ class Connection extends EventTarget {
       queueMicrotask(() => row.active && callback({endpoint_id: state.endpoint_id, renew_after: 60}));
       return () => { row.active = false; if (contacts.get(key) === row) contacts.delete(key); };
     }
-    if (request.type === "voip_stack/subscribe_ha_softphone_state") {
+    if (request.type === "voip_stack/subscribe_account_state") {
       queueMicrotask(() => row.active && callback({...state}));
     }
     if (request.type === "voip_stack/subscribe_phone_state") {
@@ -187,7 +187,7 @@ const connection = new Connection();
 const hass = {connection, states: {}, user: {is_admin: true}, config: {location_name: "Office"},
   async callWS(request) {
     if (request.type === "auth/sign_path") return {path: request.path};
-    if (request.type === "voip_stack/ha_softphone_state") {
+    if (request.type === "voip_stack/account_state") {
       const state = select(request);
       assert.ok(state, "Queries use an actual selected account");
       return {...state};
@@ -212,7 +212,7 @@ const emit = (account, patch) => {
   const next = {...current, ...patch, sequence: current.sequence + 1, revision: current.revision + 1};
   accounts.set(account, next);
   for (const row of [...subscribers]) {
-    if (row.active && row.request.type === "voip_stack/subscribe_ha_softphone_state" &&
+    if (row.active && row.request.type === "voip_stack/subscribe_account_state" &&
         row.endpointId === next.endpoint_id) row.callback({...next});
   }
   return next;
@@ -226,8 +226,8 @@ if (scenario.startsWith("esp_")) {
   holdResolution = scenario.includes("lookup");
   const pending = card._startCall();
   await until(() => holdResolution ? resolutionEntered : services.length === 1);
-  if (scenario !== "esp_current_failure") bind("ha_softphone", "device-B");
-  const release = engine.subscribeSoftphoneState(() => {}, {device_id: "device-B"});
+  if (scenario !== "esp_current_failure") bind("sip_account", "device-B");
+  const release = engine.subscribeAccountState(() => {}, {device_id: "device-B"});
   await turn();
   const successor = emit("B", {call_id: "successor", generation: 8, state: "in_call",
     can_attach_media: true, media_owner: "self"});
@@ -247,14 +247,14 @@ if (scenario.startsWith("esp_")) {
   assert.equal(audio.state, "running");
   assert.equal(engine._audioSession.playbackNode, playback);
   assert.equal(engine._localMediaResources.get(successor.endpoint_id), local);
-  assert.equal(engine.softphoneStateFor(successor).call_id, "successor");
-  assert.equal(engine.softphoneStateFor(successor).generation, 8);
+  assert.equal(engine.accountStateFor(successor).call_id, "successor");
+  assert.equal(engine.accountStateFor(successor).generation, 8);
   if (scenario === "esp_current_failure") {
     assert.equal(card._errorMsg, "ESP operation failed", "A current ESP failure still reaches its view");
   } else {
     assert.equal(card._errorMsg, "", "A retired failure cannot overwrite the rebound view");
     assert.equal(card._sessionCallId(), "successor");
-    assert.equal(card._softphoneSnapshot.generation, 8);
+    assert.equal(card._accountSnapshot.generation, 8);
   }
   assert.equal(card._starting, false);
   assert.equal(services.length, holdResolution ? 0 : 1);
@@ -273,7 +273,7 @@ if (scenario.startsWith("esp_")) {
   await until(() => track.stops === 1 && socket.closed === 1 && audio.state === "closed");
   release();
 } else {
-  bind("ha_softphone", "device-A");
+  bind("sip_account", "device-A");
   card._hass = hass;
   await card._subscribeBusEvents();
   await turn();
@@ -285,8 +285,8 @@ if (scenario.startsWith("esp_")) {
   // admission, so neither the old nor the new account has accepted an action.
   if (scenario === "ha_visual_config") card.setConfig({...card.config, name: "Renamed view"});
   else {
-    bind("ha_softphone", "device-B");
-    if (scenario.endsWith("back")) bind("ha_softphone", "device-A");
+    bind("sip_account", "device-B");
+    if (scenario.endsWith("back")) bind("sip_account", "device-A");
   }
   await pending;
   await turn();

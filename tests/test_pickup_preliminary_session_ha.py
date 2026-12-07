@@ -67,7 +67,7 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
     try:
         session, source_document, original_command = await begin_call(lab, phones["route-a"],
             "route-b", documents["route-a"], context, tasks, receive_video=False)
-        await until(lambda: lab.runtime.softphones.get("route-b", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("route-b", {}).get("state") == "ringing",
             command=original_command)
         await original_command
         token = session.token

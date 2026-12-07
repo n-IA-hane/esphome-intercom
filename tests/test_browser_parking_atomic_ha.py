@@ -71,7 +71,7 @@ async def test_browser_parking_fault_restores_live_worker_policy_and_public_retr
             await state.lab.hass.services.async_call('voip_stack', 'park',
                 {'device_id': state.endpoint.device_id}, blocking=True)
     assert reached == [True]
-    assert session.control is control and session.committed_state.owner == "ha_softphone"
+    assert session.control is control and session.committed_state.owner == 'browser_phone'
     assert calls.get_session(state.call_id) is session and session.live
     assert (session.owner, session.state, dict(session.metadata), dict(session.endpoint_claims), dict(session.legs)) == policy
     assert calls.resource_for(state.call_id, 'softphone_media') is original_descriptor
@@ -124,8 +124,8 @@ async def test_prepared_browser_parking_has_no_claimable_slot(source_call, monke
         assert not lot.calls and set(calls.sessions) == {state.call_id}
         with pytest.raises(ParkingError, match='No call is parked'):
             lot.claim('701', 'concurrent-picker')
-        assert session.owner == 'ha_softphone' and identity(media_owner) == before
-        assert session.control is control and session.committed_state.owner == 'ha_softphone'
+        assert session.owner == 'browser_phone' and identity(media_owner) == before
+        assert session.control is control and session.committed_state.owner == 'browser_phone'
         await verify_browser_media(state)
         release.set()
         assert (await asyncio.wait_for(task, 3))['slot'] == '701'
@@ -165,8 +165,8 @@ async def test_failed_browser_parking_withdraws_slot_before_async_worker_cleanup
         await asyncio.wait_for(cleaning.wait(), 2)
         assert not task.done()
         lot = parking.get_parking_lot(state.lab.hass)
-        assert not lot.calls and session.owner == 'ha_softphone'
-        assert session.control is control and session.committed_state.owner == 'ha_softphone'
+        assert not lot.calls and session.owner == 'browser_phone'
+        assert session.control is control and session.committed_state.owner == 'browser_phone'
         with pytest.raises(ParkingError, match='No call is parked'):
             lot.claim('701', 'concurrent-picker-during-cleanup')
         assert identity(media_owner) == before

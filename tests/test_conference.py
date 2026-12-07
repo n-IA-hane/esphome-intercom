@@ -188,7 +188,7 @@ class _FakeHass:
                 endpoint_id="default",
                 name="HA",
                 kind=phone_endpoint.EndpointKind.BROWSER,
-                device_id="ha-softphone",
+                device_id="browser-phone",
                 availability=phone_endpoint.EndpointAvailability.AVAILABLE,
             )
         )
@@ -201,7 +201,7 @@ class _FakeHass:
         self.runtime = runtime_data_module.VoipStackRuntime(
             transport_config=self.data[const.DOMAIN]["transport_config"],
             assist_config={}, trunk_config={}, endpoints=endpoints, phones=None,
-            preferred_phone_device_id="ha-softphone")
+            preferred_phone_device_id="browser-phone")
         entry = types.SimpleNamespace(runtime_data=self.runtime, subentries={}, data={
             "service_timeouts": {"conference_sip_ringing_timeout": 0, "contact_step_timeout": 1}})
         self.config_entries = types.SimpleNamespace(async_entries=lambda _domain: (entry,))
@@ -1293,7 +1293,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             await registry.shutdown()
         self.assertFalse(registry.endpoint_claims_snapshot())
 
-    async def test_remote_rtp_reaches_ha_softphone_participant(self) -> None:
+    async def test_remote_rtp_reaches_browser_phone_participant(self) -> None:
         hass = _FakeHass()
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
         fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
@@ -1347,7 +1347,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(room.legs["call-1"].rx_packets, 1)
         heard = await asyncio.wait_for(output.receive(), timeout=1.0)
         self.assertEqual(_first_sample(heard), 1200)
-        store = hass.runtime.softphones["default"]
+        store = hass.runtime.browser_phone_states["default"]
         self.assertEqual(store["state"], "in_call")
         self.assertEqual(store["call_id"], softphone_call_id)
 
@@ -1673,10 +1673,10 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         _retained_entry_1673 = types.SimpleNamespace(name="Conference", id="Conference")
         result = await _join_source(manager, invite)
         self.assertIs(result.disposition, plan.ApplicationDisposition.ACCEPTED)
-        self.assertNotIn("ha_softphone", hass.data[const.DOMAIN])
+        self.assertNotIn('browser_phone', hass.data[const.DOMAIN])
         await manager.leave_call("call-2", reason=conference.TerminalReason.REMOTE_HANGUP)
 
-    async def test_ha_softphone_can_start_empty_conference_and_leave_without_closing_peers(self) -> None:
+    async def test_browser_phone_can_start_empty_conference_and_leave_without_closing_peers(self) -> None:
         hass = _FakeHass()
         manager = conference.ConferenceManager(hass, local_ip="127.0.0.1")
         registry = runtime_data_module.call_runtime_artifacts(hass)

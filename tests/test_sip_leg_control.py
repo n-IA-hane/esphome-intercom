@@ -157,7 +157,7 @@ async def test_public_id_targets_current_sip_participant_not_retired_root_or_bro
     calls = runtime_module.CallRegistry(allow_dark_sessions=True)
     session = calls.upsert("original", state="in_call", owner="bridge")
     calls.add_leg(session.call_id, "replacement-wire", kind=LegKind.SIP, role="caller", state="in_call")
-    calls.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+    calls.add_leg(session.call_id, "browser:account", kind=LegKind.BROWSER, role='browser_phone', state="in_call")
     calls.observe_leg(session.call_id, session.legs["browser:account"], role="caller", state="in_call")
     session.retired_signaling_ids = frozenset({session.call_id})
     sent = []

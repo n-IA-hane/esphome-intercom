@@ -121,7 +121,7 @@ async def ws_request(client, command, **kwargs):
 
 async def browser_snapshot(client, endpoint_id="casa"):
     result, _ = await ws_request(
-        client, "voip_stack/ha_softphone_state", endpoint_id=endpoint_id,
+        client, "voip_stack/account_state", endpoint_id=endpoint_id,
     )
     return result
 
@@ -220,7 +220,7 @@ async def test_document_contact_and_view_lifetime_are_separate_from_enabled_stat
         assert not state["available"] and state["enabled"]
         assert state["connected_documents"] == 0
         assert state["sip_udp_ready"] and state["sip_tcp_ready"]
-        _, view = await ws_request(client, "voip_stack/subscribe_ha_softphone_state", endpoint_id=endpoint)
+        _, view = await ws_request(client, "voip_stack/subscribe_account_state", endpoint_id=endpoint)
         assert (await browser_snapshot(client, endpoint))["connected_documents"] == 0
         _, contact = await ws_request(client, "voip_stack/subscribe_browser_terminal", endpoint_id=endpoint,
                                       document_id="browser-document-casa", connection_epoch=1)
@@ -301,7 +301,7 @@ async def test_late_view_preserves_document_and_service_answer_cancels_noanswer(
         generation = phone["calls"][0]["generation"]
         assert_no_browser_media_owner(lab)
         _, subscription = await ws_request(
-            client, "voip_stack/subscribe_ha_softphone_state", endpoint_id=endpoint,
+            client, "voip_stack/subscribe_account_state", endpoint_id=endpoint,
         )
         state = await browser_snapshot(client, endpoint)
         assert state["available"] and state["connected_documents"] == 1
@@ -351,8 +351,8 @@ async def test_late_view_preserves_document_and_service_answer_cancels_noanswer(
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_migrated_account_stream_uses_canonical_username(logical_browser, hass_ws_client):
     """Legacy HA event references must not drop the account's browser update."""
-    from custom_components.voip_stack.ha.presentation.browser_phone_data import _ha_softphone_store
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _publish_ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _publish_account_state
 
     lab = logical_browser
     entry = config_entry(lab.hass)
@@ -362,10 +362,10 @@ async def test_migrated_account_stream_uses_canonical_username(logical_browser, 
     client = await open_browser_ws(lab, hass_ws_client)
     try:
         _, subscription = await ws_request(
-            client, "voip_stack/subscribe_ha_softphone_state", endpoint_id="casa",
+            client, "voip_stack/subscribe_account_state", endpoint_id="casa",
         )
-        _ha_softphone_store(lab.hass, "casa")["last_sip_reason"] = "account-stream-witness"
-        _publish_ha_softphone_state(lab.hass, endpoint_id="casa")
+        _browser_phone_store(lab.hass, "casa")["last_sip_reason"] = "account-stream-witness"
+        _publish_account_state(lab.hass, endpoint_id="casa")
         await lab.hass.async_block_till_done()
         async with asyncio.timeout(2):
             while True:

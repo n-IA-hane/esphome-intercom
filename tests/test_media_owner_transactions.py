@@ -42,7 +42,7 @@ async def test_failed_attachment_retires_exact_index_without_closing_borrowed_po
     registry.activate()
     session = registry.upsert("source", state="ringing")
     leg_id = "browser:document"
-    leg = (registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="ringing")
+    leg = (registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', state="ringing")
            if existing_participation else None)
     previous_resources = tuple(session.resources)
     port = audio_port()
@@ -71,7 +71,7 @@ async def test_outer_publication_failure_detaches_new_owner_before_same_identity
 
     with pytest.raises(ValueError, match="projection failed"):
         with session_module.SessionHandoff(registry, session):
-            registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="ringing")
+            registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', state="ringing")
             owner = registry.attach_leg_media(session.call_id, leg_id, "audio", port)
             assert owner.audio is port
             registry.capture_view_facts = failed_projection
@@ -81,7 +81,7 @@ async def test_outer_publication_failure_detaches_new_owner_before_same_identity
     assert owner.audio is None
     registry.capture_view_facts = None
     replacement = audio_port()
-    registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="ringing")
+    registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', state="ringing")
     replacement_owner = registry.attach_leg_media(session.call_id, leg_id, "audio", replacement)
     assert replacement_owner is not owner
     await owner.close()
@@ -97,7 +97,7 @@ async def test_failed_optional_stream_attachment_preserves_live_audio_owner():
     registry = registry_module.CallRegistry()
     registry.activate()
     session = registry.upsert("source", state="in_call")
-    leg = registry.add_leg(session.call_id, "browser:document", kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+    leg = registry.add_leg(session.call_id, "browser:document", kind=LegKind.BROWSER, role='browser_phone', state="in_call")
     audio, video = audio_port(), video_module.FrameVideoPort()
     owner = registry.attach_leg_media(session.call_id, leg.leg_id, "audio", audio)
     registry.capture_view_facts = failed_projection
@@ -128,7 +128,7 @@ async def test_outer_rollback_restores_prepared_media_reservation_before_leg_pub
 
     with pytest.raises(ValueError, match="projection failed"):
         with session_module.SessionHandoff(registry, session):
-            registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="ringing")
+            registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', state="ringing")
             assert not registry._pending_media_legs
             assert reservation not in session.resources
             registry.capture_view_facts = failed_projection
@@ -224,7 +224,7 @@ async def test_retirement_unindexes_exact_owner_and_rollback_preserves_it_before
     registry.activate()
     session = registry.upsert("source", state="in_call")
     leg_id = "browser:document"
-    leg = registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+    leg = registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', state="in_call")
     port = audio_port()
     media = registry.attach_leg_media(session.call_id, leg_id, "audio", port)
     retirement = object()
@@ -244,7 +244,7 @@ async def test_retirement_unindexes_exact_owner_and_rollback_preserves_it_before
     with session_module.SessionHandoff(registry, session):
         leg_ownership.commit_leg_retirement(registry, session, leg, retirement,
             name="retired:document", closer=leg.close)
-    successor = registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone", state="in_call")
+    successor = registry.add_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone', state="in_call")
     next_port = audio_port()
     next_media = registry.attach_leg_media(session.call_id, leg_id, "audio", next_port)
     assert next_media is not media and successor is not leg

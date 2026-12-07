@@ -58,15 +58,15 @@ async function fixture() {
   const snapshot = (endpoint, call) => ({endpoint_id: endpoint, device_id: `${endpoint}-device`,
     state: "ringing", direction: "incoming", role: "callee", can_answer: true, can_control: true,
     call_id: call, auto_answer: true, audio_direction: "sendrecv", send_video: false});
-  const phone = {endpoint_id: "desk", device_id: "desk-device", softphone: true};
+  const phone = {endpoint_id: "desk", device_id: "desk-device", browser_client: true};
   const state = snapshot("desk", "incoming");
   const hass = {states: {}, callService: async (domain, service, data) => {
     services.push({domain, service, data});
     await answer.promise;
     if (fail) throw Error("Independent answer failure");
     Object.assign(state, {state: "in_call", can_answer: false});
-    for (const card of cards) if (card._softphoneSnapshot.call_id === data.call_id &&
-        card._softphoneSnapshot.endpoint_id === "desk") card._softphoneSnapshot = {...state};
+    for (const card of cards) if (card._accountSnapshot.call_id === data.call_id &&
+        card._accountSnapshot.endpoint_id === "desk") card._accountSnapshot = {...state};
   }, callWS: async () => ({...state})};
   engine._hass = hass;
   engine.recordAutoAnswerMedia("audio", true);
@@ -74,14 +74,14 @@ async function fixture() {
   engine.syncDocumentMedia = async () => {};
   function card(endpoint = "desk", call = "incoming") {
     const element = new Card();
-    element.config = {mode: "ha_softphone", device_id: `${endpoint}-device`};
+    element.config = {mode: "sip_account", device_id: `${endpoint}-device`};
     element._hass = hass;
-    element._softphoneSnapshot = snapshot(endpoint, call);
+    element._accountSnapshot = snapshot(endpoint, call);
     element._autoAnswer = true;
     element._render = () => {};
     element._getDeviceInfo = async () => ({device_id: `${endpoint}-device`});
-    element._loadSoftphoneState = async () => {};
-    element._ensureHaSoftphoneAudioPath = () => {};
+    element._loadAccountState = async () => {};
+    element._ensureBrowserAudioPath = () => {};
     cards.push(element);
     return element;
   }
@@ -179,7 +179,7 @@ for (const superseded of ["call", "view"]) {
   await settle();
   popup.focusPhoneView();
   const joined = popup._answer();
-  if (superseded === "call") popup._softphoneSnapshot = {...popup._softphoneSnapshot, call_id: "new-call"};
+  if (superseded === "call") popup._accountSnapshot = {...popup._accountSnapshot, call_id: "new-call"};
   else popup._lifecycleGeneration++;
   lab.fail(true);
   lab.preflight.resolve();

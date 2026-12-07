@@ -209,9 +209,9 @@ async def test_public_parking_keeps_the_retained_source_wire_and_media_owner(sou
 @pytest.mark.parametrize('source_call', [False, True], indirect=True)
 async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(source_call, monkeypatch):
     from homeassistant.core import callback
-    from custom_components.voip_stack.ha.configuration.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.ha.configuration.const import ACCOUNT_STATE_EVENT
     from custom_components.voip_stack.ha.composition.parking import get_parking_lot
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.pbx.bridge.membership import MembershipChange
 
     state = source_call
@@ -259,14 +259,14 @@ async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(so
         media = registry.resource_for(state.call_id, 'relay')
         observations.append((application, media,
             state.endpoint.endpoint_id in registry.get_session(state.call_id).endpoint_claims,
-            _ha_softphone_state(state.lab.hass, state.endpoint.endpoint_id)['state'],
+            _account_state(state.lab.hass, state.endpoint.endpoint_id)['state'],
             bool(application and media is application.media and media.video_hold.current)))
         # Start from the native idle event without waiting for the park RPC.
         pickups.append(asyncio.create_task(resume_from_idle()))
         idle.set()
 
     monkeypatch.setattr(MembershipChange, 'retire', pause_retirement)
-    unsubscribe = state.lab.hass.bus.async_listen(HA_SOFTPHONE_STATE_EVENT, on_idle)
+    unsubscribe = state.lab.hass.bus.async_listen(ACCOUNT_STATE_EVENT, on_idle)
     park = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park',
         {'device_id': state.endpoint.device_id}, blocking=True, return_response=True))
     try:

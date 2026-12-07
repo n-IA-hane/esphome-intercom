@@ -126,7 +126,7 @@ def test_uri_answer_does_not_wait_for_optional_editor(cold_page, held_name):
       current={...current,state:'ringing',direction:'incoming',call_id:'cold-A',
         caller:'Door',auto_answer:false,send_video:false,video_offered:false};
       const card=window.coldCard=document.createElement('voip-stack-card');
-      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});card.hass=hass;
+      card.setConfig({mode:'sip_account',device_id:phone.device_id});card.hass=hass;
       root.shadowRoot.append(card);
     }""")
     page.wait_for_function("services.some(item=>item.service==='answer')")

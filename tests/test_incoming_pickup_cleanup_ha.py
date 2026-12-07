@@ -59,7 +59,7 @@ async def test_delayed_pickup_rollback_preserves_a_reused_account_claim(
     try:
         session, caller_audio, command = await begin_call(lab, phones[0], "callee",
             "caller-document", context, tasks, receive_video=False)
-        await until(lambda: lab.runtime.softphones.get("callee", {}).get("state") == "ringing",
+        await until(lambda: lab.runtime.browser_phone_states.get("callee", {}).get("state") == "ringing",
             command=command)
         await command
         original_control, original_claims = session.control, dict(session.endpoint_claims)
@@ -93,7 +93,7 @@ async def test_delayed_pickup_rollback_preserves_a_reused_account_claim(
             route = await lab.runtime.forwarding.forward(call_id=session.call_id,
                 destination="picker", on_failure="terminate")
             tasks.append(route)
-            await until(lambda: lab.runtime.softphones.get("picker", {}).get("state") == "ringing",
+            await until(lambda: lab.runtime.browser_phone_states.get("picker", {}).get("state") == "ringing",
                 command=route)
             picker_audio = await answer_call(lab, session, phones[2], "picker-document", context, tasks,
                 accept_video=False)
@@ -140,7 +140,7 @@ async def test_delayed_pickup_rollback_preserves_a_reused_account_claim(
             assert session.control is original_control
             assert session.endpoint_claims == original_claims
             assert not lab.runtime.endpoints.require("picker").active_call_id
-            assert lab.runtime.softphones["callee"]["state"] == "ringing"
+            assert lab.runtime.browser_phone_states["callee"]["state"] == "ringing"
         else:
             if successor == "control":
                 assert session.control is current_control

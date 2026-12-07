@@ -62,7 +62,7 @@ let snapshot = {endpoint_id: endpoint, device_id: device, call_id: callId, gener
   tx_format: "48000:s16le:1:20", rx_format: "48000:s16le:1:20", audio_direction: "sendrecv"};
 engine._hass = {
   async callWS(request) {
-    assert.equal(request.type, "voip_stack/ha_softphone_state");
+    assert.equal(request.type, "voip_stack/account_state");
     assert.equal(request.endpoint_id, endpoint);
     assert.equal(request.media_client_id, engine.mediaClientId);
     return snapshot;
@@ -144,9 +144,9 @@ if (replacement) {
 } else {
   assert.equal(engine._state, scenario === "retry_remote_successor" ? "IDLE" : "ERROR");
   if (scenario === "retry_remote_successor") {
-    assert.equal(engine.softphoneStateFor({endpoint_id: endpoint}).generation, 8);
-    assert.equal(engine.softphoneStateFor({endpoint_id: endpoint}).state, "in_call");
-    assert.equal(engine.softphoneStateFor({endpoint_id: endpoint}).media_owner, "other");
+    assert.equal(engine.accountStateFor({endpoint_id: endpoint}).generation, 8);
+    assert.equal(engine.accountStateFor({endpoint_id: endpoint}).state, "in_call");
+    assert.equal(engine.accountStateFor({endpoint_id: endpoint}).media_owner, "other");
   }
   assert.equal(engine.callId, "");
   assert.equal(engine._ws, null);

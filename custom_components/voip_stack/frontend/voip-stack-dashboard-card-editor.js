@@ -33,8 +33,8 @@ class VoipStackDashboardCardEditor extends HTMLElement {
 
   _catalogChanged() {
     this._devices = this._entityIds.devices.filter((device) => {
-      const kind = String(device.kind || device.endpoint_type || (device.softphone ? "browser" : "esphome"));
-      return device.device_id && ["browser", "ha_softphone", "sip_account", "esphome"].includes(kind);
+      const kind = String(device.kind || device.endpoint_type || (device.browser_client ? "browser" : "esphome"));
+      return device.device_id && ["browser", "sip_account", "sip_account", "esphome"].includes(kind);
     });
     this._error = this._entityIds.error;
     this._render();

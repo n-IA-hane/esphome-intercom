@@ -51,7 +51,7 @@ LOCAL_SIP_TARGET="sip:Casa@$LAB_HOST:15060;transport=tcp" \
 BROWSER_INBOUND_MODE=registered \
 FORWARD_SUCCESS_TARGET=video_sink \
 FORWARD_SUCCESS_CALLEE=video_sink \
-  .venv/bin/python tools/ha_softphone_matrix.py \
+  .venv/bin/python tools/browser_phone_matrix.py \
     --out "$CAPTURE_DIR/browser-matrix.json" \
     --only trunk_live_ringing_remote_hangup \
     --only refresh_during_ringing \

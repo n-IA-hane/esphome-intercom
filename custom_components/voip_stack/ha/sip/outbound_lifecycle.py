@@ -13,7 +13,7 @@ from ..runtime.entry import call_runtime_artifacts as call_registry, endpoint_di
 
 _LOGGER = logging.getLogger(__name__)
 
-HA_SOFTPHONE_ACTIVE_STATES = {
+BROWSER_PHONE_ACTIVE_STATES = {
     CallState.CALLING.value,
     CallState.REMOTE_RINGING.value,
     CallState.RINGING.value,
@@ -38,7 +38,7 @@ async def async_prepare_ha_outbound_call(
         endpoint = endpoint_directory(hass).get(endpoint_id)
         active = registry.control_session(endpoint.active_call_id) if endpoint is not None else None
         if active is not None and active.live and endpoint_id in active.endpoint_claims:
-            raise ServiceValidationError("HA softphone already has an active SIP call")
+            raise ServiceValidationError("Browser phone already has an active SIP call")
 
         # Termination revokes protocol indexes before asynchronous cleanup.
         # The captured Call remains the teardown owner even when no SIP client

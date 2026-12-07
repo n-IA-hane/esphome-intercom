@@ -18,7 +18,7 @@ from custom_components.voip_stack.ha.composition.parking import get_parking_lot
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.ha.configuration.store import config_entry
-from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
 from tests.test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 
 
@@ -191,7 +191,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
         await check_pair('local-a', 'local-b', frame)
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports
         (tmp_path / 'local-original.ivf').write_bytes(ivf_header + struct.pack('<IQ', len(frame), 0) + frame)
-        supported = _ha_softphone_state(lab.hass, parker)['parking']['video_supported']
+        supported = _account_state(lab.hass, parker)['parking']['video_supported']
         if preparation != 'normal':
             from custom_components.voip_stack.ha.media.local_call_media import LocalCallMedia
             prepare = LocalCallMedia.prepare
@@ -299,7 +299,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
             'original_video_active': True, 'original_pcm_bidirectional': True,
             'parking_video_supported': supported, 'park_response': response,
             'pickup_outcome': outcome, 'pickup_status': picker.last_sip_status_code,
-            'source_state': _ha_softphone_state(lab.hass, retained)}, indent=2) + '\n')
+            'source_state': _account_state(lab.hass, retained)}, indent=2) + '\n')
         if pickup_kind == 'video-sip':
             assert picker.dialog.video_format is not None
             descriptor = browser_media_descriptor(lab.calls, call_id, retained,

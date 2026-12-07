@@ -1,4 +1,4 @@
-/** Pure negotiated-media rules for the browser softphone. */
+/** Pure negotiated-media rules for the browser client. */
 
 const PCM_FORMATS = Object.freeze(["s16le", "s24le", "s24le_in_s32", "s32le"]);
 const MAX_SAMPLE_RATE = 192000;

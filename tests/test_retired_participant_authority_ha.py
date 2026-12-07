@@ -13,7 +13,7 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from custom_components.voip_stack.ha.web.authorization import async_require_media_controller
 from custom_components.voip_stack.pbx.call.call_scope import call_belongs_to_endpoint
 from custom_components.voip_stack.pbx.call.session import SessionHandoff
-from custom_components.voip_stack.ha.services.softphone_commands import async_resolve_browser_call_command
+from custom_components.voip_stack.ha.services.browser_commands import async_resolve_browser_call_command
 from tests.test_media_call_lifetime_ha import admit
 from tests.test_projection_work_ha import prepare
 
@@ -53,7 +53,7 @@ async def test_retired_controller_cannot_rebind_media_while_retained_user_can_re
     _entry, _runtime, _endpoints, registry = prepare(hass, 2)
     session = admit(registry, "continuing-call", "p000")
     registry.claim_endpoint(session.call_id, "p001", role="destination")
-    registry.observe_leg(session.call_id, "browser:p001", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True, endpoint_id="p001", state="in_call")
+    registry.observe_leg(session.call_id, "browser:p001", kind=LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id="p001", state="in_call")
     left = SimpleNamespace(id="left-user", is_admin=False)
     right = SimpleNamespace(id="right-user", is_admin=False)
     registry.scope_controllers_by_endpoint(session.call_id, "p000")

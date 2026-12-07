@@ -108,7 +108,7 @@ engine._hass = {
       }
       return {path: request.path};
     }
-    assert.equal(request.type, "voip_stack/ha_softphone_state");
+    assert.equal(request.type, "voip_stack/account_state");
     if (controlledLookup) return controlledLookup(request);
     if (queries.length && admissionState) return {...admissionState, media_owner: "self"};
     const response = deferred(); queries.push({request, response}); return response.promise;
@@ -160,15 +160,15 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
   reloaded._hass = {
     async callWS(request) {
       if (request.type === "auth/sign_path") return {path: request.path};
-      assert.equal(request.type, "voip_stack/ha_softphone_state");
+      assert.equal(request.type, "voip_stack/account_state");
       assert.equal(request.media_client_id, reloaded.mediaClientId);
       return {...prepared};
     },
     async callService() {assert.fail("Recovery must join the accepted server command, not send another intention");},
   };
-  reloaded._onSoftphoneState(prepared);
+  reloaded._onAccountState(prepared);
   await until(() => reloaded._audioSession.ready && reloaded._state === "ACTIVE");
-  assert.equal(reloaded.softphoneStateFor({endpoint_id: endpoint}).state, "connecting");
+  assert.equal(reloaded.accountStateFor({endpoint_id: endpoint}).state, "connecting");
   assert.equal(reloaded.microphoneMuted, expectedMuted,
     "A resume preference belongs only to the exact authorized occurrence");
   assert.equal(tracks.at(-1).enabled, !expectedMuted);
@@ -207,8 +207,8 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
   assert.equal(socketForTransport(survivor.socket).closed, 1); assert.equal(survivor.track.stops, 1);
   queries[0].response.resolve({...state, generation: 7});
   await turn();
-  assert.equal(engine.softphoneStateFor({endpoint_id: endpoint}).state, "idle");
-  assert.equal(engine.softphoneStateFor({endpoint_id: endpoint}).terminal_reason, "cancelled");
+  assert.equal(engine.accountStateFor({endpoint_id: endpoint}).state, "idle");
+  assert.equal(engine.accountStateFor({endpoint_id: endpoint}).terminal_reason, "cancelled");
   assert.equal(newSockets.length, 0, "A late projection cannot revive a retired occurrence");
   survivor = null;
 } else if (scenario.startsWith("health_")) {
@@ -245,7 +245,7 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
     engine._busConnection = {};
     engine._snapshotStore.clear();
   } else if (scenario === "inspection_revoked") {
-    assert.equal(engine.rememberSoftphoneState({...state, kind: "closed",
+    assert.equal(engine.rememberAccountState({...state, kind: "closed",
       sequence: ++sequence, revision: sequence}), true);
   }
   queries[0].response.resolve(previous);
@@ -260,13 +260,13 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
   controlledLookup = () => ({...backend});
   microphoneGate = {entered: deferred(), released: deferred()};
   videoSignature = {paths: [], released: deferred()};
-  engine._onSoftphoneState(backend);
+  engine._onAccountState(backend);
   await microphoneGate.entered.promise;
   const attaching = engine._sessionAttachPromise;
   assert.ok(attaching);
   backend = {...backend, video_active: true, sequence: ++sequence, revision: sequence};
-  engine._onSoftphoneState(backend);
-  assert.equal(engine.softphoneStateFor({endpoint_id: endpoint}).video_active, true);
+  engine._onAccountState(backend);
+  assert.equal(engine.accountStateFor({endpoint_id: endpoint}).video_active, true);
   microphoneGate.released.resolve();
   await attaching;
   assert.equal(engine._audioSession.ready, true, "Optional video signature cannot delay audio READY");
@@ -317,9 +317,9 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
   const offered = (previousCallId, callId, generation) => ({...state, call_id: callId, generation,
     sequence: ++sequence, revision: sequence,
     media_handoff: {endpoint_id: endpoint, previous_call_id: previousCallId}});
-  assert.equal(engine.rememberSoftphoneState(state), true);
+  assert.equal(engine.rememberAccountState(state), true);
   engine.retainLocalMedia(state.call_id, endpoint);
-  await engine.resumeSession({softphone: true, audio_mode: "full_duplex"}, device, state);
+  await engine.resumeSession({browser_client: true, audio_mode: "full_duplex"}, device, state);
   const previous = owner();
   healthy(previous);
   assert.equal(newSockets.length, 1);
@@ -335,7 +335,7 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
     await until(() => queries.length === 1);
   }
   const beforePublish = queries.length;
-  engine._onSoftphoneState(backend);
+  engine._onAccountState(backend);
   await until(() => queries.length > beforePublish);
   await flush();
   assert.equal(newSockets.length, 1, "A published handoff is not media authorization");
@@ -346,13 +346,13 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
     if (scenario.startsWith("replacement_lookup_")) {
       assert.ok(responses.length >= 2, "Adoption and ordinary autosync both inspect document authority");
       // Answer autosync first, leaving adoption suspended. A newer push makes
-      // its earlier document response stale; readSoftphoneState returns null.
+      // its earlier document response stale; readAccountState returns null.
       const superseded = scenario === "replacement_lookup_superseded";
       const denied = superseded ? responses.at(-1).snapshot :
         {...backend, media_owner: "other", owns_media: false};
       if (superseded) {
         backend = {...backend, sequence: ++sequence, revision: sequence};
-        engine._onSoftphoneState(backend);
+        engine._onAccountState(backend);
       }
       reply(responses.at(-1), denied);
       await flush();
@@ -383,7 +383,7 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
         // operation. A late adoption must fence the connection as well as the
         // claim object, or it can restore the old Call over a successful resume.
         automatic = true;
-        await engine.resumeSession({softphone: true, audio_mode: "full_duplex"}, device, backend);
+        await engine.resumeSession({browser_client: true, audio_mode: "full_duplex"}, device, backend);
         survivor = owner();
         healthy(survivor);
         assert.equal(engine.localMediaCallIdFor(endpoint), call);
@@ -422,7 +422,7 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
       await reconciling;
     } else if (scenario === "replacement_chain") {
       backend = offered(call, "second-retained-call", 9);
-      engine._onSoftphoneState(backend);
+      engine._onAccountState(backend);
       await flush();
       assert.equal(newSockets.length, 1, "Neither step in an unverified handoff chain may open media");
       healthy(previous);
@@ -471,14 +471,14 @@ if (["prepared_reload", "prepared_reload_muted", "prepared_reload_new_generation
   const offered = {...state, call_id: call, generation: 8, sequence: ++sequence,
     revision: sequence, media_handoff: handoff};
   admissionState = offered;
-  assert.equal(engine.rememberSoftphoneState(offered), true);
-  const adopting = engine._adoptSoftphoneReplacement(offered);
+  assert.equal(engine.rememberAccountState(offered), true);
+  const adopting = engine._adoptAccountReplacement(offered);
   await until(() => queries.length === 1);
   if (scenario === "handoff_ended") {
-    assert.equal(engine.rememberSoftphoneState({...offered, state: "idle", can_attach_media: false,
+    assert.equal(engine.rememberAccountState({...offered, state: "idle", can_attach_media: false,
       sequence: ++sequence, revision: sequence}), true);
   } else if (scenario === "handoff_successor") {
-    assert.equal(engine.rememberSoftphoneState({...offered, call_id: "successor", generation: 9,
+    assert.equal(engine.rememberAccountState({...offered, call_id: "successor", generation: 9,
       sequence: ++sequence, revision: sequence, media_handoff: null}), true);
   } else if (scenario === "handoff_reset") {
     engine._snapshotStore.clear();

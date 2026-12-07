@@ -93,7 +93,7 @@ async def test_control_revocation_retracts_media_permission_without_call_or_pres
             caller="Office", callee="Kitchen", source_endpoint_id="office",
             dest_endpoint_id="kitchen")
         calls.claim_endpoint(CALL_ID, "kitchen", role="destination")
-        calls.observe_leg(CALL_ID, LEG_ID, kind=LegKind.BROWSER, role="ha_softphone", state="in_call", endpoint_id="kitchen")
+        calls.observe_leg(CALL_ID, LEG_ID, kind=LegKind.BROWSER, role='browser_phone', state="in_call", endpoint_id="kitchen")
         participant = session.legs[LEG_ID]
         participant.media_client_id = DOCUMENT_ID
         descriptor = {
@@ -133,7 +133,7 @@ async def test_control_revocation_retracts_media_permission_without_call_or_pres
         nonlocal query_id
         if channel == "query":
             query_id += 1
-            api.websocket_ha_softphone_state(hass, connection, {
+            api.websocket_account_state(hass, connection, {
                 "id": query_id, "endpoint_id": "kitchen", "media_client_id": DOCUMENT_ID,
             })
             await hass.async_block_till_done()
@@ -164,7 +164,7 @@ async def test_control_revocation_retracts_media_permission_without_call_or_pres
 
     try:
         if channel == "push":
-            api.websocket_subscribe_ha_softphone_state(hass, connection, {
+            api.websocket_subscribe_account_state(hass, connection, {
                 "id": 2, "endpoint_id": "kitchen", "media_client_id": DOCUMENT_ID,
             })
         initial = await projection()

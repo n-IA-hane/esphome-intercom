@@ -26,7 +26,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.drivers.ws.document_video import DocumentVideoRelation
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
-from custom_components.voip_stack.ha.services.softphone_video_intent import (
+from custom_components.voip_stack.ha.services.browser_video_intent import (
     async_apply_send_video_intent,
 )
 

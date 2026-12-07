@@ -148,7 +148,7 @@ async def prepare_browser_paging_output(application, candidate, _choice):
     media = BrowserPagingMedia(playback)
     leg_id = candidate.candidate_id
     with SessionHandoff(registry, session):
-        registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role="ha_softphone",
+        registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone',
             endpoint_id=candidate.endpoint_id, state="connecting", generation=session.generation,
             selection=candidate.selection)
         participant = session.legs[leg_id]

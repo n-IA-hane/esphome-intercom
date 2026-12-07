@@ -78,7 +78,7 @@ const card=new context.Card();
 // Render is an output sink, not the catalog's owner or invalidation mechanism.
 card._render=()=>{};
 const old={endpoint_id:'old',device_id:'old-device',name:'Old phone',kind:'sip_account',
-  state:'idle',availability:'available',calls:[],softphone:true};
+  state:'idle',availability:'available',calls:[],browser_client:true};
 let catalog=[old], requests=0;
 const connection = new Connection(() => catalog);
 connection.sendMessagePromise = async request => {
@@ -92,7 +92,7 @@ connection.sendMessagePromise = async request => {
 let hass = {language: 'en', entities: {},
   states: {'sensor.phonebook': {attributes: {roster_json: '[]'}}}, connection,
   callWS: async request => {
-    assert.equal(request.type, 'voip_stack/ha_softphone_state');
+    assert.equal(request.type, 'voip_stack/account_state');
     return stateFor(catalog.find(phone => request.endpoint_id
       ? phone.endpoint_id === request.endpoint_id : phone.device_id === request.device_id));
   },
@@ -107,7 +107,7 @@ const before={requests,owner:card._owner()?.endpoint_id,devices:card._devices.le
 assert.deepEqual(before,{requests:1,owner:'old',devices:1});
 
 const added={endpoint_id:'new',device_id:'new-device',name:'New phone',kind:'sip_account',
-  state:'idle',availability:'available',calls:[],softphone:true};
+  state:'idle',availability:'available',calls:[],browser_client:true};
 catalog.push(added);
 connection.emitPhones({kind:'delta',revision:1,phones:[added]});
 hass={...hass,entities:{'sensor.new_phone':{entity_id:'sensor.new_phone'}}};
@@ -217,7 +217,7 @@ bindingConnection.sendMessagePromise = async request => {
 };
 let bindingHass = {...hass, entities: {}, connection: bindingConnection,
   callWS: request => {
-    assert.equal(request.type, 'voip_stack/ha_softphone_state');
+    assert.equal(request.type, 'voip_stack/account_state');
     return new Promise((resolve, reject) => readRequests.push({request, resolve, reject}));
   },
 };
@@ -228,7 +228,7 @@ boundCard.hass = bindingHass;
 await settle();
 assert.equal(readRequests.length, 1);
 const originalStream = streams.find(stream => stream.connection === bindingConnection &&
-  stream.request.type === 'voip_stack/subscribe_ha_softphone_state' &&
+  stream.request.type === 'voip_stack/subscribe_account_state' &&
   stream.request.device_id === 'same-device');
 assert.ok(originalStream);
 const rebind = async identity => {
@@ -274,7 +274,7 @@ assert.equal(boundCard._error, '');
 currentReturn.resolve(currentA);
 await settle();
 assert.equal(boundCard._ownerSnapshot.endpoint_id, 'account-A');
-assert.equal(engine.softphoneStateFor({endpoint_id: 'account-A'}).call_id, 'current-A');
+assert.equal(engine.accountStateFor({endpoint_id: 'account-A'}).call_id, 'current-A');
 assert.equal(engine.active, false, 'Reading account state never acquires media');
 
 card.isConnected = false;

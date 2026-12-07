@@ -3,7 +3,7 @@
 import asyncio
 import pytest
 from homeassistant.exceptions import ServiceValidationError
-from custom_components.voip_stack.ha.services import softphone_answer, softphone_commands
+from custom_components.voip_stack.ha.services import browser_answer, browser_commands
 from tests.command_test_inputs import command_runtime as command_runtime
 
 pytestmark = pytest.mark.ha
@@ -35,8 +35,8 @@ async def test_late_notification_cannot_bypass_existing_offer_guards(command_run
     before = tuple(dial.offers.pending)
     try:
         with pytest.raises(ServiceValidationError):
-            command = await softphone_commands.async_resolve_browser_call_command(lab.hass, call)
-            await softphone_answer.async_answer_browser_call(lab.hass, call, command)
+            command = await browser_commands.async_resolve_browser_call_command(lab.hass, call)
+            await browser_answer.async_answer_browser_call(lab.hass, call, command)
         assert tuple(dial.offers.pending) == before
         assert not dial.adoptions and session.live
     finally:

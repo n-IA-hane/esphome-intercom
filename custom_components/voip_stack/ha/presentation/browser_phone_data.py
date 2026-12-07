@@ -137,12 +137,12 @@ def _endpoint_store_id(value: object) -> str:
     return endpoint_id
 
 
-def _ha_softphone_store(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
-    """Return one endpoint-scoped HA softphone runtime store.
+def _browser_phone_store(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
+    """Return one endpoint-scoped Browser phone runtime store.
 
     Runtime state has one authoritative endpoint-keyed mapping.
     """
-    stores = require_runtime_data(hass).softphones
+    stores = require_runtime_data(hass).browser_phone_states
     key = _endpoint_store_id(endpoint_id)
     store = stores.setdefault(key, {"dnd": False})
     store.setdefault("endpoint_id", key)
@@ -153,13 +153,13 @@ def _ha_softphone_store(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
     return store
 
 
-def _ha_softphone_stores(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+def _browser_phone_stores(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
     """Return every logical browser softphone store."""
-    return require_runtime_data(hass).softphones
+    return require_runtime_data(hass).browser_phone_states
 
 
-def _ha_softphone_groups(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
-    store = _ha_softphone_store(hass, endpoint_id)
+def _account_groups(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
+    store = _browser_phone_store(hass, endpoint_id)
     groups = store.setdefault("groups", {})
     endpoint = endpoint_directory(hass).get(endpoint_id)
     return {
@@ -169,16 +169,16 @@ def _ha_softphone_groups(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any
     }
 
 
-def _ha_softphone_extension(hass: HomeAssistant, endpoint_id: str) -> str:
+def _account_extension(hass: HomeAssistant, endpoint_id: str) -> str:
     return _clean_endpoint_field(
-        _ha_softphone_store(hass, endpoint_id).get("extension")
+        _browser_phone_store(hass, endpoint_id).get("extension")
     )
 
 
-def _ha_softphone_auto_answer(hass: HomeAssistant, endpoint_id: str) -> bool:
-    return bool(_ha_softphone_store(hass, endpoint_id).get("auto_answer", False))
+def _account_auto_answer(hass: HomeAssistant, endpoint_id: str) -> bool:
+    return bool(_browser_phone_store(hass, endpoint_id).get("auto_answer", False))
 
 
-def _ha_softphone_dnd(hass: HomeAssistant, endpoint_id: str) -> bool:
+def _account_dnd(hass: HomeAssistant, endpoint_id: str) -> bool:
     endpoint = _endpoint_registry(hass).get(endpoint_id)
     return bool(endpoint is not None and endpoint.dnd)

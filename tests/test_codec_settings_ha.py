@@ -52,9 +52,9 @@ async def test_registered_ingress_ignores_retired_global_and_account_codec_rows(
 async def test_browser_outbound_sdp_uses_contact_capabilities_despite_retired_preferences(
     lab, monkeypatch, hass_admin_user, account_audio, destination_audio, expected,
 ):
-    from custom_components.voip_stack.ha.services import softphone_originate
+    from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.drivers.ws.browser_media_descriptor import browser_media_playback
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     from homeassistant.helpers import entity_registry as er
     from .browser_document_test_inputs import connect_browser
@@ -77,7 +77,7 @@ async def test_browser_outbound_sdp_uses_contact_capabilities_despite_retired_pr
     lab.runtime.endpoints.update("bedroom0", availability="available")
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
     assert lab.runtime.transport_config["advertise_host"] == "127.0.0.1"
-    monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
     peer = lab.phones[0]
 
     def answer():
@@ -97,13 +97,13 @@ async def test_browser_outbound_sdp_uses_contact_capabilities_despite_retired_pr
         async with connected_document(lab, source.endpoint_id, document_id, command=action) as document:
             await action
             async with asyncio.timeout(2):
-                while _ha_softphone_state(lab.hass, source.endpoint_id)["state"] != "in_call":
+                while _account_state(lab.hass, source.endpoint_id)["state"] != "in_call":
                     await asyncio.sleep(.01)
                 playback = browser_media_playback(lab.calls, document.media.call_id,
                     source.endpoint_id, document_id=document_id)
                 assert playback is not None
                 await playback.wait_ready(fail_on_detach=True)
-            current = _ha_softphone_state(lab.hass, source.endpoint_id)
+            current = _account_state(lab.hass, source.endpoint_id)
             assert document.media.call_id == current["call_id"]
             assert document.socket.contracts
             assert {item.encoding for item in sdp.offered_pcm_formats(peer.invites[-1].body)} == {expected}

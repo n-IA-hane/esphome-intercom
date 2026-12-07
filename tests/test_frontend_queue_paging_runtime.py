@@ -34,17 +34,17 @@ const services = [], textChanges = [], answers = [];
 let refreshes = 0;
 Object.assign(card, {
  _hass: {async callService(domain, service, data) {services.push([domain, service, data]);}},
- _isHaSoftphoneMode: () => true,
- _getSoftphoneEndpointId: () => 'browser:desk',
+ _isSipAccountMode: () => true,
+ _getAccountEndpointId: () => 'browser:desk',
  _getConfigDeviceId: () => 'esp-device',
- _loadSoftphoneState: async () => {refreshes++;},
+ _loadAccountState: async () => {refreshes++;},
  _setTextEntity: async (entity, value) => {textChanges.push([entity, value]);},
  _queuesTextEntityId: 'text.esp_voip_queues',
  _showError: message => {throw Error(message);},
- _render() {}, _isSoftphoneController: () => true,
+ _render() {}, _isAccountController: () => true,
  _otherPhoneHasLocalMedia: () => false,
- _sessionCallId: () => card._softphoneSnapshot.call_id,
- _softphoneSupportsVideo: () => true,
+ _sessionCallId: () => card._accountSnapshot.call_id,
+ _accountSupportsVideo: () => true,
  _answer: async options => answers.push(options),
  _lifecycleGeneration: 1, _autoAnswer: false,
 });
@@ -54,7 +54,7 @@ assert.equal(refreshes, 1);
 await card._setQueueAgentState('support', 'logged_out');
 assert.deepEqual(services[1], ['voip_stack','set_queue_agent_state',{phone:'browser:desk',queue:'support',state:'logged_out'}]);
 assert.equal(card._routingSettingsBusy, false);
-card._isHaSoftphoneMode = () => false;
+card._isSipAccountMode = () => false;
 await card._setGroupSetting('queues', '700');
 assert.deepEqual(textChanges, []);
 assert.deepEqual(services[2], ['voip_stack','set_phone_queues',{phone:'esp-device',queues:'700'}]);

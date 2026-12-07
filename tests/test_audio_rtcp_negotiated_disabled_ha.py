@@ -157,7 +157,7 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
     from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame, encode_audio_frame
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     endpoint = PhoneEndpoint(endpoint_id="duplicate-browser", name="Duplicate browser", username="duplicate-browser",
         device_id="duplicate-browser-device", kind="browser", availability="available")
     from .http_document_test_inputs import open_document_audio, wait_document_media
@@ -203,7 +203,7 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
             f"m=audio {phone.rtp_socket.getsockname()[1]} RTP/AVP 96\r\nb=RS:0\r\nb=RR:0\r\na=rtpmap:96 L16/16000\r\n"
             f"a=rtcp:{control.getsockname()[1]} IN IP4 127.0.0.1\r\na=ptime:20\r\na=sendrecv\r\n").encode()
         phone.transport.sendto(sip.build_response(200, "OK", headers, body), phone.remote)
-        await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
+        await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
         await asyncio.wait_for(asyncio.shield(command), 2)
         assert client.dialog.audio_rtcp_allowed is False
         prebound = client.audio_media.stream.rtcp_socket

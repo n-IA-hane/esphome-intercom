@@ -156,7 +156,7 @@ DEEP_CARD = r"""
   };
   const configured = (card) => Boolean(
     card?.isConnected
-    && (card.config?.mode || card.config?.card_mode || "") === "ha_softphone"
+    && (card.config?.mode || card.config?.card_mode || "") === "browser_phone"
   );
   const visible = (card) => Boolean(
     configured(card) && card.getClientRects().length > 0
@@ -169,7 +169,7 @@ DEEP_CARD = r"""
         || ""
     );
     const attachedDeviceId = String(
-      current?._softphoneSnapshot?.device_id || current?.config?.device_id || ""
+      current?._accountSnapshot?.device_id || current?.config?.device_id || ""
     );
     const currentDeviceId = persistedDeviceId || attachedDeviceId;
     if (currentDeviceId) {
@@ -181,13 +181,13 @@ DEEP_CARD = r"""
       && (!currentDeviceId || attachedDeviceId === currentDeviceId)
     ) return current;
     const cards = deep("voip-stack-card, intercom-card")
-      .filter((card) => (card.config?.mode || card.config?.card_mode || "") === "ha_softphone");
+      .filter((card) => (card.config?.mode || card.config?.card_mode || "") === "browser_phone");
     // Lovelace can briefly detach/recreate the card while the same global
     // media engine keeps a call alive. Do not erase the last controller during
     // that handoff; prefer a visible replacement as soon as it exists.
     const samePhone = (card) => {
       const deviceId = String(
-        card?._softphoneSnapshot?.device_id || card?.config?.device_id || ""
+        card?._accountSnapshot?.device_id || card?.config?.device_id || ""
       );
       return Boolean(currentDeviceId && deviceId === currentDeviceId);
     };
@@ -200,7 +200,7 @@ DEEP_CARD = r"""
       || null;
     globalThis.__voipStackProbeCard = next;
     const deviceId = String(next?.config?.device_id || "");
-    const resolvedDeviceId = String(next?._softphoneSnapshot?.device_id || deviceId);
+    const resolvedDeviceId = String(next?._accountSnapshot?.device_id || deviceId);
     if (resolvedDeviceId) {
       globalThis.__voipStackProbeDeviceId = resolvedDeviceId;
       sessionStorage.setItem("voip-stack-probe-device-id", resolvedDeviceId);
@@ -222,7 +222,7 @@ async () => {
     card?.config?.device_id || globalThis.__voipStackProbeDeviceId || ""
   );
   return await hass.connection.sendMessagePromise({
-    type: "voip_stack/ha_softphone_state",
+    type: "voip_stack/account_state",
     ...(deviceId ? { device_id: deviceId } : {}),
   });
 }
@@ -234,7 +234,7 @@ LIGHT_CARD_STATE = r"""
     || globalThis.__voipStackProbeFindCard?.()
     || null;
   if (!card) return null;
-  const snapshot = card._softphoneSnapshot || {};
+  const snapshot = card._accountSnapshot || {};
   const engine = globalThis.__voipStackEngine;
   const els = card._els || {};
   const surface = els.card || null;
@@ -265,7 +265,7 @@ LIGHT_CARD_STATE = r"""
     engine_call_id: String(engine?.callId || ""),
     engine_video_active: Boolean(engine?.videoActive),
     engine_video_visible: Boolean(engine?.videoVisible),
-    owns_current_call: Boolean(engine?.ownsSoftphoneSession?.(snapshot.call_id, snapshot.endpoint_id)),
+    owns_current_call: Boolean(engine?.ownsAccountSession?.(snapshot.call_id, snapshot.endpoint_id)),
     starting: Boolean(card._starting),
     stopping: Boolean(card._stopping),
     has_audio_attach_task: Boolean(card._audioAttachTask),
@@ -301,7 +301,7 @@ CARD_SAMPLE = r"""
   };
   const card = globalThis.__voipStackProbeFindCard?.() || null;
   if (!card) return null;
-  const snapshot = card._softphoneSnapshot || {};
+  const snapshot = card._accountSnapshot || {};
   const root = card.shadowRoot || card;
   const surface = deep("ha-card.card", root)[0] || null;
   const canvas = deep("canvas.video-canvas", card.shadowRoot || card)[0] || null;
@@ -365,7 +365,7 @@ CARD_SAMPLE = r"""
     engine_call_id: String(globalThis.__voipStackEngine?.callId || ""),
     engine_video_active: Boolean(globalThis.__voipStackEngine?.videoActive),
     engine_video_visible: Boolean(globalThis.__voipStackEngine?.videoVisible),
-    owns_current_call: Boolean(globalThis.__voipStackEngine?.ownsSoftphoneSession?.(snapshot.call_id, snapshot.endpoint_id)),
+    owns_current_call: Boolean(globalThis.__voipStackEngine?.ownsAccountSession?.(snapshot.call_id, snapshot.endpoint_id)),
     starting: Boolean(card._starting),
     stopping: Boolean(card._stopping),
     has_audio_attach_task: Boolean(card._audioAttachTask),
@@ -490,7 +490,7 @@ INSTALL_RESPONSIVENESS_MONITOR = r"""
         card?.config?.device_id || globalThis.__voipStackProbeDeviceId || ""
       );
       await hass.connection.sendMessagePromise({
-        type: "voip_stack/ha_softphone_state",
+        type: "voip_stack/account_state",
         ...(deviceId ? { device_id: deviceId } : {}),
       });
       settled = true;
@@ -614,7 +614,7 @@ async (enabled = true) => {
     }
     root = card.shadowRoot || card;
   }
-  const checkbox = deep("#ha-softphone-video-camera-cb", root)[0];
+  const checkbox = deep("#browser-phone-video-camera-cb", root)[0];
   if (!checkbox || checkbox.closest("[hidden]")) return false;
   if (checkbox.checked !== enabled) {
     checkbox.click();
@@ -637,8 +637,8 @@ START_OUTBOUND = r"""
 async (destination) => {
   const card = globalThis.__voipStackProbeFindCard?.() || null;
   if (!card) return false;
-  card._softphoneKeypadOpen = true;
-  card._softphoneManualTarget = String(destination || "");
+  card._accountKeypadOpen = true;
+  card._accountManualTarget = String(destination || "");
   // A real click does not await the whole asynchronous call operation. Keep
   // the probe equivalent so a delayed HA service response cannot pin this
   // page.evaluate() call and hide the still-usable Hang up control.
@@ -662,7 +662,7 @@ def _camera_phase_plan(send_camera: bool, camera_send: str | None, implicit_sour
 
 def _enable_camera_after_audio(page, sample, timeout: float) -> None:
     page.wait_for_function(
-        f"() => {{ const x = ({LIGHT_CARD_STATE})(); const s = x?.engine_stats || {{}}; const p = globalThis.__voipStackProbeFindCard?.(); return x?.card_state === 'in_call' && s.sent > 0 && s.received > 0 && p?._softphoneSnapshot?.send_video === false && Number(s.video?.sent || 0) === 0; }}",
+        f"() => {{ const x = ({LIGHT_CARD_STATE})(); const s = x?.engine_stats || {{}}; const p = globalThis.__voipStackProbeFindCard?.(); return x?.card_state === 'in_call' && s.sent > 0 && s.received > 0 && p?._accountSnapshot?.send_video === false && Number(s.video?.sent || 0) === 0; }}",
         timeout=int(timeout * 1000), polling=100,
     )
     before = sample("audio_before_camera_toggle")
@@ -675,7 +675,7 @@ def _enable_camera_after_audio(page, sample, timeout: float) -> None:
     if not page.evaluate(CLICK_CAMERA_SEND, True):
         raise RuntimeError("Send Camera control did not enable video after audio establishment")
     page.wait_for_function(
-        f"() => (({DEEP_CARD})()?._softphoneSnapshot?.send_video) === true",
+        f"() => (({DEEP_CARD})()?._accountSnapshot?.send_video) === true",
         timeout=10_000, polling=100,
     )
     sample("camera_enabled_after_audio")
@@ -1267,7 +1267,7 @@ def main() -> int:
             reload_rendered = 0
             if camera_plan["configure_initial"]:
                 page.wait_for_function(
-                    f"() => Boolean(({DEEP_CARD})()?._softphoneSnapshot?.video_camera_send_enabled)",
+                    f"() => Boolean(({DEEP_CARD})()?._accountSnapshot?.video_camera_send_enabled)",
                     timeout=10_000,
                     polling=100,
                 )
@@ -1275,7 +1275,7 @@ def main() -> int:
                 if not page.evaluate(CLICK_CAMERA_SEND, desired_camera):
                     raise RuntimeError("Send Camera option was not available before the video call")
                 page.wait_for_function(
-                    f"() => (({DEEP_CARD})()?._softphoneSnapshot?.send_video) === {str(desired_camera).lower()}",
+                    f"() => (({DEEP_CARD})()?._accountSnapshot?.send_video) === {str(desired_camera).lower()}",
                     timeout=10_000,
                     polling=100,
                 )
@@ -1283,7 +1283,7 @@ def main() -> int:
             if args.outbound:
                 print(f"PLACING_VIDEO_CALL {args.outbound}", flush=True)
                 if not page.evaluate(START_OUTBOUND, args.outbound):
-                    raise RuntimeError("HA softphone card could not start the outbound call")
+                    raise RuntimeError("Browser phone card could not start the outbound call")
                 outbound_states = (
                     "['remote_ringing']"
                     if args.cancel_during_ring
@@ -1334,7 +1334,7 @@ def main() -> int:
                     raise RuntimeError(
                         f"incoming call did not offer video: {incoming}"
                     )
-                # An enabled HA softphone auto-answer may cross ringing and
+                # An enabled Browser phone auto-answer may cross ringing and
                 # reach in_call between two 100 ms observations. That is a
                 # valid completed answer, not a missing Answer button.
                 if str(incoming.get("card_state") or "").lower() == "ringing":
@@ -1380,7 +1380,7 @@ def main() -> int:
                   const hiddenDialTarget = card._els.keypadInput.hidden;
                   const diagnostics = {visible, hiddenDialTarget, panelHidden: panel.hidden,
                     height: panel.getBoundingClientRect().height, open: card._keypadOpen(),
-                    state: card._getEspState(), snapshotState: card._softphoneSnapshot?.state};
+                    state: card._getEspState(), snapshotState: card._accountSnapshot?.state};
                   if (digit && visible) {
                     card._els.keypadKeys[digit].click();
                     diagnostics.dtmfAttempted = digit;

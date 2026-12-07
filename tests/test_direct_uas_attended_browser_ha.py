@@ -61,7 +61,7 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
     canonical_browser, registered_phones, hass_ws_client, hass_admin_user, tmp_path, monkeypatch,
 ):
     state = canonical_browser
-    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
     entry = config_entry(state.hass)
     second = ConfigSubentry(subentry_type='phone', title='Second receiver', unique_id='phone:second',
         data={'endpoint_id': 'second', 'name': 'Second receiver', 'kind': 'browser',
@@ -94,7 +94,7 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
         await asyncio.to_thread(operator.command,
             f'/dial sip:221@127.0.0.1:{state.runtime.transport_config["sip_port"]}')
         await cards[0].command('wait-answer')
-        original_id = state.runtime.softphones[identities[0]]['call_id']
+        original_id = state.runtime.browser_phone_states[identities[0]]['call_id']
         await cards[0].command('answer')
         evidence['A_before'] = await current(cards[0], lambda s: s['card']['audioReady'] and s['card']['stats'].get('received', 0) > 20)
         await asyncio.to_thread(operator.command, '/hold')
@@ -167,7 +167,7 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
             assert ended['card']['tracks'] == []
     finally:
         evidence['after'] = [await card.command('stats') for card in cards if card.process is not None and card.process.returncode is None]
-        evidence['snapshots'] = [_ha_softphone_state(state.hass, endpoint) for endpoint in identities]
+        evidence['snapshots'] = [_account_state(state.hass, endpoint) for endpoint in identities]
         (tmp_path / 'DIRECT-UAS-TWO-CARDS.json').write_text(json.dumps(evidence, indent=2))
         from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         for session in list(state.calls.sessions.values()):

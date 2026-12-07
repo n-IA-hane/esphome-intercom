@@ -27,7 +27,7 @@ pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_path, monkeypatch):
     from homeassistant.components import tts
-    from tools.ha_softphone_matrix import BareSip
+    from tools.browser_phone_matrix import BareSip
 
     lab = trunks
     from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk

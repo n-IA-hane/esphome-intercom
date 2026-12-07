@@ -119,15 +119,15 @@ async def test_camera_services_control_only_the_owning_document(
         assert len(writes) == before
         assert not port.document_can_send and port.document_can_receive
         assert call.controllers.document_grant_for(state.video.participant_id) is grant
-        from custom_components.voip_stack.ha.services import softphone_video_intent
-        original_apply = softphone_video_intent.async_apply_send_video_intent
+        from custom_components.voip_stack.ha.services import browser_video_intent
+        original_apply = browser_video_intent.async_apply_send_video_intent
         admitted = asyncio.Event()
 
         async def observe_admission(*args, **kwargs):
             admitted.set()
             return await original_apply(*args, **kwargs)
 
-        monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", observe_admission)
+        monkeypatch.setattr(browser_video_intent, "async_apply_send_video_intent", observe_admission)
         await call.video_intent_lock.acquire()
         queued = asyncio.create_task(toggle(True))
         replacement = None

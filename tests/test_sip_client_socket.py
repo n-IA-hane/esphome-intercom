@@ -57,7 +57,7 @@ def _chosen_answer(invite, host, port):
         dtmf_direction=invite.dtmf_direction, remote_sdp=invite.remote_sdp)
 
 
-def _claimed_browser_runtime(hass, call_id, *, owner="ha_softphone"):
+def _claimed_browser_runtime(hass, call_id, *, owner='browser_phone'):
     """Publish the permanent browser participant and its real endpoint claim."""
     registry = _load_intercom_module('pbx.runtime.registry').CallRegistry()
     registry.activate()
@@ -68,7 +68,7 @@ def _claimed_browser_runtime(hass, call_id, *, owner="ha_softphone"):
     registry.bind_endpoint_registry(runtime.endpoints)
     registry.upsert(call_id, state="in_call", owner=owner)
     assert registry.claim_endpoint(call_id, "default")
-    assert registry.observe_leg(call_id, "browser:default", kind=LegKind.BROWSER, role="ha_softphone", projects_account=True,
+    assert registry.observe_leg(call_id, "browser:default", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
         state="in_call", endpoint_id="default")
     return runtime
 

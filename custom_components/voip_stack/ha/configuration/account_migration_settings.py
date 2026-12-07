@@ -51,8 +51,8 @@ def planned_entry_settings(entry, inputs: AccountMigrationInputs, accounts, mapp
         if old != username and old in persistent_references:
             aliases.setdefault(old, username)
     if 'default' in aliases:
-        from .const import HA_SOFTPHONE_DEVICE_ID
-        aliases[HA_SOFTPHONE_DEVICE_ID] = aliases['default']
+        from .const import LEGACY_INITIAL_ACCOUNT_DEVICE_ID
+        aliases[LEGACY_INITIAL_ACCOUNT_DEVICE_ID] = aliases['default']
     if aliases:
         data['legacy_phone_references'] = aliases
     else:

@@ -1,5 +1,9 @@
 """Retire the historical singleton only after an explicit native Repair."""
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,7 +17,7 @@ from .test_managed_phones_ha import custom_integration_path as custom_integratio
 
 pytestmark = pytest.mark.ha
 
-LEGACY_STATE_ID = "voip_stack_ha_softphone_call_state"
+LEGACY_STATE_ID = LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID
 
 
 def historical_pair(hass, *, version=7, minor_version=3, username="Home"):

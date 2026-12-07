@@ -26,8 +26,8 @@ from ..runtime.entry import runtime_data, sip_registrar
 from ...pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from ..configuration.store import sip_accounts
 from ..presentation.browser_phone_runtime import (
-    _async_load_ha_softphone_store,
-    _publish_ha_softphone_state,
+    _async_load_browser_phone_store,
+    _publish_account_state,
 )
 
 
@@ -134,13 +134,13 @@ async def _async_config_entry_updated(hass, entry, runtime, revision):
             runtime.entry_configuration_signature = None
             for endpoint_id, data in targets:
                 runtime.endpoints.update(endpoint_id, send_video=data[CONF_PHONE_SEND_VIDEO])
-                await _async_load_ha_softphone_store(hass, entry, endpoint_id=endpoint_id, endpoint_data=data)
+                await _async_load_browser_phone_store(hass, entry, endpoint_id=endpoint_id, endpoint_data=data)
                 if (runtime_data(hass) is not runtime or getattr(entry, "runtime_data", None) is not runtime
                         or revision != runtime.entry_update_revision
                         or entry_configuration_signature(entry) != signature
                         or entry_phone_signature(entry) != phones):
                     return
-                _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+                _publish_account_state(hass, endpoint_id=endpoint_id)
             if (runtime_data(hass) is not runtime or getattr(entry, "runtime_data", None) is not runtime
                     or revision != runtime.entry_update_revision
                     or entry_configuration_signature(entry) != signature
@@ -255,7 +255,7 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
             endpoint = runtime.endpoints.get(endpoint_id) if endpoint_id else None
             if endpoint is None or not endpoint.supports_ha_client:
                 continue
-            await _async_load_ha_softphone_store(
+            await _async_load_browser_phone_store(
                 hass,
                 entry,
                 endpoint_id=endpoint.endpoint_id,
@@ -270,7 +270,7 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
         for endpoint_id in removed_browser_ids:
             runtime.browser_documents.remove_account(endpoint_id)
         for endpoint_id in sorted(previous_browser_ids | current_browser_ids):
-            _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
+            _publish_account_state(hass, endpoint_id=endpoint_id)
         registrar = sip_registrar(hass)
         if registrar is not None:
             registrar.update_accounts(sip_accounts(hass))

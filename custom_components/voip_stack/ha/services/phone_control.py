@@ -25,13 +25,13 @@ from ..device.esphome_actions import (
 from ...pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint, ha_client_endpoint
 from .service_endpoints import async_require_phone_service_control
 from ..configuration.account_references import resolve_service_phone
-from .softphone_originate import async_originate_browser_call
-from .softphone_answer import async_answer_browser_call
-from .softphone_commands import (
+from .browser_originate import async_originate_browser_call
+from .browser_answer import async_answer_browser_call
+from .browser_commands import (
     async_decline_browser_call,
     async_resolve_browser_call_command,
 )
-from .softphone_termination import async_hangup_browser_call
+from .browser_termination import async_hangup_browser_call
 
 SIP_CONTROL_OPERATIONS = frozenset({PhoneOperation.ORIGINATE, PhoneOperation.HANGUP, PhoneOperation.DECLINE})
 
@@ -40,7 +40,7 @@ class BrowserPhoneAdapter:
     """Control a logical Home Assistant browser phone."""
 
     async def forward(self, phone, *, call, selection=None):
-        from .softphone_forward import async_forward_browser_call
+        from .browser_forward import async_forward_browser_call
         await async_forward_browser_call(call, selection=selection)
 
     async def originate(
@@ -247,7 +247,7 @@ class EspHomePhoneAdapter:
 
 async def _forward_native_phone(phone, call, *, selection=None):
     from ..runtime.entry import endpoint_directory
-    from .softphone_forward import async_forward_phone_call
+    from .browser_forward import async_forward_phone_call
     endpoint = endpoint_directory(call.hass).get(phone.endpoint_id)
     if endpoint is None:
         raise ServiceValidationError("The selected phone is no longer available")
@@ -421,7 +421,7 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                     if operation in {PhoneOperation.ORIGINATE, PhoneOperation.ANSWER} or media:
                         return self._endpoint_handle(ha_client_endpoint(endpoint), ALL_PHONE_OPERATIONS)
                     return self._endpoint_handle(endpoint, SIP_CONTROL_OPERATIONS)
-            if endpoint.kind.is_softphone:
+            if endpoint.kind.is_legacy_browser:
                 capabilities = ALL_PHONE_OPERATIONS
                 return self._endpoint_handle(endpoint, capabilities)
             selector = endpoint.device_id or selector

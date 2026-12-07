@@ -1138,7 +1138,7 @@ async def test_browser_video_parking_requires_audio_readiness_without_mutating_c
     endpoint = PhoneEndpoint(endpoint_id="unready-video-card", name="Unready video card",
         kind=EndpointKind.BROWSER, availability="available")
     runtime.runtime.endpoints.register(endpoint)
-    owner = registry.upsert("missing-sip-audio", owner="ha_softphone", state="in_call")
+    owner = registry.upsert("missing-sip-audio", owner='browser_phone', state="in_call")
     registry.claim_endpoint(owner.call_id, endpoint.endpoint_id, role="destination")
     descriptor = {"endpoint_id": endpoint.endpoint_id, "local_rtp_port": 0}
     registry.attach_media(owner.call_id, descriptor)

@@ -158,7 +158,7 @@ async def connect_pair(lab, phones, document_ids, context, tasks, *, caller_send
                        caller_receive=True, callee_send=False, callee_accept=True):
     session, caller_audio, command = await begin_call(lab, phones[0], phones[1].name,
         document_ids[0], context, tasks, send_video=caller_send, receive_video=caller_receive)
-    await until(lambda: lab.runtime.softphones.get(phones[1].endpoint_id, {}).get("state") == "ringing",
+    await until(lambda: lab.runtime.browser_phone_states.get(phones[1].endpoint_id, {}).get("state") == "ringing",
         command=command)
     callee_audio = await answer_call(lab, session, phones[1], document_ids[1], context, tasks,
         send_video=callee_send, accept_video=callee_accept)

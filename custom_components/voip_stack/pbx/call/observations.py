@@ -14,9 +14,9 @@ def conversation_owner_label(source: LegKind, destination: LegKind, *, forwarded
     document destination keeps its softphone or local two-document label.
     """
     if destination is LegKind.BROWSER:
-        return "local_bridge" if source is LegKind.BROWSER else "ha_softphone"
+        return "local_bridge" if source is LegKind.BROWSER else 'browser_phone'
     if source is LegKind.BROWSER and not forwarded:
-        return "ha_softphone"
+        return 'browser_phone'
     return "bridge"
 
 

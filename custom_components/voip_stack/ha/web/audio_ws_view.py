@@ -1,4 +1,4 @@
-"""Browser audio WebSocket for the HA SIP softphone media leg."""
+"""Browser audio WebSocket for the browser phone media leg."""
 
 from __future__ import annotations
 
@@ -216,7 +216,7 @@ class _DebugAudioCapture:
                     with contextlib.suppress(OSError):
                         temporary.unlink()
         _LOGGER.info(
-            "HA softphone audio debug capture wrote call_id=%s rtp_to_browser=%s bytes=%d "
+            "Browser phone audio debug capture wrote call_id=%s rtp_to_browser=%s bytes=%d "
             "browser_to_rtp=%s bytes=%d timing=%s",
             self.call_id,
             rx_path,
@@ -248,7 +248,7 @@ def _schedule_debug_capture_write(
     if len(tasks) >= DEBUG_CAPTURE_MAX_PENDING_WRITES:
         media.debug_capture_dropped_writes += 1
         _LOGGER.warning(
-            "HA softphone debug capture queue full; dropping capture call_id=%s pending=%d",
+            "Browser phone debug capture queue full; dropping capture call_id=%s pending=%d",
             capture.call_id,
             len(tasks),
         )
@@ -308,7 +308,7 @@ def _schedule_debug_capture_write(
             return
         if error is not None:
             _LOGGER.error(
-                "HA softphone audio debug capture write failed call_id=%s: %s",
+                "Browser phone audio debug capture write failed call_id=%s: %s",
                 capture.call_id,
                 error,
                 exc_info=(type(error), error, error.__traceback__),
@@ -330,7 +330,7 @@ class VoipAudioWebSocketView(HomeAssistantView):
             active_session_resolver=lambda hass, endpoint_id: _active_softphone_media_session(
                 hass, endpoint_id, document_id=str(request.query.get("client_id") or ""),
                 call_id=str(request.query.get("call_id") or "")),
-            missing_dialog_text="HA softphone has no matching media participation",
+            missing_dialog_text="Browser phone has no matching media participation",
         )
         context = prepared.context
         hass: HomeAssistant = context.hass
@@ -374,7 +374,7 @@ class VoipAudioWebSocketView(HomeAssistantView):
                     if playback is not None:
                         playback.detach(ws)
         except WebSocketOwnerBusyError as err:
-            raise web.HTTPConflict(text="HA softphone media is already attached") from err
+            raise web.HTTPConflict(text="Browser phone media is already attached") from err
         return claimed.websocket
 
 
@@ -384,7 +384,7 @@ def async_register_audio_ws_view(hass: HomeAssistant) -> None:
         return
     hass.http.register_view(VoipAudioWebSocketView)
     registration.audio_view = True
-    _LOGGER.info("HA softphone browser audio websocket ready on %s", VoipAudioWebSocketView.url)
+    _LOGGER.info("Browser phone browser audio websocket ready on %s", VoipAudioWebSocketView.url)
 
 
 def _active_softphone_media_session(hass, endpoint_id, *, document_id="", call_id=""):

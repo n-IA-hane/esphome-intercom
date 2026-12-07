@@ -1,5 +1,5 @@
 const WS_SUBSCRIBE_CALL_EVENTS = "voip_stack/subscribe_call_events";
-const WS_SUBSCRIBE_HA_SOFTPHONE = "voip_stack/subscribe_ha_softphone_state";
+const WS_SUBSCRIBE_ACCOUNT = "voip_stack/subscribe_account_state";
 const WS_SUBSCRIBE_PHONE_STATES = "voip_stack/subscribe_phone_states";
 const MODULE_VERSION = (() => {
   try {
@@ -19,7 +19,7 @@ const [
     resolveSessionFormats,
     sameAudioFormat,
   },
-  { normaliseSoftphoneSelector, softphoneScopeKey, softphoneStateMatches },
+  { normaliseAccountSelector, accountScopeKey, accountStateMatches },
   { BrowserMediaDevices, exactDeviceConstraint },
   { isEstablishedCallState, hasAttachableCallMedia, phoneCallPresentation },
   { BrowserAudioSession, AudioSetupSupersededError, settleWithin },
@@ -48,7 +48,7 @@ const MEDIA_CLIENT_GLOBAL_KEY = "__voipStackMediaClientId";
 const MEDIA_CLIENT_SESSION_KEY = "voip_stack_media_client_id";
 const MEDIA_RECONNECT_ATTEMPTS = 3;
 const MEDIA_RECONNECT_DELAY_MS = 250;
-const ACTIVE_SOFTPHONE_STATES = new Set([
+const ACTIVE_ACCOUNT_STATES = new Set([
   "calling",
   "remote_ringing",
   "ringing",
@@ -57,7 +57,7 @@ const ACTIVE_SOFTPHONE_STATES = new Set([
   "held",
   "terminating",
 ]);
-const TERMINAL_SOFTPHONE_STATES = TERMINAL_PHONE_STATES;
+const TERMINAL_ACCOUNT_STATES = TERMINAL_PHONE_STATES;
 const TERMINAL_CALL_EVENT_TYPES = new Set([
   "ended",
   "missed",
@@ -185,12 +185,12 @@ class VoipStackEngine extends EventTarget {
     this._busSubscribePending = null;
     this._busSubscribeRetryTimer = null;
     this._callSubscribers = new Set();
-    this._softphoneSubscribers = new Set();
+    this._accountSubscribers = new Set();
     this._lastEvents = new Map();
-    this._softphoneSubscriberSelectors = new Map();
+    this._accountSubscriberSelectors = new Map();
     this._snapshotStore = new PhoneSnapshotStore();
     this._mediaInspectionReceipts = new WeakSet();
-    this._softphoneScopeSubscriptions = new Map();
+    this._accountScopeSubscriptions = new Map();
     this._documentContacts = new BrowserDocumentContacts({
       connection: () => this._busConnection,
       documentId: () => this._mediaClientId,
@@ -218,13 +218,13 @@ class VoipStackEngine extends EventTarget {
         this._ensurePhoneStateSubscription();
       }
       this._resetBrowserTerminals();
-      this._resetSoftphoneScopeSubscriptions(force !== true);
+      this._resetAccountScopeSubscriptions(force !== true);
       this._ensureBusSubscriptions(this._busConnection);
     };
     this._phoneStateDisconnected = () => {
       this._stopBusSubscription();
       this._resetBrowserTerminals();
-      this._resetSoftphoneScopeSubscriptions();
+      this._resetAccountScopeSubscriptions();
       this._resetPhoneStateSubscription("disconnected");
     };
     this._connectPromise = null;
@@ -281,8 +281,8 @@ class VoipStackEngine extends EventTarget {
     this._videoCanvas = null;
     this._videoCanvasOwner = null;
     this._videoCanvasEndpointId = "";
-    this._softphoneControllers = new Map();
-    this._softphoneViews = new Set();
+    this._accountControllers = new Map();
+    this._accountViews = new Set();
     this._answerLinkQueued = false;
     this._videoAttachGeneration = 0;
     this._videoAttachPromise = null;
@@ -299,7 +299,7 @@ class VoipStackEngine extends EventTarget {
     window.addEventListener("pagehide", () => {
       this._pageHiding = true;
       this._resetBrowserTerminals();
-      this._resetSoftphoneScopeSubscriptions();
+      this._resetAccountScopeSubscriptions();
       this._resetPhoneStateSubscription("pagehide");
       this._stopBusSubscription();
       this._syncControlHealthMonitor();
@@ -332,7 +332,7 @@ class VoipStackEngine extends EventTarget {
       this._resetPhoneStateSubscription("connection_changed");
       this._stopBusSubscription();
       this._resetBrowserTerminals();
-      this._resetSoftphoneScopeSubscriptions();
+      this._resetAccountScopeSubscriptions();
       if (this._busSubscribeRetryTimer) clearTimeout(this._busSubscribeRetryTimer);
       this._busSubscribeRetryTimer = null;
       this._busConnection = conn;
@@ -391,8 +391,8 @@ class VoipStackEngine extends EventTarget {
         if (this._busSubscribePending === lease) this._busSubscribePending = null;
       });
     }
-    for (const record of this._softphoneScopeSubscriptions.values()) {
-      this._ensureSoftphoneScopeSubscription(conn, record);
+    for (const record of this._accountScopeSubscriptions.values()) {
+      this._ensureAccountScopeSubscription(conn, record);
     }
     this._ensureBrowserTerminals();
     this._ensurePhoneStateSubscription();
@@ -522,7 +522,7 @@ class VoipStackEngine extends EventTarget {
       message.includes("unknown endpoint");
   }
 
-  _revokeSoftphoneScope(record, event) {
+  _revokeAccountScope(record, event) {
     // Both an explicit close and a rejected subscription revoke this view.
     // Resolve its previous endpoint before clearing the selector's receipt.
     const endpointId = String(event.endpoint_id || record.resolvedEndpointId ||
@@ -534,7 +534,7 @@ class VoipStackEngine extends EventTarget {
     record.invalid = true;
     try { record.unsub?.(); } catch (_) {}
     record.unsub = null;
-    this._onSoftphoneState({
+    this._onAccountState({
       kind: "closed",
       endpoint_id: endpointId || previous?.endpoint_id || "",
       device_id: event.device_id || previous?.device_id || record.selector.device_id || "",
@@ -548,14 +548,14 @@ class VoipStackEngine extends EventTarget {
     }, record.selector, {authoritative: true, previousSnapshot: previous});
   }
 
-  _ensureSoftphoneScopeSubscription(conn, record) {
+  _ensureAccountScopeSubscription(conn, record) {
     if (this._pageHiding || !record || record.unsub || record.pending || record.invalid || this._busConnection !== conn) return;
     const generation = record.generation || 0;
     const current = () => !this._pageHiding && this._busConnection === conn &&
-      this._softphoneScopeSubscriptions.get(record.key) === record &&
+      this._accountScopeSubscriptions.get(record.key) === record &&
       (record.generation || 0) === generation;
     record.pending = true;
-    const request = { type: WS_SUBSCRIBE_HA_SOFTPHONE, media_client_id: this._mediaClientId };
+    const request = { type: WS_SUBSCRIBE_ACCOUNT, media_client_id: this._mediaClientId };
     if (record.selector.endpoint_id) request.endpoint_id = record.selector.endpoint_id;
     if (record.selector.device_id) request.device_id = record.selector.device_id;
     let initialSnapshot = true;
@@ -569,7 +569,7 @@ class VoipStackEngine extends EventTarget {
             record.selector.device_id !== event.device_id) return;
         if (event?.kind === "closed") {
           // This is a loss of this client's view, not termination of the call.
-          this._revokeSoftphoneScope(record, event);
+          this._revokeAccountScope(record, event);
           return;
         }
         // A preferred selector is resolved by this native stream, never by
@@ -578,11 +578,11 @@ class VoipStackEngine extends EventTarget {
         const previous = !initialSnapshot ? null : record.resolvedEndpointId
           ? initialStates.get(`endpoint:${record.resolvedEndpointId}`)
           : record.selector.device_id ? [...initialStates.values()].find(
-            state => softphoneStateMatches(state, record.selector),
+            state => accountStateMatches(state, record.selector),
           ) : undefined;
         const context = initialSnapshot ? { authoritative: true, previousSnapshot: previous } : null;
         initialSnapshot = false;
-        this._onSoftphoneState(event, record.selector, context);
+        this._onAccountState(event, record.selector, context);
       },
       request,
     ).then((unsub) => {
@@ -591,7 +591,7 @@ class VoipStackEngine extends EventTarget {
     }).catch((err) => {
       if (!current()) return;
       if (this._isUnknownEndpointError(err)) {
-        this._revokeSoftphoneScope(record, {reason: "unknown_endpoint"});
+        this._revokeAccountScope(record, {reason: "unknown_endpoint"});
         return;
       }
       console.warn("voip-stack-engine: Account state subscription failed", err);
@@ -601,11 +601,11 @@ class VoipStackEngine extends EventTarget {
     });
   }
 
-  _resetSoftphoneScopeSubscriptions(skipPending = false) {
+  _resetAccountScopeSubscriptions(skipPending = false) {
     // A runtime reset can reuse the same HA connection. Keep the last view
     // while revoking every query started before the subscription reset.
     this._snapshotStore.invalidateQueries();
-    for (const record of this._softphoneScopeSubscriptions.values()) {
+    for (const record of this._accountScopeSubscriptions.values()) {
       if (skipPending && record.pending) continue;
       record.generation = (record.generation || 0) + 1;
       try { record.unsub?.(); } catch (_) {}
@@ -764,9 +764,9 @@ class VoipStackEngine extends EventTarget {
         isBrowser: owner => this._dashboardIsBrowser(owner),
         info: owner => this._browserPhoneInfo(owner),
         read: owner => this.readPhoneState(owner),
-        query: endpointId => this.readSoftphoneState({endpoint_id: endpointId}),
+        query: endpointId => this.readAccountState({endpoint_id: endpointId}),
         current: endpointId => this._snapshotStore.endpoint(endpointId),
-        cached: owner => this.softphoneStateFor(owner),
+        cached: owner => this.accountStateFor(owner),
       },
       control: {
         service: (name, data) => this._hass.callService("voip_stack", name, data),
@@ -805,8 +805,8 @@ class VoipStackEngine extends EventTarget {
     });
   }
 
-  coalesceSoftphoneAnswer(endpointId, callId, answer, occurrence = null) {
-    return this._phoneCommands.coalesceSoftphoneAnswer(endpointId, callId, answer, occurrence);
+  coalesceAccountAnswer(endpointId, callId, answer, occurrence = null) {
+    return this._phoneCommands.coalesceAccountAnswer(endpointId, callId, answer, occurrence);
   }
 
   releaseMediaIntent(token) {
@@ -817,8 +817,8 @@ class VoipStackEngine extends EventTarget {
     const endpointId = this._mediaIntent.endpointId;
     this._mediaIntent = null;
     if (!this._localMediaResources.has(endpointId)) void this._discardPreparedAudio();
-    this._syncUnmountedSoftphoneState(this._snapshotStore.endpoint(endpointId));
-    this._releaseUnusedSoftphoneScopes();
+    this._syncUnmountedAccountState(this._snapshotStore.endpoint(endpointId));
+    this._releaseUnusedAccountScopes();
     return true;
   }
 
@@ -839,12 +839,12 @@ class VoipStackEngine extends EventTarget {
       }
       this._persistMediaResumeHints();
       this._syncControlHealthMonitor();
-      this._releaseUnusedSoftphoneScopes();
+      this._releaseUnusedAccountScopes();
       this._ensureBusSubscriptions(this._busConnection);
     }
   }
 
-  _softphoneScopeHasSession(record) {
+  _accountScopeHasSession(record) {
     const selector = record.selector;
     const endpointId = selector.endpoint_id || record.resolvedEndpointId || (selector.device_id ? [...this._snapshotStore.values()].find(
       (state) => String(state.device_id || state.endpoint_device_id || "") === selector.device_id,
@@ -853,15 +853,15 @@ class VoipStackEngine extends EventTarget {
       this._mediaIntent?.endpointId === endpointId));
   }
 
-  _releaseUnusedSoftphoneScopes() {
-    for (const [key, record] of this._softphoneScopeSubscriptions) {
-      if (record.refs || this._scopeHasTerminal(record) || this._softphoneScopeHasSession(record)) continue;
+  _releaseUnusedAccountScopes() {
+    for (const [key, record] of this._accountScopeSubscriptions) {
+      if (record.refs || this._scopeHasTerminal(record) || this._accountScopeHasSession(record)) continue;
       try { record.unsub?.(); } catch (_) {}
-      this._softphoneScopeSubscriptions.delete(key);
+      this._accountScopeSubscriptions.delete(key);
     }
   }
 
-  _syncUnmountedSoftphoneState(state) {
+  _syncUnmountedAccountState(state) {
     if (!state) return;
     void this.syncDocumentMedia(this._browserPhoneInfo(state), state).catch(error => {
       if (!(error instanceof AudioSetupSupersededError)) this.dispatchEvent(new CustomEvent("error", {
@@ -964,7 +964,7 @@ class VoipStackEngine extends EventTarget {
     }
   }
 
-  terminateSoftphoneCall(service, scope) {
+  terminateAccountCall(service, scope) {
     return this._phoneCommands.terminateDocument(service, scope);
   }
 
@@ -982,7 +982,7 @@ class VoipStackEngine extends EventTarget {
         const mediaIdentity = this._mediaIdentity();
         let state;
         try {
-          state = await controlWithin(this.readSoftphoneState({endpoint_id: endpointId}));
+          state = await controlWithin(this.readAccountState({endpoint_id: endpointId}));
         } catch (_) {
           // A network/config reload failure cannot prove the claim stale.
           return;
@@ -1020,7 +1020,7 @@ class VoipStackEngine extends EventTarget {
     const endpoint = String(endpointId || "").trim();
     if (!this._hass?.callWS || !endpoint) return null;
     try {
-      return await this.readSoftphoneState({endpoint_id: endpoint}, {forMedia: true});
+      return await this.readAccountState({endpoint_id: endpoint}, {forMedia: true});
     } catch (_) {
       // Failure to inspect ownership is not proof of an expected conflict.
       // In that case the normal media WebSocket error remains user-visible.
@@ -1034,7 +1034,7 @@ class VoipStackEngine extends EventTarget {
     const currentState = String(snapshot.state || "").toLowerCase();
     return (
       currentCallId !== String(callId || "") ||
-      !ACTIVE_SOFTPHONE_STATES.has(currentState)
+      !ACTIVE_ACCOUNT_STATES.has(currentState)
     );
   }
 
@@ -1043,7 +1043,7 @@ class VoipStackEngine extends EventTarget {
     return (
       (snapshot.can_attach_media === false || String(snapshot.media_owner || "") === "other") &&
       String(snapshot.call_id || "") === String(callId || "") &&
-      ACTIVE_SOFTPHONE_STATES.has(String(snapshot.state || "").toLowerCase())
+      ACTIVE_ACCOUNT_STATES.has(String(snapshot.state || "").toLowerCase())
     );
   }
 
@@ -1060,23 +1060,23 @@ class VoipStackEngine extends EventTarget {
     return true;
   }
 
-  claimSoftphoneController(owner, endpointId) {
+  claimAccountController(owner, endpointId) {
     if (!owner || owner.isConnected === false) return false;
     const endpoint = String(endpointId || "").trim();
     if (!endpoint) return false;
-    const controller = this._softphoneControllers.get(endpoint);
+    const controller = this._accountControllers.get(endpoint);
     if (controller && controller !== owner) return false;
-    if (!controller) this._softphoneControllers.set(endpoint, owner);
+    if (!controller) this._accountControllers.set(endpoint, owner);
     return true;
   }
 
-  registerSoftphoneView(view) {
-    this._softphoneViews.add(view);
+  registerAccountView(view) {
+    this._accountViews.add(view);
     this.requestAnswerFromUrl();
   }
 
-  unregisterSoftphoneView(view) {
-    this._softphoneViews.delete(view);
+  unregisterAccountView(view) {
+    this._accountViews.delete(view);
   }
 
   answerLinkTarget() {
@@ -1085,12 +1085,12 @@ class VoipStackEngine extends EventTarget {
     const account = (params.get("voip_account") || "").trim().toLocaleLowerCase();
     const endpoint = (params.get("voip_endpoint") || "").trim();
     const callId = (params.get("voip_call_id") || "").trim();
-    const views = [...this._softphoneViews].filter(view => view.isConnected && view._isHaSoftphoneMode());
+    const views = [...this._accountViews].filter(view => view.isConnected && view._isSipAccountMode());
     const popup = globalThis.__voipStackPopup;
     const receiver = popup?.receivingPopups ? popup : null;
     if (!views.length && !receiver) return {pending: true};
     const stateFor = selector => {
-      const scope = [...this._softphoneScopeSubscriptions.values()].find(record => record.refs &&
+      const scope = [...this._accountScopeSubscriptions.values()].find(record => record.refs &&
         (selector.device_id ? record.selector.device_id === selector.device_id :
           selector.endpoint_id ? record.selector.endpoint_id === selector.endpoint_id ||
             record.resolvedEndpointId === selector.endpoint_id : record.key === "preferred"));
@@ -1099,7 +1099,7 @@ class VoipStackEngine extends EventTarget {
       return scope?.resolvedEndpointId ? this._snapshotStore.endpoint(scope.resolvedEndpointId) : null;
     };
     const entries = views.map(view => ({view, state: stateFor({device_id: view.config?.device_id,
-      endpoint_id: view._getSoftphoneEndpointId()})}));
+      endpoint_id: view._getAccountEndpointId()})}));
     const popupState = receiver ? stateFor(receiver.binding) : null;
     if (entries.some(entry => !entry.state) || (receiver && !popupState)) return {pending: true};
     const matches = state => state && (!endpoint || state.endpoint_id === endpoint) &&
@@ -1115,7 +1115,7 @@ class VoipStackEngine extends EventTarget {
     const accounts = new Map();
     for (const entry of entries) {
       if (entry.view._incomingPopupMode || !incoming(entry.state)) continue;
-      const controller = this._softphoneControllers.get(entry.view._softphoneRuntimeKey());
+      const controller = this._accountControllers.get(entry.view._accountRuntimeKey());
       if (!accounts.has(entry.state.endpoint_id) || controller === entry.view) accounts.set(entry.state.endpoint_id, entry);
     }
     if (accounts.size === 1) return accounts.values().next().value;
@@ -1144,36 +1144,36 @@ class VoipStackEngine extends EventTarget {
     });
   }
 
-  activateSoftphoneController(owner, controllerKey, endpointId) {
+  activateAccountController(owner, controllerKey, endpointId) {
     if (!owner || owner.isConnected === false) return false;
     const endpoint = String(endpointId || "").trim();
     const key = String(controllerKey || "").trim();
     if (!endpoint || !key) return false;
-    const current = this._softphoneControllers.get(key);
+    const current = this._accountControllers.get(key);
     if (current && current !== owner && this.localMediaCallIdFor(endpoint)) return false;
-    this._softphoneControllers.set(key, owner);
+    this._accountControllers.set(key, owner);
     return true;
   }
 
   // Move presentation between views of the same phone without changing its
   // page-owned media session or acquiring another microphone.
-  focusSoftphoneView(owner, controllerKey, endpointId) {
+  focusAccountView(owner, controllerKey, endpointId) {
     const endpoint = String(endpointId || "").trim();
     const key = String(controllerKey || "").trim();
     if (!owner || owner.isConnected === false || !key || !endpoint) return false;
     if (this._callId && this._endpointId && this._endpointId !== endpoint) return false;
-    if (this._softphoneControllers.get(key) === owner) return true;
-    const previous = this._softphoneControllers.get(key);
-    this._softphoneControllers.set(key, owner);
+    if (this._accountControllers.get(key) === owner) return true;
+    const previous = this._accountControllers.get(key);
+    this._accountControllers.set(key, owner);
     if (previous && this._videoCanvasOwner === previous) this.releaseVideoCanvas(previous);
     this._emit();
     return true;
   }
 
-  releaseSoftphoneController(owner, endpointId) {
+  releaseAccountController(owner, endpointId) {
     const endpoint = String(endpointId || "").trim();
-    if (!owner || this._softphoneControllers.get(endpoint) !== owner) return false;
-    this._softphoneControllers.delete(endpoint);
+    if (!owner || this._accountControllers.get(endpoint) !== owner) return false;
+    this._accountControllers.delete(endpoint);
     this._emit();
     return true;
   }
@@ -1572,7 +1572,7 @@ class VoipStackEngine extends EventTarget {
     const eventType = String(data.type || "").toLowerCase();
     const eventState = String(data.state || "").toLowerCase();
     const terminal = TERMINAL_CALL_EVENT_TYPES.has(eventType) ||
-      (!ACTIVE_SOFTPHONE_STATES.has(eventState) &&
+      (!ACTIVE_ACCOUNT_STATES.has(eventState) &&
         ["idle", "ended", "cancelled", "timeout", "failed", "declined", "busy"]
           .includes(eventState));
     const terminalCallId = String(data.call_id || "");
@@ -1585,7 +1585,7 @@ class VoipStackEngine extends EventTarget {
       for (const [endpointId, resource] of endpoints) {
         if (resource.callId !== terminalCallId ||
             (terminalEndpointId && endpointId !== terminalEndpointId)) continue;
-        void this.readSoftphoneState({endpoint_id: endpointId}).catch(() => {});
+        void this.readAccountState({endpoint_id: endpointId}).catch(() => {});
       }
     }
     const scope = (data.scope || "").toLowerCase();
@@ -1614,31 +1614,31 @@ class VoipStackEngine extends EventTarget {
     };
   }
 
-  softphoneStateFor(selector = {}) {
+  accountStateFor(selector = {}) {
     return this._snapshotStore.forSelector(selector,
-      this._softphoneScopeSubscriptions.get("preferred")?.resolvedEndpointId);
+      this._accountScopeSubscriptions.get("preferred")?.resolvedEndpointId);
   }
 
-  rememberSoftphoneState(state, context = null) {
+  rememberAccountState(state, context = null) {
     const accepted = this._snapshotStore.remember(state, {...context,
       operationPending: this._phoneCommands.busy(String(state?.endpoint_id || "").trim())});
     if (accepted) this._maybeAutoAnswer(state);
     return accepted;
   }
 
-  async readSoftphoneState(selector = {}, {forMedia = false} = {}) {
+  async readAccountState(selector = {}, {forMedia = false} = {}) {
     const connection = this._busConnection;
-    const scope = normaliseSoftphoneSelector(selector);
-    const query = this._snapshotStore.beginQuery(this.softphoneStateFor(selector));
-    const result = await this._hass.callWS({ type: "voip_stack/ha_softphone_state",
+    const scope = normaliseAccountSelector(selector);
+    const query = this._snapshotStore.beginQuery(this.accountStateFor(selector));
+    const result = await this._hass.callWS({ type: "voip_stack/account_state",
       ...scope, media_client_id: this._mediaClientId });
     if (connection !== this._busConnection) {
       throw new Error("The phone state request was superseded.");
     }
-    if (!softphoneStateMatches(result, scope)) {
+    if (!accountStateMatches(result, scope)) {
       throw new Error("The phone state response does not match the requested account.");
     }
-    const completion = this._snapshotStore.completeQuery(result, query, this.softphoneStateFor(selector));
+    const completion = this._snapshotStore.completeQuery(result, query, this.accountStateFor(selector));
     if (completion.status === "superseded") throw new Error("The phone state request was superseded.");
     if (completion.status === "revoked") throw new Error("This phone state subscription was revoked.");
     if (completion.accepted) {
@@ -1649,43 +1649,43 @@ class VoipStackEngine extends EventTarget {
         this._mediaInspectionReceipts.add(this._snapshotStore.receipt(result.endpoint_id));
       }
       if (!forMedia) this._maybeAutoAnswer(result);
-      this._publishSoftphoneSnapshot(result);
+      this._publishAccountSnapshot(result);
     }
     // Media inspection needs this response's admitted authority. A newer
     // cached snapshot can update a view, but cannot promote a stale grant.
     return forMedia ? (completion.accepted ? result : null) : completion.snapshot || result;
   }
 
-  _onSoftphoneState(state, subscriptionSelector = null, context = null) {
-    if (!this.rememberSoftphoneState(state, context)) return;
-    this._publishSoftphoneSnapshot(state, subscriptionSelector, context);
+  _onAccountState(state, subscriptionSelector = null, context = null) {
+    if (!this.rememberAccountState(state, context)) return;
+    this._publishAccountSnapshot(state, subscriptionSelector, context);
   }
 
-  _publishSoftphoneSnapshot(state, subscriptionSelector = null, context = null) {
+  _publishAccountSnapshot(state, subscriptionSelector = null, context = null) {
     const receipt = this._snapshotStore.receipt(state.endpoint_id);
     const delivery = {...context, receipt};
     if (!this._mediaInspectionReceipts.has(receipt)) {
-      void this._adoptSoftphoneReplacement(state).catch((error) => {
+      void this._adoptAccountReplacement(state).catch((error) => {
         if (error instanceof AudioSetupSupersededError) return;
         this.dispatchEvent(new CustomEvent("error", { detail: error?.message || String(error) }));
       });
-      this._syncUnmountedSoftphoneState(state);
+      this._syncUnmountedAccountState(state);
     }
-    for (const cb of this._softphoneSubscribers) {
-      const selector = this._softphoneSubscriberSelectors.get(cb) || {};
+    for (const cb of this._accountSubscribers) {
+      const selector = this._accountSubscriberSelectors.get(cb) || {};
       // Dispatch only through the subscription owned by this callback so one
       // backend event cannot be delivered twice via overlapping selectors.
       if (
         subscriptionSelector &&
-        softphoneScopeKey(selector) !== softphoneScopeKey(subscriptionSelector)
+        accountScopeKey(selector) !== accountScopeKey(subscriptionSelector)
       ) continue;
-      if (!softphoneStateMatches(state, selector)) continue;
+      if (!accountStateMatches(state, selector)) continue;
       try { cb(state, delivery); } catch (err) { console.error("voip-stack-engine account state subscriber", err); }
     }
     this.requestAnswerFromUrl();
   }
 
-  async _adoptSoftphoneReplacement(state) {
+  async _adoptAccountReplacement(state) {
     const endpointId = String(state?.endpoint_id || "");
     const callId = String(state?.call_id || "");
     const previousCallId = String(state?.media_handoff?.previous_call_id || "");
@@ -1741,13 +1741,13 @@ class VoipStackEngine extends EventTarget {
     }
   }
 
-  subscribeSoftphoneState(cb, selector = {}) {
-    const normalised = normaliseSoftphoneSelector(selector);
-    const key = softphoneScopeKey(normalised);
+  subscribeAccountState(cb, selector = {}) {
+    const normalised = normaliseAccountSelector(selector);
+    const key = accountScopeKey(normalised);
     this.retainBrowserTerminal(normalised);
-    this._softphoneSubscribers.add(cb);
-    this._softphoneSubscriberSelectors.set(cb, normalised);
-    let record = this._softphoneScopeSubscriptions.get(key);
+    this._accountSubscribers.add(cb);
+    this._accountSubscriberSelectors.set(cb, normalised);
+    let record = this._accountScopeSubscriptions.get(key);
     if (!record) {
       record = {
         key,
@@ -1758,33 +1758,33 @@ class VoipStackEngine extends EventTarget {
         invalid: false,
         resolvedEndpointId: "",
       };
-      this._softphoneScopeSubscriptions.set(key, record);
+      this._accountScopeSubscriptions.set(key, record);
     }
     record.refs++;
-    if (this._busConnection) this._ensureSoftphoneScopeSubscription(this._busConnection, record);
+    if (this._busConnection) this._ensureAccountScopeSubscription(this._busConnection, record);
     // A preserved Device ID may have historical snapshots under a retired
     // account identity. Replay only its current canonical selection: replaying
     // the old endpoint first pins a newly mounted popup to that stale identity.
     const state = normalised.endpoint_id || normalised.device_id
       ? this._snapshotStore.forSelector(normalised)
       : this._snapshotStore.endpoint(record.resolvedEndpointId);
-    if (state && softphoneStateMatches(state, normalised)) {
+    if (state && accountStateMatches(state, normalised)) {
       try { cb(state); } catch (err) { console.error("voip-stack-engine account state replay", err); }
     }
     return () => {
-      this._softphoneSubscribers.delete(cb);
-      this._softphoneSubscriberSelectors.delete(cb);
+      this._accountSubscribers.delete(cb);
+      this._accountSubscriberSelectors.delete(cb);
       record.refs = Math.max(0, record.refs - 1);
-      if (record.refs || this._scopeHasTerminal(record) || this._softphoneScopeHasSession(record)) return;
+      if (record.refs || this._scopeHasTerminal(record) || this._accountScopeHasSession(record)) return;
       try { record.unsub?.(); } catch (_) {}
-      if (this._softphoneScopeSubscriptions.get(key) === record) {
-        this._softphoneScopeSubscriptions.delete(key);
+      if (this._accountScopeSubscriptions.get(key) === record) {
+        this._accountScopeSubscriptions.delete(key);
       }
     };
   }
 
   _dashboardIsBrowser(owner) {
-    return Boolean(owner?.ha_client_supported || owner?.softphone ||
+    return Boolean(owner?.ha_client_supported || owner?.browser_client ||
       ["browser", "sip_account"].includes(owner?.kind || owner?.endpoint_type));
   }
 
@@ -1797,14 +1797,14 @@ class VoipStackEngine extends EventTarget {
         ) !== "false";
       } catch (_) { microphoneAntiAlias = true; }
     }
-    return { ...owner, softphone: true, microphone_anti_alias: microphoneAntiAlias };
+    return { ...owner, browser_client: true, microphone_anti_alias: microphoneAntiAlias };
   }
 
   async readPhoneState(owner) {
     if (!owner?.device_id || !owner?.endpoint_id || !this._hass) {
       throw new Error("Choose a phone in the dashboard editor.");
     }
-    if (this._dashboardIsBrowser(owner)) return this.readSoftphoneState(owner);
+    if (this._dashboardIsBrowser(owner)) return this.readAccountState(owner);
     const phone = this._phoneStates.get(owner.endpoint_id) || {};
     const selected = (phone.calls || []).find((call) => call.direction === "incoming" && call.state === "early")
       || phone.calls?.[0];
@@ -1852,7 +1852,7 @@ class VoipStackEngine extends EventTarget {
     if (this.tryRetainAuthorizedMedia(callId, endpointId)) {
       return this.resumeSession(this._browserPhoneInfo(owner), owner.device_id || accepted.device_id, accepted);
     }
-    if (observedAfterAcquisition && TERMINAL_SOFTPHONE_STATES.has(String(accepted.state || "").toLowerCase())) {
+    if (observedAfterAcquisition && TERMINAL_ACCOUNT_STATES.has(String(accepted.state || "").toLowerCase())) {
       this.releaseLocalMedia(local.callId, endpointId, local);
       if (this._endpointId === endpointId && this._callId === local.callId &&
           this._callGeneration === local.generation) await this.close("server_media_retired");
@@ -1982,7 +1982,7 @@ class VoipStackEngine extends EventTarget {
     const wantedCallId = String(callId || "");
     const wantedEndpointId = String(endpointId || "").trim();
     if (!wantedEndpointId || !deviceId) {
-      throw new Error("Call media requires a resolved Home Assistant phone");
+      throw new Error("Call media requires a resolved SIP account");
     }
     if (
       this._ws &&
@@ -2423,7 +2423,7 @@ class VoipStackEngine extends EventTarget {
     const baseline = this._snapshotStore.endpoint(endpointId);
     const connection = this._busConnection;
     const clientId = this._mediaClientId;
-    const scopes = [...this._softphoneScopeSubscriptions.values()].filter(record =>
+    const scopes = [...this._accountScopeSubscriptions.values()].filter(record =>
       !record.invalid && record.resolvedEndpointId === endpointId);
     const existingScope = scopes.find(record => record.selector.endpoint_id === endpointId) ||
       scopes.find(record => record.selector.device_id === deviceId) ||
@@ -2439,7 +2439,7 @@ class VoipStackEngine extends EventTarget {
       this._pendingCallMedia === operation && this._mediaIntent === intent &&
       this._busConnection === connection && this._mediaClientId === clientId &&
       (!observedScope || (!observedScope.invalid &&
-        this._softphoneScopeSubscriptions.get(observedScope.key) === observedScope &&
+        this._accountScopeSubscriptions.get(observedScope.key) === observedScope &&
         (observedScope.generation || 0) === observedGeneration &&
         (!observedScope.resolvedEndpointId || observedScope.resolvedEndpointId === endpointId))) &&
       context.shouldAbort?.() !== true &&
@@ -2505,7 +2505,7 @@ class VoipStackEngine extends EventTarget {
       if (state.kind === "closed") { void operation.cancel(); return; }
       if ((operation.task || operation.snapshot) && (!current() ||
           (state.call_id === operation.candidate?.call_id && state.generation === operation.candidate?.generation &&
-            TERMINAL_SOFTPHONE_STATES.has(String(state.state || "").toLowerCase())))) {
+            TERMINAL_ACCOUNT_STATES.has(String(state.state || "").toLowerCase())))) {
         void operation.cancel();
         return;
       }
@@ -2549,10 +2549,10 @@ class VoipStackEngine extends EventTarget {
       });
       operation.task = task;
     };
-    // subscribeSoftphoneState replays cached state synchronously. Arm only at
+    // subscribeAccountState replays cached state synchronously. Arm only at
     // the call_service invocation, so cached media never initiates this attach.
-    releaseSubscription = this.subscribeSoftphoneState(observe, selector);
-    observedScope = this._softphoneScopeSubscriptions.get(softphoneScopeKey(selector));
+    releaseSubscription = this.subscribeAccountState(observe, selector);
+    observedScope = this._accountScopeSubscriptions.get(accountScopeKey(selector));
     observedGeneration = observedScope?.generation || 0;
     if (operation.stopped) unsubscribe();
     operation.wait = async () => {
@@ -2567,8 +2567,8 @@ class VoipStackEngine extends EventTarget {
     return operation;
   }
 
-  startHaSoftphone(target, softphoneInfo, context = {}) {
-    return this._phoneCommands.startPrepared(target, softphoneInfo, context);
+  startAccountCall(target, browserInfo, context = {}) {
+    return this._phoneCommands.startPrepared(target, browserInfo, context);
   }
 
   cameraSendPreference() { return this._mediaDevices.cameraSendEnabled(); }
