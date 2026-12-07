@@ -172,6 +172,8 @@ Companion instance. The local preference controls whether that instance shows
 popups. Repeat the choice on each receiving device; it does not assign the
 account globally to every browser used by that HA user. Finish the current call
 before selecting a different account for the popup.
+If you reset the saved frontend data, select the account and enable popups again
+on that device.
 
 On each smartphone, choose the receiving VoIP account in **Call popups**. For
 example, select **Home phone** here and select **Home phone** as **Destination**
@@ -221,8 +223,8 @@ gate-camera feed.
 
 </details>
 
-Keep the HA frontend running. Browser permissions and mobile background
-suspension still apply. In the Companion app this runs inside the existing
+During a connected call, keep the HA frontend open. Browser permissions and
+mobile background suspension still apply. In the Companion app this runs inside the existing
 WebView, without a native operating-system call channel. Use the
 [notification recipe](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification)
 to open and answer a particular ringing call. To send callers to Assist or
