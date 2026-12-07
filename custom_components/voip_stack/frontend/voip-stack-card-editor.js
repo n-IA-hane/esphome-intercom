@@ -24,6 +24,7 @@ class VoipStackCardEditor extends HTMLElement {
     this._config = {};
     this._hass = null;
     this._devices = [];
+    this._physicalDevices = [];
     this._devicesLoaded = false;
     this._devicesLoading = false;
     this._devicesRetryTimer = null;
@@ -81,6 +82,10 @@ class VoipStackCardEditor extends HTMLElement {
       });
       if (result?.devices) {
         this._devices = result.devices;
+        this._physicalDevices = Array.isArray(result.physical_devices) ? result.physical_devices
+          : this._devices.filter(device =>
+            String(device.kind || device.endpoint_type || device.type || "").toLowerCase() === "esphome" &&
+            !this._isSoftphoneDevice(device));
         this._devicesLoaded = true;
         this._render();
       }
@@ -177,10 +182,10 @@ class VoipStackCardEditor extends HTMLElement {
     const mode = this._config.mode || this._config.card_mode || "esp_mirror";
     const softphoneMode = mode === "ha_softphone";
     const phonebookMode = mode === "phonebook";
-    const selectableDevices = this._devices.filter((device) =>
-      softphoneMode
-        ? this._isSoftphoneDevice(device) && device.can_control !== false && !!device.device_id
-        : !this._isSoftphoneDevice(device));
+    const selectableDevices = softphoneMode
+      ? this._devices.filter(device => this._isSoftphoneDevice(device) &&
+        device.can_control !== false && !!device.device_id)
+      : this._physicalDevices.filter(device => device.can_control !== false && !!device.device_id);
     const configuredDeviceId = String(this._config.device_id || this._config.entity_id || "");
     const selectedDevice = selectableDevices.find(device => device.device_id === configuredDeviceId);
     const options = [{ value: "", label: this._t(softphoneMode ? "Preferred SIP account" : "-- Select device --") },
@@ -213,7 +218,7 @@ class VoipStackCardEditor extends HTMLElement {
         : "ESP mirror card: mirrors one ESP endpoint and presses that ESP's own call, answer and hangup controls.");
     els.deviceInfo.hidden = phonebookMode;
     els.deviceInfo.textContent = this._t(!this._devicesLoaded ? "Loading..."
-      : configuredMissingPhone ? "The configured SIP account no longer exists. Select another account or use the preferred account."
+      : configuredMissingPhone && softphoneMode ? "The configured SIP account no longer exists. Select another account or use the preferred account."
       : !selectableDevices.length ? (softphoneMode ? "No SIP accounts found." : "No devices found")
       : softphoneMode ? "Leave unselected to use the preferred SIP account." : "Required for ESP mirror mode.");
   }

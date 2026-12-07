@@ -2,6 +2,9 @@
 
 ## 2026.12.0-dev
 
+- Keep physical ESP phones available in the ESP mirror card editor when their
+  SIP accounts also support HA cards. A removed phone can be reassigned to
+  another physical phone without changing SIP account selection.
 - Save settings on automatically provisioned SIP accounts without reporting a
   conflict with that same account.
 - Keep camera controls on each card, popup or physical phone. Remove the

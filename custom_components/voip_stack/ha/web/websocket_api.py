@@ -521,7 +521,19 @@ async def websocket_list_devices(
 
     require_websocket_authenticated(connection)
     devices = []
-    for device in [*phone_views(hass).account_devices(), *(await phone_views(hass).physical_devices())]:
+    native_devices = await phone_views(hass).physical_devices()
+    physical_devices = []
+    for device in native_devices:
+        native_endpoint = _native_device_endpoint(device)
+        if native_endpoint is None:
+            continue
+        try:
+            require_websocket_endpoint_read(hass, connection, native_endpoint)
+        except Unauthorized:
+            continue
+        physical_devices.append({**device, "can_control": websocket_can_control_endpoint(
+            hass, connection, native_endpoint)})
+    for device in [*phone_views(hass).account_devices(), *native_devices]:
         endpoint = endpoint_directory(hass).get(device.get("endpoint_id"))
         if device.get('managed') and endpoint is not None and endpoint.supports_ha_client:
             continue
@@ -540,6 +552,7 @@ async def websocket_list_devices(
         msg["id"],
         {
             "devices": devices,
+            "physical_devices": physical_devices,
             "entity_ids": shared_entity_ids(hass),
         },
     )
