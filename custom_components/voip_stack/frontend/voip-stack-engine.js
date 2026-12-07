@@ -1092,7 +1092,8 @@ class VoipStackEngine extends EventTarget {
     const stateFor = selector => {
       const scope = [...this._softphoneScopeSubscriptions.values()].find(record => record.refs &&
         (selector.device_id ? record.selector.device_id === selector.device_id :
-          selector.endpoint_id ? record.selector.endpoint_id === selector.endpoint_id : record.key === "preferred"));
+          selector.endpoint_id ? record.selector.endpoint_id === selector.endpoint_id ||
+            record.resolvedEndpointId === selector.endpoint_id : record.key === "preferred"));
       // Cached snapshots cannot decide an answer intention from a newly opened page.
       if (scope?.invalid) return {state: "unavailable"};
       return scope?.resolvedEndpointId ? this._snapshotStore.endpoint(scope.resolvedEndpointId) : null;

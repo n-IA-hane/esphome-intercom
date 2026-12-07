@@ -1589,6 +1589,30 @@ def test_answer_url_uses_unique_ringing_card_when_enabled_popup_is_idle(popup_pa
     assert page.evaluate("__voipStackEngine._softphoneControllers.get(mountedCards[0]._softphoneRuntimeKey())===mountedCards[0]")
 
 
+def test_answer_url_unscoped_uses_legacy_preferred_card_without_device_selector(popup_page):
+    page = popup_page
+    page.evaluate("""async()=>{
+      await import('/voip-stack-card.js');
+      window.preferredCard=document.createElement('voip-stack-card');
+      preferredCard.setConfig({mode:'ha_softphone'});
+      root.shadowRoot.append(preferredCard);root.provideHass(preferredCard);
+      window.prepares=0;window.releaseReady=null;
+      __voipStackEngine.prepareAudioCall=()=>{
+        prepares++;return new Promise(resolve=>{window.releaseReady=resolve;});
+      };
+    }""")
+    page.wait_for_function("preferredCard._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    assert page.evaluate("__voipStackPopup.receivingPopups") is False
+    assert page.evaluate("streams.some(x=>x.active&&x.request.type==='voip_stack/subscribe_ha_softphone_state'&&!x.request.device_id&&!x.request.endpoint_id)")
+    page.evaluate("""()=>{
+      push({state:'ringing',direction:'incoming',role:'callee',owner:'ha_softphone',
+        call_id:'preferred-A',can_answer:true,auto_answer:false,generation:7,dial_id:3});
+      history.pushState({},'','/?voip_answer=1');
+      dispatchEvent(new CustomEvent('location-changed'));
+    }""")
+    finish_answer_url_ready(page, device_id="desk-device", call_id="preferred-A")
+
+
 @pytest.mark.parametrize("cards, expected", [([0, 1], None), ([0, 0], "desk-A")])
 def test_answer_url_counts_distinct_ringing_accounts_not_card_instances(popup_page, cards, expected):
     page = popup_page
