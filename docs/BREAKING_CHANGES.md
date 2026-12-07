@@ -215,15 +215,21 @@ card's **Options > Call popups**. Select an existing HA browser phone and save.
 There is no new phone type, Lovelace popup card or HA user mapping to migrate.
 
 X, Esc and Back minimize a call. Use Decline or Hang up to terminate it. The
-popup shares the phone's existing call and media; the receiving frontend must
-remain running with media permissions. Companion uses its existing WebView.
+popup shares the phone's existing call and media. Live media requires a running
+frontend with permissions. An enabled popup association can wait while the app
+is closed; the notification opens Companion's existing WebView to answer.
 See the [popup guide](USER_GUIDE.md#receive-calls-over-other-home-assistant-views).
 
-Copied actionable-notification automations must pass the triggering `call_id`
-to Decline alongside `device_id`, and retain `voip_answer=1`, `voip_endpoint`
-and `voip_call_id` in the Answer URI. The
-[updated recipe](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification)
-prevents an old notification from acting on a later call.
+Update copied actionable-notification automations to the
+[two-trigger recipe](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification):
+**VoIP call received** sends the notice and an unfiltered **VoIP call ended**
+clears it using the same Call-ID tag, including after forwarding. Its primary
+Answer URL needs only `/?voip_answer=1`. An incoming popup account has priority;
+otherwise the opened page must have one unique ringing account. For an explicit
+account/view, use `voip_account` with its name or extension. `voip_call_id` is
+optional and enforces an exact original-call match when supplied. Existing
+`voip_endpoint` links remain compatible; new recipes need no internal endpoint
+identifier. Dismissing a notice sends no Decline or Hang up action.
 
 ## Development browser: media identity and view changes
 

@@ -327,18 +327,19 @@ class CallEventContext:
     terminal_absorbed_into_call_id: str = ""
     terminal_absorbed_call_ids: tuple[str, ...] = ()
     terminal_presentation: dict[str, Any] = field(default_factory=dict)
-    trigger_sequences: WeakKeyDictionary[object, tuple[int, str]] | None = field(default=None, repr=False)
+    trigger_sequences: WeakKeyDictionary[object, dict[str, tuple[int, str]]] | None = field(default=None, repr=False)
     connected_at_epoch: float = 0.0
     terminal_revision: int = field(default=0, kw_only=True)
 
-    def accept_trigger(self, subscriber: object, sequence: int, destination: str) -> bool:
+    def accept_trigger(self, subscriber: object, sequence: int, destination: str, *, namespace: str = "") -> bool:
         """Publish a call transition once per native subscription and destination."""
         if self.trigger_sequences is None:
             self.trigger_sequences = WeakKeyDictionary()
-        previous = self.trigger_sequences.get(subscriber)
+        sequences = self.trigger_sequences.setdefault(subscriber, {})
+        previous = sequences.get(namespace)
         if previous is not None and (sequence < previous[0] or previous == (sequence, destination)):
             return False
-        self.trigger_sequences[subscriber] = (sequence, destination)
+        sequences[namespace] = (sequence, destination)
         return True
 
 

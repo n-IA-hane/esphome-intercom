@@ -188,10 +188,19 @@ class VoipCallTrigger(Trigger):
                 self._kind not in {"dtmf_received", "call_unanswered"}
                 and context is not None
             ):
+                sequence = int(payload.get("sequence") or 0)
+                destination = str(payload.get("callee") or "")
+                namespace = ""
+                if (self._kind == "call_received" and payload.get("route_kind") != "automation"
+                        and payload.get("dest_account_username")):
+                    # Several presentation updates describe the same account
+                    # offer. Forwarding advances the Call's existing route hop;
+                    # a return to this account is a new receiving occurrence.
+                    sequence = context.route_hops
+                    destination = payload["dest_account_username"]
+                    namespace = destination
                 if not context.accept_trigger(
-                    self,
-                    int(payload.get("sequence") or 0),
-                    str(payload.get("callee") or ""),
+                    self, sequence, destination, namespace=namespace,
                 ):
                     if route_window is not None:
                         route_window.complete(self)
@@ -231,6 +240,16 @@ class VoipCallTrigger(Trigger):
                 # offer. The application's own incoming projection remains
                 # available for a local automation destination on this call.
                 return
+            if self._kind == "call_received" and payload.get("route_kind") != "automation":
+                from .ha.presentation.account_fields import automation_account_fields
+
+                payload = automation_account_fields(self._hass, payload)
+                # Ignore pre-admission ingress, but retain the SIP-only bridge
+                # once it identifies its configured receiving account.
+                if payload.get("scope") == "sip_bridge" and not payload.get("dest_account_username"):
+                    return
+                if payload.get("dest_account_username"):
+                    payload["endpoint_id"] = payload["dest_account_username"]
             kind = (
                 "dtmf"
                 if event.event_type == SIP_DTMF_EVENT

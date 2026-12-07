@@ -372,6 +372,7 @@ ha_tests=(
   tests/test_automation_originate_ha.py
   tests/test_announcement_media_ha.py
   tests/test_call_trigger.py
+  tests/test_call_received_notification_recipe_ha.py
   tests/test_call_deadlines_runtime.py
   tests/test_automation_route_result.py
   tests/test_entity_rename_ha.py

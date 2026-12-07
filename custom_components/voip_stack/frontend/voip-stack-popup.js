@@ -64,6 +64,7 @@ class VoipStackPhoneDialog extends HTMLElement {
         presenter.state?.call_id === callId && activeCall(presenter.state);
     };
     if (!current()) return;
+    this._opening = true;
     this._title.textContent = presenter.phone.name;
     this._error.textContent = "";
     try {
@@ -84,9 +85,11 @@ class VoipStackPhoneDialog extends HTMLElement {
       // HA appends its persistent dialog after invoking showDialog().
       queueMicrotask(() => { if (current() && this.isConnected && !this._dialog.open) this._dialog.showModal(); });
     } catch (error) { this._error.textContent = translate(this._hass, error?.message || String(error)); }
+    finally { if (generation === this._generation) this._opening = false; }
   }
   closeDialog(minimize = true) {
     this._generation++;
+    this._opening = false;
     this._phone?.remove(); // The page engine retains media; this releases only the view/canvas lease.
     this._phone = null;
     this._dialog.close();
@@ -135,12 +138,7 @@ export class VoipStackPopup extends HTMLElement {
     this._modalClosed = () => this.restoreMiniHost();
     this._answerLink = () => {
       this.syncPreference();
-      if (!this.receivingPopups) return;
-      const params = new URLSearchParams(location.search);
-      if (["1", "true", "yes"].includes((params.get("voip_answer") || "").toLowerCase()) &&
-          params.get("voip_endpoint") === this.binding?.endpoint_id &&
-          params.get("voip_call_id") === this.state?.call_id &&
-          phoneCallPresentation(this.state).incoming) this.open();
+      engine.requestAnswerFromUrl();
     };
     this._pageShown = () => { this.syncPreference(true); this._answerLink(); };
     this._storageChanged = event => {
@@ -341,6 +339,7 @@ export class VoipStackPopup extends HTMLElement {
     this.syncPreference();
     if (!this.receivingPopups) return;
     if (!activeCall(this.state)) return;
+    if (this.dialog?._opening) return;
     this._root.dispatchEvent(new CustomEvent("show-dialog", { detail: {
       dialogTag: DIALOG, dialogImport: () => Promise.resolve(),
       dialogParams: { presenter: this, callId: this.state.call_id },

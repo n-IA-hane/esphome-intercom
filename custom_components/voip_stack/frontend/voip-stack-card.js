@@ -235,6 +235,7 @@ class VoipStackCard extends HTMLElement {
 
   connectedCallback() {
     this._lifecycleGeneration++;
+    voipStackEngine.registerSoftphoneView(this);
     window.addEventListener("location-changed", this._answerLinkListener);
     window.addEventListener("pageshow", this._answerLinkListener);
     voipStackEngine.addEventListener("state", this._engineListener);
@@ -253,6 +254,7 @@ class VoipStackCard extends HTMLElement {
 
   disconnectedCallback() {
     this._lifecycleGeneration++;
+    voipStackEngine.unregisterSoftphoneView(this);
     this._videoCameraPending = null;
     window.removeEventListener("location-changed", this._answerLinkListener);
     window.removeEventListener("pageshow", this._answerLinkListener);
@@ -585,7 +587,7 @@ class VoipStackCard extends HTMLElement {
     }
     // An explicit deep-link intention may request answer; automatic policy
     // is executed by the document runtime independently of this view.
-    if (this._isSoftphoneController()) this._maybeAnswerFromUrl();
+    this.consumePhoneAnswerLink();
     return true;
   }
 
@@ -669,7 +671,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   consumePhoneAnswerLink() {
-    if (this._isSoftphoneController()) this._maybeAnswerFromUrl();
+    voipStackEngine.requestAnswerFromUrl();
   }
 
   focusPhoneView() {
@@ -953,23 +955,18 @@ class VoipStackCard extends HTMLElement {
 
   _shouldAnswerFromUrl() {
     try {
+      if (voipStackEngine.answerLinkTarget()?.view !== this) return false;
       const params = new URLSearchParams(window.location.search || "");
       const value = (params.get("voip_answer") || "").toLowerCase();
       if (!(value === "1" || value === "true" || value === "yes")) return false;
-      const endpointId = String(params.get("voip_endpoint") || "").trim();
       const callId = String(params.get("voip_call_id") || "").trim();
-      if (this._incomingPopupMode && (!endpointId || !callId)) return false;
       const currentEndpoint = this._getSoftphoneEndpointId();
-      // Links without a selector are scoped to the historical initial phone.
-      // Additional phones require an explicit endpoint so two ringing kiosk
-      // cards cannot race to consume one global URL parameter.
-      if (!endpointId && currentEndpoint !== "default") return false;
-      if (endpointId && endpointId !== currentEndpoint) return false;
       if (callId && callId !== String(this._softphoneSnapshot?.call_id || "")) return false;
-      // A legacy unscoped link remains one-shot. A new notification for a
-      // different exact call may be consumed by the same mounted phone card.
-      if (this._deepLinkAnswerConsumed && (!callId ||
-          this._deepLinkAnswerCallKey === JSON.stringify([currentEndpoint, callId]))) return false;
+      // Bind even a selector-free intention to the observed call before any
+      // asynchronous permission work. A later notice can select a new call.
+      const observedCallId = callId || String(this._softphoneSnapshot?.call_id || "");
+      if (this._deepLinkAnswerConsumed &&
+          this._deepLinkAnswerCallKey === JSON.stringify([currentEndpoint, observedCallId])) return false;
       return true;
     } catch (_) {
       return false;
@@ -978,11 +975,7 @@ class VoipStackCard extends HTMLElement {
 
   _clearAnswerUrlParam() {
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("voip_answer");
-      url.searchParams.delete("voip_endpoint");
-      url.searchParams.delete("voip_call_id");
-      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      voipStackEngine.clearAnswerLink();
     } catch (_) {
       // Best effort only. Leaving the parameter is harmless because the local
       // consumed flag prevents repeated answers in this card instance.

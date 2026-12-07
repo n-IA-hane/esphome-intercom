@@ -34,6 +34,7 @@ from .browser_document_test_inputs import connect_browser
 from .document_media_test_inputs import connected_document, document_context
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
+from .test_ha_bindings_ha import dashboard
 
 pytestmark = pytest.mark.ha
 
@@ -142,10 +143,19 @@ async def incoming_card_call(runtime, card):
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_unlimited_ring_card_answer_without_websocket_resumes_original_call(queue_lab, card_accounts, monkeypatch):
+async def test_unlimited_ring_card_answer_without_websocket_resumes_original_call(queue_lab, card_accounts, monkeypatch, hass_admin_user):
     runtime = queue_lab
     original = await card_accounts("audit-source-card")
     target = await card_accounts("audit-stalled-card")
+    # This dashboard document has no durable popup receiver after media startup fails.
+    dashboard(runtime.hass, {"views": [{"cards": [{
+        "type": "custom:voip-stack-dashboard-card", "endpoint_id": target.endpoint_id,
+    }]}]})
+    await runtime.runtime.ha_bindings.async_reload()
+    await runtime.runtime.ha_bindings.async_set_popup_binding(
+        hass_admin_user.id, target.endpoint_id + "-binding", target.endpoint_id, False)
+    assert runtime.runtime.ha_bindings.has_binding(target.endpoint_id)
+    assert not runtime.runtime.ha_bindings.has_popup_binding(target.endpoint_id)
     assert target.policy.ringing_timeout is None
     # This changes only the technical owner deadline, never the ring policy.
     monkeypatch.setattr(document_connections, "BROWSER_MEDIA_START_TIMEOUT", 0.05)

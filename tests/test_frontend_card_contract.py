@@ -481,7 +481,9 @@ class FrontendCardContractTest(unittest.TestCase):
 
     def test_deep_link_answer_handles_ha_softphone_session_ringing(self) -> None:
         apply_snapshot = _method_body(self.source, "_applySoftphoneSnapshot")
-        self.assertIn("this._maybeAnswerFromUrl()", apply_snapshot)
+        self.assertIn("this.consumePhoneAnswerLink()", apply_snapshot)
+        consume = _method_body(self.source, "consumePhoneAnswerLink")
+        self.assertIn("voipStackEngine.requestAnswerFromUrl()", consume)
 
         maybe_answer = _method_body(self.source, "_maybeAnswerFromUrl")
         self.assertNotIn("if (this._isHaSoftphoneMode() ||", maybe_answer)

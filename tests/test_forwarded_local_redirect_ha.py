@@ -509,10 +509,20 @@ async def test_redirect_does_not_republish_existing_browser_offers(lab, monkeypa
     from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
     from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
     from .document_media_test_inputs import document_context
+    from .test_ha_bindings_ha import dashboard
 
     await initial_ha_account(lab)
     declined = await initial_ha_account(lab, "card-a")
     waiting = await initial_ha_account(lab, "card-b")
+    # This document's decline must leave no durable popup offer for its account.
+    dashboard(lab.hass, {"views": [{"cards": [{
+        "type": "custom:voip-stack-dashboard-card", "endpoint_id": declined.endpoint_id,
+    }]}]})
+    await lab.runtime.ha_bindings.async_reload()
+    await lab.runtime.ha_bindings.async_set_popup_binding(
+        lab.route_user.id, "ha-account-" + declined.endpoint_id, declined.endpoint_id, False)
+    assert lab.runtime.ha_bindings.has_binding(declined.endpoint_id)
+    assert not lab.runtime.ha_bindings.has_popup_binding(declined.endpoint_id)
     target = lab.runtime.endpoints.require("bedroom1")
     await lab.runtime.ha_bindings.async_set_popup_binding(lab.route_user.id, "redirect-target-card", target.endpoint_id, True)
     await connect_route_document(lab, target)

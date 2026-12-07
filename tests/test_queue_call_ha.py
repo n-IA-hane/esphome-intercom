@@ -1169,11 +1169,21 @@ async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_ca
 @pytest.mark.parametrize("remaining_contact", ["document", "last_document", "sip"])
 async def test_queue_document_decline_preserves_other_contacts_of_its_account(queue_lab, remaining_contact):
     from custom_components.voip_stack.pbx.call.phases import LegPhase
+    from .test_ha_bindings_ha import dashboard
 
     lab = queue_lab
     bindings = None
     if remaining_contact == "sip":
         candidate, bindings = await bind_shared_queue_account(lab)
+        # Decline retires this dashboard document while the SIP contact keeps ringing.
+        dashboard(lab.hass, {"views": [{"cards": [{
+            "type": "custom:voip-stack-dashboard-card", "endpoint_id": candidate.endpoint_id,
+        }]}]})
+        await bindings.async_reload()
+        await bindings.async_set_popup_binding(
+            "test-user", "shared-queue-account-binding", candidate.endpoint_id, False)
+        assert bindings.has_binding(candidate.endpoint_id)
+        assert not bindings.has_popup_binding(candidate.endpoint_id)
         first_document = "queue-agent-client"
         lab.phones[0].final_status = 200
     else:

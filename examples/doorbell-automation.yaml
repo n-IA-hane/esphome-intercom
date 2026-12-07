@@ -1,25 +1,41 @@
 alias: VoIP - Actionable doorbell notification
-mode: parallel
+mode: queued
 triggers:
 - trigger: voip_stack.call_received
+  id: ringing
   options:
     destination: Home phone
     caller: Front Door
+- trigger: voip_stack.call_ended
+  id: ended
 actions:
-- action: notify.mobile_app_your_phone
-  data:
-    title: 🔔 Front door
-    message: Front Door is calling Home phone
-    data:
-      tag: '{{ ''voip_'' ~ context.id }}'
-      channel: doorbell
-      importance: high
-      ttl: 0
-      priority: high
-      clickAction: /
-      url: /
-      actions:
-      - action: URI
-        title: Answer
-        uri: /?voip_answer=1&voip_endpoint={{ trigger.call.endpoint_id | urlencode
-          }}&voip_call_id={{ trigger.call.call_id | urlencode }}
+- choose:
+  - conditions:
+    - condition: trigger
+      id: ringing
+    sequence:
+    - action: notify.mobile_app_your_phone
+      data:
+        title: 🔔 Front door
+        message: Front Door is calling Home phone
+        data:
+          tag: "{{ 'voip_' ~ trigger.call.call_id }}"
+          channel: doorbell
+          importance: high
+          ttl: 0
+          priority: high
+          clickAction: /
+          url: /
+          actions:
+          - action: URI
+            title: Answer
+            uri: /?voip_answer=1
+  - conditions:
+    - condition: trigger
+      id: ended
+    sequence:
+    - action: notify.mobile_app_your_phone
+      data:
+        message: clear_notification
+        data:
+          tag: "{{ 'voip_' ~ trigger.call.call_id }}"

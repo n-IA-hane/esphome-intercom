@@ -173,6 +173,14 @@ popups. Repeat the choice on each receiving device; it does not assign the
 account globally to every browser used by that HA user. Finish the current call
 before selecting a different account for the popup.
 
+On each smartphone, choose the receiving VoIP account in **Call popups**. For
+example, select **Home phone** here and select **Home phone** as **Destination**
+in the **VoIP call received** trigger. The `notify.mobile_app_...` action selects
+the physical smartphone that gets the notice; the popup preference selects the
+account. The primary Answer URL is `/?voip_answer=1`: it prioritizes that account's
+incoming popup, otherwise the unique ringing account among phone cards in the
+opened page. Two different ringing accounts require an explicit choice.
+
 To turn popups off, clear **Receive call popups on this device** and save.
 The selected phone is remembered together with the disabled preference.
 Reloading a view, reconnecting to HA or restarting HA does not enable it again.
@@ -185,9 +193,11 @@ To receive an operating-system notification while the app is closed, configure
 the [native HA notification automation](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification).
 No dashboard needs to be opened before each call. Answer opens the frontend and
 prepares its microphone/audio before connecting the same call. The notification
-has one Answer button; tapping its body opens HA. Dismissing it removes only the
-notice, leaving the original ringing timeout and configured fallback in place.
-The popup setting does not turn Companion into a native SIP phone.
+has one Answer button; tapping its body opens HA. Its two-trigger automation
+clears the same notification tag when the call ends, including after forwarding.
+Dismissing it removes only the notice, leaving the original ringing timeout and
+configured fallback in place. The popup setting does not turn Companion into a
+native SIP phone.
 
 Incoming calls now open over other HA views, including views without a phone
 card. The popup uses the same call controls and media as that phone's card.
@@ -218,13 +228,14 @@ WebView, without a native operating-system call channel. Use the
 to open and answer a particular ringing call. To send callers to Assist or
 another destination, choose a routing automation before terminating the call.
 
-For a OnePlus phone, the Companion notification's **Answer** action can open
-an existing dashboard view containing the **Casa** HA phone card. Global
-popups may remain disabled. Allow the Companion microphone permission; if
-the WebView still requests a tap to activate audio, use **Answer** on that
-card. The browser prepares its media before sending Answer to HA. A successful
-notification delivery alone does not mean that a background microphone or
-an Android call service is running.
+To open a particular phone-card view instead, use the recipe's
+`/lovelace/voip?voip_answer=1&voip_account=...` variant with the account name or
+extension. Global popups may remain disabled when that view has its receiving
+card. `voip_call_id` is optional when the link must match one original call
+exactly. Allow Companion microphone permission; if the WebView requests a tap to
+activate audio, use **Answer** on the card. The browser prepares media before
+sending Answer to HA. Notification delivery alone does not run a background
+microphone or an Android call service.
 
 ## Read the phone card
 

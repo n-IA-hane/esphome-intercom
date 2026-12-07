@@ -435,6 +435,7 @@ async def test_public_register_ack_never_exposes_stale_routing_snapshot(wire_lab
 async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
     wire_lab, monkeypatch, hass_admin_user, ha_binding,
 ):
+    from .test_ha_bindings_ha import dashboard
     from homeassistant.exceptions import ServiceValidationError
     from custom_components.voip_stack.ha.composition import endpoint_runtime
     from custom_components.voip_stack.ha.services import softphone_originate
@@ -459,9 +460,13 @@ async def test_immediate_browser_call_and_unregister_use_current_binding_owner(
             lambda ids: recompute_account_availability(lab.hass, ids))
         lab.runtime.ha_bindings = bindings
         await bindings.async_start()
-        await bindings.async_set_popup_binding(hass_admin_user.id,
-            "unregister-keeps-ha-binding", endpoint.endpoint_id, True)
+        # A saved dashboard declares the account; only a live document receives calls.
+        dashboard(lab.hass, {"views": [{"cards": [{
+            "type": "custom:voip-stack-dashboard-card", "endpoint_id": endpoint.endpoint_id,
+        }]}]})
+        await bindings.async_reload()
         assert bindings.has_binding(endpoint.endpoint_id)
+        assert not bindings.has_popup_binding(endpoint.endpoint_id)
     recompute_account_availability(lab.hass, endpoint.endpoint_id)
     assert not lab.runtime.browser_documents.count(endpoint.endpoint_id)
     assert lab.runtime.endpoints.require(endpoint.endpoint_id).availability.value == "offline"

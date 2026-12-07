@@ -21,7 +21,7 @@ const [
   },
   { normaliseSoftphoneSelector, softphoneScopeKey, softphoneStateMatches },
   { BrowserMediaDevices, exactDeviceConstraint },
-  { isEstablishedCallState, hasAttachableCallMedia },
+  { isEstablishedCallState, hasAttachableCallMedia, phoneCallPresentation },
   { BrowserAudioSession, AudioSetupSupersededError, settleWithin },
   { PhoneSnapshotStore, TERMINAL_PHONE_STATES },
   { BrowserDocumentContacts },
@@ -282,6 +282,8 @@ class VoipStackEngine extends EventTarget {
     this._videoCanvasOwner = null;
     this._videoCanvasEndpointId = "";
     this._softphoneControllers = new Map();
+    this._softphoneViews = new Set();
+    this._answerLinkQueued = false;
     this._videoAttachGeneration = 0;
     this._videoAttachPromise = null;
     this._videoAttachCallId = "";
@@ -1068,6 +1070,79 @@ class VoipStackEngine extends EventTarget {
     return true;
   }
 
+  registerSoftphoneView(view) {
+    this._softphoneViews.add(view);
+    this.requestAnswerFromUrl();
+  }
+
+  unregisterSoftphoneView(view) {
+    this._softphoneViews.delete(view);
+  }
+
+  answerLinkTarget() {
+    const params = new URLSearchParams(globalThis.location?.search || "");
+    if (!["1", "true", "yes"].includes((params.get("voip_answer") || "").toLowerCase())) return null;
+    const account = (params.get("voip_account") || "").trim().toLocaleLowerCase();
+    const endpoint = (params.get("voip_endpoint") || "").trim();
+    const callId = (params.get("voip_call_id") || "").trim();
+    const views = [...this._softphoneViews].filter(view => view.isConnected && view._isHaSoftphoneMode());
+    const popup = globalThis.__voipStackPopup;
+    const receiver = popup?.receivingPopups ? popup : null;
+    if (!views.length && !receiver) return {pending: true};
+    const stateFor = selector => {
+      const scope = [...this._softphoneScopeSubscriptions.values()].find(record => record.refs &&
+        (selector.device_id ? record.selector.device_id === selector.device_id :
+          selector.endpoint_id ? record.selector.endpoint_id === selector.endpoint_id : record.key === "preferred"));
+      // Cached snapshots cannot decide an answer intention from a newly opened page.
+      if (scope?.invalid) return {state: "unavailable"};
+      return scope?.resolvedEndpointId ? this._snapshotStore.endpoint(scope.resolvedEndpointId) : null;
+    };
+    const entries = views.map(view => ({view, state: stateFor({device_id: view.config?.device_id,
+      endpoint_id: view._getSoftphoneEndpointId()})}));
+    const popupState = receiver ? stateFor(receiver.binding) : null;
+    if (entries.some(entry => !entry.state) || (receiver && !popupState)) return {pending: true};
+    const matches = state => state && (!endpoint || state.endpoint_id === endpoint) &&
+      (!account || [state.endpoint_id, state.account_username, state.name, state.extension].some(
+        value => String(value || "").trim().toLocaleLowerCase() === account)) &&
+      (!callId || state.call_id === callId);
+    const incoming = state => matches(state) && state.call_id && state.enabled !== false &&
+      state.available !== false && state.can_control !== false && phoneCallPresentation(state).incoming;
+    if (receiver && incoming(popupState)) {
+      return {popup: receiver, state: popupState, view: entries.find(entry => entry.view._incomingPopupMode &&
+        entry.state.endpoint_id === popupState.endpoint_id)?.view};
+    }
+    const accounts = new Map();
+    for (const entry of entries) {
+      if (entry.view._incomingPopupMode || !incoming(entry.state)) continue;
+      const controller = this._softphoneControllers.get(entry.view._softphoneRuntimeKey());
+      if (!accounts.has(entry.state.endpoint_id) || controller === entry.view) accounts.set(entry.state.endpoint_id, entry);
+    }
+    if (accounts.size === 1) return accounts.values().next().value;
+    // An exact call link may await that call's canonical identity. A plain
+    // Answer intention is exhausted by an idle or ambiguous initial view.
+    return !accounts.size && callId ? {pending: true} : {};
+  }
+
+  clearAnswerLink() {
+    const url = new URL(location.href);
+    for (const field of ["voip_answer", "voip_account", "voip_endpoint", "voip_call_id"]) url.searchParams.delete(field);
+    history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  requestAnswerFromUrl() {
+    if (this._answerLinkQueued || !globalThis.location?.search?.includes("voip_answer")) return;
+    this._answerLinkQueued = true;
+    queueMicrotask(() => {
+      this._answerLinkQueued = false;
+      const target = this.answerLinkTarget();
+      if (!target || target.pending) return;
+      if (target.popup && !target.view) { target.popup.open(); return; }
+      if (!target.view) { this.clearAnswerLink(); return; }
+      if (!target.view.focusPhoneView()) { this.clearAnswerLink(); return; }
+      target.view._maybeAnswerFromUrl();
+    });
+  }
+
   activateSoftphoneController(owner, controllerKey, endpointId) {
     if (!owner || owner.isConnected === false) return false;
     const endpoint = String(endpointId || "").trim();
@@ -1606,6 +1681,7 @@ class VoipStackEngine extends EventTarget {
       if (!softphoneStateMatches(state, selector)) continue;
       try { cb(state, delivery); } catch (err) { console.error("voip-stack-engine softphone subscriber", err); }
     }
+    this.requestAnswerFromUrl();
   }
 
   async _adoptSoftphoneReplacement(state) {
