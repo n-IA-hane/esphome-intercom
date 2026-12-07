@@ -32,7 +32,7 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("source_call", [True], indirect=True)
-async def test_camera_settings_and_native_switch_control_only_the_owning_document(
+async def test_camera_services_control_only_the_owning_document(
     source_call, hass_admin_user, hass_read_only_user, monkeypatch,
 ):
     from homeassistant.auth.const import GROUP_ID_ADMIN
@@ -42,7 +42,7 @@ async def test_camera_settings_and_native_switch_control_only_the_owning_documen
     from pytest_homeassistant.common import MockUser
     from custom_components.voip_stack.ha.composition.native_services import register_native_services
     from custom_components.voip_stack.ha.configuration import phone_config
-    from custom_components.voip_stack.switch import PhoneEndpointSendVideoSwitch
+    from custom_components.voip_stack.switch import PhoneEndpointDndSwitch
     from .test_native_phone_primitives_ha import platform_for
     from .test_retained_browser_video_handoff_ha import verify_remote_picture
 
@@ -60,7 +60,7 @@ async def test_camera_settings_and_native_switch_control_only_the_owning_documen
     await register_native_services(hass)
     assert await async_setup_component(hass, "switch", {})
     platform = platform_for(SimpleNamespace(hass=hass, entry=entry), "switch")
-    switch = PhoneEndpointSendVideoSwitch(hass, endpoint, runtime.endpoints)
+    switch = PhoneEndpointDndSwitch(hass, endpoint, runtime.endpoints)
     await platform.async_add_entities([switch])
     port = state.video.port
     scope = {"device_id": endpoint.device_id}
@@ -83,16 +83,15 @@ async def test_camera_settings_and_native_switch_control_only_the_owning_documen
         await hass.services.async_call("voip_stack", name, {**scope, **fields}, blocking=True, context=context)
 
     async def toggle(enabled, context=state.context):
-        await hass.services.async_call("switch", "turn_on" if enabled else "turn_off",
-            {"entity_id": switch.entity_id}, blocking=True, context=context)
+        await setting("set_send_video", {**owner, "send_video": enabled}, context)
 
     try:
         await toggle(False)
-        assert row.data["send_video"] is False
+        assert row.data["send_video"] is True
         assert not port.document_can_send and port.document_can_receive
         await verify_remote_picture(state)
         await setting("set_account_settings", {"auto_answer": True})
-        assert row.data["auto_answer"] and not row.data["send_video"]
+        assert row.data["auto_answer"] and row.data["send_video"]
         assert not port.document_can_send and port.document_can_receive
         await setting("set_account_settings", {"send_video": True})
         assert port.document_can_send and port.document_can_receive
@@ -100,12 +99,11 @@ async def test_camera_settings_and_native_switch_control_only_the_owning_documen
         await setting("set_send_video", {**owner, "send_video": False})
         assert not port.document_can_send and port.document_can_receive
         changed = call.legs[state.video.participant_id].media_observation
-        await setting("set_send_video", {"media_client_id": state.document_id, "send_video": True})
+        with pytest.raises(ServiceValidationError, match="active browser client"):
+            await setting("set_send_video", {"media_client_id": state.document_id, "send_video": True})
         assert row.data["send_video"] and not port.document_can_send
         assert call.legs[state.video.participant_id].media_observation is changed
-        assert writes == [(endpoint.endpoint_id, update) for update in (
-            {"send_video": False}, {"auto_answer": True}, {"send_video": True},
-            {"send_video": False}, {"send_video": True})]
+        assert writes == [(endpoint.endpoint_id, {"auto_answer": True})]
         before = len(writes)
         for invalid in ({"call_id": "ended"}, {"expected_generation": call.generation + 1},
                         {"media_client_id": "another-browser-document"}):
@@ -121,11 +119,20 @@ async def test_camera_settings_and_native_switch_control_only_the_owning_documen
         assert len(writes) == before
         assert not port.document_can_send and port.document_can_receive
         assert call.controllers.document_grant_for(state.video.participant_id) is grant
+        from custom_components.voip_stack.ha.services import softphone_video_intent
+        original_apply = softphone_video_intent.async_apply_send_video_intent
+        admitted = asyncio.Event()
+
+        async def observe_admission(*args, **kwargs):
+            admitted.set()
+            return await original_apply(*args, **kwargs)
+
+        monkeypatch.setattr(softphone_video_intent, "async_apply_send_video_intent", observe_admission)
         await call.video_intent_lock.acquire()
         queued = asyncio.create_task(toggle(True))
         replacement = None
         try:
-            await wait_until(lambda: len(writes) > before)
+            await asyncio.wait_for(admitted.wait(), 2)
             assert not queued.done()
             replacement = state.lab.calls.bind_document_controller(call, grant.leg,
                 document_id=grant.document_id, user_id=grant.user_id)

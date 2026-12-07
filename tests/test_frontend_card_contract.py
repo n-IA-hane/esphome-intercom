@@ -520,7 +520,9 @@ class FrontendCardContractTest(unittest.TestCase):
     def _assert_outgoing_video_policy(self, start: str) -> None:
         self.assertIn("voipStackEngine.originatePhone", start)
         operation = _method_body(ENGINE.with_name("voip-stack-phone-commands.js").read_text(), "async originate")
-        self.assertIn("softphoneOutgoingVideoIntent(current, target, context)", operation)
+        self.assertIn("softphoneOutgoingVideoIntent(current, target,", operation)
+        self.assertIn("this.media.cameraPreference", operation)
+        self.assertNotIn("current.send_video", operation)
         self.assertIn("...videoIntent", operation)
         self.assertNotIn("this.media.prepareCamera", operation)
 

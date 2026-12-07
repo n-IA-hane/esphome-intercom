@@ -113,9 +113,9 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
               const service=hass.callService;
               hass.callService=async(domain,action,data)=>{
                 await service(domain,action,data);
-                if(action==='set_send_video'){savedPreference=data.send_video;push({send_video:savedPreference,
-                  video_requested:savedPreference,video_negotiated:true,video_status:'active',video_failure_reason:'',
-                  video_direction:savedPreference?'sendrecv':'recvonly'});}
+                if(action==='set_send_video'){push({
+                  video_requested:data.send_video,video_negotiated:true,video_status:'active',video_failure_reason:'',
+                  video_direction:data.send_video?'sendrecv':'recvonly'});}
               };
               const send=hass.connection.sendMessagePromise;
               hass.connection.sendMessagePromise=async request=>{
@@ -190,7 +190,8 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
               push({state:'idle',call_id:current.call_id,video_active:false,send_video:savedPreference});
               card._settingsOpen=true;card._render();clearInterval(paintTimer);
             }""")
-            assert page.get_by_label("Send Camera", exact=True).is_checked() is (not allow_camera)
+            assert not page.get_by_label("Send Camera", exact=True).is_checked()
+            assert page.evaluate("engine.cameraSendPreference()") is False
             assert page.evaluate("captures.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))")
             captures_before = page.evaluate("captures.length")
             hello.update(call_id="next-receive-only", can_send=False, camera_send_enabled=False,
@@ -270,11 +271,11 @@ def camera_pending_page():
             await service(domain,action,data);
             if(action==='set_send_video')return new Promise((resolve,reject)=>cameraRpc.push({data,resolve,reject}));
           };
-          window.ackRpc=(patch={})=>{const rpc=cameraRpc.at(-1);savedPreference=rpc.data.send_video;
-            // Preference persistence publishes without a new call occurrence.
-            current={...current,send_video:savedPreference,video_requested:savedPreference,
+          window.ackRpc=(patch={})=>{const rpc=cameraRpc.at(-1);const requested=rpc.data.send_video;
+            // The admitted call intent commits without writing an account preference.
+            current={...current,video_requested:requested,
               video_negotiated:true,video_status:'active',video_failure_reason:'',
-              video_direction:savedPreference?'sendrecv':'recvonly',...patch};
+              video_direction:requested?'sendrecv':'recvonly',...patch};
             for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
             rpc.resolve();};
           await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
@@ -388,7 +389,7 @@ def test_camera_permission_continuation_cannot_send_or_mark_busy_on_a_replacemen
 
 @pytest.mark.browser_real
 @pytest.mark.parametrize("state", ["idle", "held"])
-def test_camera_default_only_ack_does_not_wait_for_an_inapplicable_media_update(camera_pending_page, state):
+def test_local_camera_choice_does_not_wait_for_an_inapplicable_media_update(camera_pending_page, state):
     page, _sockets, _hello = camera_pending_page
     page.evaluate("""async state=>{
       if(state==='idle'){await video.close();engine._callId='';engine._endpointId=''}
@@ -396,12 +397,11 @@ def test_camera_default_only_ack_does_not_wait_for_an_inapplicable_media_update(
     }""", state)
     requested = state == "idle"
     page.get_by_label("Send Camera", exact=True).click()
-    page.wait_for_function("cameraRpc.length===1")
-    assert page.evaluate("cameraRpc[0].data") == {"device_id": "desk-device", "send_video": requested,
-        "media_client_id": page.evaluate("engine.mediaClientId")}
-    page.evaluate("ackRpc()")
+    page.wait_for_function("card._videoCameraPending===null")
     page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
-    assert page.evaluate("savedPreference") is requested
+    assert page.evaluate("cameraRpc.length") == 0
+    assert page.evaluate("engine.cameraSendPreference()") is requested
+    assert page.evaluate("current.send_video") is False
     assert page.evaluate("card._els.videoCameraCheckbox.checked") is True
     assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
 
@@ -427,16 +427,19 @@ def test_send_camera_checks_the_document_and_native_camera_permission(camera_pen
     }""", access)
     checkbox = page.get_by_label("Send Camera", exact=True)
     checkbox.click()
-    if access == "webview-granted":
-        page.wait_for_function("cameraRpc.length===1")
+    if access in ("webview-granted", "another-document"):
+        # The user contract permits this client's next-call preference while
+        # another document owns the call, with no RPC or remote media change.
+        page.wait_for_function("engine.cameraSendPreference()")
         assert page.evaluate("probedTracks.map(track=>track.readyState)") == ["ended"]
-        assert page.evaluate("cameraRpc[0].data.media_client_id===engine.mediaClientId")
-        page.evaluate("ackRpc()")
+        assert page.evaluate("cameraRpc.length") == 0
+        assert page.evaluate("current.video_active") is False
+        assert page.evaluate("current.send_video") is False
     else:
         page.wait_for_function("!!card._errorMsg")
         assert page.evaluate("cameraRpc.length") == 0
         assert not checkbox.is_checked()
-    assert page.evaluate("cameraOpens") == (0 if access == "another-document" else 1)
+    assert page.evaluate("cameraOpens") == 1
 
 
 @pytest.mark.browser_real
@@ -524,14 +527,17 @@ def test_camera_pending_clears_on_idle_or_view_detach(camera_pending_page, endin
 
 
 @pytest.mark.browser_real
-def test_idle_camera_default_yields_to_a_later_saved_preference(camera_pending_page):
+def test_idle_camera_local_choice_ignores_a_later_legacy_account_push(camera_pending_page):
     page, _sockets, _hello = camera_pending_page
     page.evaluate("""async()=>{
       await video.close();engine._callId='';engine._endpointId='';push({state:'idle'});
     }""")
     page.get_by_label("Send Camera", exact=True).click()
-    page.wait_for_function("cameraRpc.length===1")
-    page.evaluate("()=>{ackRpc({send_video:false});savedPreference=false}")
+    page.wait_for_function("engine.cameraSendPreference()")
+    page.evaluate("push({send_video:false})")
     page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
-    assert not page.get_by_label("Send Camera", exact=True).is_checked()
+    assert page.get_by_label("Send Camera", exact=True).is_checked()
+    assert page.evaluate("cameraRpc.length") == 0
+    page.evaluate("push({send_video:true})")
+    assert page.get_by_label("Send Camera", exact=True).is_checked()
     assert page.evaluate("card._errorMsg") == ""

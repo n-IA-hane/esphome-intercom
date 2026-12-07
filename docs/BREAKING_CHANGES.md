@@ -7,8 +7,8 @@ groups**, **Queues** and **Conference groups**, or the **Ring for conference
 calls** switch. Their saved values and existing groups are kept. Edit them in
 the SIP account settings or the card's account options instead.
 
-The account's **Do not disturb**, **Auto answer** and **Send video** switches
-keep their existing identities. Queue agent state controls, sensors and phone
+The account's **Do not disturb** and **Auto answer** switches keep their
+existing identities. Queue agent state controls, sensors and phone
 provisioning remain available.
 
 Update automations, scripts and dashboards that reference the retired entity
@@ -24,6 +24,22 @@ The upgrade removes only the retired VoIP Stack account entities after stored
 configuration has been imported. It does not delete ESPHome hardware entities
 needed to import older firmware settings. Do not remove the account or hardware
 device to clear old references.
+
+## Camera controls belong to each client
+
+The account editor and its VoIP Stack **Send video** switch no longer control
+a camera. Use **Send video** on the card or popup for that device's camera;
+use the physical phone's own control for its camera. Other clients sharing the
+account keep their own choices. Incoming video still appears automatically.
+
+Update automations referencing the retired account switch. The upgrade removes
+only that VoIP Stack entity and its links; native ESPHome camera controls and
+saved account data are kept. Public action fields remain accepted.
+`set_account_settings` hides its old `send_video` field in the action editor;
+existing YAML can still use it for the admitted client on an established call.
+Use `set_send_video` for new camera actions. Both reject requests without an
+active client instead of saving an account default; a rejected legacy camera
+request also leaves the other account fields unchanged.
 
 ## Group membership selects existing groups
 

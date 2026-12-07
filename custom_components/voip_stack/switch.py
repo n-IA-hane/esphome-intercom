@@ -38,23 +38,17 @@ async def async_setup_entry(
     register_endpoint_entity_manager(
         entry, "endpoint_dnd_entity_manager", manager
     )
-    for key, entity_class in (
-        ("endpoint_auto_answer_entity_manager", PhoneEndpointAutoAnswerSwitch),
-        ("endpoint_send_video_entity_manager", PhoneEndpointSendVideoSwitch),
-    ):
-        preference_manager = EndpointEntityManager(
-            hass,
-            entry,
-            async_add_entities,
-            entity_class,
-            predicate=lambda endpoint: endpoint.supports_ha_client,
-        )
-        preference_manager.async_setup()
-        register_endpoint_entity_manager(
-            entry,
-            key,
-            preference_manager,
-        )
+    preference_manager = EndpointEntityManager(
+        hass,
+        entry,
+        async_add_entities,
+        PhoneEndpointAutoAnswerSwitch,
+        predicate=lambda endpoint: endpoint.supports_ha_client,
+    )
+    preference_manager.async_setup()
+    register_endpoint_entity_manager(
+        entry, "endpoint_auto_answer_entity_manager", preference_manager
+    )
 
 
 class NativeServiceEnabledSwitch(NativeServiceEntity, SwitchEntity):
@@ -134,8 +128,3 @@ class PhoneEndpointDndSwitch(PhoneEndpointSettingSwitch):
 class PhoneEndpointAutoAnswerSwitch(PhoneEndpointSettingSwitch):
     entity_description = SwitchEntityDescription(key="auto_answer", translation_key="phone_endpoint_auto_answer",
                                                  icon="mdi:phone-check")
-
-
-class PhoneEndpointSendVideoSwitch(PhoneEndpointSettingSwitch):
-    entity_description = SwitchEntityDescription(key="send_video", translation_key="phone_endpoint_send_video",
-                                                 icon="mdi:video-wireless")

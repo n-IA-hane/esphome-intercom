@@ -37,7 +37,6 @@ from ...drivers.ws.media_session_updates import commit_audio_session_update, com
 from ..runtime.entry import call_projection, require_runtime_data
 from ..web.authorization import media_controller_status
 from ..sip.signaling import inbound_sip_dialog
-from ..presentation.browser_phone_data import _ha_softphone_store
 from ...drivers.ws.browser_media_descriptor import browser_media_descriptor, record_browser_media_observation
 from ...drivers.ws.camera import DocumentCameraRelation
 from ...drivers.sip.video_renegotiation import (
@@ -81,7 +80,7 @@ def select_camera_intent_target(
     hass: HomeAssistant, endpoint_id: str, *, call_id: str = "", expected_generation: int | None = None,
     media_client_id: str = "", context: Context | None = None,
 ) -> CameraIntentTarget | None:
-    """Resolve a live camera once. A browser without an established call only saves its default."""
+    """Resolve the admitted document without creating an account camera default."""
     registry = call_projection(hass)
     if not call_id and media_client_id:
         if expected_generation is not None:
@@ -293,7 +292,7 @@ async def _async_apply_retained_source_video_intent(hass, target, enabled, clien
             audio_update.finish()
 
             def publish_observation():
-                if bool(_ha_softphone_store(hass, endpoint_id).get("send_video", False)) == bool(enabled):
+                if target.current() and authorization.current:
                     _record_intent_result(hass, session, endpoint_id, enabled=enabled,
                         accepted=accepted_video,
                         reason='' if accepted_video or not enabled else 'video_rejected')
@@ -418,7 +417,6 @@ async def _async_apply_send_video_intent(
     try:
         from ...core.task_cleanup import async_wait_for_cleanup
         await async_wait_for_cleanup(session.create_task(prepare(), name="voip-inbound-camera-intent"))
-        current_store = _ha_softphone_store(hass, endpoint_id)
         if not owns():
             return False
         if prepared is None:
@@ -479,7 +477,7 @@ async def _async_apply_send_video_intent(
             audio_update.finish()
 
             def publish_observation():
-                if bool(current_store.get("send_video", False)) == bool(enabled):
+                if target.current() and authorization.current:
                     _record_intent_result(hass, session, endpoint_id, enabled=enabled,
                         accepted=accepted_video,
                         reason='' if accepted_video or not enabled else 'video_rejected')

@@ -1087,6 +1087,7 @@ for (const test of cases) {
       services.push({name, data});
     }},
     media: {
+      cameraPreference: () => test.preference,
       acquireIntent: () => true,
       releaseIntent: () => { releases++; },
       prepareAudio: async options => {

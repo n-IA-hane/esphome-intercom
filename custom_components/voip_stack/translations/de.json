@@ -453,7 +453,6 @@
               "dnd": "Nicht stören",
               "video_enabled": "Videoanrufe erlauben",
               "auto_answer": "Im Browser automatisch annehmen",
-              "send_video": "Video von der HA-Karte senden",
               "voicemail_enabled": "Anrufbeantworter"
             },
             "data_description": {
@@ -461,7 +460,6 @@
               "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
               "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
               "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-              "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
               "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
             }
           }
@@ -656,7 +654,6 @@
                 "dnd": "Nicht stören",
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
-                "send_video": "Video von der HA-Karte senden",
                 "voicemail_enabled": "Anrufbeantworter"
               },
               "data_description": {
@@ -664,7 +661,6 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-                "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -745,7 +741,6 @@
                 "dnd": "Nicht stören",
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
-                "send_video": "Video von der HA-Karte senden",
                 "voicemail_enabled": "Anrufbeantworter"
               },
               "data_description": {
@@ -753,7 +748,6 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-                "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -1313,7 +1307,6 @@
                 "dnd": "Nicht stören",
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
-                "send_video": "Video von der HA-Karte senden",
                 "voicemail_enabled": "Anrufbeantworter"
               },
               "data_description": {
@@ -1321,7 +1314,6 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-                "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -2203,9 +2195,6 @@
       },
       "phone_endpoint_auto_answer": {
         "name": "Automatische Rufannahme"
-      },
-      "phone_endpoint_send_video": {
-        "name": "Video senden"
       },
       "service_enabled": {
         "name": "Enabled"
@@ -3681,8 +3670,8 @@
       }
     },
     "set_send_video": {
-      "name": "Kamerabild standardmäßig senden",
-      "description": "Speichert die Kameraeinstellung des Telefons und wendet sie bei einem laufenden Anruf auf den zuständigen Browser an.",
+      "name": "Kamerabild im Anruf senden",
+      "description": "Startet oder stoppt die Kamera der HA-Karte oder des Popups, das einen aktiven Anruf führt. Ohne zuständigen Client mit aktivem Anruf wird ein Fehler gemeldet und keine Kontovoreinstellung gespeichert. Physische Telefone verwenden ihre eigene Kamerasteuerung.",
       "fields": {
         "device_id": {
           "name": "Telefon",
@@ -3697,7 +3686,7 @@
         },
         "media_client_id": {
           "name": "Browserdokument",
-          "description": "Wählt den Browser aus, der den Anruf führt. Ein Dokument ohne Anruf-ID speichert nur die Voreinstellung."
+          "description": "Wählt die HA-Karte oder das Popup aus, das den aktiven Anruf führt. Erfordert die ID dieses Anrufs."
         }
       },
       "sections": {
@@ -3778,17 +3767,13 @@
           "name": "Automatische Rufannahme",
           "description": "Nimmt eingehende Anrufe auf diesem logischen Telefon automatisch an, wenn ein verbundener Browser auf das Mikrofon zugreifen darf."
         },
-        "send_video": {
-          "name": "Video senden",
-          "description": "Speichert die Kameraeinstellung des Telefons und wendet sie bei einem laufenden Anruf auf den zuständigen Browser an."
-        },
         "call_id": {
           "name": "Anruf-ID",
           "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
         },
         "media_client_id": {
           "name": "Browserdokument",
-          "description": "Wählt den Browser aus, der den Anruf führt. Ein Dokument ohne Anruf-ID speichert nur die Voreinstellung."
+          "description": "Wählt die HA-Karte oder das Popup aus, das den aktiven Anruf führt. Erfordert die ID dieses Anrufs."
         }
       },
       "sections": {

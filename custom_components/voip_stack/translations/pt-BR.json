@@ -453,7 +453,6 @@
               "dnd": "Não perturbe",
               "video_enabled": "Permitir videochamadas",
               "auto_answer": "Atender automaticamente no navegador",
-              "send_video": "Enviar vídeo pelo cartão do HA",
               "voicemail_enabled": "Correio de voz"
             },
             "data_description": {
@@ -461,7 +460,6 @@
               "dnd": "Impedir que esta conta toque ao receber chamadas.",
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-              "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
               "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
             }
           }
@@ -656,7 +654,6 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "send_video": "Enviar vídeo pelo cartão do HA",
                 "voicemail_enabled": "Correio de voz"
               },
               "data_description": {
@@ -664,7 +661,6 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-                "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -745,7 +741,6 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "send_video": "Enviar vídeo pelo cartão do HA",
                 "voicemail_enabled": "Correio de voz"
               },
               "data_description": {
@@ -753,7 +748,6 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-                "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -1313,7 +1307,6 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "send_video": "Enviar vídeo pelo cartão do HA",
                 "voicemail_enabled": "Correio de voz"
               },
               "data_description": {
@@ -1321,7 +1314,6 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-                "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -2203,9 +2195,6 @@
       },
       "phone_endpoint_auto_answer": {
         "name": "Atendimento automático"
-      },
-      "phone_endpoint_send_video": {
-        "name": "Enviar vídeo"
       },
       "service_enabled": {
         "name": "Enabled"
@@ -3682,7 +3671,7 @@
     },
     "set_send_video": {
       "name": "Definir envio de vídeo",
-      "description": "Salva a preferência de câmera do telefone e a aplica ao navegador responsável pela chamada em andamento.",
+      "description": "Inicia ou interrompe a câmera do cartão do HA ou da janela que controla uma chamada ativa. Sem um cliente responsável pela chamada ativa, retorna um erro e não salva uma preferência da conta. Telefones físicos usam seu próprio controle de câmera.",
       "fields": {
         "device_id": {
           "name": "Telefone",
@@ -3697,7 +3686,7 @@
         },
         "media_client_id": {
           "name": "Documento do navegador",
-          "description": "Seleciona o navegador responsável pela chamada. Um documento sem ID da chamada salva apenas a preferência padrão."
+          "description": "Selecione o cartão do HA ou a janela que controla a chamada ativa. Requer o ID dessa chamada."
         }
       },
       "sections": {
@@ -3778,17 +3767,13 @@
           "name": "Atendimento automático",
           "description": "Atende automaticamente chamadas recebidas neste telefone lógico quando um navegador conectado tem permissão para usar o microfone."
         },
-        "send_video": {
-          "name": "Enviar vídeo",
-          "description": "Salva a preferência de câmera do telefone e a aplica ao navegador responsável pela chamada em andamento."
-        },
         "call_id": {
           "name": "ID da chamada",
           "description": "Selecione outra chamada somente se necessário. Deixe vazio quando um gatilho VoIP nativo já selecionar a chamada."
         },
         "media_client_id": {
           "name": "Documento do navegador",
-          "description": "Seleciona o navegador responsável pela chamada. Um documento sem ID da chamada salva apenas a preferência padrão."
+          "description": "Selecione o cartão do HA ou a janela que controla a chamada ativa. Requer o ID dessa chamada."
         }
       },
       "sections": {

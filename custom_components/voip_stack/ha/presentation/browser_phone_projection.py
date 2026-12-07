@@ -45,7 +45,6 @@ from .browser_phone_data import (
     _ha_softphone_groups,
     _ha_softphone_extension,
     _ha_softphone_auto_answer,
-    _ha_softphone_send_video,
     _ha_softphone_dnd,
     _MEDIA_COUNTER_KEYS,
 )
@@ -556,7 +555,7 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
         ),
         "video_direction": store.get("video_direction", "inactive"),
         "auto_answer": _ha_softphone_auto_answer(hass, endpoint_id),
-        "send_video": _ha_softphone_send_video(hass, endpoint_id),
+        "send_video": False,
         "video_camera_send_enabled": bool(
             transport_config.get(CONF_VIDEO_CAMERA_SEND, False)
         ),

@@ -120,7 +120,8 @@ export class PhoneCommands {
       if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
       // Camera capture belongs to the optional video attachment. A pending
       // permission prompt must not delay the audio descriptor or audio READY.
-      const videoIntent = softphoneOutgoingVideoIntent(current, target, context);
+      const videoIntent = softphoneOutgoingVideoIntent(current, target, {...context,
+        sendVideo: typeof context.sendVideo === "boolean" ? context.sendVideo : this.media.cameraPreference?.() === true});
       return this.startPrepared(target, this.accounts.info(owner), {
         device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
         ...videoIntent, requestId, shouldAbort: operation.shouldAbort,
@@ -171,7 +172,7 @@ export class PhoneCommands {
         current = await this.accounts.read(owner);
         if (!sameOffer(current)) throw new AudioSetupSupersededError();
         const wantsVideo = current.video_camera_send_enabled &&
-          (typeof options.sendVideo === "boolean" ? options.sendVideo : current.send_video);
+          (typeof options.sendVideo === "boolean" ? options.sendVideo : this.media.cameraPreference?.() === true);
         sendVideo = Boolean(wantsVideo && options.videoPermission !== false);
         this.media.claim(callId, owner.endpoint_id);
       }

@@ -433,12 +433,12 @@ class VoipStackCard extends HTMLElement {
       voipStackEngine.claimSoftphoneController(this, this._softphoneRuntimeKey());
   }
 
-  // The account video preference is also displayed before any call arrives.
+  // Camera preference belongs to this browser client, independently of its account.
   _wantsAutoAnswerVideo(snapshot = this._softphoneSnapshot || {}) {
     return Boolean(
       this._softphoneSupportsVideo(snapshot) &&
       snapshot.video_camera_send_enabled &&
-      snapshot.send_video
+      voipStackEngine.cameraSendPreference()
     );
   }
 
@@ -3323,12 +3323,9 @@ class VoipStackCard extends HTMLElement {
 
   _videoCameraControlState() {
     const snapshot = this._softphoneSnapshot || {};
-    const established = isEstablishedCallState(snapshot.state);
     const mediaEffective = ["idle", "unavailable"].includes(snapshot.state) ? null
       : voipStackEngine.videoCameraEnabledFor?.(this._getSoftphoneEndpointId(), this._sessionCallId());
-    const effective = mediaEffective ?? (established
-      ? !!snapshot.video_active && ["sendonly", "sendrecv"].includes(snapshot.video_direction)
-      : !!snapshot.send_video);
+    const effective = mediaEffective ?? voipStackEngine.cameraSendPreference();
     const pending = this._videoCameraPending;
     if (pending) {
       if (!this._videoCameraPendingMatches(pending)) this._videoCameraPending = null;
@@ -3336,13 +3333,13 @@ class VoipStackCard extends HTMLElement {
         // A later controller can supersede this UI request. Same-state
         // camera updates deliberately do not advance call sequence/revision.
         if (pending.confirmed && this._softphoneStateEpoch > pending.confirmationEpoch &&
-            (snapshot.send_video !== pending.next || snapshot.video_requested !== pending.next)) {
+            snapshot.video_requested !== pending.next) {
           pending.superseded = true;
         }
         const acknowledged = pending.appliesToCall
           ? pending.rejected || pending.superseded || mediaEffective === pending.next ||
             (pending.confirmed && !pending.next && !snapshot.video_active && mediaEffective == null)
-          : pending.superseded || !!snapshot.send_video === pending.next;
+          : pending.superseded || voipStackEngine.cameraSendPreference() === pending.next;
         if (pending.settled && acknowledged) this._videoCameraPending = null;
       }
     }
@@ -3372,14 +3369,11 @@ class VoipStackCard extends HTMLElement {
       next, deviceId: scope.device_id, endpointId: this._getSoftphoneEndpointId(),
       callId: this._sessionCallId(), generation: Number(snapshot.generation || 0),
       lifecycle: this._lifecycleGeneration, established: isEstablishedCallState(snapshot.state),
-      appliesToCall: snapshot.state === "in_call", settled: false,
+      appliesToCall: snapshot.state === "in_call" && snapshot.media_owner !== "other", settled: false,
     };
     const current = () => this._videoCameraPending === pending && this._videoCameraPendingMatches(pending);
     this._render();
     try {
-      if (pending.appliesToCall && snapshot.media_owner === "other") {
-        throw new Error("Open the browser that owns this call to change its camera.");
-      }
       if (next) {
         const permitted = await voipStackEngine.prepareVideoCameraPermission({endpointId: pending.endpointId});
         if (!current()) return;
@@ -3388,6 +3382,11 @@ class VoipStackCard extends HTMLElement {
         voipStackEngine.recordAutoAnswerMedia("video", true);
       }
       if (!current()) return;
+      if (!pending.appliesToCall) {
+        voipStackEngine.setCameraSendPreference(next);
+        this._videoCameraPending = null;
+        return;
+      }
       await this._hass.callService("voip_stack", "set_send_video", {
         ...scope, send_video: next, media_client_id: voipStackEngine.mediaClientId,
         ...(pending.appliesToCall ? {call_id: pending.callId,
@@ -3397,7 +3396,7 @@ class VoipStackCard extends HTMLElement {
       pending.settled = true;
       const acknowledged = pending.appliesToCall
         ? voipStackEngine.videoCameraEnabledFor?.(pending.endpointId, pending.callId) === next
-        : !!this._softphoneSnapshot?.send_video === next;
+        : voipStackEngine.cameraSendPreference() === next;
       if (!acknowledged) {
         // One read after our RPC correlates negative outcomes, including an
         // identical retry rejection. Preference pushes and old rejections
@@ -3409,7 +3408,7 @@ class VoipStackCard extends HTMLElement {
         pending.confirmationEpoch = this._softphoneStateEpoch;
         const sameCall = this._softphoneSnapshotMatches(result) && result.call_id === pending.callId &&
           Number(result.generation || 0) === pending.generation;
-        pending.superseded = !sameCall || result.send_video !== next ||
+        pending.superseded = !sameCall ||
           (pending.appliesToCall && result.video_requested !== next);
         if (sameCall) {
           pending.rejected = !!result.video_failure_reason || ["rejected", "degraded"].includes(result.video_status) ||
@@ -3418,6 +3417,9 @@ class VoipStackCard extends HTMLElement {
             this._applySoftphoneSnapshot(result);
           }
         }
+      }
+      if (current() && !pending.rejected && !pending.superseded) {
+        voipStackEngine.setCameraSendPreference(next);
       }
     } catch (err) {
       if (current()) {

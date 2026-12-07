@@ -1299,7 +1299,8 @@ set_auto_answer:
         boolean: null
 set_send_video:
   name: Set send video
-  description: Save the phone's camera preference and apply it to its owning browser during an established call.
+  description: Start or stop the camera of the HA card or popup that owns an active call. Fails without an active
+    call owner and does not save an account default. Physical phones use their own camera control.
   fields:
     device_id:
       name: Phone
@@ -1330,7 +1331,7 @@ set_send_video:
             selects the call.
         media_client_id:
           name: Browser document
-          description: Select the browser that owns the call. A document without a call ID saves only the default.
+          description: Select the HA card or popup that owns the active call. Requires that call's ID.
           required: false
           selector:
             text: null
@@ -1461,12 +1462,6 @@ set_account_settings:
       required: false
       selector:
         boolean: null
-    send_video:
-      name: Send video
-      description: Save the phone's camera preference and apply it to its owning browser during an established call.
-      required: false
-      selector:
-        boolean: null
     specific_call:
       name: Specific call
       description: Only for manual testing or controlling a different call. Leave empty in an automation started
@@ -1482,7 +1477,7 @@ set_account_settings:
             selects the call.
         media_client_id:
           name: Browser document
-          description: Select the browser that owns the call. A document without a call ID saves only the default.
+          description: Select the HA card or popup that owns the active call. Requires that call's ID.
           required: false
           selector:
             text: null

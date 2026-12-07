@@ -423,18 +423,19 @@ not supply audio. See [account availability](USER_GUIDE.md#account-availability-
 
 ### `voip_stack.set_send_video`
 
-Save the selected HA phone's **Send video** preference. Its native switch,
-card, dashboard and `set_account_settings` share that value. During an
-established browser call, changing it also starts or stops transmission from
-the owning browser, subject to camera permission and the negotiated media.
-Incoming video is displayed automatically when the peer sends it.
+Start or stop the camera of the HA card or popup that owns the selected
+established call, subject to camera permission and the negotiated media.
+Only that client changes; other clients sharing the account retain their
+choices. Incoming video appears automatically when the peer sends it.
+Physical phones, including ESPHome phones, use their own camera controls.
 
-An idle phone saves the preference for its next call. When the phone has
-several calls, select the intended `call_id` under **Specific call**.
-In saved YAML, `expected_generation` guards against a replacement call and `media_client_id`
-identifies the owning browser document. A document sent without a call ID
-changes only the default. An authenticated user can change a live camera
-only on a call they control.
+This action requires an admitted HA client on an active call. An idle account
+or a call without that client raises a validation error; no account camera
+default is saved. When the account has several calls, select the intended
+`call_id` under **Specific call**. In saved YAML, `expected_generation` guards
+against a replacement call and `media_client_id` identifies the owning card or
+popup together with its `call_id`. An authenticated user can change a live
+camera only on a call they control.
 
 ### `voip_stack.set_phone_settings`
 
@@ -500,16 +501,19 @@ Fields:
 - `conference_ring`: whether HA rings when another participant starts one of
   its conference groups.
 - `auto_answer`: persistent Auto Answer preference.
-- `send_video`: save the camera preference and apply it to the owning browser
-  during an established call. It accepts the same optional call and document
-  selectors as `set_send_video`. Omitting `send_video` leaves the camera alone.
+
+The account action editor no longer offers `send_video`. Existing YAML still
+accepts it with the optional call and document selectors, but it changes only
+the admitted HA client on an established call. It never saves an account camera
+default. Without a valid active client, the action raises a validation error
+before saving any other fields. Use `set_send_video` for new camera actions.
 
 Changing these settings updates the persisted account configuration. The
 entry-owned directory and its coordinator rebuild and deliver the contact
 projection; no sensor is required for internal delivery. The phonebook sensor
 shows that projection for diagnostics. The same values are editable from the
-account editor and the card's account options. The account's DND, Auto answer
-and Send video switches remain available. These controls and this action use
+account editor and the card's account options. The account's DND and Auto answer
+switches remain available. These controls and this action use
 the same persisted account configuration; separate administrative Text entities
 and the conference-ringing switch are retired. For saved automations that used
 those entity IDs, see [the migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).

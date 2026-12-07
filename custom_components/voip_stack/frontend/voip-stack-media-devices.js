@@ -25,11 +25,13 @@ export class BrowserMediaDevices extends EventTarget {
     this._active = cloneMap();
     this._preferred = cloneMap();
     this._cameraFacingMode = "";
+    this._cameraSendEnabled = false;
     this._refreshGeneration = 0;
     try {
       const saved = JSON.parse(this._storage?.getItem?.(STORAGE_KEY) || "{}");
       this._preferred = cloneMap(saved.selected);
       this._cameraFacingMode = String(saved.camera_facing_mode || "");
+      this._cameraSendEnabled = saved.camera_send_enabled === true;
     } catch (_) {}
     this._onDeviceChange = () => { void this.refresh(); };
     this._mediaDevices?.addEventListener?.("devicechange", this._onDeviceChange);
@@ -57,6 +59,7 @@ export class BrowserMediaDevices extends EventTarget {
       selected: cloneMap(this._preferred),
       active: cloneMap(this._active),
       camera_facing_mode: this._cameraFacingMode,
+      camera_send_enabled: this._cameraSendEnabled,
     };
   }
 
@@ -66,6 +69,14 @@ export class BrowserMediaDevices extends EventTarget {
 
   cameraFacingMode() {
     return this._cameraFacingMode;
+  }
+
+  cameraSendEnabled() { return this._cameraSendEnabled; }
+
+  setCameraSendEnabled(enabled) {
+    this._cameraSendEnabled = enabled === true;
+    this._persist();
+    this._emit();
   }
 
   has(kind, deviceId) {
@@ -91,13 +102,18 @@ export class BrowserMediaDevices extends EventTarget {
     if (kind === "videoinput") {
       this._cameraFacingMode = String(settings.facingMode || (selected ? this._cameraFacingMode : ""));
     }
+    this._persist();
+    this._emit();
+  }
+
+  _persist() {
     try {
       this._storage?.setItem?.(STORAGE_KEY, JSON.stringify({
         selected: this._preferred,
         camera_facing_mode: this._cameraFacingMode,
+        camera_send_enabled: this._cameraSendEnabled,
       }));
     } catch (_) {}
-    this._emit();
   }
 
   async refresh({ requestPermission = false } = {}) {

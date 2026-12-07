@@ -453,7 +453,6 @@
               "dnd": "Do not disturb",
               "video_enabled": "Allow video calls",
               "auto_answer": "Answer automatically in browsers",
-              "send_video": "Send video from the HA card",
               "voicemail_enabled": "Voicemail"
             },
             "data_description": {
@@ -461,7 +460,6 @@
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-              "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
               "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
             }
           }
@@ -656,7 +654,6 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "send_video": "Send video from the HA card",
                 "voicemail_enabled": "Voicemail"
               },
               "data_description": {
@@ -664,7 +661,6 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-                "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
               }
             }
@@ -745,7 +741,6 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "send_video": "Send video from the HA card",
                 "voicemail_enabled": "Voicemail"
               },
               "data_description": {
@@ -753,7 +748,6 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-                "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
               }
             }
@@ -1313,7 +1307,6 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "send_video": "Send video from the HA card",
                 "voicemail_enabled": "Voicemail"
               },
               "data_description": {
@@ -1321,7 +1314,6 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-                "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
               }
             }
@@ -2203,9 +2195,6 @@
       },
       "phone_endpoint_auto_answer": {
         "name": "Auto answer"
-      },
-      "phone_endpoint_send_video": {
-        "name": "Send video"
       },
       "service_enabled": {
         "name": "Enabled"
@@ -3682,7 +3671,7 @@
     },
     "set_send_video": {
       "name": "Set send video",
-      "description": "Save the phone's camera preference and apply it to its owning browser during an established call.",
+      "description": "Start or stop the camera of the HA card or popup that owns an active call. Fails without an active call owner and does not save an account default. Physical phones use their own camera control.",
       "fields": {
         "device_id": {
           "name": "Phone",
@@ -3697,7 +3686,7 @@
         },
         "media_client_id": {
           "name": "Browser document",
-          "description": "Select the browser that owns the call. A document without a call ID saves only the default."
+          "description": "Select the HA card or popup that owns the active call. Requires that call's ID."
         }
       },
       "sections": {
@@ -3778,17 +3767,13 @@
           "name": "Auto answer",
           "description": "Automatically answer incoming calls on this logical phone when an attached browser has microphone permission."
         },
-        "send_video": {
-          "name": "Send video",
-          "description": "Save the phone's camera preference and apply it to its owning browser during an established call."
-        },
         "call_id": {
           "name": "Call ID",
           "description": "Select a different call only when needed. Leave empty when a native VoIP trigger already selects the call."
         },
         "media_client_id": {
           "name": "Browser document",
-          "description": "Select the browser that owns the call. A document without a call ID saves only the default."
+          "description": "Select the HA card or popup that owns the active call. Requires that call's ID."
         }
       },
       "sections": {

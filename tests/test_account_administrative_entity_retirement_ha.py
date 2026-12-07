@@ -20,7 +20,7 @@ from .test_managed_phones_ha import custom_integration_path as custom_integratio
 
 pytestmark = pytest.mark.ha
 RETIRED = [("text", key) for key in ("extension", "ring_group", "queues", "conference_group")]
-RETIRED.append(("switch", "conference_ring"))
+RETIRED.extend(("switch", key) for key in ("conference_ring", "send_video"))
 
 
 @pytest.mark.parametrize("domain,key", RETIRED)
@@ -34,7 +34,7 @@ async def test_retirement_only_removes_owned_rows_and_runtime_links(phone_lab, d
     obsolete = entities.async_update_entity(obsolete.entity_id,
         new_entity_id=domain + ".user_named_setting", disabled_by=er.RegistryEntryDisabler.USER)
     kept = [entities.async_get_or_create("switch", "voip_stack", "phone_endpoint_desk_" + setting,
-        config_entry=lab.entry, config_subentry_id=row.subentry_id) for setting in ("dnd", "auto_answer", "send_video")]
+        config_entry=lab.entry, config_subentry_id=row.subentry_id) for setting in ("dnd", "auto_answer")]
     sensor = entities.async_get_or_create("sensor", "voip_stack", unique, config_entry=lab.entry)
     wrong_unique = entities.async_get_or_create(domain, "voip_stack", "unrelated_" + key, config_entry=lab.entry)
     other = MockConfigEntry(domain="voip_stack", data={})
@@ -126,7 +126,7 @@ async def test_remaining_switch_ids_and_account_editor_services_need_no_retired_
     await switch.async_setup_entry(lab.hass, lab.entry, add)
     await lab.hass.async_block_till_done()
     kept = {key: entities.async_get_entity_id("switch", "voip_stack", "phone_endpoint_desk_" + key)
-        for key in ("dnd", "auto_answer", "send_video")}
+        for key in ("dnd", "auto_answer")}
     assert all(kept.values())
     before = deepcopy(row.as_dict())
     try:

@@ -90,20 +90,20 @@ async def test_default_selection_agrees_across_setup_runtime_and_service(phone_l
         assert (await adapters.resolve_source(call, PhoneOperation.ORIGINATE)).endpoint_id == expected
 
 
-@pytest.mark.parametrize("kind", ["dnd", "answer", "video", "state", "event"])
+@pytest.mark.parametrize("kind", ["dnd", "answer", "state", "event"])
 async def test_native_entity_delete_unlinks_only_its_own_id_and_keeps_the_call(phone_lab, kind):
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
     from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
     from custom_components.voip_stack.event import PhoneEndpointCallEvent
     from custom_components.voip_stack.switch import (PhoneEndpointDndSwitch,
-        PhoneEndpointAutoAnswerSwitch, PhoneEndpointSendVideoSwitch)
+        PhoneEndpointAutoAnswerSwitch)
 
     lab = phone_lab
     endpoint = PhoneEndpoint(endpoint_id="desk", kind="sip_account", name="Desk", username="desk",
         active_call_id="existing-call", entity_ids={"sensor.sibling"})
     lab.runtime.endpoints.register(endpoint)
     factories = {"dnd": ("switch", PhoneEndpointDndSwitch),
-        "answer": ("switch", PhoneEndpointAutoAnswerSwitch), "video": ("switch", PhoneEndpointSendVideoSwitch),
+        "answer": ("switch", PhoneEndpointAutoAnswerSwitch),
         "state": ("sensor", PhoneEndpointCallStateSensor), "event": ("event", PhoneEndpointCallEvent)}
     domain, factory = factories[kind]
     platform = platform_for(lab, domain)

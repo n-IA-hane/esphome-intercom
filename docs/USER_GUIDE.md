@@ -225,8 +225,8 @@ control changes the operator state separately from membership. See
 The operator-state selectors also work when an ESP mirror is the only phone
 card on that page. In ESP mirror mode these controls operate the selected
 ESP's existing queue membership, and audio remains on that physical device.
-**Send Camera** controls your outgoing camera; it does not prevent receiving
-video. For example, a dashboard phone with Send Camera off can call a Companion
+**Send Camera** controls the camera of this card or popup; it does not prevent
+receiving video. For example, a dashboard phone with Send Camera off can call a Companion
 phone and receive its camera when that phone answers with Send Camera on.
 Disabling **Enable this phone's mailbox** deletes its messages and settings.
 
@@ -241,9 +241,9 @@ otherwise choose the output in the operating system.
 logical phone. A change takes effect when the next call opens its microphone.
 The filter adds processing only when the negotiated transmit sample rate is
 lower than the browser's capture rate. It is separate from the ESP's AEC/AFE
-configuration. DND, Auto Answer and default Send Camera belong to the phone in
-HA; browser device selection, ringtone and microphone filtering are local
-preferences.
+configuration. DND and Auto Answer belong to the account in HA. Send Camera,
+browser device selection, ringtone and microphone filtering are client
+preferences; other clients sharing the account keep their own camera choices.
 
 Occupied parking slots appear as a left-aligned bullet list. Other phones that
 are calling, ringing or busy appear on the right, with the bullets at the right
@@ -514,7 +514,11 @@ The public actions are:
 | `voip_stack.transfer` | Transfer an established call with SIP REFER |
 | `voip_stack.set_dnd` | Change DND on an HA phone |
 | `voip_stack.set_auto_answer` | Persist Auto Answer for an HA phone |
-| `voip_stack.set_send_video` | Save the phone's camera preference and apply it to the browser that owns the current call |
+| `voip_stack.set_send_video` | Change the camera of the HA card or popup that owns the active call |
+
+The camera action requires an active call owned by that card or popup. Without
+one it returns a validation error and does not save an account default. For a
+physical phone, use that phone's own **Send video** control.
 
 <a id="add-more-home-assistant-phones"></a>
 
@@ -531,8 +535,9 @@ Create an account for each independent extension or queue agent, for example:
 Each account receives its own Device, call state, DND, extension, groups and
 mailbox. Associate physical phones through **Associated physical phones**, with
 an explicit line position, and bind HA cards to the same account Device.
-Browser Auto Answer and Send Video remain HA client preferences; they do not
-change a handset's hardware auto-answer configuration. Several clients of one
+Auto Answer remains a shared HA account preference and does not change a
+handset's hardware auto-answer configuration. Send Camera belongs to each card
+or popup; physical phones retain their own camera controls. Several clients of one
 account share its policies and compete for the same incoming conversation.
 
 Numeric extensions must be unique across HA phones, SIP accounts, ESPHome

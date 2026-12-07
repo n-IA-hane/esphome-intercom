@@ -58,10 +58,10 @@ async def async_set_account_settings(
     expected_generation: int | None = None,
     media_client_id: str = "",
 ) -> dict[str, Any]:
-    """Persist the specified fields and apply camera intent to its admitted browser."""
+    """Persist account settings and apply camera only to its admitted document."""
     from ..configuration.phone_config import (
         CONF_PHONE_AUTO_ANSWER, CONF_PHONE_CONFERENCE_GROUP, CONF_PHONE_CONFERENCE_RING,
-        CONF_PHONE_EXTENSION, CONF_PHONE_QUEUES, CONF_PHONE_RING_GROUP, CONF_PHONE_SEND_VIDEO,
+        CONF_PHONE_EXTENSION, CONF_PHONE_QUEUES, CONF_PHONE_RING_GROUP,
     )
     from ..presentation.browser_phone_data import _clean_endpoint_field, _endpoint_store_id
     from ..presentation.browser_phone_projection import _ha_softphone_state
@@ -104,12 +104,18 @@ async def async_set_account_settings(
         from .softphone_video_intent import select_camera_intent_target
         target = select_camera_intent_target(hass, endpoint_id, call_id=call_id,
             expected_generation=expected_generation, media_client_id=media_client_id, context=context)
-        updates[CONF_PHONE_SEND_VIDEO] = bool(send_video)
-    await _async_save_ha_softphone_store(hass, endpoint_id, updates)
-    state = _ha_softphone_state(hass, endpoint_id)
-    _publish_ha_softphone_state(hass, state, endpoint_id=endpoint_id)
+        if target is None:
+            from homeassistant.exceptions import ServiceValidationError
+            raise ServiceValidationError("Choose an active browser client to change its camera")
+    if updates:
+        await _async_save_ha_softphone_store(hass, endpoint_id, updates)
     if target is not None:
         from .softphone_video_intent import async_apply_send_video_intent
         await async_apply_send_video_intent(hass, endpoint_id, bool(send_video), target=target)
-        return _ha_softphone_state(hass, endpoint_id)
+    state = _ha_softphone_state(hass, endpoint_id)
+    _publish_ha_softphone_state(hass, state, endpoint_id=endpoint_id)
+    if target is not None and target.current():
+        from ...drivers.ws.frame_ports import document_video_port
+        port = document_video_port(target.participant)
+        state["send_video"] = bool(port is not None and port.document_can_send)
     return state

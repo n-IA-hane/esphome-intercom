@@ -41,7 +41,7 @@ async def test_account_preferences_service_persists_and_requires_admin(phone_lab
     lab = phone_lab
     sub = await account(lab, "201", "201", "201")
     device = async_ensure_endpoint_device(lab.hass, lab.entry, lab.runtime.endpoints.require("201"), lab.runtime.endpoints)
-    payload = {"device_id": device.id, "send_video": True}
+    payload = {"device_id": device.id, "auto_answer": True}
     await _async_register_services(lab.hass)
     assert not lab.hass.services.has_service("voip_stack", "set_ha_softphone_settings")
     user = await lab.hass.auth.async_create_user("Phone user")
@@ -50,12 +50,12 @@ async def test_account_preferences_service_persists_and_requires_admin(phone_lab
             "voip_stack", "set_account_settings", payload, blocking=True,
             context=Context(user_id=user.id),
         )
-    assert not sub.data.get("send_video")
+    assert not sub.data.get("auto_answer")
     await lab.hass.services.async_call(
         "voip_stack", "set_account_settings", payload, blocking=True,
         context=Context(user_id=hass_admin_user.id),
     )
-    assert sub.data["send_video"] is True
+    assert sub.data["auto_answer"] is True
     assert sub.data["extension"] == "201"
 
 
@@ -108,7 +108,7 @@ async def test_camera_action_rejects_ambiguous_calls_before_changing_the_account
     await lab.hass.services.async_call("voip_stack", "set_account_settings", {**payload,
         "call_id": selected.call_id, "expected_generation": selected.generation,
         "media_client_id": "same-account-browser-consultation"}, blocking=True, context=context)
-    assert row.data["send_video"] is True
+    assert row.data["send_video"] is False
     assert not sessions[0].camera_send_authorizations and "desk" in selected.camera_send_authorizations
 
 
@@ -151,11 +151,11 @@ async def test_rejected_account_setting_keeps_saved_runtime_and_client_state(pho
     assert rebuilt.resolve("202").endpoint_id == "202"
 
 
-@pytest.mark.parametrize("preference", ["auto_answer", "send_video", "dnd"])
+@pytest.mark.parametrize("preference", ["auto_answer", "dnd"])
 async def test_preference_patch_preserves_native_edit_while_listener_waits(phone_lab, monkeypatch, preference):
     from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
     from custom_components.voip_stack.switch import (
-        PhoneEndpointAutoAnswerSwitch, PhoneEndpointDndSwitch, PhoneEndpointSendVideoSwitch,
+        PhoneEndpointAutoAnswerSwitch, PhoneEndpointDndSwitch,
     )
 
     lab = phone_lab
@@ -172,13 +172,12 @@ async def test_preference_patch_preserves_native_edit_while_listener_waits(phone
             await asyncio.sleep(0)
         assert not listener.done()
         assert lab.runtime.softphones["201"]["extension"] == "201"
-        kind = {"auto_answer": PhoneEndpointAutoAnswerSwitch,
-                "send_video": PhoneEndpointSendVideoSwitch, "dnd": PhoneEndpointDndSwitch}[preference]
+        kind = {"auto_answer": PhoneEndpointAutoAnswerSwitch, "dnd": PhoneEndpointDndSwitch}[preference]
         switch = kind(lab.hass, lab.runtime.endpoints.require("201"), lab.runtime.endpoints)
         switch.hass = lab.hass
         await switch.async_turn_on()
         assert sub.data["extension"] == "301"
-        assert sub.data["send_video"] is (preference == "send_video")
+        assert sub.data["send_video"] is False
         assert sub.data["dnd"] is (preference == "dnd")
         assert bool(sub.data.get("auto_answer")) is (preference == "auto_answer")
         assert sub.data["password"] == "fixture-account-password"

@@ -498,16 +498,8 @@ def test_browser_phone_preference_switches_share_the_service_settings_writer(
         config_entries=types.SimpleNamespace(async_entries=lambda _domain: ()))
     asyncio.run(auto_answer_switch.async_turn_on())
 
-    send_video_switch = endpoint_switch.PhoneEndpointSendVideoSwitch(
-        None, endpoint, registry
-    )
-    send_video_switch.hass = auto_answer_switch.hass
-    send_video_switch._context = object()
-    asyncio.run(send_video_switch.async_turn_on())
-
     assert calls == [
         {"endpoint_id": "kitchen", "auto_answer": True, "context": None},
-        {"endpoint_id": "kitchen", "send_video": True, "context": send_video_switch._context},
     ]
 
 

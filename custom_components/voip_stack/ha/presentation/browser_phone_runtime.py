@@ -93,9 +93,7 @@ async def _async_load_ha_softphone_store(
     runtime["auto_answer"] = bool(
         data.get(CONF_PHONE_AUTO_ANSWER, runtime.get("auto_answer", False))
     )
-    runtime["send_video"] = bool(
-        data.get(CONF_PHONE_SEND_VIDEO, runtime.get("send_video", False))
-    )
+    runtime.pop(CONF_PHONE_SEND_VIDEO, None)
     runtime["extension"] = _clean_endpoint_field(
         data.get(CONF_PHONE_EXTENSION, runtime.get("extension", ""))
     )

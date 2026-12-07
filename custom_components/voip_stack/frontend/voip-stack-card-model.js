@@ -336,6 +336,6 @@ export function softphoneOutgoingVideoIntent(snapshot = {}, target = {}, options
   return {
     receiveVideo: videoCapable && options.receiveVideo !== false,
     sendVideo: Boolean(videoCapable && snapshot?.video_camera_send_enabled &&
-      (typeof options.sendVideo === "boolean" ? options.sendVideo : snapshot?.send_video)),
+      options.sendVideo === true),
   };
 }

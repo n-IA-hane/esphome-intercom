@@ -111,6 +111,17 @@ def test_registered_service_ui_text_has_native_translations(path: Path) -> None:
                 assert field["description"].strip(), f"{name}.{key}"
 
 
+@pytest.mark.parametrize("choice", [False, True])
+def test_legacy_account_camera_field_is_yaml_compatible_and_hidden_from_editor(choice):
+    schemas = load_service_schemas()
+    payload = {"device_id": "device-desk", "send_video": choice,
+               "call_id": "active-call", "media_client_id": "owning-card"}
+    assert schemas["set_account_settings"](payload) == payload
+    descriptions = yaml.safe_load(SERVICES_YAML.read_text())
+    assert "send_video" not in descriptions["set_account_settings"]["fields"]
+    assert "send_video" in descriptions["set_send_video"]["fields"]
+
+
 def _load_disabled_trunk_data():
     """Load the pure config helper without importing Home Assistant."""
 

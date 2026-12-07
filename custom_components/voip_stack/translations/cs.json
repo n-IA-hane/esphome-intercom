@@ -453,7 +453,6 @@
               "dnd": "Nerušit",
               "video_enabled": "Povolit videohovory",
               "auto_answer": "Automaticky přijímat v prohlížeči",
-              "send_video": "Odesílat video z karty HA",
               "voicemail_enabled": "Hlasová schránka"
             },
             "data_description": {
@@ -461,7 +460,6 @@
               "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
               "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
               "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-              "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
               "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
             }
           }
@@ -656,7 +654,6 @@
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
-                "send_video": "Odesílat video z karty HA",
                 "voicemail_enabled": "Hlasová schránka"
               },
               "data_description": {
@@ -664,7 +661,6 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-                "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -745,7 +741,6 @@
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
-                "send_video": "Odesílat video z karty HA",
                 "voicemail_enabled": "Hlasová schránka"
               },
               "data_description": {
@@ -753,7 +748,6 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-                "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -1313,7 +1307,6 @@
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
-                "send_video": "Odesílat video z karty HA",
                 "voicemail_enabled": "Hlasová schránka"
               },
               "data_description": {
@@ -1321,7 +1314,6 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-                "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -2203,9 +2195,6 @@
       },
       "phone_endpoint_auto_answer": {
         "name": "Automatický příjem"
-      },
-      "phone_endpoint_send_video": {
-        "name": "Odesílat video"
       },
       "service_enabled": {
         "name": "Enabled"
@@ -3682,7 +3671,7 @@
     },
     "set_send_video": {
       "name": "Nastavit odesílání videa",
-      "description": "Uloží nastavení kamery telefonu a během spojeného hovoru ho použije v prohlížeči, který hovor vede.",
+      "description": "Spustí nebo zastaví kameru karty HA či vyskakovacího okna, které vede aktivní hovor. Bez vlastníka aktivního hovoru skončí chybou a neukládá výchozí nastavení účtu. Fyzické telefony používají vlastní ovládání kamery.",
       "fields": {
         "device_id": {
           "name": "Telefon",
@@ -3697,7 +3686,7 @@
         },
         "media_client_id": {
           "name": "Dokument prohlížeče",
-          "description": "Vybere prohlížeč, který hovor vede. Dokument bez ID hovoru pouze uloží výchozí nastavení."
+          "description": "Vyberte kartu HA nebo vyskakovací okno, které vede aktivní hovor. Vyžaduje ID tohoto hovoru."
         }
       },
       "sections": {
@@ -3778,17 +3767,13 @@
           "name": "Automatický příjem",
           "description": "Automaticky přijme příchozí hovory na tomto logickém telefonu, když má připojený prohlížeč oprávnění k mikrofonu."
         },
-        "send_video": {
-          "name": "Odesílat video",
-          "description": "Uloží nastavení kamery telefonu a během spojeného hovoru ho použije v prohlížeči, který hovor vede."
-        },
         "call_id": {
           "name": "ID hovoru",
           "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
         },
         "media_client_id": {
           "name": "Dokument prohlížeče",
-          "description": "Vybere prohlížeč, který hovor vede. Dokument bez ID hovoru pouze uloží výchozí nastavení."
+          "description": "Vyberte kartu HA nebo vyskakovací okno, které vede aktivní hovor. Vyžaduje ID tohoto hovoru."
         }
       },
       "sections": {

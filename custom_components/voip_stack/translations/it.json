@@ -453,7 +453,6 @@
               "dnd": "Non disturbare",
               "video_enabled": "Consenti videochiamate",
               "auto_answer": "Risposta automatica nei browser",
-              "send_video": "Invia la camera della card",
               "voicemail_enabled": "Segreteria"
             },
             "data_description": {
@@ -461,7 +460,6 @@
               "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
               "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
               "auto_answer": "Rispondi automaticamente nei browser Home Assistant. La risposta automatica sui telefoni fisici si imposta separatamente.",
-              "send_video": "Usa la videocamera del dispositivo su cui apri la card o il popup; per un telefono fisico, usa il suo comando Invia video. Il video in arrivo appare automaticamente.",
               "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
             }
           }
@@ -656,7 +654,6 @@
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
-                "send_video": "Invia la camera della card",
                 "voicemail_enabled": "Segreteria"
               },
               "data_description": {
@@ -664,7 +661,6 @@
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei browser Home Assistant. La risposta automatica sui telefoni fisici si imposta separatamente.",
-                "send_video": "Usa la videocamera del dispositivo su cui apri la card o il popup; per un telefono fisico, usa il suo comando Invia video. Il video in arrivo appare automaticamente.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
               }
             }
@@ -745,7 +741,6 @@
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
-                "send_video": "Invia la camera della card",
                 "voicemail_enabled": "Segreteria"
               },
               "data_description": {
@@ -753,7 +748,6 @@
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei browser Home Assistant. La risposta automatica sui telefoni fisici si imposta separatamente.",
-                "send_video": "Usa la videocamera del dispositivo su cui apri la card o il popup; per un telefono fisico, usa il suo comando Invia video. Il video in arrivo appare automaticamente.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
               }
             }
@@ -1313,7 +1307,6 @@
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
-                "send_video": "Invia la camera della card",
                 "voicemail_enabled": "Segreteria"
               },
               "data_description": {
@@ -1321,7 +1314,6 @@
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei browser Home Assistant. La risposta automatica sui telefoni fisici si imposta separatamente.",
-                "send_video": "Usa la videocamera del dispositivo su cui apri la card o il popup; per un telefono fisico, usa il suo comando Invia video. Il video in arrivo appare automaticamente.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
               }
             }
@@ -2203,9 +2195,6 @@
       },
       "phone_endpoint_auto_answer": {
         "name": "Risposta automatica"
-      },
-      "phone_endpoint_send_video": {
-        "name": "Invia video"
       },
       "service_enabled": {
         "name": "Enabled"
@@ -3682,7 +3671,7 @@
     },
     "set_send_video": {
       "name": "Imposta invio video",
-      "description": "Salva la preferenza della videocamera del telefono e applicala al browser che gestisce la chiamata in corso.",
+      "description": "Modifica la camera della card o del popup che gestisce una chiamata attiva. Se manca questo collegamento, restituisce un errore senza salvare impostazioni dell'account. Per un telefono fisico, usa il suo controllo camera.",
       "fields": {
         "device_id": {
           "name": "Telefono",
@@ -3697,7 +3686,7 @@
         },
         "media_client_id": {
           "name": "Documento del browser",
-          "description": "Seleziona il browser che gestisce la chiamata. Un documento senza ID chiamata salva solo la preferenza predefinita."
+          "description": "Seleziona la card o il popup che gestisce la chiamata attiva. Richiede l'ID di quella chiamata."
         }
       },
       "sections": {
@@ -3778,17 +3767,13 @@
           "name": "Risposta automatica",
           "description": "Risponde automaticamente alle chiamate in ingresso su questo telefono logico quando un browser collegato ha il permesso di usare il microfono."
         },
-        "send_video": {
-          "name": "Invia video",
-          "description": "Salva la preferenza della videocamera del telefono e applicala al browser che gestisce la chiamata in corso."
-        },
         "call_id": {
           "name": "ID chiamata",
           "description": "Seleziona un'altra chiamata solo se necessario. Lascia vuoto quando un trigger VoIP nativo seleziona già la chiamata."
         },
         "media_client_id": {
           "name": "Documento del browser",
-          "description": "Seleziona il browser che gestisce la chiamata. Un documento senza ID chiamata salva solo la preferenza predefinita."
+          "description": "Seleziona la card o il popup che gestisce la chiamata attiva. Richiede l'ID di quella chiamata."
         }
       },
       "sections": {

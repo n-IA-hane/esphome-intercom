@@ -12,7 +12,7 @@ from .endpoint_device import async_link_endpoint_entity, endpoint_device_info
 
 _RETIRED_ACCOUNT_ENTITY_KEYS = {
     "text": ("extension", "ring_group", "queues", "conference_group"),
-    "switch": ("conference_ring", "external_call_access"),
+    "switch": ("conference_ring", "external_call_access", "send_video"),
 }
 
 

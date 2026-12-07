@@ -1,4 +1,4 @@
-"""Dashboard outgoing calls use the phone's saved local camera intention."""
+"""Dashboard outgoing calls use this browser client's camera intention."""
 
 import json
 from pathlib import Path
@@ -51,14 +51,14 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
             page.route_web_socket("wss://phone.test/video*", media)
             page.goto("https://phone.test/")
             page.evaluate(BOOTSTRAP)
-            page.evaluate("""async()=>{
+            page.evaluate("""async legacyPreference=>{
               window.captures=[];window.savedPreference=false;
               const source=window.cameraSource=document.createElement('canvas');source.width=160;source.height=120;
               const paint=()=>{const ctx=source.getContext('2d');ctx.fillStyle='#00ff00';ctx.fillRect(0,0,160,120)};
               paint();window.paintTimer=setInterval(paint,40);
               navigator.mediaDevices.getUserMedia=async()=>{const stream=source.captureStream(15);captures.push(stream);return stream};
               phone={...phone,kind:'sip_account',state:'idle',available:true,availability:'available',calls:[]};
-              current={...current,send_video:false,video_camera_send_enabled:true,can_control:true};
+              current={...current,send_video:legacyPreference,video_camera_send_enabled:true,can_control:true};
               window.peer={device_id:'p4-device',endpoint_id:'p4',kind:'esphome',name:'P4',extension:'104',
                 state:'idle',available:true,availability:'available',capabilities:['audio','video'],calls:[]};
               const original=hass.connection.sendMessagePromise;
@@ -82,14 +82,14 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
               window.dashboard=document.createElement('voip-stack-dashboard-card');dashboard.setConfig({device_id:phone.device_id});
               document.body.append(dashboard);root.provideHass(dashboard);window.engine=__voipStackEngine;
               engine.prepareAudioCall=async()=>{};
-            }""")
+            }""", not camera_on)
             page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
             page.evaluate("dashboard._els.options.click()")
             checkbox = page.get_by_label("Send Camera", exact=True)
             assert not checkbox.is_checked()
             if camera_on:
                 checkbox.check()
-                page.wait_for_function("savedPreference && current.send_video")
+                page.wait_for_function("engine.cameraSendPreference()")
             assert checkbox.is_checked() is camera_on
             page.evaluate("dashboard._els.options.click()")
             page.get_by_role("button", name="P4, 104", exact=False).click()
@@ -135,7 +135,9 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
                 assert any(packet[6:8] == b"\xff\xd8" for packet in packets)
             else:
                 assert not packets
-            assert page.evaluate("savedPreference") is camera_on
+            assert page.evaluate("engine.cameraSendPreference()") is camera_on
+            assert page.evaluate("current.send_video") is (not camera_on)
+            assert page.evaluate("services.filter(call=>call.service==='set_send_video').length") == 0
             assert page.evaluate("dashboard._phoneView===card && card._getSoftphoneEndpointId()===dashboard._owner().endpoint_id")
             page.screenshot(path=str(tmp_path / "camera-state.png"))
             page.evaluate("async()=>{await engine._video.close();clearInterval(paintTimer)}")

@@ -255,6 +255,8 @@ const context = vm.createContext({{
           selected: {{ ...this.selected }}, active: {{ ...this.active }},
         }};
       }}
+      cameraSendEnabled() {{ return this.cameraSend === true; }}
+      setCameraSendEnabled(value) {{ this.cameraSend = value === true; }}
       preference(kind) {{ return this.selected[kind] || ""; }}
       setActive(kind, value) {{ this.active[kind] = value || ""; }}
       commit(kind, value, settings = {{}}) {{
@@ -2125,7 +2127,7 @@ const outboundSessionBackup=new Map(session);session.clear();
 // Dashboard outbound video uses the same account and target policy as a phone card.
 for (const [patch,target,wantSend,wantReceive] of [
   [{{}},{{kind:"esphome",extension:"104",capabilities:["audio","video"]}},true,true],
-  [{{send_video:false}},{{extension:"104"}},false,true],
+  [{{send_video:false}},{{extension:"104"}},true,true],
   [{{video_camera_send_enabled:false}},{{extension:"104"}},false,true],
   [{{capabilities:["audio"]}},{{extension:"104"}},false,false],
   [{{}},{{extension:"104",capabilities:["audio"]}},false,false],
@@ -2135,6 +2137,7 @@ for (const [patch,target,wantSend,wantReceive] of [
   [{{}},{{name:"104",manual:true,capabilities:["audio"]}},true,true],
 ]) {{
   const outgoing=new Engine();const sent=[];let permissions=0;
+  outgoing.setCameraSendPreference(true);
   const owner={{device_id:"outgoing-device",endpoint_id:"outgoing",softphone:true}};
   let snapshot={{...owner,state:"idle",send_video:true,video_camera_send_enabled:true,capabilities:["audio","video"],...patch}};
   outgoing.prepareAudioCall=async()=>{{}};
@@ -2152,13 +2155,14 @@ for (const [patch,target,wantSend,wantReceive] of [
 // preparation. Camera denial remains local to optional video acquisition.
 for (const changed of ["before-audio","camera-revoked","preference-off","permission-denied","busy"]) {{
   const outgoing=new Engine();const sent=[];let permissions=0;
+  outgoing.setCameraSendPreference(changed!=="before-audio");
   const owner={{device_id:"fresh-device",endpoint_id:"fresh",softphone:true,send_video:true}};
   let snapshot={{...owner,state:"idle",send_video:changed==="before-audio"?false:true,
     video_camera_send_enabled:true,capabilities:["audio","video"]}};
   outgoing.prepareAudioCall=async()=>{{
-    if(changed==="before-audio")snapshot={{...snapshot,send_video:true}};
+    if(changed==="before-audio")outgoing.setCameraSendPreference(true);
     if(changed==="camera-revoked")snapshot={{...snapshot,video_camera_send_enabled:false}};
-    if(changed==="preference-off")snapshot={{...snapshot,send_video:false}};
+    if(changed==="preference-off")outgoing.setCameraSendPreference(false);
     if(changed==="busy")snapshot={{...snapshot,state:"in_call",call_id:"newer-call"}};
   }};
   outgoing.prepareVideoCameraPermission=async()=>{{permissions++;return changed!=="permission-denied";}};

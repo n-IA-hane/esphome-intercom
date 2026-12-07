@@ -34,7 +34,7 @@ def _enable_custom_integrations(enable_custom_integrations) -> Iterator[None]:
 
 @pytest.mark.parametrize(
     "kind",
-    ["connectivity", "state", "event", "dnd", "answer", "video"],
+    ["connectivity", "state", "event", "dnd", "answer"],
 )
 async def test_phone_entity_rename_preserves_identity(
     hass: HomeAssistant, kind: str
@@ -47,7 +47,6 @@ async def test_phone_entity_rename_preserves_identity(
     from custom_components.voip_stack.switch import (
         PhoneEndpointDndSwitch,
         PhoneEndpointAutoAnswerSwitch,
-        PhoneEndpointSendVideoSwitch,
     )
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
@@ -68,7 +67,6 @@ async def test_phone_entity_rename_preserves_identity(
         "event": ("event", PhoneEndpointCallEvent),
         "dnd": ("switch", PhoneEndpointDndSwitch),
         "answer": ("switch", PhoneEndpointAutoAnswerSwitch),
-        "video": ("switch", PhoneEndpointSendVideoSwitch),
     }
     domain, factory = factories[kind]
     entity = factory(hass, endpoint, registry)

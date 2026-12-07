@@ -1,5 +1,7 @@
 # VoIP Stack for Home Assistant and ESPHome
 
+*Developed and maintained by n-IA-hane, with community contributions and support. [❤️ Sponsor the project](https://github.com/sponsors/n-IA-hane)*
+
 **An independent, open-source SIP PBX running inside Home Assistant, installable through the Home Assistant Marketplace (formerly HACS).**
 
 ![VoIP Dashboard with incoming, active and held calls](docs/images/voip-dashboard-desktop.png)

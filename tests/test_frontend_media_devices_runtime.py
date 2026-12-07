@@ -71,9 +71,16 @@ assert.equal(owner.cameraFacingMode(), "user");
 assert.equal(owner.preference("audioinput"), "mic-a");
 assert.equal(JSON.parse([...stored.values()][0]).selected.videoinput, "front");
 
+const second = new BrowserMediaDevices({{ mediaDevices, storage: {{ getItem: () => null, setItem() {{}} }} }});
+assert.equal(owner.cameraSendEnabled(), false);
+owner.setCameraSendEnabled(true);
+assert.equal(owner.cameraSendEnabled(), true);
+assert.equal(second.cameraSendEnabled(), false, "Another browser client keeps its own camera choice");
+owner.commit("audiooutput", "speaker-a");
 const restored = new BrowserMediaDevices({{ mediaDevices, storage }});
 assert.equal(restored.preference("videoinput"), "front");
 assert.equal(restored.cameraFacingMode(), "user");
+assert.equal(restored.cameraSendEnabled(), true, "The local client restores its camera choice");
 await restored.refresh({{ requestPermission: true }});
 assert.equal(
   JSON.stringify(constraints),

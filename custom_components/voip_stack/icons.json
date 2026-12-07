@@ -16,9 +16,6 @@
       },
       "phone_endpoint_auto_answer": {
         "default": "mdi:phone-check"
-      },
-      "phone_endpoint_send_video": {
-        "default": "mdi:video-wireless"
       }
     },
     "binary_sensor": {

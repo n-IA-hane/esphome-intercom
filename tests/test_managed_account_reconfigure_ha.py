@@ -36,13 +36,22 @@ async def managed_editor(lab):
     return row, form
 
 
-async def test_video_only_reconfigure_keeps_managed_identity_and_credentials(managed):
+@pytest.mark.parametrize("legacy_send_video", [False, True])
+async def test_reconfigure_has_no_account_camera_and_keeps_identity_credentials_and_legacy_data(managed, legacy_send_video):
     lab = managed
     row, form = await managed_editor(lab)
+    lab.hass.config_entries.async_update_subentry(lab.entry, row,
+        data={**row.data, "send_video": legacy_send_video})
+    row = lab.entry.subentries[row.subentry_id]
+    form = await lab.hass.config_entries.subentries.async_init(
+        (lab.entry.entry_id, "phone"),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": row.subentry_id},
+    )
     before = deepcopy(row.as_dict())
     identities = set(lab.entry.subentries)
     lab.sent.clear()
-    values = form["data_schema"]({"password": "", "settings": {"send_video": True}})
+    values = form["data_schema"]({"password": ""})
+    assert "send_video" not in values
     assert all(values[key] == row.data.get(key, "") for key in ("name", "extension", "username"))
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], values)
     assert result["type"] == "abort" and result["reason"] == "reconfigure_successful", result
@@ -50,7 +59,7 @@ async def test_video_only_reconfigure_keeps_managed_identity_and_credentials(man
     assert saved.unique_id == before["unique_id"] and set(lab.entry.subentries) == identities
     for key in ("name", "extension", "username", "password", "device_id", "origin_entry_id", "mac", "managed_esphome"):
         assert saved.data.get(key) == before["data"].get(key)
-    assert saved.data["send_video"] is True
+    assert saved.data["send_video"] is legacy_send_video
     assert lab.sent == []
 
 
@@ -63,7 +72,7 @@ async def test_managed_reconfigure_still_rejects_another_accounts_identity(manag
               "extension": "302", "password": "fixture-other-password"})
     lab.hass.config_entries.async_add_subentry(lab.entry, other)
     before = {key: deepcopy(value.as_dict()) for key, value in lab.entry.subentries.items()}
-    values = form["data_schema"]({"password": "", field: other.data[field], "send_video": True})
+    values = form["data_schema"]({"password": "", field: other.data[field]})
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], values)
     assert result["type"] == "form" and result["errors"]["base"] == "phone_alias_conflict"
     assert {key: value.as_dict() for key, value in lab.entry.subentries.items()} == before
@@ -77,7 +86,7 @@ async def test_managed_reconfigure_still_rejects_a_ring_group_route(managed):
         data={"kind": "ring", "name": "Reception", "members": [], "policy": {}, "keep_empty": True})
     lab.hass.config_entries.async_add_subentry(lab.entry, group)
     before = {key: deepcopy(value.as_dict()) for key, value in lab.entry.subentries.items()}
-    values = form["data_schema"]({"password": "", "extension": "Reception", "send_video": True})
+    values = form["data_schema"]({"password": "", "extension": "Reception"})
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], values)
     assert result["type"] == "form" and result["errors"]["base"] == "phone_alias_conflict"
     assert {key: value.as_dict() for key, value in lab.entry.subentries.items()} == before

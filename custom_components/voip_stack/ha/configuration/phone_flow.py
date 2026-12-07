@@ -32,7 +32,6 @@ from .phone_config import (
     CONF_PHONE_PASSWORD,
     CONF_PHONE_RING_GROUP,
     CONF_PHONE_QUEUES,
-    CONF_PHONE_SEND_VIDEO,
     CONF_PHONE_USERNAME,
     CONF_PHONE_VIDEO_ENABLED,
     CONF_PHONE_POLICY,
@@ -54,7 +53,7 @@ ACCOUNT_FORM_SECTIONS = {
                    CONF_PHONE_CONFERENCE_RING},
     "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls"},
     "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
-                 CONF_PHONE_AUTO_ANSWER, CONF_PHONE_SEND_VIDEO, "voicemail_enabled"},
+                 CONF_PHONE_AUTO_ANSWER, "voicemail_enabled"},
 }
 
 
@@ -190,8 +189,6 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             vol.Optional("outbound_caller_id", default=policy.outbound_caller_id): TextSelector(),
             vol.Optional("outbound_caller_name", default=policy.outbound_caller_name): TextSelector(),
             vol.Required(CONF_PHONE_AUTO_ANSWER, default=bool(current.get(CONF_PHONE_AUTO_ANSWER, False))): BooleanSelector(),
-            visible_required(CONF_PHONE_SEND_VIDEO, default=bool(current.get(CONF_PHONE_SEND_VIDEO, False)),
-                visible={"field": CONF_PHONE_VIDEO_ENABLED, "value": True}): BooleanSelector(),
         })
         from .physical_phone import (
             account_physical_bindings, account_physical_bindings_form_rows,
@@ -456,8 +453,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 errors['base'] = 'phone_policy_invalid'
             data.pop(CONF_PHONE_OFFLINE_POLICY, None)
             data.pop(CONF_PHONE_OFFLINE_FORWARD_TARGET, None)
-        data.update({CONF_PHONE_AUTO_ANSWER: bool(values.get(CONF_PHONE_AUTO_ANSWER, False)),
-                     CONF_PHONE_SEND_VIDEO: bool(values.get(CONF_PHONE_SEND_VIDEO, False))})
+        data[CONF_PHONE_AUTO_ANSWER] = bool(values.get(CONF_PHONE_AUTO_ANSWER, False))
         data[CONF_PHONE_POLICY] = policy_data
         data.pop("allow_external_calls", None)
         if self._external_call_access_initial is None:

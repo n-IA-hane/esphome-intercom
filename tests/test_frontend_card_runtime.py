@@ -168,6 +168,7 @@ function publishActivity(activity) {{
     revision: ++activityRevision, phones: [], removed: [], activity}});
 }}
 Object.assign(engine, {{
+  _mediaDevices: documentRuntime._mediaDevices,
   _snapshotStore: new documentRuntime._snapshotStore.constructor(),
   _mediaInspectionReceipts: new WeakSet(),
   _softphoneScopeSubscriptions: new Map(), _failedMediaAttempts: new Set(), _mediaResumeHints: new Map(), _documentRequestSequence: 0,
@@ -192,7 +193,7 @@ for (const name of ["rememberSoftphoneState", "softphoneStateFor", "readSoftphon
   "tryRetainAuthorizedMedia", "documentMediaAuthorized", "hasLocalMediaForOtherEndpoint", "canSendDtmf",
   "tryAcquireMediaIntent", "releaseMediaIntent", "_persistMediaResumeHints",
   "_syncControlHealthMonitor", "_releaseUnusedSoftphoneScopes", "_ensureBusSubscriptions",
-  "originatePhone", "answerPhone", "_dashboardIsBrowser",
+  "originatePhone", "answerPhone", "_dashboardIsBrowser", "cameraSendPreference", "setCameraSendPreference",
   "_browserPhoneInfo", "dashboardSyncOwner", "syncDocumentMedia", "_releaseTerminalMedia",
   "coalesceSoftphoneAnswer"]) engine[name] = runtimeMethods[name];
 engine._phoneCommands = runtimeMethods._createPhoneCommands.call(engine);
@@ -985,6 +986,7 @@ const savedSlotPermission = engine.prepareVideoCameraPermission;
 const savedSlotAudio = engine.prepareAudioCall;
 for (const scenario of ["camera-on", "camera-off", "permission-denied",
   "preference-off", "camera-disabled", "audio-only", "video-revoked"]) {{
+  engine.setCameraSendPreference(scenario !== "camera-off");
   const slotCard = makeCard();
   slotCard.config.device_id = "slot-canonical-device";
   slotCard._softphoneSnapshot = {{ state: "idle", endpoint_id: "slot-account",
@@ -998,7 +1000,7 @@ for (const scenario of ["camera-on", "camera-off", "permission-denied",
     return null;
   }};
   engine.prepareAudioCall = async () => {{
-    if (scenario === "preference-off") slotCard._softphoneSnapshot.send_video = false;
+    if (scenario === "preference-off") engine.setCameraSendPreference(false);
     if (scenario === "camera-disabled") slotCard._softphoneSnapshot.video_camera_send_enabled = false;
     if (scenario === "video-revoked") slotCard._softphoneSnapshot.capabilities = ["audio"];
   }};
@@ -1143,9 +1145,10 @@ espAutoAnswer._answer = async () => {{ espAnswers++; }};
 await espAutoAnswer._tryAutoAnswer();
 assert.equal(espAnswers, 1);
 
-// Cache-local state cannot override the logical phone. Two cards project the
-// same backend preference even with an empty browser storage.
+// Two views of this browser share its production media-device preference.
+// A legacy account value remains observable but cannot decide local capture.
 storage.clear();
+engine.setCameraSendPreference(false);
 const sharedPreferenceA = makeCard();
 const sharedPreferenceB = makeCard();
 for (const sharedCard of [sharedPreferenceA, sharedPreferenceB]) {{
@@ -1165,22 +1168,19 @@ for (const sharedCard of [sharedPreferenceA, sharedPreferenceB]) {{
   assert.equal(sharedCard._softphoneSnapshot.send_video, true);
 }}
 
-// Send Video follows the same backend-owned path. Camera access is proved by
-// the current browser, then the logical phone service persists the preference.
+// The user contract makes idle camera choice local to this client. Permission
+// is proved here, while no account service or account acknowledgement is used.
 engine.prepareVideoCameraPermission = async () => {{
   cameraPermissionChecks++;
   return true;
 }};
+const cameraServiceCount = serviceCalls.length;
 await sharedPreferenceA._toggleVideoCamera(false);
-assert.equal(serviceCalls.at(-1)[1], "set_send_video");
-assert.equal(serviceCalls.at(-1)[2].send_video, false);
-// Preference acknowledgement, rather than a local optimistic copy, completes idle controls.
-deliverPhoneSnapshot(sharedPreferenceA, {{...sharedPreferenceA._softphoneSnapshot,send_video:false}});
+assert.equal(engine.cameraSendPreference(), false);
 await sharedPreferenceA._toggleVideoCamera(true);
-assert.equal(serviceCalls.at(-1)[1], "set_send_video");
-assert.equal(serviceCalls.at(-1)[2].device_id, "device-shared");
-assert.equal(serviceCalls.at(-1)[2].send_video, true);
-deliverPhoneSnapshot(sharedPreferenceA, {{...sharedPreferenceA._softphoneSnapshot,send_video:true}});
+assert.equal(engine.cameraSendPreference(), true);
+assert.equal(sharedPreferenceB._videoCameraControlState().value, true);
+assert.equal(serviceCalls.length, cameraServiceCount);
 assert.equal(cameraPermissionChecks, 1);
 assert.equal(
   [...storage.keys()].some((key) => key.includes("video_camera")),
@@ -2358,6 +2358,7 @@ assert.equal(pagedMailbox._mailboxOffset, 4);
 // Every incoming offer preserves the Send Camera intention without opening
 // optional camera capture before its required audio preparation and answer.
 const originalCameraPreflight = engine.prepareVideoCameraPermission;
+engine.setCameraSendPreference(true);
 for (const [offered, permission, suppliedPermission, expectedChecks, expectedAnswer] of [
   [false, true, undefined, 0, true],
   [true, true, undefined, 0, true],

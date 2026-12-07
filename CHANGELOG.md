@@ -3,8 +3,10 @@
 ## 2026.12.0-dev
 
 - Save settings on automatically provisioned SIP accounts without reporting a
-  conflict with that same account. Clarify that the account's camera preference
-  applies to its HA card or popup; physical phones retain their own camera control.
+  conflict with that same account.
+- Keep camera controls on each card, popup or physical phone. Remove the
+  account's Send video form field and duplicate switch; clients sharing the
+  account keep their own camera choices and public action fields stay accepted.
 - Simplify native account and trunk configuration with common fields first and
   separate closed sections. Show physical-phone bindings by handset and line,
   keep four incoming-call rules in one menu each, and distinguish account from

@@ -781,6 +781,7 @@ class VoipStackEngine extends EventTarget {
         suspended: () => this._pageHiding,
       },
       media: {
+        cameraPreference: () => this.cameraSendPreference(),
         acquireIntent: (endpointId, token) => this.tryAcquireMediaIntent(endpointId, token),
         releaseIntent: token => this.releaseMediaIntent(token),
         prepareAudio: options => this.prepareAudioCall(options),
@@ -2488,6 +2489,10 @@ class VoipStackEngine extends EventTarget {
   startHaSoftphone(target, softphoneInfo, context = {}) {
     return this._phoneCommands.startPrepared(target, softphoneInfo, context);
   }
+
+  cameraSendPreference() { return this._mediaDevices.cameraSendEnabled(); }
+
+  setCameraSendPreference(enabled) { this._mediaDevices.setCameraSendEnabled(enabled); }
 
   get mediaClientId() {
     return this._mediaClientId;
