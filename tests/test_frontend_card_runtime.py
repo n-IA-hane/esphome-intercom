@@ -2505,9 +2505,10 @@ import vm from "vm";
 import assert from "assert/strict";
 
 const source = fs.readFileSync({json.dumps(str(CARD))}, "utf8");
+const {{ LEGACY_ACCOUNT_DEVICE_MODEL }} = await import({json.dumps(CARD.with_name("voip-stack-legacy-migration.js").as_uri())});
 const registration = source.slice(source.indexOf("window.customCards ="));
 const window = {{ customCards: [] }};
-vm.runInNewContext(registration, {{ window }});
+vm.runInNewContext(registration, {{ window, LEGACY_ACCOUNT_DEVICE_MODEL }});
 const suggest = window.customCards[0].getEntitySuggestion;
 
 const hass = {{
@@ -2524,10 +2525,10 @@ const hass = {{
     "sensor.voip_phonebook": {{ platform: "voip_stack" }},
   }},
   devices: {{
-    "device-default": {{ model: "Home Assistant softphone" }},
-    "device-casa": {{ model: "Home Assistant softphone" }},
+    "device-default": {{ model: LEGACY_ACCOUNT_DEVICE_MODEL }},
+    "device-casa": {{ model: LEGACY_ACCOUNT_DEVICE_MODEL }},
     "device-ws3": {{ model: "ESP32-S3" }},
-    "device-new": {{ model: "Home Assistant softphone" }},
+    "device-new": {{ model: LEGACY_ACCOUNT_DEVICE_MODEL }},
     "device-new-esp": {{ model: "ESP32-S3" }},
     "device-mobile": {{ model: "SIP account" }},
   }},

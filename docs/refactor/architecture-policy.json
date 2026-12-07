@@ -1505,7 +1505,7 @@
     "inbound_routing/softphone.py": {
       "component": "drivers.sip",
       "layer": "drivers",
-      "responsibility": "Inbound SIP routing to a Home Assistant browser softphone.",
+      "responsibility": "Inbound SIP routing to the browser client of a SIP account.",
       "review": "SIP ingress adapter; application orchestration must be removed",
       "target": "drivers/sip/inbound_routing/softphone.py"
     },
@@ -2678,47 +2678,47 @@
       "review": "explicit proposed owner; inspect boundary findings before moving",
       "target": "drivers/sip/sip_video_relay.py"
     },
-    "softphone_answer.py": {
+    "browser_answer.py": {
       "component": "ha.services",
       "layer": "ha",
       "responsibility": "Transactional inbound answering for Home Assistant browser phones.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/services/softphone_answer.py"
+      "target": "ha/services/browser_answer.py"
     },
-    "softphone_commands.py": {
+    "browser_commands.py": {
       "component": "ha.services",
       "layer": "ha",
       "responsibility": "Shared command boundary for Home Assistant phone call services.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/services/softphone_commands.py"
+      "target": "ha/services/browser_commands.py"
     },
-    "softphone_forward.py": {
+    "browser_forward.py": {
       "component": "ha.services",
       "layer": "ha",
       "responsibility": "Home Assistant service boundary for forwarding one owned SIP call.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/services/softphone_forward.py"
+      "target": "ha/services/browser_forward.py"
     },
-    "softphone_originate.py": {
+    "browser_originate.py": {
       "component": "ha.services",
       "layer": "ha",
       "responsibility": "Outbound call orchestration for Home Assistant and ESP phone services.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/services/softphone_originate.py"
+      "target": "ha/services/browser_originate.py"
     },
-    "softphone_termination.py": {
+    "browser_termination.py": {
       "component": "ha.services",
       "layer": "ha",
       "responsibility": "Home Assistant browser-phone termination orchestration.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/services/softphone_termination.py"
+      "target": "ha/services/browser_termination.py"
     },
-    "softphone_video_intent.py": {
+    "browser_video_intent.py": {
       "component": "ha.services",
       "layer": "ha",
       "responsibility": "Apply browser camera intent to the currently owned call generation.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/services/softphone_video_intent.py"
+      "target": "ha/services/browser_video_intent.py"
     },
     "store.py": {
       "component": "ha.configuration",
@@ -2926,7 +2926,7 @@
     "voicemail_menu.py": {
       "component": "apps.voicemail",
       "layer": "apps",
-      "responsibility": "The same telephone mailbox menu for SIP, ESP and HA softphone calls.",
+      "responsibility": "The same telephone mailbox menu for SIP account calls from SIP, ESP and browser clients.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
       "target": "apps/voicemail/voicemail_menu.py"
     },

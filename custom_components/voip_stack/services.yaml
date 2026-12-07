@@ -1431,7 +1431,7 @@ set_account_settings:
             model: SIP account
     extension:
       name: Extension
-      description: Optional extension number published by the Home Assistant softphone endpoint.
+      description: Optional extension number published by this SIP account.
       required: false
       selector:
         text: null
@@ -1443,14 +1443,14 @@ set_account_settings:
         text: null
     conference_group:
       name: Conference Group
-      description: Optional conference room membership for the Home Assistant softphone. Use a comma-separated list
+      description: Optional conference group membership for this SIP account. Use a comma-separated list
         for multiple groups.
       required: false
       selector:
         text: null
     conference_ring:
       name: Ring On Conference
-      description: Ring the Home Assistant softphone when another participant starts or joins the selected conference
+      description: Ring this SIP account when another participant starts or joins the selected conference
         group.
       required: false
       selector:

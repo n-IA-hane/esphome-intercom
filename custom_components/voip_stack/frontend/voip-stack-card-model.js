@@ -5,6 +5,11 @@
  * same roster entry always produces the same dialing target in every UI path.
  */
 
+const MIGRATION_VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
+const { migrateSavedAccountCard, LEGACY_ACCOUNT_DEVICE_MODEL } = await import(
+  `./voip-stack-legacy-migration.js?v=${encodeURIComponent(MIGRATION_VERSION)}`);
+export { LEGACY_ACCOUNT_DEVICE_MODEL };
+
 export function formatListFromMetadata(value) {
   if (Array.isArray(value)) return value.filter(Boolean).map((item) => String(item));
   if (typeof value === "string") {
@@ -298,7 +303,7 @@ export function supportsHaClient(device = {}) {
 }
 
 export function normaliseCardConfig(rawConfig = {}) {
-  const config = { ...rawConfig };
+  const config = migrateSavedAccountCard(rawConfig);
   delete config.endpoint_id;
   return { config };
 }

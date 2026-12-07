@@ -67,3 +67,27 @@ assert.equal(accept(current,{...current,generation:5,sequence:7}),false);
 assert.equal(accept(current,{...current,state:"idle",generation:4,sequence:100}),false);
 '''.replace('MODEL', json.dumps(str(FRONT / 'voip-stack-card-model.js')))
     subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, check=True)
+
+
+def test_saved_account_card_modes_preserve_targets_and_editor_emits_current_mode():
+    script = editor_contract() + r'''
+const {LEGACY_ACCOUNT_CARD_MODE}=await import(pathToFileURL(MIGRATION));
+context.CustomEvent=class {constructor(type,options){this.type=type;Object.assign(this,options);}};
+for(const key of ["mode","card_mode"]){
+  const saved={[key]:LEGACY_ACCOUNT_CARD_MODE,device_id:"existing-account-device",
+    name:"Guest",show_contact_list:false,show_recording_controls:true};
+  const before=JSON.stringify(saved);
+  const instance=Object.create(editor);instance._render=()=>{};
+  let emitted=null;instance.dispatchEvent=event=>{emitted=event.detail.config;};
+  editor.setConfig.call(instance,saved);
+  assert.equal(instance._config.mode,"sip_account");
+  assert.equal(instance._config.device_id,saved.device_id);
+  assert.equal(JSON.stringify(saved),before,"Reading a saved card must not mutate it");
+  editor._dispatchConfig.call(instance,instance._config);
+  assert.deepEqual(emitted,{mode:"sip_account",device_id:saved.device_id,
+    name:"Guest",show_contact_list:false,show_recording_controls:true});
+}
+const explicit={mode:"esp_mirror",card_mode:LEGACY_ACCOUNT_CARD_MODE,device_id:"esp-device"};
+assert.deepEqual(model.normaliseCardConfig(explicit).config,{mode:"esp_mirror",device_id:"esp-device"});
+'''.replace("MIGRATION", json.dumps(str(FRONT / "voip-stack-legacy-migration.js")))
+    subprocess.run(["node", "--experimental-vm-modules", "--input-type=module", "-e", script], cwd=ROOT, check=True)

@@ -37,7 +37,7 @@ class VoipSimulator : public Component {
     EndpointState caller;
     EndpointState callee;
     EndpointState second;
-    EndpointState softphone;
+    EndpointState account;
     std::string bridge_state{"idle"};
     std::string bridge_left;
     std::string bridge_right;

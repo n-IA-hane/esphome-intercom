@@ -31,7 +31,7 @@ SET_TARGET = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   const target = (card?._accountTargets?.() || []).find((item) => String(item.name || "") === name);
   if (!card || !target?.device_id) return false;
   card._setAccountTarget(target.device_id);
@@ -47,7 +47,7 @@ SET_MANUAL_TARGET = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card) return false;
   card._accountKeypadOpen = true;
   card._setManualTarget(name);
@@ -71,7 +71,7 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card?._hangup) return false;
   await card._hangup();
   return true;
@@ -86,7 +86,7 @@ BROWSER_MEDIA_BUSY = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card?.shadowRoot) return null;
   return {
     busy: Boolean(card._otherPhoneOwnsBrowserMedia?.()),

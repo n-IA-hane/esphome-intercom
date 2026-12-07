@@ -65,7 +65,7 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card) return null;
   const endpointId = card._getAccountEndpointId?.() || card.config?.endpoint_id || "";
   if (!endpointId || !card._hass?.connection) return null;
@@ -123,7 +123,7 @@ CLICK = r"""
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card?.shadowRoot) return false;
   const button = [...card.shadowRoot.querySelectorAll("button")].find((item) =>
     (item.innerText || item.textContent || "").trim() === label && !item.hidden && !item.disabled && item.offsetParent !== null
@@ -142,7 +142,7 @@ async () => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   const root = card?.shadowRoot;
   const button = root?.querySelector(
     '.settings-btn[aria-controls="voip-settings-panel"]'
@@ -185,7 +185,7 @@ async (enabled) => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card?.shadowRoot) return false;
   const input = card.shadowRoot.querySelector("#auto-answer-cb");
   if (!input) return false;
@@ -210,7 +210,7 @@ async (enabled) => {
     return found;
   };
   const card = deep("voip-stack-card, intercom-card")
-    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "browser_phone");
+    .find((item) => (item.config?.mode || item.config?.card_mode || "") === "sip_account");
   if (!card?._toggleVideoCamera) return false;
   await card._toggleVideoCamera(!!enabled);
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -683,7 +683,7 @@ def main() -> int:
                     for (const node of root.querySelectorAll('*')) if (node.shadowRoot) found = found.concat(all(node.shadowRoot));
                     return found;
                   };
-                  return all().some((card) => (card.config?.mode || card.config?.card_mode || '') === 'browser_phone');
+                  return all().some((card) => (card.config?.mode || card.config?.card_mode || '') === 'sip_account');
                 }"""
             try:
                 page.wait_for_function(card_ready, timeout=30_000)

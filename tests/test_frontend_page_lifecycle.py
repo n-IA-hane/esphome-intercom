@@ -154,8 +154,8 @@ const detachEvents=engine.subscribeCallEvents(()=>{});
 engine.retainLocalMedia('call-A','desk');
 await turn();
 detachState();detachEvents();
-assert.deepEqual([...active.keys()].sort(),['voip_stack/subscribe_browser_terminal',
-  'voip_stack/subscribe_call_events','voip_stack/subscribe_account_state'],
+assert.deepEqual([...active.keys()].sort(),['voip_stack/subscribe_account_state',
+  'voip_stack/subscribe_browser_terminal','voip_stack/subscribe_call_events'],
   'Presence, account observation and runtime events belong to the document');
 const state=callbacks.get('voip_stack/subscribe_account_state');
 const event=callbacks.get('voip_stack/subscribe_call_events');

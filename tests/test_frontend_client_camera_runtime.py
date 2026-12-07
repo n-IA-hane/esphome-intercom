@@ -38,7 +38,7 @@ assert.equal(clientB.cameraSendEnabled(), false);
 assert.equal(storageB.values.size, 0, 'Client A never writes client B storage');
 
 function commands(client, identifier, legacyPreference) {
-  const owner = {device_id: 'shared-account', endpoint_id: 'browser:shared', accountMode: true};
+  const owner = {device_id: 'shared-account', endpoint_id: 'browser:shared', browser_client: true};
   let state = {...owner, state: 'idle', can_control: true, capabilities: ['audio', 'video'],
     video_camera_send_enabled: true, send_video: legacyPreference};
   const requests = [];

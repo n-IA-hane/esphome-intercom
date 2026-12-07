@@ -156,7 +156,7 @@ DEEP_CARD = r"""
   };
   const configured = (card) => Boolean(
     card?.isConnected
-    && (card.config?.mode || card.config?.card_mode || "") === "browser_phone"
+    && (card.config?.mode || card.config?.card_mode || "") === "sip_account"
   );
   const visible = (card) => Boolean(
     configured(card) && card.getClientRects().length > 0
@@ -181,7 +181,7 @@ DEEP_CARD = r"""
       && (!currentDeviceId || attachedDeviceId === currentDeviceId)
     ) return current;
     const cards = deep("voip-stack-card, intercom-card")
-      .filter((card) => (card.config?.mode || card.config?.card_mode || "") === "browser_phone");
+      .filter((card) => (card.config?.mode || card.config?.card_mode || "") === "sip_account");
     // Lovelace can briefly detach/recreate the card while the same global
     // media engine keeps a call alive. Do not erase the last controller during
     // that handoff; prefer a visible replacement as soon as it exists.

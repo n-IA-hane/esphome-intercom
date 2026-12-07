@@ -39,7 +39,7 @@ attachment retains control of that participant's media state.
 | Transfer an established participant locally | `pbx/transfer.py::blind_transfer` and `attended_transfer` | Retained-source drivers stage and restore their own membership; the forward operation owns destination routing. |
 | Delegate a SIP transfer | `drivers/sip/transfer.py` and `drivers/sip/sip_leg_control.py::SipLegControl` | Exact live leg, wire identity, dialog direction, URI and REFER transport stay inside the signaling boundary. |
 | Record current audio | `pbx/bridge/recording.py::recording_connection` | The participant driver attaches a tap to the committed connection; it does not allocate another receiver. |
-| Forward through a public phone service | `ha/services/softphone_forward.py::async_forward_phone_call` | Existing phone adapters translate the selected phone's authorization and active-call selection. |
+| Forward through a public phone service | `ha/services/browser_forward.py::async_forward_phone_call` | Existing phone adapters translate the selected phone's authorization and active-call selection. |
 | Compose destination offers | Existing account/fork and endpoint dialer | Actual HA bindings and SIP Contacts supply offers; group policy does not inspect a configured phone kind. |
 
 ## Parking is one topology operation

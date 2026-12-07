@@ -1589,18 +1589,20 @@ def test_answer_url_uses_unique_ringing_card_when_enabled_popup_is_idle(popup_pa
     assert page.evaluate("__voipStackEngine._accountControllers.get(mountedCards[0]._accountRuntimeKey())===mountedCards[0]")
 
 
-def test_answer_url_unscoped_uses_legacy_preferred_card_without_device_selector(popup_page):
+@pytest.mark.parametrize("saved_mode", ["current", "legacy"])
+def test_answer_url_unscoped_uses_legacy_preferred_card_without_device_selector(popup_page, saved_mode):
     page = popup_page
-    page.evaluate("""async()=>{
+    page.evaluate("""async savedMode=>{
       await import('/voip-stack-card.js');
+      const migration=await import('/voip-stack-legacy-migration.js');
       window.preferredCard=document.createElement('voip-stack-card');
-      preferredCard.setConfig({mode:'sip_account'});
+      preferredCard.setConfig({mode:savedMode==='legacy'?migration.LEGACY_ACCOUNT_CARD_MODE:'sip_account'});
       root.shadowRoot.append(preferredCard);root.provideHass(preferredCard);
       window.prepares=0;window.releaseReady=null;
       __voipStackEngine.prepareAudioCall=()=>{
         prepares++;return new Promise(resolve=>{window.releaseReady=resolve;});
       };
-    }""")
+    }""", saved_mode)
     page.wait_for_function("preferredCard._accountSnapshot?.endpoint_id===phone.endpoint_id")
     assert page.evaluate("__voipStackPopup.receivingPopups") is False
     assert page.evaluate("streams.some(x=>x.active&&x.request.type==='voip_stack/subscribe_account_state'&&!x.request.device_id&&!x.request.endpoint_id)")

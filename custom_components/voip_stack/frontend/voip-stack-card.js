@@ -28,6 +28,7 @@ const [
   { voipStackLanguage, voipStackTranslate },
   { voipStackEngine },
   {
+    LEGACY_ACCOUNT_DEVICE_MODEL,
     audioModeLabel,
     isPagingAutoAnswer,
     isEstablishedCallState,
@@ -3979,7 +3980,7 @@ if (!window.customCards.some(card => card.type === "voip-stack-card")) {
         !registryEntry?.translation_key &&
         endpointKind === "browser" &&
         !!endpointId &&
-        deviceModel === "home assistant softphone";
+        deviceModel === LEGACY_ACCOUNT_DEVICE_MODEL;
       if (
         !String(entityId || "").startsWith("sensor.") ||
         registryEntry?.platform !== "voip_stack" ||
@@ -3991,7 +3992,7 @@ if (!window.customCards.some(card => card.type === "voip-stack-card")) {
       // opened. Infer only device models whose meaning is unambiguous; never
       // perform a WebSocket lookup from this synchronous picker callback.
       if (!endpointKind) {
-        if (deviceModel === "home assistant softphone") endpointKind = "browser";
+        if (deviceModel === LEGACY_ACCOUNT_DEVICE_MODEL) endpointKind = "browser";
         else if (deviceModel === "sip account") endpointKind = "sip_account";
         else if (deviceModel) endpointKind = "esphome";
       }
