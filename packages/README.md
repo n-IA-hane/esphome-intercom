@@ -24,7 +24,7 @@ contains:
 
 ```yaml
 substitutions:
-  firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, status_led, diagnostics]
+  firmware_features: [voice, wake_word, voip, directory, mwi, music, sendspin, timers, status_led, diagnostics]
   # Keep the board's other substitutions, pins and component sources.
 
 packages:
@@ -41,13 +41,13 @@ Edit the existing list. These are examples of replacement values:
 | Intended firmware | `firmware_features` |
 | --- | --- |
 | Voice Assistant and wake word | `[voice, wake_word]` |
-| Voice Assistant and managed telephone | `[voice, wake_word, voip, directory, blf, mwi]` |
-| Managed telephone with shared contacts and indicators | `[voip, directory, blf, mwi]` |
+| Voice Assistant and managed telephone | `[voice, wake_word, voip, directory, mwi]` |
+| Display telephone with shared contacts and indicators | `[voip, directory, blf, mwi, display]` |
 | Minimal telephone without those optional services | `[voip]` |
 | HTTP music | `[music]` |
 | HTTP music and Sendspin | `[music, sendspin]` |
 | Full device without Sendspin | Keep the supplied list and remove `sendspin` |
-| Full device without a screen or status LED | Remove `display` and `status_led` |
+| Full device without a screen or status LED | Remove `display`, `blf` and `status_led` |
 
 Keep the features offered by the chosen board/profile. The microphone-only and
 speaker-only telephone profiles retain their intentional audio direction; adding
@@ -181,7 +181,7 @@ second `substitutions:` block to append. Rebuild and upload after making a choic
 You use ordinary HTTP music and Assist, but do not use a Sendspin server:
 
 ```yaml
-firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, timers, status_led, diagnostics]
+firmware_features: [voice, wake_word, voip, directory, mwi, music, timers, status_led, diagnostics]
 ```
 
 Only `sendspin` was removed. HTTP music, announcements, calls and the status ring
@@ -209,11 +209,11 @@ do not need the FULL runtime. Neither selection changes AFE into lightweight AEC
 ### 3. Add telephone calls to the satellite
 
 ```yaml
-firmware_features: [voice, wake_word, voip, directory, blf, mwi, status_led, diagnostics]
+firmware_features: [voice, wake_word, voip, directory, mwi, status_led, diagnostics]
 ```
 
 The package now includes the SIP endpoint, call controls, ringtone handling
-and the selected directory, BLF and MWI services.
+and the selected directory and voicemail notification services.
 With the device connected to HA, call it from another phone, answer, hang up and
 try Assist again. Then originate a call from the ESP. A normal shared phonebook
 comes from VoIP Stack; [a conventional PBX](../docs/CLASSIC_PBX.md) needs its own
@@ -222,7 +222,7 @@ addressing configuration.
 ### 4. Add music, timers and supported presentation
 
 ```yaml
-firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, status_led, diagnostics]
+firmware_features: [voice, wake_word, voip, directory, mwi, music, sendspin, timers, status_led, diagnostics]
 ```
 
 This restores the headless profile's full selection. Music and announcements use
@@ -325,6 +325,12 @@ removing one feature does not promise that every related library disappears.
 | `blf` | Busy lamps/presence and eligible-contact pickup | Requires `voip`; uses the configured SIP account |
 | `mwi` | Per-account voicemail message counts and mailbox-call metadata | Requires `voip`; not a message catalog or recording transport |
 | `video` | Configured camera and selected video codec | Requires `voip`; P4 receive profiles also require `display`. Supported S3 FULL receive display follows `display` + `voip` independently of a camera. |
+
+Maintained profiles without a screen leave `blf` out of their default feature
+list: they do not subscribe to other contacts' busy-lamp states. The PBX still
+publishes each phone's own call state to other phones. Directory lookup and
+voicemail notifications remain independent features. Custom hardware can opt
+into `blf` when it has a use for those notifications.
 
 If a dependency is absent, its dependent feature is not instantiated. For example,
 `sendspin` without `music`, or `wake_word` without `voice`, contributes no consumer.
