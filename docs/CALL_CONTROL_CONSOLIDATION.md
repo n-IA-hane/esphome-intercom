@@ -23,7 +23,7 @@ feature code must not select behavior by comparing owner labels. The global arch
 new such comparisons, including in newly added modules.
 
 A session observation can update an admitted browser leg. It cannot create a
-participant from `owner="ha_softphone"`, revive a closed leg, or recreate a
+participant from a display-owner label, revive a closed leg, or recreate a
 released claim. Browser origination, inbound reception, group admission and
 conference admission materialize their participants explicitly. An active frame
 attachment retains control of that participant's media state.

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "VoIP Stack",
-        "description": "SIP softphone a SIP bridge/router pro VoIP telefony ESPHome. HA na tomto portu automaticky naslouchá signalizaci přes UDP i TCP.",
+        "description": "Koncový bod SIP, směrování a místní registrátor pro VoIP telefony ESPHome. Home Assistant automaticky přijímá signalizaci SIP přes UDP i TCP.",
         "data": {
           "sip_port": "SIP port",
           "rtp_port": "RTP port",
@@ -12,8 +12,8 @@
           "assist_endpoint_enabled": "Zahrnout hlasového asistenta",
           "debug_mode": "Podrobná diagnostika SIP a médií",
           "media_capture": "Zaznamenávat zvuk soukromých hovorů pro diagnostiku",
-          "experimental_sip_video": "Povolit SIP video pro Home Assistant softphone",
-          "sip_registrar_enabled": "Povolit lokální účty SIP",
+          "experimental_sip_video": "Povolit SIP video pro klienty v prohlížeči",
+          "sip_registrar_enabled": "Povolit místní účty SIP",
           "trunk_enabled": "Povolit volitelný SIP trunk",
           "default_ringing_timeout": "Výchozí doba vyzvánění",
           "max_dialog_subscription_expires": "Maximální platnost předplatného BLF"
@@ -25,7 +25,7 @@
           "assist_intents": "Registrovat volitelné obslužné rutiny Assist pro volání, ukončení hovoru, přijetí a odmítnutí (např. \"Hey Jarvis, call Kitchen\"). Vyslovená jména kontaktů se dynamicky vyhodnocují oproti aktuálnímu telefonnímu seznamu VoIP.",
           "assist_endpoint_enabled": "Přidat SIP klapku propojenou přímo s konverzačním asistentem Home Assistant Assist. Není vyžadována žádná samostatná VoIP integrace ani SIP posluchač.",
           "debug_mode": "Přidá podrobnosti o SIP, RTP a médiích. Pro sledování směrování hovorů zapněte na stránce integrace VoIP Stack ladicí protokolování.",
-          "media_capture": "Explicitně zaznamenává zvuk soukromých hovorů: až 15 sekund pro každý směr HA-softphonu a 8 sekund pro každou větev přenosu. Data se ukládají jako WAV/JSON do Média > Místní média > voip_stack > debug (nebo do prvního nakonfigurovaného adresáře médií; režim 0700) a promazávají se na limit 24 souborů / 64 MiB. Ponechte zakázané, pokud zrovna neshromažďujete diagnostický vzorek.",
+          "media_capture": "Explicitně zaznamenává zvuk soukromých hovorů: až 15 sekund pro každý směr klienta v prohlížeči a 8 sekund pro každou větev přenosu. Data se ukládají jako WAV/JSON do Média > Místní média > voip_stack > debug (nebo do prvního nakonfigurovaného adresáře médií; režim 0700) a promazávají se na limit 24 souborů / 64 MiB. Ponechte zakázané, pokud zrovna neshromažďujete diagnostický vzorek.",
           "experimental_sip_video": "Povolí volitelné video pro kompatibilní zařízení a trasy. H.264, VP8 a JPEG v prohlížeči vyžadují zabezpečený kontext a kompatibilní prohlížeč. U ESP závisí podpora na nastaveném zařízení a profilu kodeku: podporované profily S3 s displejem přijímají JPEG; profily P4 mohou používat JPEG nebo H.264. Profily pouze pro zvuk a pouze pro kameru si zachovávají svá omezení.",
           "sip_registrar_enabled": "Přijímat REGISTER z lokálních SIP koncových bodů, jako jsou VoIP telefony, Zoiper, Linphone nebo baresip, pomocí účtů spravovaných službami VoIP Stack.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
@@ -87,8 +87,8 @@
           "video_camera_send_enabled": "Povolit přenos z kamery prohlížeče"
         },
         "data_description": {
-          "video_transcoding_enabled": "Povolit VoIP Stacku používat binární soubor FFmpeg z Home Assistanta, pokud dvě vyjednané větve videa nemají přímou shodu v kodeku. Přímé formáty H.264, VP8 a JPEG zůstávají preferované. Omezený záložní režim může převádět starší video pro HA softphone a formáty H.264 nebo JPEG mezi větvemi SIP vlastněnými HA. Odesílání JPEG z prohlížeče může také využít jeden omezený normalizátor RFC 2435. Selhání ponechá aktivní kompatibilní zvuk.",
-          "video_camera_send_enabled": "Zobrazit volbu Odeslat kameru na kartě. Každý logický telefon Home Assistant si pamatuje svou volbu; povolení kamery zůstává lokální pro každý prohlížeč. Příjem videa nikdy nevyžaduje přístup ke kameře."
+          "video_transcoding_enabled": "Povolit VoIP Stacku používat binární soubor FFmpeg z Home Assistanta, pokud dvě vyjednané větve videa nemají přímou shodu v kodeku. Přímé formáty H.264, VP8 a JPEG zůstávají preferované. Omezený záložní režim může převádět starší video pro klienty v prohlížeči a formáty H.264 nebo JPEG mezi větvemi SIP vlastněnými HA. Odesílání JPEG z prohlížeče může také využít jeden omezený normalizátor RFC 2435. Selhání ponechá aktivní kompatibilní zvuk.",
+          "video_camera_send_enabled": "Zobrazit volbu Odeslat kameru v klientech v prohlížeči. Každý klient si uchovává vlastní volbu a oprávnění ke kameře. Příjem videa přístup ke kameře nevyžaduje."
         }
       },
       "assist": {
@@ -392,7 +392,7 @@
           "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
           "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
           "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-          "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+          "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
         },
         "sections": {
           "routing": {
@@ -459,7 +459,7 @@
               "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
               "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
               "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
-              "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+              "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
               "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
             }
           }
@@ -573,7 +573,7 @@
       "step": {
         "user": {
           "title": "Přidat účet SIP",
-          "description": "Vytvořte další softphone pro prohlížeč Home Assistant nebo standardní SIP účet. Každý telefon sdílí stejný SIP posluchač a RTP pool.",
+          "description": "Vytvořte účet SIP, který mohou sdílet klienti v prohlížeči a fyzické telefony SIP.",
           "data": {
             "kind": "Typ telefonu"
           }
@@ -593,7 +593,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
             "routing": {
@@ -660,7 +660,7 @@
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
-                "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+                "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -680,7 +680,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
             "routing": {
@@ -747,7 +747,7 @@
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
-                "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+                "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -1246,7 +1246,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat i prohlížeče Home Assistantu."
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
             "routing": {
@@ -1313,7 +1313,7 @@
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
-                "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
+                "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -1700,7 +1700,7 @@
           },
           "retire_legacy_sensor": {
             "title": "Zachovejte senzor účtu a odeberte starý senzor",
-            "description": "Telefon: {phone}\nStarý senzor k odebrání: {legacy_entity}\nSenzor účtu k zachování: {current_entity}\n\nDřívější telefon Home Assistant používal jeden společný senzor stavu hovoru. V aktuálním modelu má každý SIP účet vlastní senzor, i když účet sdílí karta a SIP klienti. Oba uvedené senzory patří témuž existujícímu účtu; nový účet není potřeba.\n\n1. Nahraďte starý senzor senzorem účtu v automatizacích, skriptech a přehledech.\n2. Potvrzením níže odeberete pouze starý senzor a zopakujete aktualizaci. Senzor účtu, telefon, účet i SIP přihlašovací údaje zůstanou zachovány.\n\nZrušením ponecháte oba senzory beze změny. Pokud opakování selže, zkontrolujte ostatní Repairs. Neodstraňujte účet ani zachovaný senzor.",
+            "description": "Telefon: {phone}\nStarý senzor k odebrání: {legacy_entity}\nSenzor účtu k zachování: {current_entity}\n\nDřívější integrace používala jeden společný senzor stavu hovoru. V aktuálním modelu má každý SIP účet vlastní senzor, i když účet sdílí karta a SIP klienti. Oba uvedené senzory patří témuž existujícímu účtu; nový účet není potřeba.\n\n1. Nahraďte starý senzor senzorem účtu v automatizacích, skriptech a přehledech.\n2. Potvrzením níže odeberete pouze starý senzor a zopakujete aktualizaci. Senzor účtu, telefon, účet i SIP přihlašovací údaje zůstanou zachovány.\n\nZrušením ponecháte oba senzory beze změny. Pokud opakování selže, zkontrolujte ostatní Repairs. Neodstraňujte účet ani zachovaný senzor.",
             "data": {
               "confirm_retirement": "Aktualizoval jsem odkazy na starý senzor a chci odebrat pouze tento senzor"
             }
@@ -1927,7 +1927,7 @@
     },
     "trunk_dtmf_retired_ha": {
       "title": "Zkontrolujte příchozí hovory na {trunk}",
-      "description": "Původní tiché čekání na stisk kláves na trunku \"{trunk}\" bylo odstraněno. Příchozí hovory se nyní směrují okamžitě. Rozpoznaná volaná linka používá svou běžnou trasu.\n\nPokud volané číslo není rozpoznáno, stávající výchozí nastavení jej směruje na telefon Home Assistant. V uložené konfiguraci není pro toto upozornění dostupný název telefonu. Před použitím trunku ověřte požadovaný cíl.\n\nOtevřete Nastavení → Zařízení a služby → VoIP Stack, vyberte trunk \"{trunk}\" a upravte jeho příchozí cíl.\n\nPro hlasovou nabídku ovládanou klávesami vyberte jako cíl kontakt Automatizace. Jeho automatizace má hovor přijmout, přehrát výzvu a přesměrovat hovor nebo provést požadovanou akci. Postup najdete v odkazovaném příkladu. Události stisku kláves během hovoru zůstávají dostupné.\n\nIgnorování tohoto upozornění na migraci nemění směrování."
+      "description": "Původní tiché čekání na stisk kláves na trunku \"{trunk}\" bylo odstraněno. Příchozí hovory se nyní směrují okamžitě. Rozpoznaná volaná linka používá svou běžnou trasu.\n\nPokud volané číslo není rozpoznáno, stávající výchozí směrování se zachová. V uložené konfiguraci není pro toto upozornění dostupný název telefonu. Před použitím trunku ověřte požadovaný cíl.\n\nOtevřete Nastavení → Zařízení a služby → VoIP Stack, vyberte trunk \"{trunk}\" a upravte jeho příchozí cíl.\n\nPro hlasovou nabídku ovládanou klávesami vyberte jako cíl kontakt Automatizace. Jeho automatizace má hovor přijmout, přehrát výzvu a přesměrovat hovor nebo provést požadovanou akci. Postup najdete v odkazovaném příkladu. Události stisku kláves během hovoru zůstávají dostupné.\n\nIgnorování tohoto upozornění na migraci nemění směrování."
     },
     "trunk_migration_source_conflict": {
       "title": "Vyřešit překrývající se zdroje SIP linek",
@@ -1987,7 +1987,7 @@
       "message": "Hovor {call_id} je ve stavu {state}, nikoli ve fázi {phase}."
     },
     "call_phone_owner_missing": {
-      "message": "Hovor {call_id} nemá žádného přiřazeného vlastníka (telefon) Home Assistanta."
+      "message": "Hovor {call_id} nemá přiřazeného klienta v prohlížeči."
     },
     "call_sequence_mismatch": {
       "message": "Sekvence hovoru {call_id} je {actual}, očekávána {expected}."
@@ -2008,7 +2008,7 @@
       "message": "Cíl {destination} není platným cílem v SIP vytáčecím plánu pro přesměrování."
     },
     "destination_not_ha_phone": {
-      "message": "Cíl {destination} není nakonfigurovaným telefonem Home Assistanta."
+      "message": "Cíl {destination} není nakonfigurovaný účet SIP s přístupem z prohlížeče."
     },
     "destination_not_ready": {
       "message": "Cíl {destination} zatím není dostupný."
@@ -2035,7 +2035,7 @@
       "message": "Telefon {phone} je zakázán."
     },
     "phone_self_target": {
-      "message": "Telefon Home Assistanta nemůže použít sám sebe jako cíl hovoru."
+      "message": "Účet SIP nemůže volat sám sobě."
     },
     "ring_group_phone_already_declined": {
       "message": "Tento telefon již hovor vyzváněcí skupiny odmítl."
@@ -2071,7 +2071,7 @@
       "message": "Zařízení {phone} neposkytuje žádnou trasu pro ovládání hovorů ESPHome."
     },
     "phone_not_browser": {
-      "message": "Vybrané zařízení není telefonem v prohlížeči Home Assistanta."
+      "message": "Vybrané zařízení nepodporuje klienty v prohlížeči."
     },
     "phone_not_integration_owned": {
       "message": "Vybrané zařízení není telefonem spravovaným službou VoIP Stack."
@@ -2092,7 +2092,7 @@
       "message": "Cíl přepojení je neplatný nebo nejednoznačný."
     },
     "unknown_phone_device": {
-      "message": "Vybrané telefonní zařízení Home Assistanta je neznámé."
+      "message": "Vybraný účet SIP není známý."
     },
     "external_calls_disabled": {
       "message": "Externí hovory jsou pro tento telefon zakázány."
@@ -2126,9 +2126,6 @@
       }
     },
     "sensor": {
-      "voip_stack_ha_softphone_call_state": {
-        "name": "Stav hovoru VoIP Stacku"
-      },
       "phone_endpoint_call_state": {
         "name": "Stav hovoru",
         "state": {
@@ -2254,11 +2251,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2320,11 +2317,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2394,11 +2391,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2464,11 +2461,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2538,11 +2535,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2612,11 +2609,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2682,11 +2679,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2763,11 +2760,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Vyberte účet SIP, který hovor zahajuje."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Vyberte účet SIP, který hovor přijímá."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -3145,7 +3142,7 @@
         },
         "accept_video": {
           "name": "Přijmout video",
-          "description": "Přijímá nabídnuté video na telefonu v prohlížeči. Vypnutím přijmete pouze zvuk nezávisle na nastavení místní kamery."
+          "description": "Přijímá nabídnuté video v klientovi v prohlížeči. Vypnutím přijmete pouze zvuk nezávisle na nastavení místní kamery."
         }
       },
       "sections": {
@@ -3214,7 +3211,7 @@
         },
         "trunk_id": {
           "name": "Odchozí SIP trunk",
-          "description": "Volitelná linka pro telefon Home Assistant nebo hlášení z backendu. Bez výběru použije nastavení telefonu nebo výchozí trunk. Nepřepíná automaticky na jinou linku."
+          "description": "Volitelná linka pro účet SIP nebo hlášení. Bez výběru se použije nastavení účtu nebo výchozí trunk. Na jinou linku se automaticky nepřepíná."
         },
         "answer_timeout": {
           "name": "Čekat na přijetí",
@@ -3635,7 +3632,7 @@
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Telefon v prohlížeči, registrovaný účet SIP nebo nalezený telefon ESPHome, který chcete nastavit."
+          "description": "Vyberte účet SIP nebo fyzický telefon, který chcete nastavit."
         },
         "allowed": {
           "name": "Povolit externí hovory",
@@ -3645,11 +3642,11 @@
     },
     "set_dnd": {
       "name": "Nastavit nerušit",
-      "description": "Zapne nebo vypne režim nerušit na telefonu Home Assistant.",
+      "description": "Zapne nebo vypne režim nerušit pro účet SIP.",
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Volitelný telefon Home Assistant. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon."
+          "description": "Volitelný účet SIP. Bez výběru se použije upřednostněný nebo jediný kompatibilní účet."
         },
         "dnd": {
           "name": "Nerušit"
@@ -3658,11 +3655,11 @@
     },
     "set_auto_answer": {
       "name": "Nastavit automatické přijetí",
-      "description": "Zapne nebo vypne automatické přijímání na telefonu Home Assistant.",
+      "description": "Zapne nebo vypne automatické přijímání hovorů v klientech v prohlížeči pro účet SIP.",
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Volitelný telefon Home Assistant. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon."
+          "description": "Volitelný účet SIP. Bez výběru se použije upřednostněný nebo jediný kompatibilní účet."
         },
         "auto_answer": {
           "name": "Automatický příjem"
@@ -3675,7 +3672,7 @@
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Volitelný telefon Home Assistant. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon."
+          "description": "Volitelný účet SIP. Bez výběru se použije upřednostněný nebo jediný kompatibilní účet."
         },
         "send_video": {
           "name": "Odesílat video"
@@ -3698,7 +3695,7 @@
     },
     "set_phone_settings": {
       "name": "Nastavit směrování telefonu",
-      "description": "Nastaví trvalé výchozí hodnoty pro budoucí hovory na telefon v prohlížeči, SIP nebo ESPHome. Vynechaná pole se nezmění; prázdný cíl vypne dané pravidlo. Výslovné příkazy směrování v automatizaci mají přednost.",
+      "description": "Nastaví trvalé výchozí hodnoty pro budoucí hovory na účet SIP nebo fyzický telefon. Vynechaná pole se nezmění; prázdný cíl vypne dané pravidlo. Výslovné příkazy směrování v automatizaci mají přednost.",
       "fields": {
         "device_id": {
           "name": "Telefon"
@@ -3745,11 +3742,11 @@
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Volitelný telefon Home Assistant. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon."
+          "description": "Volitelný účet SIP. Bez výběru se použije upřednostněný nebo jediný kompatibilní účet."
         },
         "extension": {
           "name": "Klapka",
-          "description": "Volitelné číslo klapky zveřejněné koncovým bodem telefonu Home Assistant."
+          "description": "Volitelné číslo klapky zveřejněné pro účet SIP."
         },
         "ring_group": {
           "name": "Vyzváněcí skupiny",
@@ -3757,15 +3754,15 @@
         },
         "conference_group": {
           "name": "Konferenční skupina",
-          "description": "Volitelné členství telefonu Home Assistant v konferenčních místnostech. Více skupin zadejte jako seznam oddělený čárkami."
+          "description": "Volitelné členství účtu SIP v konferenčních skupinách. Více skupin oddělte čárkami."
         },
         "conference_ring": {
           "name": "Vyzvánět při konferenci",
-          "description": "Zazvoní na telefon Home Assistant, když jiný účastník zahájí vybranou konferenční skupinu nebo se do ní připojí."
+          "description": "Nechá tento účet SIP vyzvánět, když jiný účastník zahájí vybranou konferenční skupinu nebo se k ní připojí."
         },
         "auto_answer": {
           "name": "Automatický příjem",
-          "description": "Automaticky přijme příchozí hovory na tomto logickém telefonu, když má připojený prohlížeč oprávnění k mikrofonu."
+          "description": "Automaticky přijme příchozí hovory tohoto účtu SIP, když má připojený klient v prohlížeči oprávnění k mikrofonu."
         },
         "call_id": {
           "name": "ID hovoru",

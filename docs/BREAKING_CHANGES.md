@@ -1,5 +1,29 @@
 # Breaking changes
 
+## 2026.11 to 2026.12: SIP accounts and browser clients
+
+A SIP account owns the calling identity, extension and account policy. A browser
+client uses that account from a card or popup; it is not another phone identity.
+The visual editor saves new or edited cards with `mode: sip_account`. Existing
+11.x `mode: ha_softphone` values are read automatically and normalized to the new
+mode. No manual YAML change or account recreation is required.
+
+Custom clients should update their account-state interface names:
+
+| Earlier name | Current interface or upgrade meaning |
+| --- | --- |
+| `voip_stack/ha_softphone_state` | `voip_stack/account_state` |
+| `voip_stack/subscribe_ha_softphone_state` | `voip_stack/subscribe_account_state` |
+| `voip_stack.ha_softphone_state` event | `voip_stack.account_state` event |
+| `ha_softphone` in `voip_stack/list_devices` | `account_state`, with the same state payload |
+| `voip_stack_ha_softphone_call_state` | Historical sensor registry unique ID used by migration, not an event name |
+| `__voip_stack_ha_softphone__` | Older synthetic selector; select the account's native Device instead |
+| `voip_stack/subscribe_ha_softphone` | Already retired subscription; use the current scoped account-state interface |
+| `voip_stack/ha_softphone_start` | Already retired command; use the public `voip_stack.call` action |
+
+The bundled frontend handles its saved card configuration. These interface
+changes do not introduce a second call owner or change the public call actions.
+
 ## Administrative account settings use the account editor
 
 VoIP Stack no longer creates the account Text entities **Extension**, **Ring
@@ -58,7 +82,7 @@ entities until it is updated; HA does not follow their later values.
 
 ## Account settings action
 
-Replace `voip_stack.set_ha_softphone_settings` with
+When upgrading saved 11.x automations, replace `voip_stack.set_ha_softphone_settings` with
 `voip_stack.set_account_settings` in saved automations and scripts.
 The new action accepts the same payload and selectors and requires an administrator.
 
@@ -210,7 +234,7 @@ each direction. Fixed device capabilities retain their own constraints. See the
 
 Reload the HA frontend or reset the Companion frontend cache after updating.
 To receive call popups over other HA views, opt in on each receiving browser
-or Companion app through the HA phone Device's **Visit** link or the phone
+or Companion app through the SIP account Device's **Visit** link or the phone
 card's **Options > Call popups**. Select an existing HA browser phone and save.
 There is no new phone type, Lovelace popup card or HA user mapping to migrate.
 
@@ -709,7 +733,7 @@ custom frontend against the development API.
 
 1. Update VoIP Stack through HACS and restart Home Assistant.
 2. Open Reconfigure once and review trunk, incoming-routing and video options.
-3. Open every `ha_softphone` card and confirm its selected Home Assistant phone
+3. Open every browser client card and confirm its selected Home Assistant phone
    Device. Clear the browser or Companion app cache after the update.
 4. Rebuild ESPHome phones from the current YAMLs. The maintained YAMLs now use
    the stable `main` branches of every coordinated component repository.
@@ -751,10 +775,10 @@ This section matters only if you wrote card YAML, automations or custom frontend
 code by hand. The visual card editor writes the new format for you.
 
 Each Home Assistant phone is now selected by its real Home Assistant Device ID.
-The old synthetic selector `__voip_stack_ha_softphone__` and the old card field
+The old synthetic browser selector (listed in the upgrade map) and the old card field
 `endpoint_id` are no longer accepted as configuration.
 
-For every `ha_softphone` card, open the card editor and select the Home
+For every browser client card, open the card editor and select the Home
 Assistant phone that the card represents. Saving the editor replaces the old
 selector with `device_id`. If no phone is selected, VoIP Stack uses the
 preferred Home Assistant phone configured in the integration, or the only
@@ -784,7 +808,7 @@ firmware that included only the older entity package.
 
 The remaining changes in this section apply only to custom frontends, not to
 the bundled card. Custom frontends must use the current scoped
-`voip_stack/subscribe_ha_softphone` WebSocket request. The card no longer
+`voip_stack/subscribe_account_state` WebSocket request. The card no longer
 retries the older unscoped subscription when the server rejects that request.
 
 Video WebSocket negotiation now exposes codec parameters only inside the
@@ -792,7 +816,7 @@ directional `send` and `receive` objects. Custom clients must stop reading the
 former flat `codec`, `encoding`, `clock_rate`, `payload_type` and `fmtp`
 aliases from the negotiation root.
 
-Softphone state events must include `endpoint_id` or `device_id`. The frontend
+Account state events must include `endpoint_id` or `device_id`. The frontend
 no longer guesses a phone for an endpoint-less event from the subscription
 that delivered it.
 
@@ -825,7 +849,7 @@ also converted into phone subentries.
 
 ## 2026.8.0: every logical phone is a separate Home Assistant device
 
-The former single HA softphone model is now a collection of native config
+The former single SIP account model is now a collection of native config
 subentries and Devices. Browser phones and standard SIP accounts are created with
 **Settings > Devices & services > VoIP Stack > Add phone**.
 
@@ -833,7 +857,7 @@ Each phone owns its call state, DND, extension, groups and video settings.
 Standard SIP accounts additionally own their unregistered-endpoint policy.
 Consequently:
 
-- bind each `ha_softphone` card to the intended phone Device;
+- bind each browser client card to the intended phone Device;
 - trigger room-specific automations from that phone's own call-state Sensor or
   call Event Entity;
 - do not assume that the aggregate `event.voip_stack_call` identifies one
@@ -898,8 +922,8 @@ visually.
 The duplicate `voip_stack.export_accounts` action was removed; use the
 identical `voip_stack.list_accounts` response action. These development-only
 aliases were removed before the stable release so the automation editor and
-API expose one predictable path. The development-only
-`voip_stack/ha_softphone_start` WebSocket command was also removed: cards and
+API expose one predictable path. The retired browser-start WebSocket command
+listed in the upgrade map was also removed: cards and
 clients must use the standard Home Assistant `call_service` command with the
 `voip_stack.call` action.
 
@@ -1047,7 +1071,7 @@ call-control path.
 The practical change:
 
 - ESP `voip_stack` devices are now SIP phones.
-- Home Assistant `voip_stack` is now a SIP softphone, dial-plan authority,
+- Home Assistant `voip_stack` provides SIP accounts, dial-plan authority,
   SIP router/B2BUA, RTP bridge/resampler and optional SIP trunk client.
 - The Home Assistant integration domain and services are `voip_stack.*`.
   Existing automations that used older development names must be updated.
@@ -1113,14 +1137,14 @@ Version 2026.7.0 introduced the SIP architecture and these migration requirement
 
 - ESP `voip_stack` is a SIP phone. `transport: udp|tcp` means SIP signaling
   transport only.
-- HA `voip_stack` is a SIP softphone, dial-plan authority, SIP/RTP
+- HA `voip_stack` provides SIP accounts, dial-plan authority, SIP/RTP
   bridge and optional SIP trunk endpoint. Only trunk/provider transport remains
   configurable.
 - The retired proprietary intercom protocol is not a compatibility layer.
 - ESP discovery/scanning between standalone peers is not a functional
   primitive. Use explicit SIP URIs, ESP `static_contacts` entries or the HA
   roster.
-- Cards mirror their owner. HA cards mirror HA softphone state. ESP cards mirror
+- Cards mirror their owner. HA cards mirror SIP account state. ESP cards mirror
   ESPHome entities and controls.
 - Optional HA trunk support is disabled by default. If disabled, no provider
   registration, external route or DTMF routing path starts.
@@ -1194,23 +1218,23 @@ callback before clearing the caller sensor. Device displays and the HA card
 should show the peer from the active call, not whichever phonebook contact is
 currently selected for the next outbound call.
 
-The HA softphone card exposes Auto Answer, DND, Send Camera and browser ringtone
-behind an idle-only Options panel. Auto Answer, DND and Send Camera are
-persistent logical-phone settings exposed through HA entities and services.
-Browser ringtone remains a per-browser localStorage preference.
+The SIP account card exposes Auto Answer, DND, Send Camera and browser ringtone
+behind an idle-only Options panel. Auto Answer and DND are account settings.
+Send Camera and browser ringtone belong to each browser client; camera
+permission is also local to that client.
 
-ESP mirror and HA-softphone Lovelace modes have intentionally separate
+ESP mirror and SIP account Lovelace modes have intentionally separate
 semantics. `esp_mirror` mirrors one ESP endpoint and exposes controls from that
-ESP's perspective. `ha_softphone` represents Home Assistant itself. If you
-previously depended on one card mixing both models, split it into one ESP mirror
-card and one optional HA softphone card.
+ESP's perspective. `sip_account` uses the browser client's microphone, speaker
+and camera for the selected SIP account. Both clients can share one account.
+Add two cards when you need both client views.
 
 ESP mirror cards now have a keypad/manual target view. This still calls the
 mirrored ESP's own `start_call` action; it is not a separate HA-side contact or
 number path. The ESP uses its local synced phonebook first and sends unresolved
 targets to HA for central dial-plan/trunk/group routing.
 
-Browser audio setup now waits for the HA SIP softphone control response and
+Browser audio setup now waits for the browser call-control response and
 uses the negotiated TX/RX formats from that response before creating the AudioWorklets.
 Custom frontend code that starts microphone/playback worklets before the
 control reply should be updated; otherwise ESP -> HA answered calls can use the

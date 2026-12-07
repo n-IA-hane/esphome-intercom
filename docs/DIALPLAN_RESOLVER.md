@@ -5,7 +5,7 @@ This document is the practical routing contract for VoIP Stack. Home Assistant o
 groups or public numbers against that same roster.
 
 The Lovelace card does not route calls. ESP devices do not own a separate
-central dial plan. The card calls the HA softphone service with the selected
+central dial plan. The card uses `voip_stack.call` from its selected SIP account with the chosen
 target; ESP devices call targets from their synced phonebook; registered SIP
 endpoints send normal SIP INVITEs to HA. Home Assistant resolves the target.
 
@@ -57,7 +57,7 @@ The resolver returns one of these route actions:
 - `direct`: the caller can call the target URI directly.
 - `forward`: HA originates a SIP call to the resolved target and manages state.
 - `bridge`: HA anchors signaling/media between source and destination.
-- `answer_ha`: the target is the HA softphone.
+- `answer_ha`: the target is the SIP account.
 - `group`: the target is a ring group or conference group.
 - `trunk`: the target is routed through the configured SIP trunk.
 - `reject`: no valid route exists or the target is disabled.
@@ -83,7 +83,7 @@ Example: `WS3` calls `Garage`.
   the central route.
 - If `Garage` does not exist, HA rejects with route not found.
 
-## HA softphone origin
+## Browser client origin
 
 When Home Assistant or the card calls:
 
@@ -109,7 +109,7 @@ Linphone, baresip, ATAs and desk phones can all be accounts.
 When a registered endpoint calls HA:
 
 - If the target is in the central roster, HA routes it immediately.
-- If the target is the HA softphone name or extension, HA rings.
+- If the target is the SIP account name or extension, HA rings.
 - If the target is another registered endpoint, HA forwards/bridges to that
   endpoint's current Contact.
 - If the target is a ring group or conference group, HA runs the group logic.
@@ -154,7 +154,7 @@ Conference group:
 - Caller joins the room immediately.
 - Other endpoints can join later by calling the same group name.
 - Members with conference ringing enabled are invited when the room starts.
-- HA can be a member through its softphone settings.
+- HA can be a member through its account settings.
 - The room stops when the last participant leaves.
 
 ## Canonical examples

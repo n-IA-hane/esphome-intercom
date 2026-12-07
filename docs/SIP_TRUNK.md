@@ -404,7 +404,7 @@ There is no proprietary intercom compatibility route.
 Provider inbound calls arrive at HA's SIP endpoint and use the shared phonebook
 as their default dial plan. **Incoming call destination** accepts a phonebook name,
 extension, group, registered SIP phone, Assist extension, SIP URI or routable
-number. Select the actual HA phone by its displayed name.
+number. Select the actual SIP account by its displayed name.
 
 Incoming calls use the existing DID and called-address matching rules, then
 resolve the configured inbound destination when no called destination matches.
@@ -516,7 +516,7 @@ automation or a contact on your behalf. See the [migration notes](BREAKING_CHANG
 
 The provider leg and local leg are separate SIP dialogs. HA bridges RTP between
 them with the same relay/resampler used for local HA bridge calls. ESP firmware
-uses PCM or compile-time Opus according to its profile. HA trunk and softphone
+uses PCM or compile-time Opus according to its profile. HA trunk and browser client
 legs may accept common SIP codecs such as Opus, G.722, PCMA or PCMU, then convert
 toward the negotiated ESP format when the route requires it. Unsupported media
 is rejected with standard SIP errors.
@@ -530,7 +530,7 @@ send 10 ms PCMA/PCMU packets without hiding malformed or unaligned payloads.
 ## Observability
 
 Start with each named trunk's readiness entity. For detailed diagnostics,
-the HA softphone debug snapshot exposes `sip_trunks`, keyed by line identity,
+the SIP account debug snapshot exposes `sip_trunks`, keyed by line identity,
 and the legacy `sip_trunk` snapshot for the default line. These details are not
 populated in the ordinary non-debug snapshot. Fields within each line include:
 

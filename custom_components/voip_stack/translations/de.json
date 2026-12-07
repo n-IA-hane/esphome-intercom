@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "VoIP-Stack",
-        "description": "SIP-Softphone und SIP-Bridge/Router für ESPHome VoIP-Telefone. HA lauscht automatisch auf SIP UDP und TCP.",
+        "description": "SIP-Endpunkt, Vermittlung und lokaler Registrar für ESPHome-VoIP-Telefone. Home Assistant empfängt SIP-Signalisierung automatisch über UDP und TCP.",
         "data": {
           "sip_port": "SIP-Port",
           "rtp_port": "RTP-Port",
@@ -12,7 +12,7 @@
           "assist_endpoint_enabled": "Sprachassistent einbinden",
           "debug_mode": "Detaillierte SIP- und Mediendiagnose",
           "media_capture": "Ton privater Anrufe zur Diagnose aufzeichnen",
-          "experimental_sip_video": "SIP-Video für das Home Assistant-Softphone aktivieren",
+          "experimental_sip_video": "SIP-Video für Browser-Clients aktivieren",
           "sip_registrar_enabled": "Lokale SIP-Konten aktivieren",
           "trunk_enabled": "Optionalen SIP-Trunk aktivieren",
           "default_ringing_timeout": "Standard-Klingeldauer",
@@ -25,7 +25,7 @@
           "assist_intents": "Optionale Assist-Handler zum Anrufen, Auflegen, Annehmen und Ablehnen registrieren (z. B. \"Hey Jarvis, Kitchen anrufen\"). Gesprochene Kontaktnamen werden dynamisch anhand des Live-VoIP-Telefonbuchs aufgelöst.",
           "assist_endpoint_enabled": "Fügt eine SIP-Nebenstelle hinzu, die direkt von einer Home Assistant Assist-Pipeline bedient wird. Es ist keine separate VoIP-Integration oder ein SIP-Listener erforderlich.",
           "debug_mode": "Ergänzt Details zu SIP, RTP und Medien. Für das Anrufrouting auf der Integrationsseite von VoIP Stack die Debug-Protokollierung aktivieren.",
-          "media_capture": "Zeichnet ausdrücklich private Anrufmedien auf: bis zu 15 Sekunden je HA-Softphone-Richtung und 8 Sekunden je Relay-Abschnitt, gespeichert als WAV/JSON in Medien > Lokale Medien > voip_stack > debug (oder im ersten konfigurierten Medienverzeichnis; Modus 0700) und begrenzt auf 24 Dateien / 64 MiB. Nur für Diagnoseaufzeichnungen aktivieren.",
+          "media_capture": "Zeichnet ausdrücklich private Anrufmedien auf: bis zu 15 Sekunden je Richtung des Browser-Clients und 8 Sekunden je Relay-Abschnitt, gespeichert als WAV/JSON in Medien > Lokale Medien > voip_stack > debug (oder im ersten konfigurierten Medienverzeichnis; Modus 0700) und begrenzt auf 24 Dateien / 64 MiB. Nur für Diagnoseaufzeichnungen aktivieren.",
           "experimental_sip_video": "Erlaubt optionales Video für kompatible Geräte und Verbindungen. H.264, VP8 und JPEG im Browser erfordern einen sicheren Kontext und einen kompatiblen Browser. Bei ESP hängt die Unterstützung vom konfigurierten Gerät und Codec-Profil ab: unterstützte S3-Profile mit Display empfangen JPEG; P4-Profile können JPEG oder H.264 verwenden. Reine Audio- und Kameraprofile behalten ihre jeweiligen Grenzen.",
           "sip_registrar_enabled": "Akzeptiert REGISTER von lokalen SIP-Endpunkten wie VoIP-Telefonen, Zoiper, Linphone oder baresip über Konten, die von VoIP Stack verwaltet werden.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
@@ -87,8 +87,8 @@
           "video_camera_send_enabled": "Browser-Kameraübertragung zulassen"
         },
         "data_description": {
-          "video_transcoding_enabled": "VoIP Stack kann die FFmpeg-Binärdatei von Home Assistant verwenden, wenn zwei ausgehandelte Videoabschnitte keine direkte Codec-Übereinstimmung haben. Direktes H.264, VP8 und JPEG bleiben bevorzugt. Der begrenzte Fallback kann Legacy-Videos für das HA-Softphone und H.264 oder JPEG zwischen HA-eigenen SIP-Strecken konvertieren. Beim Browser-JPEG-Versand kann auch ein begrenzter RFC 2435-Normalisierer verwendet werden. Bei einem Fehler bleibt kompatibles Audio aktiv.",
-          "video_camera_send_enabled": "Auf der Karte die Option \"Kamera senden\" bereitstellen. Jedes logische Home Assistant-Telefon behält seine Wahl; die Kameraberechtigung bleibt für jeden Browser lokal. Für den Videoempfang ist niemals Kamerazugriff erforderlich."
+          "video_transcoding_enabled": "VoIP Stack kann die FFmpeg-Binärdatei von Home Assistant verwenden, wenn zwei ausgehandelte Videoabschnitte keine direkte Codec-Übereinstimmung haben. Direktes H.264, VP8 und JPEG bleiben bevorzugt. Der begrenzte Fallback kann Legacy-Videos für Browser-Clients und H.264 oder JPEG zwischen HA-eigenen SIP-Strecken konvertieren. Beim Browser-JPEG-Versand kann auch ein begrenzter RFC 2435-Normalisierer verwendet werden. Bei einem Fehler bleibt kompatibles Audio aktiv.",
+          "video_camera_send_enabled": "Die Option Kamera senden in Browser-Clients anzeigen. Jeder Browser-Client behält seine eigene Auswahl und Kameraberechtigung. Für den Videoempfang ist kein Kamerazugriff erforderlich."
         }
       },
       "assist": {
@@ -392,7 +392,7 @@
           "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
           "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
           "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
-          "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+          "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
         },
         "sections": {
           "routing": {
@@ -459,7 +459,7 @@
               "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
               "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
               "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
-              "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+              "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
               "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
             }
           }
@@ -573,7 +573,7 @@
       "step": {
         "user": {
           "title": "SIP-Konto hinzufügen",
-          "description": "Weiteres Home Assistant-Browser-Softphone oder Standard-SIP-Konto erstellen. Jedes Telefon nutzt denselben SIP-Listener und RTP-Pool.",
+          "description": "Ein SIP-Konto erstellen, das Browser-Clients und physische SIP-Telefone gemeinsam verwenden können.",
           "data": {
             "kind": "Telefontyp"
           }
@@ -593,7 +593,7 @@
             "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
-            "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
           },
           "sections": {
             "routing": {
@@ -660,7 +660,7 @@
                 "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
-                "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+                "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -680,7 +680,7 @@
             "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
-            "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
           },
           "sections": {
             "routing": {
@@ -747,7 +747,7 @@
                 "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
-                "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+                "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -1246,7 +1246,7 @@
             "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
-            "physical_bindings": "Die mit diesem Konto verbundenen Telefone auswählen. Home Assistant kann dasselbe Konto auch im Browser verwenden."
+            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
           },
           "sections": {
             "routing": {
@@ -1313,7 +1313,7 @@
                 "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
-                "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
+                "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -1700,7 +1700,7 @@
           },
           "retire_legacy_sensor": {
             "title": "Kontosensor behalten und alten Sensor entfernen",
-            "description": "Telefon: {phone}\nZu entfernender alter Sensor: {legacy_entity}\nZu behaltender Kontosensor: {current_entity}\n\nDas bisherige Home-Assistant-Telefon verwendete einen gemeinsamen Anrufstatussensor. Im aktuellen Modell hat jedes SIP-Konto einen eigenen Sensor, auch wenn eine Karte und SIP-Clients das Konto teilen. Beide gezeigten Sensoren gehören zum selben vorhandenen Konto. Ein neues Konto ist nicht erforderlich.\n\n1. Ersetze den alten Sensor in Automationen, Skripten und Dashboards durch den Kontosensor.\n2. Bestätige unten, um nur den alten Sensor zu entfernen und das Upgrade erneut zu versuchen. Kontosensor, Telefongerät, Konto und SIP-Zugangsdaten bleiben erhalten.\n\nAbbrechen lässt beide Sensoren unverändert. Falls der neue Versuch scheitert, prüfe die übrigen Repairs. Lösche weder das Konto noch den behaltenen Sensor.",
+            "description": "Telefon: {phone}\nZu entfernender alter Sensor: {legacy_entity}\nZu behaltender Kontosensor: {current_entity}\n\nDie bisherige Integration verwendete einen gemeinsamen Anrufstatussensor. Im aktuellen Modell hat jedes SIP-Konto einen eigenen Sensor, auch wenn eine Karte und SIP-Clients das Konto teilen. Beide gezeigten Sensoren gehören zum selben vorhandenen Konto. Ein neues Konto ist nicht erforderlich.\n\n1. Ersetze den alten Sensor in Automationen, Skripten und Dashboards durch den Kontosensor.\n2. Bestätige unten, um nur den alten Sensor zu entfernen und das Upgrade erneut zu versuchen. Kontosensor, Telefongerät, Konto und SIP-Zugangsdaten bleiben erhalten.\n\nAbbrechen lässt beide Sensoren unverändert. Falls der neue Versuch scheitert, prüfe die übrigen Repairs. Lösche weder das Konto noch den behaltenen Sensor.",
             "data": {
               "confirm_retirement": "Ich habe die alten Sensorreferenzen aktualisiert und möchte nur diesen Sensor entfernen"
             }
@@ -1927,7 +1927,7 @@
     },
     "trunk_dtmf_retired_ha": {
       "title": "Eingehende Anrufe auf {trunk} prüfen",
-      "description": "Das bisherige stille Warten auf Tasteneingaben am Trunk \"{trunk}\" wurde entfernt. Eingehende Anrufe werden sofort weitergeleitet. Eine erkannte gewählte Nebenstelle folgt ihrer normalen Route.\n\nWird die gewählte Nummer nicht erkannt, führt die bestehende Standardeinstellung zum Home-Assistant-Telefon. In den gespeicherten Daten steht für diesen Hinweis kein Telefonname zur Verfügung. Prüfe das gewünschte Ziel vor der Verwendung dieses Trunks.\n\nÖffne Einstellungen → Geräte & Dienste → VoIP Stack, wähle den Trunk \"{trunk}\" und bearbeite sein Eingangsziel.\n\nFür ein Sprachmenü mit Tastenauswahl wähle einen Automationskontakt als Ziel. Konfiguriere dessen Automation so, dass sie den Anruf annimmt, die Ansage abspielt und den Anruf weiterleitet oder die gewünschte Aktion ausführt. Das verlinkte Beispiel zeigt die Schritte. Tastenereignisse während des Gesprächs bleiben verfügbar.\n\nDas Ignorieren dieses Migrationshinweises ändert die Route nicht."
+      "description": "Das bisherige stille Warten auf Tasteneingaben am Trunk \"{trunk}\" wurde entfernt. Eingehende Anrufe werden sofort weitergeleitet. Eine erkannte gewählte Nebenstelle folgt ihrer normalen Route.\n\nWird die gewählte Nummer nicht erkannt, bleibt die bestehende Standardroute erhalten. In den gespeicherten Daten steht für diesen Hinweis kein Telefonname zur Verfügung. Prüfe das gewünschte Ziel vor der Verwendung dieses Trunks.\n\nÖffne Einstellungen → Geräte & Dienste → VoIP Stack, wähle den Trunk \"{trunk}\" und bearbeite sein Eingangsziel.\n\nFür ein Sprachmenü mit Tastenauswahl wähle einen Automationskontakt als Ziel. Konfiguriere dessen Automation so, dass sie den Anruf annimmt, die Ansage abspielt und den Anruf weiterleitet oder die gewünschte Aktion ausführt. Das verlinkte Beispiel zeigt die Schritte. Tastenereignisse während des Gesprächs bleiben verfügbar.\n\nDas Ignorieren dieses Migrationshinweises ändert die Route nicht."
     },
     "trunk_migration_source_conflict": {
       "title": "Überlappende Trunk-Quellen auflösen",
@@ -1987,7 +1987,7 @@
       "message": "Anruf {call_id} befindet sich im Status {state}, nicht in der Phase {phase}."
     },
     "call_phone_owner_missing": {
-      "message": "Anruf {call_id} hat keinen Home Assistant-Telefonbesitzer."
+      "message": "Für Anruf {call_id} ist kein Browser-Client zuständig."
     },
     "call_sequence_mismatch": {
       "message": "Die Anruffolge {call_id} ist {actual}, erwartet {expected}."
@@ -2008,7 +2008,7 @@
       "message": "Ziel {destination} ist kein weiterleitbares SIP-Wählplanziel."
     },
     "destination_not_ha_phone": {
-      "message": "Ziel {destination} ist kein konfiguriertes Home Assistant-Telefon."
+      "message": "Ziel {destination} ist kein konfiguriertes SIP-Konto mit Browserzugriff."
     },
     "destination_not_ready": {
       "message": "Das Ziel {destination} ist noch nicht verfügbar."
@@ -2035,7 +2035,7 @@
       "message": "{phone} ist deaktiviert."
     },
     "phone_self_target": {
-      "message": "Ein Home Assistant-Telefon kann sich nicht selbst als Anrufziel verwenden."
+      "message": "Ein SIP-Konto kann sich nicht selbst anrufen."
     },
     "ring_group_phone_already_declined": {
       "message": "Dieses Telefon hat den Rufgruppenanruf bereits abgelehnt."
@@ -2071,7 +2071,7 @@
       "message": "{phone} stellt keine ESPHome-Anrufsteuerungsroute zur Verfügung."
     },
     "phone_not_browser": {
-      "message": "Das ausgewählte Gerät ist kein Home Assistant-Browsertelefon."
+      "message": "Das ausgewählte Gerät unterstützt keine Browser-Clients."
     },
     "phone_not_integration_owned": {
       "message": "Das ausgewählte Gerät ist kein von VoIP Stack verwaltetes Telefon."
@@ -2092,7 +2092,7 @@
       "message": "Das Übertragungsziel ist ungültig oder nicht eindeutig."
     },
     "unknown_phone_device": {
-      "message": "Das ausgewählte Home Assistant-Telefongerät ist unbekannt."
+      "message": "Das ausgewählte SIP-Konto ist unbekannt."
     },
     "external_calls_disabled": {
       "message": "Externe Anrufe sind für dieses Telefon deaktiviert."
@@ -2126,9 +2126,6 @@
       }
     },
     "sensor": {
-      "voip_stack_ha_softphone_call_state": {
-        "name": "VoIP-Stack-Anrufstatus"
-      },
       "phone_endpoint_call_state": {
         "name": "Anrufstatus",
         "state": {
@@ -2254,11 +2251,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2320,11 +2317,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2394,11 +2391,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2464,11 +2461,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2538,11 +2535,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2612,11 +2609,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2682,11 +2679,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2763,11 +2760,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf startet."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Das SIP-Konto auswählen, das den Anruf empfängt."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -3145,7 +3142,7 @@
         },
         "accept_video": {
           "name": "Video annehmen",
-          "description": "Angebotenes Video auf einem Browsertelefon annehmen. Für reine Audioanrufe deaktivieren. Die Einstellung der eigenen Kamera bleibt davon unabhängig."
+          "description": "Angebotenes Video in einem Browser-Client annehmen. Für reine Audioanrufe deaktivieren. Die Einstellung der eigenen Kamera bleibt davon unabhängig."
         }
       },
       "sections": {
@@ -3214,7 +3211,7 @@
         },
         "trunk_id": {
           "name": "Abgehender SIP-Trunk",
-          "description": "Optionale Leitung für ein Home-Assistant-Telefon oder eine serverseitige Durchsage. Ohne Auswahl wird die bevorzugte Leitung des Telefons oder der Standard-Trunk verwendet. Es erfolgt kein automatischer Wechsel auf eine andere Leitung."
+          "description": "Optionale Leitung für ein SIP-Konto oder eine Durchsage. Ohne Auswahl wird die Kontoeinstellung oder der Standard-Trunk verwendet. Es wird nicht automatisch auf eine andere Leitung gewechselt."
         },
         "answer_timeout": {
           "name": "Auf Antwort warten",
@@ -3635,7 +3632,7 @@
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Browsertelefon, registriertes SIP-Konto oder erkanntes ESPHome-Telefon, für das die Einstellung gelten soll."
+          "description": "Das SIP-Konto oder physische Telefon auswählen, für das die Einstellung gelten soll."
         },
         "allowed": {
           "name": "Externe Anrufe erlauben",
@@ -3645,11 +3642,11 @@
     },
     "set_dnd": {
       "name": "Nicht stören einstellen",
-      "description": "Schaltet den Modus \"Nicht stören\" auf einem Home-Assistant-Telefon ein oder aus.",
+      "description": "Nicht stören für ein SIP-Konto aktivieren oder deaktivieren.",
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Optionales Home-Assistant-Telefon. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet."
+          "description": "Optionales SIP-Konto. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Konto verwendet."
         },
         "dnd": {
           "name": "Nicht stören"
@@ -3658,11 +3655,11 @@
     },
     "set_auto_answer": {
       "name": "Automatische Rufannahme einstellen",
-      "description": "Schaltet die automatische Rufannahme auf einem Home-Assistant-Telefon ein oder aus.",
+      "description": "Die automatische Rufannahme in Browser-Clients für ein SIP-Konto aktivieren oder deaktivieren.",
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Optionales Home-Assistant-Telefon. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet."
+          "description": "Optionales SIP-Konto. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Konto verwendet."
         },
         "auto_answer": {
           "name": "Automatische Rufannahme"
@@ -3675,7 +3672,7 @@
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Optionales Home-Assistant-Telefon. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet."
+          "description": "Optionales SIP-Konto. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Konto verwendet."
         },
         "send_video": {
           "name": "Video senden"
@@ -3698,7 +3695,7 @@
     },
     "set_phone_settings": {
       "name": "Anrufregeln des Telefons konfigurieren",
-      "description": "Legt dauerhafte Regeln für künftige Anrufe an ein Browser-, SIP- oder ESPHome-Telefon fest. Nicht angegebene Felder behalten ihren bisherigen Wert. Ein leeres Ziel schaltet die jeweilige Regel aus. Explizite Routingbefehle einer Automation haben Vorrang.",
+      "description": "Legt dauerhafte Regeln für künftige Anrufe an ein SIP-Konto oder physisches Telefon fest. Nicht angegebene Felder behalten ihren bisherigen Wert. Ein leeres Ziel schaltet die jeweilige Regel aus. Explizite Routingbefehle einer Automation haben Vorrang.",
       "fields": {
         "device_id": {
           "name": "Telefon"
@@ -3745,11 +3742,11 @@
       "fields": {
         "device_id": {
           "name": "Telefon",
-          "description": "Optionales Home-Assistant-Telefon. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet."
+          "description": "Optionales SIP-Konto. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Konto verwendet."
         },
         "extension": {
           "name": "Nebenstelle",
-          "description": "Optionale Nebenstellennummer, die das Home-Assistant-Softphone veröffentlicht."
+          "description": "Optionale Nebenstellennummer, die für das SIP-Konto veröffentlicht wird."
         },
         "ring_group": {
           "name": "Rufgruppen",
@@ -3757,15 +3754,15 @@
         },
         "conference_group": {
           "name": "Konferenzgruppe",
-          "description": "Optionale Mitgliedschaft des Home-Assistant-Softphones in Konferenzräumen. Mehrere Gruppen durch Kommas trennen."
+          "description": "Optionale Mitgliedschaft des SIP-Kontos in Konferenzgruppen. Mehrere Gruppen durch Kommas trennen."
         },
         "conference_ring": {
           "name": "Bei Konferenz klingeln",
-          "description": "Lässt das Home-Assistant-Softphone klingeln, wenn ein anderer Teilnehmer die ausgewählte Konferenzgruppe startet oder ihr beitritt."
+          "description": "Dieses SIP-Konto klingeln lassen, wenn ein anderer Teilnehmer eine ausgewählte Konferenzgruppe startet oder ihr beitritt."
         },
         "auto_answer": {
           "name": "Automatische Rufannahme",
-          "description": "Nimmt eingehende Anrufe auf diesem logischen Telefon automatisch an, wenn ein verbundener Browser auf das Mikrofon zugreifen darf."
+          "description": "Nimmt eingehende Anrufe für dieses SIP-Konto automatisch an, wenn ein verbundener Browser-Client auf das Mikrofon zugreifen darf."
         },
         "call_id": {
           "name": "Anruf-ID",

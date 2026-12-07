@@ -21,13 +21,13 @@ individually.
 
 Each live runner owns a distinct topology:
 
-- `ha_softphone_matrix.py` covers one browser phone against SIP peers;
-- `local_softphone_live_matrix.py` covers browser-to-browser logical phones;
+- `browser_phone_matrix.py` covers one browser phone against SIP peers;
+- `local_softphone_live_matrix.py` covers browser-to-browser clients of SIP accounts;
 - `ring_group_live_matrix.py` covers first-answer, cancellation and cleanup;
 - `inbound_routing_qualification.py` covers registered and trunk ingress;
 - `live_voip_qualification.py` covers the general ESP and Home Assistant call
   matrix;
-- `ha_softphone_card_trace.py` records frontend state transitions.
+- `browser_phone_card_trace.py` records frontend state transitions.
 
 `live_voip_qualification.py --esp-host ADDRESS` overrides a stale DHCP address
 without changing the checked-in device matrix.

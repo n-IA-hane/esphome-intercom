@@ -62,7 +62,7 @@ Home Assistant voip_stack
 
 Lovelace card
   ESP mirror mode: ESPHome entities and ESP buttons
-  ha_softphone mode: selected SIP account, shared document runtime and browser media
+  sip_account mode: selected SIP account, shared document runtime and browser media
 ```
 
 Component ownership:
@@ -84,8 +84,7 @@ media owner without depending on Home Assistant Device Registry APIs. It is
 reported in runtime snapshots for diagnostics and correlation, but it is not a
 second user-selectable identity and is never stored by new card configuration.
 
-The compact card's `ha_softphone` mode remains the supported saved YAML value
-for a browser client of a SIP account. It does not create another account,
+The compact card uses `mode: sip_account` for a browser client of a SIP account. It does not create another account,
 perform SIP REGISTER or move media away from an already answering handset.
 
 ### HA runtime ownership model
@@ -299,7 +298,7 @@ linear PCM with network byte order on RTP; maintained ESP32-S3 VoIP-only
 profiles can use Opus. Unsupported media receives `488 Not Acceptable Here`
 or the equivalent terminal reason. See the [ESP media profile](voip_profile.md#sdp-and-rtp).
 
-HA can accept richer media on softphone/trunk legs when it has a bidirectional
+HA can accept richer media on browser client/trunk legs when it has a bidirectional
 converter for the selected codec. Optional codecs are capability-gated and are
 not advertised when the runtime cannot encode and decode them. The goal is
 best-quality-per-leg:
@@ -332,7 +331,7 @@ Inbound provider trunk calls are also two-leg calls. When SDP negotiates RTP
 early media. When the offer has no named-event payload and legacy SIP INFO is
 the available compatibility transport, HA confirms the dialog with `200 OK`
 before collecting digits. It then originates a normal call to the selected HA
-softphone or local phonebook target and bridges RTP with the same relay.
+SIP account or local phonebook target and bridges RTP with the same relay.
 
 An Assist destination is local to the HA SIP endpoint, so it does not create a
 second SIP dialog or listener. VoIP Stack decodes the negotiated incoming RTP,
@@ -379,7 +378,7 @@ flowchart TD
     deposit --> archive[One saved WAV in HA Media]
     archive --> event[Voicemail received trigger]
     archive --> counts[Mailbox counts and SIP MWI]
-    phone[SIP phone or HA softphone] --> access[Call *97 and send DTMF]
+    phone[SIP phone or browser client] --> access[Call *97 and send DTMF]
     access --> menu[Shared voicemail menu]
     archive --> menu
     menu --> playback[Playback over the call's negotiated RTP]
@@ -388,8 +387,8 @@ flowchart TD
 
 The card reads message metadata and requests ordinary call and DTMF operations.
 It does not own the mailbox or open a separate recording player. The same
-telephone menu handles message selection and deletion for a SIP handset and an
-HA softphone. Selection numbers are frozen for each menu call so deleting a
+telephone menu handles message selection and deletion for a SIP handset and a
+browser client. Selection numbers are frozen for each menu call so deleting a
 message concurrently cannot redirect another user's selection to a different
 recording.
 
@@ -441,10 +440,10 @@ See [terminal causes](TERMINAL_CAUSES.md) for the vocabulary and boundaries.
 
 HA runtime call ownership is centralized in `CallSession`, indexed by
 the single `CallRegistry`. Pending
-routes, pending INVITEs, pre-answered trunk legs, HA softphone media, SIP
+routes, pending INVITEs, pre-answered trunk legs, browser client media, SIP
 clients, bridge clients, relays and watcher tasks are generation-bound to the
 same logical session. Service handlers, inbound SIP callbacks, WebSocket media
-and debug snapshots therefore observe one lifecycle. This avoids HA softphone
+and debug snapshots therefore observe one lifecycle. This avoids SIP account
 state being polluted by router-only bridges and makes bridge teardown propagate
 BYE and cleanup through the same call session.
 
@@ -463,7 +462,7 @@ ESP-origin routing:
 
 HA-router routing:
 
-- HA target: ring HA softphone;
+- HA target: ring SIP account;
 - Assist target: answer locally and run the configured native HA pipeline;
 - ESP target: forward/bridge to the ESP SIP endpoint;
 - registered local SIP endpoint: forward to its REGISTER Contact;
@@ -558,7 +557,13 @@ event entity and never falls back to an unrelated entity using its old name.
 
 Cards do not own call control state.
 
-- The HA softphone card mirrors the HA softphone state pushed by
+Account devices expose their state projection as `account_state` in
+`voip_stack/list_devices`. Custom clients read `voip_stack/account_state`,
+subscribe through `voip_stack/subscribe_account_state`, and receive the public
+`voip_stack.account_state` event. Account identity and the admitted browser
+client's media ownership remain separate facts.
+
+- The SIP account card mirrors the SIP account state pushed by
   `voip_stack`.
 - ESP mirror cards use ESPHome entities and controls from the selected ESP.
 - Frontend buttons issue commands such as call, answer, decline, hangup or
@@ -567,9 +572,9 @@ Cards do not own call control state.
 
 ESP mirror cards are synchronized through ESPHome entities and buttons. Contact
 left/right presses go to the ESP and the selected contact shown by the card is
-the ESP selected contact. HA softphone cards are synchronized through
-`voip_stack` snapshots and events. Browser audio belongs to the HA
-softphone leg and is attached through `/api/voip_stack/ws`.
+the ESP selected contact. SIP account cards are synchronized through
+`voip_stack` snapshots and events. Browser audio belongs to the admitted browser
+leg and is attached through `/api/voip_stack/ws`.
 
 Browser capture runs inside an AudioWorklet. The worklet uses a small reusable
 frame pool and posts fixed negotiated frames to the engine. The engine reuses a

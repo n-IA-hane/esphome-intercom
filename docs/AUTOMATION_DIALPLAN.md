@@ -767,7 +767,7 @@ replaced ringing leg and delivers the call to Assist.
 Each execution retains its own call. No Call-ID is needed when several phones
 or callers use the same automation.
 
-Logical ringing is independent from browser connectivity. A browser softphone
+Logical ringing is independent from browser connectivity. A browser client
 that belongs to a ring group is allowed to enter `ringing` while its
 connectivity entity says `Disconnected`; no physical card rings, but state
 timers and missed-call automations still run. Opening the matching card during
@@ -802,7 +802,7 @@ are the most common patterns. Complete copyable examples follow the table:
 | Goal | Trigger/condition | Action |
 | --- | --- | --- |
 | Ring the whole house for an external call | Aggregate `route_requested` with `ingress: trunk` | `select_inbound_destination` to a ring group |
-| Route differently when nobody is home | Same initial event plus a normal person/presence state condition | Select an ESP, HA phone, Assist or another group; otherwise let the configured fallback run |
+| Route differently when nobody is home | Same initial event plus a normal person/presence state condition | Select an ESP, SIP account, Assist or another group; otherwise let the configured fallback run |
 | Use an office-hours destination | Same initial event plus a time condition | Select Reception during opening hours; allow the fallback or select Assist outside them |
 | Send an unanswered room phone elsewhere | That phone's call-state sensor remains `ringing` for a duration | `forward` to another room, group or Assist |
 | Notify on a no-answer timeout | That phone's Event Entity receives `missed` | Send a normal HA notification; no routing action is required |

@@ -2,7 +2,7 @@
 
 A phone's routing settings live in Home Assistant. They apply even when its
 card is closed, and the ESP mirror card edits the same backend settings as a
-softphone card. Direct SIP calls sent to an ESP's IP bypass the HA dial plan.
+SIP account card. Direct SIP calls sent to an ESP's IP bypass the HA dial plan.
 Use its HA phonebook route when the backend must apply these rules.
 
 An enabled account is callable with a valid SIP registration, a live associated

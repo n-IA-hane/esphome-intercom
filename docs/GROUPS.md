@@ -94,7 +94,7 @@ edit its group fields. The picker supplies `device_id`. If omitted in YAML,
 settings apply only to the configured preferred or sole compatible phone;
 choose explicitly when several room phones exist.
 
-HA softphone service:
+Update an existing SIP account:
 
 ```yaml
 service: voip_stack.set_account_settings
@@ -104,7 +104,7 @@ data:
   ring_group: "Home ring group"
 ```
 
-Registered SIP endpoint account:
+Create a SIP account for a registered client:
 
 ```yaml
 service: voip_stack.create_account

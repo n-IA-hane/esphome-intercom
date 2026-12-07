@@ -53,7 +53,7 @@ microphone access. Use either a calling phone or an Automation source for that
 call. See the [illustrated action editor](USER_GUIDE.md#choose-the-calling-phone-in-the-editor)
 and [outgoing announcement recipe](AUTOMATION_DIALPLAN.md#place-a-scheduled-announcement-call).
 
-The HA phone created during setup takes its initial name from your HA instance.
+The SIP account created during setup takes its initial name from your HA instance.
 That name is an ordinary phone name, not a separate universal `HA` destination.
 Choose the displayed phone in the picker.
 
@@ -64,16 +64,17 @@ call applications. Cards and the Dashboard control those backend phones.
 Opening a view does not create a second phone identity. Browser media belongs
 to the browser or Companion session that answers or originates the call.
 Each room phone can have its own view and controls.
-An enabled account is online when it has a valid SIP registration or a saved HA
-association. Closing a browser or hiding a view does not remove that saved
-association. An account with neither is offline. Browser media opens separately
+An enabled account is online when it has a valid SIP registration, a live HA
+document or an enabled popup receiving association saved in HA. The enabled
+popup keeps it callable while the app is closed; a saved card alone does not.
+With none of these receivers, the account is unavailable. Browser media opens separately
 when a client originates or answers; DND, busy and queue state still apply.
 
 An ESP is optional. With VoIP firmware it is a physical SIP phone. A Full ESP
 profile can also run its own wake-word Voice Assistant and media player. That
 local assistant is separate from calling an Assist extension through the PBX.
 
-The ESP mirror card controls the ESP's microphone and speaker. An HA softphone
+The ESP mirror card controls the ESP's microphone and speaker. A SIP account
 card uses the browser or Companion WebView's media devices. Selecting an ESP
 mirror does not turn your phone's microphone into that ESP's microphone.
 

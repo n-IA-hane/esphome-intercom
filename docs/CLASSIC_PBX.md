@@ -256,7 +256,7 @@ as Office. These explicit fields describe the legacy JSON/direct-address setup. 
 current LDAP provider can also map a standard labeled SIP URI to its user,
 host, port and transport; use the actual directory record and selected line
 when deciding whether the call is direct or HA-routed. This avoids competing firmware and HA definitions for one contact.
-Choose an ID that does not collide with an HA phone or reserved feature code;
+Choose an ID that does not collide with a SIP account or reserved feature code;
 `700`, for example, may already be the HA parking access code.
 
 For an installation with no HA API client, either omit `api:` or set its

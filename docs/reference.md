@@ -394,7 +394,7 @@ through **Add SIP trunk** on its integration page:
 | Option | Meaning |
 | --- | --- |
 | `sip_port` | HA SIP listener port. HA accepts SIP signaling over both UDP and TCP on this port. |
-| `rtp_port` | Base HA RTP UDP port used by HA softphone media and relays. |
+| `rtp_port` | Base HA RTP UDP port used by browser client media and relays. |
 | `advertise_host` | Optional Contact/SDP host override for routed, VPN, LXC, Docker or multihomed installs. |
 | `trunk_outbound_media_address` | Optional per-trunk IPv4 address announced for audio/video in calls originated through that trunk. Leave empty to retain the HA address. Requires reachable, unchanged RTP/RTCP ports; does not change incoming calls or LAN destinations. |
 | `assist_intents` | Optional Assist intents for call, answer, decline and hangup. See [voice commands and customizable responses](ASSIST_INTENTS.md). |
@@ -403,10 +403,10 @@ through **Add SIP trunk** on its integration page:
 | `assist_pipeline` | HA pipeline ID, or `preferred` to resolve HA's preferred pipeline. The pipeline's existing STT, conversation agent, TTS, language and voice settings are used. |
 | `assist_advanced_call_context` | Disabled by default: Assist starts listening without an initial text message. When enabled, sends `Incoming SIP call from ...` with caller name, caller ID, phonebook match, source and called extension once at connection. These values are untrusted metadata; a phonebook match is not authentication. |
 | `debug_mode` | Opt-in detailed SIP/RTP/media logs and metrics. It never records call audio. |
-| `media_capture` | Explicit opt-in for WAV/JSON call captures in **Media > Local media > voip_stack > debug**, using HA's configured `local` media directory or its first configured media directory. HAOS normally stores these at `/media/voip_stack/debug`. Existing HA media access applies. Captures contain up to 15 s per HA-softphone direction and 8 s per relay leg, retained at most 24 files / 64 MiB with directory mode `0700`. Leave disabled for normal operation. |
+| `media_capture` | Explicit opt-in for WAV/JSON call captures in **Media > Local media > voip_stack > debug**, using HA's configured `local` media directory or its first configured media directory. HAOS normally stores these at `/media/voip_stack/debug`. Existing HA media access applies. Captures contain up to 15 s per browser client direction and 8 s per relay leg, retained at most 24 files / 64 MiB with directory mode `0700`. Leave disabled for normal operation. |
 | `experimental_sip_video` | Enables the supported SIP video profile for HA browser phones. Direct H.264, VP8 and JPEG require a secure context and compatible browser. ESP support follows its compiled profile: P4 can select JPEG or H.264, S3 LCD receivers use JPEG, and audio-only or camera-only profiles retain their own limits. The persisted option key retains its original name so existing configured entries do not need migration. |
 | `video_transcoding_enabled` | Shown only after SIP video is enabled. Direct compatible media remains preferred. Home Assistant's FFmpeg binary may convert legacy receive codecs to browser VP8 and may convert incompatible HA-owned SIP bridge directions to the H.264 or JPEG contract negotiated by the receiver. This also applies when a peer adds video to an established audio-only bridge through re-INVITE. Browser JPEG send may use one bounded RFC 2435 normalizer. Converting calls own their workers independently, so multiple calls can transcode concurrently. Workers are released on hangup, rollback and integration shutdown. |
-| `video_camera_send_enabled` | Shown only after SIP video is enabled. Exposes the logical HA phone's persistent **Send Camera** switch for negotiated H.264, VP8 or JPEG transmit media. Browser camera permission remains local; receiving video never needs it. |
+| `video_camera_send_enabled` | Shown only after SIP video is enabled. Exposes **Send Camera** in browser clients for negotiated H.264, VP8 or JPEG transmit media. Each client keeps its own choice and camera permission; it is not an account default or a physical phone control. Receiving video never requires camera access. |
 | `sip_registrar_enabled` | Allow standard SIP endpoints to register to HA with accounts created through the account services. This does not gate inbound calls by phonebook membership. |
 
 `sip_port` and `rtp_port` belong to the integration runtime, not to individual
@@ -495,7 +495,7 @@ compact entries such as `Cucina called Portone · 45 s`. Missed and failed calls
 use equally explicit summaries. `duration_seconds` is included in terminal
 events when the call reached `in_call`; unanswered calls deliberately have no
 talk duration.
-With SIP/RTP debug enabled, the HA softphone snapshot also exposes `sip_trunk`
+With SIP/RTP debug enabled, the account state snapshot also exposes `sip_trunk`
 when a trunk client exists,
 including registration status, last SIP status and last trunk SIP event.
 
@@ -605,7 +605,7 @@ for complete automation examples.
 See [mailbox configuration](SERVICES.md#voip_stackset_voicemail_settings) and
 [call handoff](SERVICES.md#voip_stacksend_to_voicemail) for limits and the current
 implementation boundary. SIP mailbox access and MWI use the common PBX call
-and subscription owners. The HA phone card lists received messages and offers
+and subscription owners. The SIP account card lists received messages and offers
 playback and deletion. Its dialpad can also dial *97 and send the same DTMF
 menu commands as a conventional SIP phone.
 

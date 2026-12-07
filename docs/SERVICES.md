@@ -5,9 +5,8 @@ and [paging announcements](PAGING.md). Group declarations, operator login and
 announcement jobs are separate operations; changing one does not unregister a
 phone or change its global autoanswer preference.
 
-The `voip_stack.*` services are the public control surface for the HA
-softphone, central phonebook, local SIP endpoint accounts and automation
-fallback routing.
+The `voip_stack.*` services are the public control surface for SIP accounts,
+browser clients, the central phonebook and automation fallback routing.
 
 The card uses these services too. The card does not implement private routing
 logic.
@@ -106,7 +105,7 @@ the same backend state used for SIP dialog notifications and the card.
 
 Choose **Recovering phone**, then either **Ringing phone** or **Parking slot**.
 The recovering phone must be available. For a SIP or ESPHome phone, the PBX calls
-that phone and connects the caller when it answers. A browser softphone needs
+that phone and connects the caller when it answers. A browser client needs
 its active audio connection. **Wait for answer** is optional, from 0 to 3600
 seconds. Omit it to inherit the recovering account's limit or the stored PBX
 limit; `0` explicitly allows unlimited ringing. Ordinary and parked callbacks
@@ -130,7 +129,7 @@ be recovered using an old call token. For parking setup and slot dialing, see
 ### `voip_stack.set_external_call_access`
 
 Choose a **Phone** and switch **Allow external calls** on or off. The phone
-can be a browser softphone, a configured SIP account, or a discovered ESPHome
+can be a browser client, a configured SIP account, or a discovered ESPHome
 phone. Every phone is allowed initially. Both `device_id` and `allowed` are
 required, so the action never silently applies a restriction to another phone.
 
@@ -157,7 +156,7 @@ that phone and your network accordingly if you need a security boundary.
 
 See the [editor walkthrough](AUTOMATION_DIALPLAN.md#control-external-calls-per-phone).
 
-## Softphone services
+## Account and call services
 
 A native VoIP trigger supplies the current call to call-handling actions,
 including across waits and synchronous scripts. You do not enter its ID.
@@ -346,13 +345,13 @@ the call is established.
 ### `voip_stack.answer`
 
 Answer the pending call on the selected phone. The Device picker supports
-integration-owned HA phones and compatible ESPHome mirror phones.
+integration-owned SIP accounts and compatible ESPHome mirror phones.
 
 If `call_id` is omitted and exactly one call is pending, that call is answered.
 Set `send_video: true` to send that browser phone's camera when SIP video is
 enabled and the negotiated call permits it.
 
-For conference calls, `call_id: conference:<room>` joins the HA softphone to
+For conference calls, `call_id: conference:<room>` joins the SIP account to
 the room.
 
 ### `voip_stack.decline`
@@ -373,7 +372,7 @@ Fields:
 Hang up the selected phone's active call or a specific `call_id`.
 
 It stops SIP client legs, relay/media reservations, pending invites and HA
-softphone media where applicable.
+browser client media where applicable.
 
 ### `voip_stack.send_dtmf`
 
@@ -404,14 +403,14 @@ automatically. Separate Developer Tools executions do not share that context.
 
 ### `voip_stack.set_dnd`
 
-Enable or disable DND on the selected HA softphone.
+Enable or disable DND on the selected SIP account.
 
 When DND is enabled, calls targeting HA return `486 Busy Here` with terminal
 reason `dnd`.
 
 ### `voip_stack.set_auto_answer`
 
-Enable or disable Auto Answer on the selected logical HA phone. The value is
+Enable or disable Auto Answer on the selected SIP account. The value is
 persisted in that phone's config subentry and exposed by its native **Auto
 answer** switch. Every card bound to the phone sees the same setting; clearing
 one browser's cache does not reset it. A browser still needs persistent
@@ -810,13 +809,13 @@ that execution ends its call. A successful forward hands the call to the new
 destination instead. Observational automations, such as notifications, do not
 end calls merely because their action sequence finished.
 
-An unanswered Home Assistant phone call can also be taken over by its native
+An unanswered SIP account call can also be taken over by its native
 `call_unanswered` automation. For an incoming SIP caller or a browser calling
-another HA phone, `tts_say` answers the original caller and releases the ringing
+another SIP account, `tts_say` answers the original caller and releases the ringing
 phone. Subsequent actions use that same call. A notification alone leaves the
 phone ringing and does not acquire control. The caller can still hang up.
 
-For example, this branch supports the following rule for an HA phone named
+For example, this branch supports the following rule for a SIP account named
 `Kitchen`. The explicit duration works even without a timeout configured on
 the phone:
 
@@ -1009,11 +1008,11 @@ starts message selection and # terminates the number. Any key interrupts the
 prompt without losing that key. Message numbers remain fixed for the call.
 
 SIP phones can subscribe to `message-summary` for their account. The PBX sends
-RFC 3842 MWI notifications containing new/old counts. The HA softphone's state
+RFC 3842 MWI notifications containing new/old counts. The SIP account state
 reflects the same mailbox counts. Removing a phone permanently removes its
 mailbox; temporary disconnection or registration expiry does not.
 
-The HA softphone card shows **Voicemail** when the phone has messages. Open it
+The SIP account card shows **Voicemail** when the phone has messages. Open it
 to see the caller and reception date. Selecting a row calls `*97` from that
 phone and sends the message-selection digits over the ordinary call. **Delete**
 uses the same call and the menu's delete command, waits for confirmation, then

@@ -56,7 +56,7 @@
 - Enable the card's Park action for video calls supported by the PBX. Retrieve
   the call on an audio-only SIP phone, or keep video with a compatible phone.
   Parking it again preserves the source's video offer for a later video pickup.
-  This also supports video calls between two HA phones, keeping the retained
+  This also supports video calls between two browser clients, keeping the retained
   browser's camera control independent of the other phone's video.
 - Keep the resumed video's directions tied to the current phones. The previous
   browser's camera choice no longer limits a new videophone after pickup;
@@ -158,7 +158,7 @@
   when the PBX rejects the old phone-status subscriptions. During a call,
   **VoIP Diagnostics** shows current packet counters on demand. Periodic
   sampling in device activity is reserved for firmware with `audio_debug` enabled.
-- The HA softphone card excludes its own account from the destination list
+- The SIP account card excludes its own account from the destination list
   even when a desk phone shares the line. Other available card-only accounts
   can be dialed from the same list.
 - Snom 360 BLF keys use the selected line's SIP address when monitoring a
@@ -169,9 +169,9 @@
   phone line or BLF key. Single-position profiles show
   both selections directly in the form. An automatically generated key label
   fits the phone's display, even when the device name is longer.
-- An existing Home Assistant softphone named `Casa` becomes a SIP account
+- An existing 2026.11 browser phone named `Casa` becomes a SIP account
   with the username `Casa` on upgrade. Its extension and dashboard references
-  stay on the same record. Spaces and capital letters in the softphone name
+  stay on the same record. Spaces and capital letters in the legacy phone name
   are preserved in a newly assigned login. Existing SIP credentials are preserved.
 - Managed ESP phones have a SIP account device in VoIP Stack. Open it to see
   registration and call state. The ESPHome hardware device retains its audio
@@ -391,7 +391,7 @@
 
 ### Account controls
 
-- Update existing HA phones to shared SIP accounts in place, preserving their
+- Update existing 11.x browser phones to shared SIP accounts in place, preserving their
   extensions, dashboards, devices, entity names, preferences and credentials.
   New records use native HA subentry identities; migration validates the full
   namespace and reports conflicting saved identities through Repairs.
@@ -488,11 +488,12 @@ BLF and MWI, retain their normal owners and interfaces.
 - Integrate the VoIP Dashboard with shared extension status, contacts and the
   selected HA or ESP phone's controls. Keep actions visible in portrait layouts
   and when a video view hides its embedded toolbar. The compact card retains
-  its HA softphone, ESP mirror and phonebook modes.
-- Keep enabled logical HA phones reachable without an open card, and retain
-  browser media through dashboard changes. Browser audio and auto-answer still
-  need a running receiving frontend and media permissions. Scope notification
-  Answer and Decline to the original phone and Call-ID.
+  its SIP account, ESP mirror and phonebook modes.
+- Keep a SIP account callable with an enabled popup association while the app
+  or dashboard is closed, and retain browser media through dashboard changes.
+  A native HA automation sends one Answer link, `/?voip_answer=1`; the frontend
+  prepares media before answering. The call-ended trigger clears the same
+  notification tag. Dismissing the notice does not send a call command.
 - Restore the canonical shared directory and standard LDAP delivery from
   existing phone owners. Preserve SIP presence composition, authenticated
   subscription lifecycles and owned TCP notification retries. Recover managed
@@ -520,7 +521,7 @@ retargeting on ESP is outside this preview's added contract. See the
 
 ## 2026.11.0
 
-> **VoIP Stack for Home Assistant does not require ESPHome or ESP devices.** You can use the integration with browser softphones and standard SIP phones.
+> **VoIP Stack for Home Assistant does not require ESPHome or ESP devices.** You can use the integration with browser clients and standard SIP phones.
 >
 > **For ESP firmware builds only: ESPHome 2026.10.0 or newer is required.**
 >
@@ -783,7 +784,7 @@ automatically. See [migration instructions](docs/BREAKING_CHANGES.md#pbx-develop
 ### 📬 Voicemail
 
 - Enable a mailbox per phone, choose a HA TTS voice for its telephone menus, and
-  access it using the same SIP call and DTMF commands from a handset or HA phone.
+  access it using the same SIP call and DTMF commands from a handset or browser client.
 - Publish standard message-waiting notifications. The card shows messages and
   uses the shared voicemail menu for listening and deletion.
 - Expose the original recordings through HA Media and native actions. Optional

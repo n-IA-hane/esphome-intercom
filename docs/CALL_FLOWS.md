@@ -14,7 +14,7 @@ Every call has these layers:
 - SDP negotiation: each leg negotiates its own RTP format.
 - RTP media: direct endpoint media or HA-anchored relay/mixer media.
 - Call registry: HA tracks source call ID, destination call ID, relay, client,
-  pending invite and softphone state.
+  pending invite and account state.
 - Phonebook resolver: maps the dialed target to a route action.
 - SIP identity: URI users provide stable routes, quoted display names preserve
   human names, and RFC 4916 can report the selected callee after answer.
@@ -37,22 +37,22 @@ in a connected-identity UPDATE after the initial ACK.
 
 Expected HA behavior: no `route_requested` event.
 
-## ESP to HA softphone
+## ESP to a browser client
 
-1. ESP dials the HA softphone name or extension, for example `Casa` or `666`.
+1. ESP dials the SIP account name or extension, for example `Casa` or `666`.
 2. ESP sends the call to HA.
 3. HA resolves the target as `answer_ha`.
 4. HA sends `100 Trying` then `180 Ringing`.
-5. The HA softphone state becomes `ringing`.
-6. The browser/card that owns the HA softphone may answer.
+5. The SIP account state becomes `ringing`.
+6. An admitted browser client of that SIP account may answer.
 7. On answer, HA sends `200 OK` with SDP and the browser audio WebSocket binds
    to the call.
 8. On decline/hangup, HA sends the appropriate SIP final response or BYE.
 
-If HA softphone DND is enabled, HA returns `486 Busy Here` with terminal reason
+If SIP account DND is enabled, HA returns `486 Busy Here` with terminal reason
 `dnd`.
 
-If HA softphone is already ringing, in call or has an active browser media
+If SIP account is already ringing, in call or has an active browser media
 session, HA returns `486 Busy Here`.
 
 ![Browser, Home Assistant and ESP media path](images/browser-ha-esp-path.png)
@@ -62,14 +62,14 @@ session, HA returns `486 Busy Here`.
 1. The card sends `voip_stack.call` with the selected target.
 2. HA resolves the target from the canonical directory. The phonebook sensor is a diagnostic projection.
 3. For a SIP account, HA uses its current registered Contact bindings and configured call policy.
-4. The HA softphone state moves to `calling`.
+4. The SIP account state moves to `calling`.
 5. If the ESP rings, HA state becomes `remote_ringing`.
 6. If the ESP answers, HA state becomes `in_call`.
 7. If the call terminates, HA stops the client, relay/media reservation and
-   updates the softphone state to a terminal state.
+   updates the account state to a terminal state.
 
 The card does not decide routing and does not filter the phonebook. It displays
-the central roster and mirrors HA softphone state.
+the central roster and mirrors SIP account state.
 
 See the [historical recording of Home Assistant calling an ESP endpoint](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/call-from-home-assistant-to-esp.gif).
 
@@ -176,7 +176,7 @@ time, and invalid or missing ACK media closes the confirmed dialog with BYE.
 
 1. Registered endpoint calls `Casa` or HA's extension.
 2. HA resolves the target as `answer_ha`.
-3. HA sends `180 Ringing` immediately and updates HA softphone state.
+3. HA sends `180 Ringing` immediately and updates SIP account state.
 4. If the caller sends CANCEL before answer, HA returns `487 Request
    Terminated` and clears pending state.
 
@@ -223,7 +223,7 @@ reservation.
 5. Invited members that answer join the room. There is no winner.
 6. Members without conference ringing can still join manually by calling the
    group.
-7. HA softphone can be a participant like any other endpoint.
+7. A browser client can join like other phone clients.
 8. The room ends when the last participant leaves.
 
 Conference media is HA-mixed. Each participant receives the N-1 mix: everyone
@@ -298,12 +298,12 @@ the earlier DID, called-address and routing branches still apply.
 
 1. The selected route places the HA-owned logical call in `ringing`.
 2. The call-state Sensor Entity attached to the destination phone publishes
-   the same state and Call-ID as its softphone/card stream. Every phone uses
+   the same state and Call-ID as its account/card stream. Every phone uses
    the same Device-owned entity model.
 3. A native HA state trigger may wait with `for:`, for example 30 seconds.
 4. `voip_stack.forward` resolves the only forwardable call and claims a new
    routing revision.
-5. HA releases the softphone, publishes its terminal `forwarded` transition,
+5. HA releases the browser client leg, publishes its terminal `forwarded` transition,
    and attaches the replacement destination to the still-open source call.
 6. On route failure, `on_failure: resume` restores HA ringing exactly once.
 

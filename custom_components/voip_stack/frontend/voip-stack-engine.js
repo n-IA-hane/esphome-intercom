@@ -594,7 +594,7 @@ class VoipStackEngine extends EventTarget {
         this._revokeSoftphoneScope(record, {reason: "unknown_endpoint"});
         return;
       }
-      console.warn("voip-stack-engine: HA softphone subscription failed", err);
+      console.warn("voip-stack-engine: Account state subscription failed", err);
       this._scheduleBusSubscriptionRetry(conn);
     }).finally(() => {
       if (current()) record.pending = false;
@@ -1680,7 +1680,7 @@ class VoipStackEngine extends EventTarget {
         softphoneScopeKey(selector) !== softphoneScopeKey(subscriptionSelector)
       ) continue;
       if (!softphoneStateMatches(state, selector)) continue;
-      try { cb(state, delivery); } catch (err) { console.error("voip-stack-engine softphone subscriber", err); }
+      try { cb(state, delivery); } catch (err) { console.error("voip-stack-engine account state subscriber", err); }
     }
     this.requestAnswerFromUrl();
   }
@@ -1769,7 +1769,7 @@ class VoipStackEngine extends EventTarget {
       ? this._snapshotStore.forSelector(normalised)
       : this._snapshotStore.endpoint(record.resolvedEndpointId);
     if (state && softphoneStateMatches(state, normalised)) {
-      try { cb(state); } catch (err) { console.error("voip-stack-engine softphone replay", err); }
+      try { cb(state); } catch (err) { console.error("voip-stack-engine account state replay", err); }
     }
     return () => {
       this._softphoneSubscribers.delete(cb);

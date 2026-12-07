@@ -57,7 +57,7 @@ regression. Do not change household phone registration to isolate this lab.
 - Native 48 kHz mono signed-16 PCM profiles use 10 ms frames, 960 payload
   bytes, and remain below the default 1200-byte RTP payload budget.
 - Directory entries are data-driven. Compatible managed ESPs refresh LDAP,
-  the sole dynamic ESP directory provider. Direct ESP and softphone
+  the sole dynamic ESP directory provider. Direct ESP and browser client
   entries include explicit SIP transport or route through HA without
   user-authored `kind`.
 - ESP endpoint declarations never include a separate `sip` protocol column.
@@ -108,12 +108,12 @@ Required simulator scenarios:
 - `esp-busy-while-ringing-via-ha`
 - `esp-busy-while-in-call-direct`
 - `esp-busy-while-in-call-via-ha`
-- `ha-softphone-card-contract`
+- `browser-phone-card-contract`
 - `esp-mirror-card-contract`
 - `phonebook-json-shared`
 - `softphone-codec-only-488`
 - `sip-auth-unsupported`
-- `ha-softphone-remote-cancel`
+- `browser-phone-remote-cancel`
 - `terminal-no-late-green`
 
 ## HA service matrix
@@ -150,7 +150,7 @@ state.
   query generation and atomic Native commit, with manual contacts preserved.
 - `voip_stack.push_phonebook`: observe the central directory rebuild and any
   resulting managed LDAP generation refresh; no JSON rows are sent to ESPs.
-- `voip_stack.set_dnd`: updates the HA softphone DND store, emits event,
+- `voip_stack.set_dnd`: updates the SIP account DND store, emits event,
   and causes inbound calls to receive `486 Busy Here` with DND reason.
 - `voip_stack.forward`: source leg, destination leg, busy destination and
   self-forward rejection all publish terminal/forward events.
@@ -174,14 +174,14 @@ device in the qualification environment and record unavailable devices as not
 run, never as passed or failed. Collect HA logs, ESP logs and sampled entity
 snapshots.
 
-- HA softphone card calls WS3 over SIP TCP.
-- HA softphone card calls Spotpear over SIP TCP.
-- HA softphone card calls WS3 over SIP UDP if contact transport is UDP.
-- HA softphone card cancels before answer; ESP returns idle, no green/spin.
-- HA softphone card hangs up while in_call; ESP receives BYE and goes idle.
+- SIP account card calls WS3 over SIP TCP.
+- SIP account card calls Spotpear over SIP TCP.
+- SIP account card calls WS3 over SIP UDP if contact transport is UDP.
+- SIP account card cancels before answer; ESP returns idle, no green/spin.
+- SIP account card hangs up while in_call; ESP receives BYE and goes idle.
 - ESP answers HA call; RTP packet counters increase both directions and audible
   browser-to-ESP audio is immediate.
-- ESP declines HA call; HA softphone/card show declined reason.
+- ESP declines HA call; SIP account/card show declined reason.
 - ESP DND rejects HA call; HA card/log show DND.
 - ESP auto-answer accepts HA call and card goes in_call.
 - WS3 calls HA; HA card rings, Answer works, audio is immediately
@@ -198,8 +198,8 @@ snapshots.
 - Spotpear calls WS3 direct UDP SIP.
 - WS3 calls Spotpear through HA bridge.
 - Spotpear calls WS3 through HA bridge.
-- Second caller hits HA while HA softphone is ringing: second caller gets busy.
-- Second caller hits HA while HA softphone is in_call: second caller gets
+- Second caller hits HA while SIP account is ringing: second caller gets busy.
+- Second caller hits HA while SIP account is in_call: second caller gets
   busy.
 - Second caller hits ESP while ESP is ringing: second caller gets busy.
 - Second caller hits ESP while ESP is in_call: second caller gets busy.
@@ -264,7 +264,7 @@ snapshots.
   ring/conference, DND, self-busy and external cancellation paths.
 - `tools/ring_group_live_matrix.py`: ESP/browser winners, individual decline,
   caller cancellation and bidirectional browser video.
-- `tools/ha_softphone_matrix.py`: remote hangup, reload while ringing, manual
+- `tools/browser_phone_matrix.py`: remote hangup, reload while ringing, manual
   and automatic answer, decline, forward/resume, multiple browsers, registered
   SIP and automation fallback.
 - `tools/inbound_routing_qualification.py`: trunk default routing, native
@@ -295,12 +295,12 @@ classify the missing digit as a PBX failure.
 
 Use Playwright/Chromium screenshots plus HA events/logs.
 
-- `/lovelace/default_view`: HA softphone card shows roster contacts, excludes
+- `/lovelace/default_view`: SIP account card shows roster contacts, excludes
   HA self and never says `No endpoint` when `sensor.voip_phonebook` has
   callable contacts.
-- HA softphone card ringing after ESP INVITE: Answer and Decline buttons are
-  clickable and perform HA softphone actions.
-- HA softphone card after remote BYE/CANCEL: returns idle from backend event,
+- SIP account card ringing after ESP INVITE: Answer and Decline buttons are
+  clickable and perform SIP account actions.
+- SIP account card after remote BYE/CANCEL: returns idle from backend event,
   not from local optimistic state.
 - `/lovelace/default_view` or the configured VoIP dashboard: ESP mirror card
   mirrors WS3 only.

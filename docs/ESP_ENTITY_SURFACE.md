@@ -56,7 +56,7 @@ When the native API is present, `voip_stack` creates **VoIP State**,
 **VoIP Caller**, **VoIP Destination**, **VoIP Last
 Reason** and **VoIP Contacts** entities. It also exposes
 the local extension alias. Group memberships and conference ringing belong
-to the HA phone account and use its existing group selectors. Create a group
+to the SIP account and use its existing group selectors. Create a group
 with **Add group** before selecting it. Changes require no ESP upload.
 
 Firmware `ring_groups`, `queues`, `conference_groups`, `conference_ring` and

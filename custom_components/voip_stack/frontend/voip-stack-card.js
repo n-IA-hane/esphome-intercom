@@ -2,7 +2,7 @@
  * VoIP Stack Card
  *
  * ESP cards mirror the ESPHome phone entities and send only button/contact
- * commands. HA softphone cards mirror backend-pushed SIP session state and own
+ * commands. SIP account cards mirror backend-pushed SIP session state and own
  * the browser/app audio websocket for that HA call.
  *
  * Public SIP states -> Card UI:
@@ -171,7 +171,7 @@ class VoipStackCard extends HTMLElement {
     this._answerLinkListener = () => this.consumePhoneAnswerLink();
 
     // ESP mirror cards keep a short local display copy of the ESP terminal
-    // reason text sensor. HA softphone cards render terminal data directly
+    // reason text sensor. SIP account cards render terminal data directly
     // from the backend snapshot pushed on the event bus.
     this._lastEndInfo = null;          // {peer, reason, until_ms} | null
     this._lastSoftphoneTerminalKey = "";
@@ -932,7 +932,7 @@ class VoipStackCard extends HTMLElement {
       }
 
       // In ESP mirror mode, auto-answer mirrors the ESP smart Call button when
-      // the ESP itself is ringing. HA softphone auto-answer is handled from
+      // the ESP itself is ringing. Browser client auto-answer is handled from
       // HA session events.
       if (
         espStateChanged &&
@@ -1563,7 +1563,7 @@ class VoipStackCard extends HTMLElement {
     if (!reason) return;
     const reasonKey = this._reasonKey(reason);
     // Mirror mode shows the ESP terminal reason as-is. If the card is a
-    // HA/browser softphone, terminal direction comes from call_event instead.
+    // browser client, terminal direction comes from call_event instead.
     this._captureEndReason(
       "terminal",
       reason,
@@ -3958,7 +3958,7 @@ if (!window.customCards.some(card => card.type === "voip-stack-card")) {
   window.customCards.push({
     type: "voip-stack-card",
     name: "VoIP Stack Card",
-    description: "ESP SIP phone mirror and HA SIP softphone controls",
+    description: "ESP SIP phone mirror and SIP account controls",
     preview: true,
     getEntitySuggestion: (hass, entityId) => {
       const registryEntry = hass?.entities?.[entityId];

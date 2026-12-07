@@ -12,7 +12,7 @@ conversation continues.
 
 ## Use the card
 
-In the Home Assistant softphone card editor, enable **Show recording controls**.
+In the SIP account card editor, enable **Show recording controls**.
 The default is off. During a call, **Record call** starts recording and
 **Stop recording** finishes the file without hanging up.
 
@@ -20,7 +20,7 @@ The equivalent card option is:
 
 ```yaml
 type: custom:voip-stack-card
-mode: ha_softphone
+mode: sip_account
 show_recording_controls: true
 ```
 

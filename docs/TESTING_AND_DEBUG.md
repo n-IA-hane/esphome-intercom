@@ -361,13 +361,13 @@ Expected route evidence:
 - endpoint-to-endpoint:
   `SIP TX INVITE <callee>@<registered-contact-host>:<port>`;
 - HA target:
-  `HA softphone state=ringing`;
+  `Browser phone state=ringing`;
 - no `SIP route requested` for registered endpoint calls to normal roster
   targets.
 
 ## SIP video matrix
 
-Enable video only on the HA softphone and use a standard SIP peer. Cover at
+Enable video only on the SIP account and use a standard SIP peer. Cover at
 least:
 
 - incoming audio-only call after video has been enabled;
@@ -388,7 +388,7 @@ least:
 - RTP/AVP compatibility plus RTP/AVPF compound RR/SDES and negotiated PLI/FIR
   recovery after attach;
 - exact-codec RTP and RTCP relay between two standard SIP legs;
-- direct trunk routing into a video-capable logical HA phone, plus explicit
+- direct trunk routing into a video-capable browser client, plus explicit
   Automation menus and missing-destination rejection without retained sessions
   or RTP reservations;
 - per-phone state isolation: the selected phone reaches `in_call`, unrelated
@@ -483,11 +483,11 @@ Exercise all public services with temporary data:
 
 Always restore:
 
-- HA softphone extension and group settings;
+- SIP account extension and group settings;
 - the original DND and Auto Answer settings;
 - manual phonebook contacts;
 - temporary SIP accounts removed;
-- no pending HA softphone call.
+- no pending SIP account call.
 
 ## Home Assistant logs
 
@@ -511,7 +511,7 @@ Useful filters:
 
 ```bash
 journalctl -u home-assistant.service --since "10 minutes ago" --no-pager |
-  grep -E "SIP RX INVITE|SIP TX INVITE|SIP TX 180|SIP route requested|SIP bridge registered|HA softphone state|registered user"
+  grep -E "SIP RX INVITE|SIP TX INVITE|SIP TX 180|SIP route requested|SIP bridge registered|Browser phone state|registered user"
 ```
 
 Run that command on a host using the documented systemd service layout. On
@@ -557,7 +557,7 @@ snapshot when the call state changes. Press **VoIP Diagnostics** during a call
 to read the current packet and queue counters. Set `audio_debug: true` for
 periodic samples during a debugging session.
 
-For HA-side runtime, inspect call events, softphone state events and
+For HA-side runtime, inspect call events, account state events and
 `sensor.voip_phonebook`.
 
 ## Audio debug
@@ -584,7 +584,7 @@ cache directory are not moved or deleted automatically.
 
 `debug_mode` controls detailed logs and metrics only. The separate
 `media_capture` option records up to 15
-seconds in each direction for a Home Assistant softphone WebSocket session and
+seconds in each direction for a browser client WebSocket session and
 up to 8 seconds for each leg of an RTP relay. The directory is created with
 mode `0700`, names are sanitized, and pruning keeps at most the newest 24 files
 and 64 MiB in total. Related WAV/JSON files are published and retained as one

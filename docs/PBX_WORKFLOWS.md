@@ -12,7 +12,7 @@ rules or mailbox. ESP hardware is optional.
 | Choose which line a phone uses | Phone card > Options > Call routing |
 | Send unanswered calls elsewhere | Choose a no-answer outcome; inherit or override the PBX duration |
 | Take messages when nobody answers | Create the phone's mailbox and no-answer rule; configure a voice for spoken menus |
-| Listen to your messages | Voicemail in the HA phone card, or dial `*97` |
+| Listen to your messages | Voicemail in the SIP account card, or dial `*97` |
 | Continue a conversation on another phone | Park it, then dial its assigned slot |
 | Hand an answered call to another person | Transfer from the card, or consult first from a compatible SIP handset |
 | Answer a different phone that is still ringing | Dial `pickup.<phone>` or `*8` followed by its extension |
@@ -128,7 +128,7 @@ Enabling the mailbox alone does not redirect unanswered calls: configure the
 no-answer rule separately. Disabling **Enable this phone's mailbox** permanently
 deletes that mailbox, its messages, PIN and settings. Re-enabling starts empty.
 
-On an HA softphone, **Voicemail** appears when messages exist. Open it to see the
+On a SIP account, **Voicemail** appears when messages exist. Open it to see the
 caller and date, select a message to listen, or use Delete for that message.
 The card uses the phone's ordinary call and DTMF controls. It does not replace
 an unrelated active call to perform a mailbox operation.
@@ -162,7 +162,7 @@ number is `700`; available slots start at `701`.
 
 Suppose you are talking on Kitchen and want to continue on Office:
 
-1. While on the call, press **Park** in the HA phone card. A SIP handset can
+1. While on the call, press **Park** in the SIP account card. A SIP handset can
    transfer the call to **700** instead. These are two ways to perform the same
    parking operation, not two consecutive steps.
 2. Note the assigned slot, for example **701**. Your phone is released while
@@ -192,7 +192,7 @@ handset's REFER/Replaces support. Busy-lamp subscriptions use standard SIP
 See [the user guide](USER_GUIDE.md#forward-or-transfer-a-call).
 
 To record an answered conversation, enable **Show recording controls** in the
-HA softphone card editor, then use **Record call** and **Stop recording**. Showing
+SIP account card editor, then use **Record call** and **Stop recording**. Showing
 the buttons does not start recording automatically. HA actions offer the same
 controls; hangup also finishes the file. Saved conversation recordings are
 separate from voicemail messages.

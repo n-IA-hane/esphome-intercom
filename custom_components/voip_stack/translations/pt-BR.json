@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "VoIP Stack",
-        "description": "Softphone SIP e ponte/roteador SIP para telefones VoIP ESPHome. O Home Assistant escuta SIP em UDP e TCP automaticamente.",
+        "description": "Endpoint SIP, ponte/roteador e registrador local para telefones VoIP ESPHome. O Home Assistant recebe sinalização SIP por UDP e TCP automaticamente.",
         "data": {
           "sip_port": "Porta SIP",
           "rtp_port": "Porta RTP",
@@ -12,7 +12,7 @@
           "assist_endpoint_enabled": "Incluir assistente de voz",
           "debug_mode": "Diagnóstico detalhado de SIP e mídia",
           "media_capture": "Gravar áudio privado das chamadas para diagnóstico",
-          "experimental_sip_video": "Ativar vídeo SIP para o softphone do Home Assistant",
+          "experimental_sip_video": "Ativar vídeo SIP para clientes no navegador",
           "sip_registrar_enabled": "Ativar contas SIP locais",
           "trunk_enabled": "Ativar tronco SIP opcional",
           "default_ringing_timeout": "Tempo padrão de toque",
@@ -25,7 +25,7 @@
           "assist_intents": "Registra handlers opcionais do Assist para ligar, desligar, atender e recusar chamadas (\"Ei Jarvis, ligue para Cozinha\"). Os nomes falados são resolvidos dinamicamente na agenda telefônica VoIP atual.",
           "assist_endpoint_enabled": "Adiciona uma extensão SIP atendida diretamente por uma pipeline do Home Assistant Assist. Não é necessária outra integração VoIP nem outro listener SIP.",
           "debug_mode": "Adiciona detalhes sobre SIP, RTP e mídia. Para acompanhar o roteamento de chamadas, ative o registro de depuração na página da integração VoIP Stack.",
-          "media_capture": "Grava explicitamente o áudio privado das chamadas: até 15 segundos por direção do softphone do Home Assistant e 8 segundos por perna de retransmissão, armazenados como WAV/JSON em Mídia > Mídia local > voip_stack > debug (ou no primeiro diretório de mídia configurado; modo 0700) e limitados a 24 arquivos / 64 MiB. Mantenha desativado, exceto durante a coleta de uma captura de diagnóstico.",
+          "media_capture": "Grava explicitamente o áudio privado das chamadas: até 15 segundos por direção do cliente no navegador e 8 segundos por perna de retransmissão, armazenados como WAV/JSON em Mídia > Mídia local > voip_stack > debug (ou no primeiro diretório de mídia configurado; modo 0700) e limitados a 24 arquivos / 64 MiB. Mantenha desativado, exceto durante a coleta de uma captura de diagnóstico.",
           "experimental_sip_video": "Permite vídeo opcional para dispositivos e rotas compatíveis. H.264, VP8 e JPEG no navegador exigem um contexto seguro e um navegador compatível. No ESP, o suporte depende do dispositivo e do perfil de codec configurados: perfis S3 com tela compatíveis recebem JPEG; perfis P4 podem usar JPEG ou H.264. Perfis somente de áudio ou somente de câmera mantêm seus respectivos limites.",
           "sip_registrar_enabled": "Aceita REGISTER de endpoints SIP locais, como telefones VoIP, Zoiper, Linphone ou baresip, usando contas gerenciadas pelos serviços do VoIP Stack.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
@@ -87,8 +87,8 @@
           "video_camera_send_enabled": "Permitir transmissão da câmera do navegador"
         },
         "data_description": {
-          "video_transcoding_enabled": "Permite que o VoIP Stack use o binário FFmpeg do Home Assistant quando duas pernas de vídeo negociadas não compartilham um codec direto. H.264, VP8 e JPEG diretos continuam preferidos. O fallback limitado pode converter vídeo legado para o softphone do Home Assistant e H.264 ou JPEG entre pernas SIP pertencentes ao Home Assistant. O envio JPEG do navegador também pode usar um normalizador RFC 2435 limitado. Em caso de falha, o áudio compatível permanece ativo.",
-          "video_camera_send_enabled": "Exibe a opção Enviar câmera no card. Cada telefone lógico do Home Assistant mantém sua própria escolha; a permissão da câmera continua sendo local de cada navegador. Receber vídeo nunca exige acesso à câmera."
+          "video_transcoding_enabled": "Permite que o VoIP Stack use o binário FFmpeg do Home Assistant quando duas pernas de vídeo negociadas não compartilham um codec direto. H.264, VP8 e JPEG diretos continuam preferidos. O fallback limitado pode converter vídeo legado para clientes no navegador e H.264 ou JPEG entre pernas SIP pertencentes ao Home Assistant. O envio JPEG do navegador também pode usar um normalizador RFC 2435 limitado. Em caso de falha, o áudio compatível permanece ativo.",
+          "video_camera_send_enabled": "Exibe a opção Enviar câmera nos clientes no navegador. Cada cliente mantém sua própria escolha e permissão de acesso à câmera. Receber vídeo não exige acesso à câmera."
         }
       },
       "assist": {
@@ -392,7 +392,7 @@
           "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
           "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
           "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
-          "physical_bindings": "Selecione os telefones físicos vinculados a esta conta. Os navegadores do Home Assistant também podem usar a mesma conta."
+          "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
         },
         "sections": {
           "routing": {
@@ -459,7 +459,7 @@
               "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
               "dnd": "Impedir que esta conta toque ao receber chamadas.",
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
-              "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
+              "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
               "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
             }
           }
@@ -573,7 +573,7 @@
       "step": {
         "user": {
           "title": "Adicionar conta SIP",
-          "description": "Crie outro softphone de navegador do Home Assistant ou uma conta SIP padrão. Todos os telefones compartilham o mesmo listener SIP e o mesmo conjunto de portas RTP.",
+          "description": "Crie uma conta SIP que possa ser compartilhada entre clientes no navegador e telefones SIP físicos.",
           "data": {
             "kind": "Tipo de telefone"
           }
@@ -593,7 +593,7 @@
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
-            "physical_bindings": "Selecione os telefones físicos vinculados a esta conta. Os navegadores do Home Assistant também podem usar a mesma conta."
+            "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
           },
           "sections": {
             "routing": {
@@ -660,7 +660,7 @@
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
-                "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
+                "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -680,7 +680,7 @@
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
-            "physical_bindings": "Selecione os telefones físicos vinculados a esta conta. Os navegadores do Home Assistant também podem usar a mesma conta."
+            "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
           },
           "sections": {
             "routing": {
@@ -747,7 +747,7 @@
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
-                "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
+                "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -1246,7 +1246,7 @@
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
-            "physical_bindings": "Selecione os telefones físicos vinculados a esta conta. Os navegadores do Home Assistant também podem usar a mesma conta."
+            "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
           },
           "sections": {
             "routing": {
@@ -1313,7 +1313,7 @@
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
-                "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
+                "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -1700,7 +1700,7 @@
           },
           "retire_legacy_sensor": {
             "title": "Mantenha o sensor da conta e remova o sensor antigo",
-            "description": "Telefone: {phone}\nSensor antigo a remover: {legacy_entity}\nSensor da conta a manter: {current_entity}\n\nO telefone anterior do Home Assistant usava um único sensor compartilhado de estado da chamada. No modelo atual, cada conta SIP tem seu próprio sensor, mesmo quando um cartão e clientes SIP compartilham a conta. Os dois sensores exibidos pertencem à mesma conta existente; não é necessário criar outra conta.\n\n1. Substitua o sensor antigo pelo sensor da conta nas automações, nos scripts e nos painéis.\n2. Confirme abaixo para remover apenas o sensor antigo e tentar a atualização novamente. O sensor da conta, o dispositivo, a conta e as credenciais SIP serão preservados.\n\nCancele para manter ambos os sensores inalterados. Se a nova tentativa falhar, revise os outros Repairs; não exclua a conta nem o sensor mantido.",
+            "description": "Telefone: {phone}\nSensor antigo a remover: {legacy_entity}\nSensor da conta a manter: {current_entity}\n\nA integração anterior usava um único sensor compartilhado de estado da chamada. No modelo atual, cada conta SIP tem seu próprio sensor, mesmo quando um cartão e clientes SIP compartilham a conta. Os dois sensores exibidos pertencem à mesma conta existente; não é necessário criar outra conta.\n\n1. Substitua o sensor antigo pelo sensor da conta nas automações, nos scripts e nos painéis.\n2. Confirme abaixo para remover apenas o sensor antigo e tentar a atualização novamente. O sensor da conta, o dispositivo, a conta e as credenciais SIP serão preservados.\n\nCancele para manter ambos os sensores inalterados. Se a nova tentativa falhar, revise os outros Repairs; não exclua a conta nem o sensor mantido.",
             "data": {
               "confirm_retirement": "Atualizei as referências do sensor antigo e quero remover somente esse sensor"
             }
@@ -1927,7 +1927,7 @@
     },
     "trunk_dtmf_retired_ha": {
       "title": "Verifique as chamadas recebidas em {trunk}",
-      "description": "A antiga espera silenciosa por teclas no tronco \"{trunk}\" foi removida. As chamadas recebidas agora são encaminhadas imediatamente. Um ramal chamado reconhecido segue sua rota normal.\n\nSe o número chamado não for reconhecido, o comportamento padrão existente o encaminha ao telefone do Home Assistant. A configuração salva não fornece um nome de telefone para este aviso. Verifique o destino desejado antes de usar o tronco.\n\nAbra Configurações → Dispositivos e serviços → VoIP Stack, selecione o tronco \"{trunk}\" e edite seu destino de entrada.\n\nPara um menu de voz com seleção por teclas, escolha um contato de Automação como destino. Configure a automação para atender, reproduzir a mensagem e encaminhar a chamada ou executar a ação desejada. O exemplo vinculado mostra a sequência. Os eventos de teclas durante a chamada continuam disponíveis.\n\nIgnorar este aviso de migração não altera a rota."
+      "description": "A antiga espera silenciosa por teclas no tronco \"{trunk}\" foi removida. As chamadas recebidas agora são encaminhadas imediatamente. Um ramal chamado reconhecido segue sua rota normal.\n\nSe o número chamado não for reconhecido, o encaminhamento padrão existente será mantido. A configuração salva não fornece um nome de telefone para este aviso. Verifique o destino desejado antes de usar o tronco.\n\nAbra Configurações → Dispositivos e serviços → VoIP Stack, selecione o tronco \"{trunk}\" e edite seu destino de entrada.\n\nPara um menu de voz com seleção por teclas, escolha um contato de Automação como destino. Configure a automação para atender, reproduzir a mensagem e encaminhar a chamada ou executar a ação desejada. O exemplo vinculado mostra a sequência. Os eventos de teclas durante a chamada continuam disponíveis.\n\nIgnorar este aviso de migração não altera a rota."
     },
     "trunk_migration_source_conflict": {
       "title": "Resolver origens de tronco sobrepostas",
@@ -1987,7 +1987,7 @@
       "message": "A chamada {call_id} está no estado {state}, não na fase {phase}."
     },
     "call_phone_owner_missing": {
-      "message": "A chamada {call_id} não possui um telefone proprietário no Home Assistant."
+      "message": "A chamada {call_id} não tem um cliente no navegador responsável por ela."
     },
     "call_sequence_mismatch": {
       "message": "A sequência da chamada {call_id} é {actual}, mas era esperado {expected}."
@@ -2008,7 +2008,7 @@
       "message": "O destino {destination} não é um destino encaminhável do plano de discagem SIP."
     },
     "destination_not_ha_phone": {
-      "message": "O destino {destination} não é um telefone do Home Assistant configurado."
+      "message": "O destino {destination} não é uma conta SIP configurada com acesso pelo navegador."
     },
     "destination_not_ready": {
       "message": "O destino {destination} ainda não está disponível."
@@ -2035,7 +2035,7 @@
       "message": "{phone} está desativado."
     },
     "phone_self_target": {
-      "message": "Um telefone do Home Assistant não pode usar a si próprio como destino da chamada."
+      "message": "Uma conta SIP não pode ligar para si mesma."
     },
     "ring_group_phone_already_declined": {
       "message": "Este telefone já recusou a chamada do grupo de toque."
@@ -2071,7 +2071,7 @@
       "message": "{phone} não expõe uma rota de controle de chamadas do ESPHome."
     },
     "phone_not_browser": {
-      "message": "O dispositivo selecionado não é um telefone de navegador do Home Assistant."
+      "message": "O dispositivo selecionado não oferece suporte a clientes no navegador."
     },
     "phone_not_integration_owned": {
       "message": "O dispositivo selecionado não é um telefone gerenciado pelo VoIP Stack."
@@ -2092,7 +2092,7 @@
       "message": "O destino da transferência é inválido ou ambíguo."
     },
     "unknown_phone_device": {
-      "message": "O dispositivo de telefone do Home Assistant selecionado é desconhecido."
+      "message": "A conta SIP selecionada é desconhecida."
     },
     "external_calls_disabled": {
       "message": "As chamadas externas estão desativadas para este telefone."
@@ -2126,9 +2126,6 @@
       }
     },
     "sensor": {
-      "voip_stack_ha_softphone_call_state": {
-        "name": "Estado da chamada VoIP Stack"
-      },
       "phone_endpoint_call_state": {
         "name": "Estado da chamada",
         "state": {
@@ -2254,11 +2251,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2320,11 +2317,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2394,11 +2391,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2464,11 +2461,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2538,11 +2535,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2612,11 +2609,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2682,11 +2679,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -2763,11 +2760,11 @@
         },
         "caller_account": {
           "name": "Caller account",
-          "description": "Select the logical SIP account that originates the call."
+          "description": "Selecione a conta SIP que inicia a chamada."
         },
         "destination_account": {
           "name": "Receiving account",
-          "description": "Select the logical SIP account receiving the call."
+          "description": "Selecione a conta SIP que recebe a chamada."
         },
         "caller_number": {
           "name": "Caller telephone number",
@@ -3145,7 +3142,7 @@
         },
         "accept_video": {
           "name": "Aceitar vídeo",
-          "description": "Aceita o vídeo oferecido em um telefone do navegador. Desative para atender somente com áudio, independentemente da preferência da câmera local."
+          "description": "Aceita o vídeo oferecido em um cliente no navegador. Desative para atender somente com áudio, independentemente da preferência da câmera local."
         }
       },
       "sections": {
@@ -3214,7 +3211,7 @@
         },
         "trunk_id": {
           "name": "Tronco SIP de saída",
-          "description": "Linha opcional para um telefone Home Assistant ou anúncio no backend. Sem seleção, usa a preferência do telefone ou o tronco padrão. Não muda automaticamente para outra linha."
+          "description": "Linha opcional para uma conta SIP ou um anúncio. Sem seleção, usa a preferência da conta ou o tronco padrão. Não muda automaticamente para outra linha."
         },
         "answer_timeout": {
           "name": "Aguardar atendimento",
@@ -3635,7 +3632,7 @@
       "fields": {
         "device_id": {
           "name": "Telefone",
-          "description": "Telefone do navegador, conta SIP registrada ou telefone ESPHome descoberto a configurar."
+          "description": "Selecione a conta SIP ou o telefone físico a configurar."
         },
         "allowed": {
           "name": "Permitir chamadas externas",
@@ -3645,11 +3642,11 @@
     },
     "set_dnd": {
       "name": "Definir não perturbe",
-      "description": "Ativa ou desativa não perturbe em um telefone Home Assistant.",
+      "description": "Ativa ou desativa Não perturbe para uma conta SIP.",
       "fields": {
         "device_id": {
           "name": "Telefone",
-          "description": "Telefone Home Assistant opcional. Sem seleção, usa o telefone preferido ou o único compatível."
+          "description": "Conta SIP opcional. Sem seleção, usa a conta preferida ou a única compatível."
         },
         "dnd": {
           "name": "Não perturbe"
@@ -3658,11 +3655,11 @@
     },
     "set_auto_answer": {
       "name": "Definir atendimento automático",
-      "description": "Ativa ou desativa o atendimento automático em um telefone Home Assistant.",
+      "description": "Ativa ou desativa o atendimento automático nos clientes no navegador para uma conta SIP.",
       "fields": {
         "device_id": {
           "name": "Telefone",
-          "description": "Telefone Home Assistant opcional. Sem seleção, usa o telefone preferido ou o único compatível."
+          "description": "Conta SIP opcional. Sem seleção, usa a conta preferida ou a única compatível."
         },
         "auto_answer": {
           "name": "Atendimento automático"
@@ -3675,7 +3672,7 @@
       "fields": {
         "device_id": {
           "name": "Telefone",
-          "description": "Telefone Home Assistant opcional. Sem seleção, usa o telefone preferido ou o único compatível."
+          "description": "Conta SIP opcional. Sem seleção, usa a conta preferida ou a única compatível."
         },
         "send_video": {
           "name": "Enviar vídeo"
@@ -3698,7 +3695,7 @@
     },
     "set_phone_settings": {
       "name": "Configurar roteamento do telefone",
-      "description": "Define padrões persistentes para chamadas futuras a um telefone do navegador, SIP ou ESPHome. Campos omitidos permanecem inalterados; um destino vazio desativa a regra. Comandos explícitos de roteamento nas automações têm prioridade.",
+      "description": "Define padrões persistentes para chamadas futuras a uma conta SIP ou telefone físico. Campos omitidos permanecem inalterados; um destino vazio desativa a regra. Comandos explícitos de roteamento nas automações têm prioridade.",
       "fields": {
         "device_id": {
           "name": "Telefone"
@@ -3745,11 +3742,11 @@
       "fields": {
         "device_id": {
           "name": "Telefone",
-          "description": "Telefone Home Assistant opcional. Sem seleção, usa o telefone preferido ou o único compatível."
+          "description": "Conta SIP opcional. Sem seleção, usa a conta preferida ou a única compatível."
         },
         "extension": {
           "name": "Ramal",
-          "description": "Número de ramal opcional publicado pelo endpoint do telefone Home Assistant."
+          "description": "Número de ramal opcional publicado para a conta SIP."
         },
         "ring_group": {
           "name": "Grupos de toque",
@@ -3757,15 +3754,15 @@
         },
         "conference_group": {
           "name": "Grupo de conferência",
-          "description": "Participação opcional em salas de conferência para o telefone Home Assistant. Use uma lista separada por vírgulas para vários grupos."
+          "description": "Participação opcional da conta SIP em grupos de conferência. Separe vários grupos por vírgulas."
         },
         "conference_ring": {
           "name": "Tocar na conferência",
-          "description": "Faz o telefone Home Assistant tocar quando outro participante inicia ou entra no grupo de conferência selecionado."
+          "description": "Faz esta conta SIP tocar quando outro participante inicia ou entra em um dos grupos de conferência selecionados."
         },
         "auto_answer": {
           "name": "Atendimento automático",
-          "description": "Atende automaticamente chamadas recebidas neste telefone lógico quando um navegador conectado tem permissão para usar o microfone."
+          "description": "Atende automaticamente chamadas recebidas por esta conta SIP quando um cliente conectado no navegador tem permissão para usar o microfone."
         },
         "call_id": {
           "name": "ID da chamada",

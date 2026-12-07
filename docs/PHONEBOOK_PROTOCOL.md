@@ -169,8 +169,8 @@ VoIP-only YAMLs, which preserves automatic HA enrollment and adds another line.
 ![Shared phonebook and endpoint resolution](images/phonebook-endpoint.png)
 
 HA owns the central directory and its `sensor.voip_phonebook` projection. It
-contains managed ESP identities, logical HA phones, configured local SIP
-accounts, manual contacts, callable services, groups and configured external
+contains managed ESP identities, SIP accounts, manual contacts, callable
+services, groups and configured external
 targets. A saved identity does not require an active Contact binding. Routing
 still checks the destination's actual availability and call policy.
 
@@ -244,9 +244,9 @@ Group membership uses the same roster metadata for every endpoint type:
   dialogs are cancelled.
 - Group names must not collide with device or contact names. If the same name
   is declared as both ring and conference, conference wins.
-- The Lovelace card consumes the same roster-derived softphone targets as ESP
+- The Lovelace card consumes the same roster-derived SIP account targets as ESP
   devices. It must not implement independent routing filters or group policy.
-  The active browser owns HA softphone media; other cards mirror state only.
+  The active browser owns browser client media; other cards mirror state only.
 
 Central roster services:
 
@@ -326,7 +326,7 @@ ESP-origin calls:
 
 HA-router calls:
 
-- local HA target rings the HA softphone;
+- local HA target rings the SIP account;
 - ESP targets forward to their SIP URI/host;
 - local SIP endpoints forward to their registered Contact while registered;
 - phone/external numbers use the selected available trunk; registered trunks

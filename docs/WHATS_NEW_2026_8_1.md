@@ -19,7 +19,7 @@ action or produce browser-specific errors for an ESP phone.
 `endpoint_id` remains an internal runtime identity for sessions, media and
 snapshots. New card configurations persist only `device_id`.
 
-## Ordinary and preferred Home Assistant phones
+## Ordinary and preferred browser clients
 
 The phone created during first setup is now an ordinary logical phone. Its
 default name still comes from the Home Assistant location name, such as

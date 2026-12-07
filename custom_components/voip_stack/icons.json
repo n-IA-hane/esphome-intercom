@@ -25,9 +25,6 @@
     }
   },
   "services": {
-    "purge_devices": {
-      "service": "mdi:phone-remove"
-    },
     "answer": {
       "service": "mdi:phone-in-talk",
       "sections": {

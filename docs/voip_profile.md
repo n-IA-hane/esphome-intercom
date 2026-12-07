@@ -100,13 +100,14 @@ header. UDP requests larger than the RFC 3428 safe-path limit are rejected with
 
 Presence is a bounded local PBX profile. A registered account may publish only
 its own `presence` event package and may subscribe to local phones, including
-logical HA phones, by username or extension. Publications use `SIP-ETag` and
+SIP accounts, by username or extension. Publications use `SIP-ETag` and
 `SIP-If-Match`. An available phone's active publication supplies the PIDF
 document; an unavailable phone is reported as closed without deleting or
 changing its publication lease. Without a publication, the PBX derives basic
 availability from the monitored phone's canonical state.
-Subscribers receive initial and changed-state PIDF `NOTIFY` requests. A logical
-HA phone remains available without an open card. Call activity is reported
+Subscribers receive initial and changed-state PIDF `NOTIFY` requests. A SIP
+account remains available without an open card when it has a valid SIP
+registration, another live HA document or an enabled popup receiving association. Call activity is reported
 separately through `Event: dialog`. Publication and subscription timers are
 cancelled when the PBX runtime stops.
 
@@ -162,7 +163,7 @@ SIP signaling transports:
 
 RTP audio remains UDP in the current profile, even when SIP signaling is TCP.
 
-The HA softphone has an optional SIP video extension to this profile.
+The browser client path has an optional SIP video extension to this profile.
 It does not change the ESP media contract and is disabled by default. When
 enabled, standard SIP endpoints may negotiate direct H.264, VP8 or JPEG over
 RTP/AVP, or RTP/AVPF when the remote offer selects feedback. A separate
@@ -242,10 +243,10 @@ SIP events are the source of truth for VoIP phone state.
 
 Cards render the state of their owner only:
 
-- HA softphone card mirrors the HA softphone.
+- SIP account card mirrors the SIP account.
 - ESP mirror card mirrors one ESP.
 
-HA trunk registration status is observability data on the HA softphone snapshot;
+HA trunk registration status is observability data on the account state snapshot;
 it is not an ESP phone state.
 
 Dialog BLF leases keep a 60-second maximum until changed explicitly in

@@ -9,7 +9,7 @@ sections:
   - type: grid
     cards:
       - type: custom:voip-stack-card
-        mode: ha_softphone
+        mode: sip_account
         device_id: <ha_phone_device_id>
       - type: custom:voip-stack-card
         mode: phonebook

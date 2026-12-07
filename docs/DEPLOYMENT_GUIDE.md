@@ -254,8 +254,8 @@ The release asset `voip_stack.zip` is a flat HACS integration archive. Extract
 it into `/config/custom_components/voip_stack/` and verify that
 `manifest.json` is directly inside that directory before restarting HA.
 
-Configure `voip_stack` with reachable SIP/RTP ports. HA is always the local
-softphone and router/B2BUA. There is no separate "HA PBX" mode.
+Configure `voip_stack` with reachable SIP/RTP ports. HA provides the local
+SIP accounts, browser media adapters and router/B2BUA. There is no separate "HA PBX" mode.
 
 If HA is behind NAT, VPN, LXC, Docker, or multiple subnets, set the integration
 advertise host so ESPs and softphones see a reachable SIP Contact/SDP address.
@@ -289,8 +289,8 @@ policies.
     <td><img src="images/card-configuration.png" alt="Bind the card to a phone Device"/></td>
   </tr>
   <tr>
-    <td><img src="images/phone-cards/softphone-idle.png" alt="Home Assistant softphone card"/></td>
-    <td><img src="images/phone-cards/softphone-options.png" alt="Home Assistant softphone options"/></td>
+    <td><img src="images/phone-cards/softphone-idle.png" alt="SIP account card"/></td>
+    <td><img src="images/phone-cards/softphone-options.png" alt="Browser client options"/></td>
   </tr>
 </table>
 
@@ -403,7 +403,7 @@ VoIP-only profiles use Opus. See [ESP audio codecs](ESP_AUDIO_CODECS.md)
 for supported combinations and a G.722 configuration example. Unsupported codecs or oversized formats
 receive a SIP failure such as `488 Not Acceptable Here`.
 
-HA can bridge and resample between supported formats. Trunk/softphone legs may
+HA can bridge and resample between supported formats. Trunk and browser client legs may
 negotiate Opus, G.722, PCMA or PCMU when the HA runtime provides the required
 codec in both directions; optional codecs are not advertised when unavailable.
 HA negotiates G.722 with a compatible ESP or standard SIP phone when both

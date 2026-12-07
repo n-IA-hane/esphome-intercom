@@ -26,7 +26,7 @@ LDAP/SIP services. They do not come from a new media engine or public sensor.
 
 ### Updating an existing ESPHome phone
 
-Update VoIP Stack in Home Assistant. Existing Home Assistant softphones keep
+Update VoIP Stack in Home Assistant. Existing browser phone records keep
 their dashboard cards and extensions through this update.
 
 For an ESP running older firmware, rebuild and upload its current board profile

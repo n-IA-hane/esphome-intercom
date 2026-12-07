@@ -1,6 +1,6 @@
 # SIP video
 
-VoIP Stack can optionally turn the Home Assistant softphone card into a SIP
+VoIP Stack can optionally turn the SIP account card into a SIP
 video phone for standard SIP phones, softphones and door stations. SIP video
 is available to compatible endpoints. ESPHome profiles remain audio-only unless
 a video source or sink is configured. A supported ESP32-S3 camera can transmit
@@ -10,18 +10,17 @@ ESP32-S3 does not decode H.264. P4 profiles select JPEG or H.264 transmit and
 receive paths without replacing their audio contract.
 
 Video is disabled by default and does not alter an audio-only installation.
-Open the VoIP Stack integration, choose **Reconfigure**, then enable
-**SIP video for the Home Assistant softphone**. A second step
+Open the VoIP Stack integration, choose **Reconfigure**, then select
+**Enable SIP video for browser clients**. A second step
 offers two independent capabilities:
 
 - **Enable video transcoding** lets VoIP Stack use the FFmpeg binary already
   available to Home Assistant when two negotiated video legs have no direct
-  codec match. This covers legacy receive codecs for the HA softphone and
+  codec match. This covers legacy receive codecs for browser clients and
   H.264/VP8/JPEG conversion between HA-owned SIP legs.
 - **Allow browser camera transmission** exposes a **Send Camera** control in
-  the card. The logical Home Assistant phone stores that choice in its config
-  subentry and exposes it as a native switch; each attached browser still asks
-  for its own camera permission. Receiving video never requires camera access.
+  the card. Each browser client keeps its own choice and camera
+  permission; it is not an account default or a physical phone setting. Receiving video never requires camera access.
 
 If video setup, decoding, camera permission or transcoding fails, the SIP
 dialog and browser audio remain active whenever audio negotiation succeeded.
@@ -112,7 +111,7 @@ and produce JPEG at the configured dimensions. Keep its board-specific pins.
 The device's VoIP endpoint sensor should advertise `video=jpeg`; a camera
 entity alone is not an advertised SIP video capability.
 
-For a direct call from the HA phone to the S3, enable SIP video in HA and use
+For a direct call from a browser client to the S3, enable SIP video in HA and use
 an HA integration version that negotiates reception independently from
 **Send Camera**. Stable `2026.10.1` still ties the outgoing video offer to that
 switch; 2026.11.0 removes that dependency. Updating only the
@@ -121,7 +120,7 @@ ESP external component does not update the HA integration.
 With the browser camera off, HA offers JPEG as `recvonly`. A camera-only S3
 can answer `sendonly`, keeping audio bidirectional. No server video transcoding
 is needed for this matching JPEG path. Conference rooms remain audio-only;
-calling a conference is not equivalent to calling one HA phone directly.
+calling a conference is not equivalent to calling one browser client directly.
 
 [Community testing](https://github.com/n-IA-hane/esphome-voip-stack/pull/6#issuecomment-6122628313)
 confirmed S3-originated video, immediate redial and preservation of a
@@ -230,7 +229,7 @@ P4 decoder codecs. P4 remains limited to its selected JPEG or H.264 profile.
 
 The HA profile supports:
 
-- incoming and outgoing calls owned by the Home Assistant softphone;
+- incoming and outgoing calls using browser client media;
 - `sendrecv`, `sendonly`, `recvonly` and `inactive` SDP directions;
 - one negotiated video stream, using the first accepted `m=video` section;
 - H.264 single NAL units, STAP-A and FU-A;
@@ -257,7 +256,7 @@ the other path.
 
 ## Direct, trunk and PBX calls
 
-SIP video is not limited to LAN or VPN SIP URIs. The HA softphone
+SIP video is not limited to LAN or VPN SIP URIs. The browser client
 offers and accepts the same video profile when a call uses a configured SIP
 trunk or a video-capable PBX. An authenticated `401` or `407` retry preserves
 the complete audio/video SDP offer, including media direction and codec
@@ -359,9 +358,9 @@ audio-reactive decoration is separate from whether that action works and is
 not a measurement of audible playback.
 
 Camera transmission has two gates. The integration-level option must first be
-enabled, then **Send Camera** must be enabled on that logical HA phone. The
-preference survives cache clearing and is shared by every card bound to the
-same phone; camera permission remains local to the browser that owns media.
+enabled, then **Send Camera** must be enabled in the browser client that will
+transmit. Each client keeps its own choice and camera permission; another
+client of the same account has its own camera controls.
 Permission denial stops only the outgoing camera track. Incoming video, audio
 and call controls continue independently. The page/window owns browser media
 and shares it across its cards, Dashboard and popup. Changing views does not

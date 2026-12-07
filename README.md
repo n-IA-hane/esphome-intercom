@@ -176,7 +176,7 @@ The optional popup presents an existing SIP account over other HA views.
 
 | View | What it is for |
 | --- | --- |
-| Compact card, `ha_softphone` | Talk from a browser, tablet or Companion app using an existing SIP account. |
+| Compact card, `sip_account` | Talk from a browser, tablet or Companion app using an existing SIP account. |
 | Compact card, `esp_mirror` | Call, answer, hang up and select contacts on a physical ESP phone. |
 | Compact card, `phonebook` | Browse shared contacts without adding another phone. |
 | VoIP Dashboard | See extension activity, contacts and call controls for the selected SIP account or ESP phone. |
@@ -186,6 +186,7 @@ The compact-card screenshots use the Frosted Glass Dark theme with demo
 contacts and illustrative call states. The [card guide](docs/USER_GUIDE.md#choose-a-card-view)
 covers configuration and controls.
 
+<!-- Legacy bookmark for earlier documentation URLs. -->
 <a id="a-home-assistant-softphone"></a>
 
 ### Use a SIP account from Home Assistant
@@ -296,8 +297,8 @@ explains how to put the shared directory on a compatible desk phone.
 
 ![Shared contacts, phone identities and call routing](docs/images/phonebook-endpoint.png)
 
-Maintain one directory for HA phones, managed ESP endpoints, registered SIP
-accounts, contacts and callable services. Use recognizable names and extensions
+Maintain one directory for SIP accounts, managed ESP endpoints, registered SIP
+clients, contacts and callable services. Use recognizable names and extensions
 on every phone. Managed ESP profiles receive their shared contacts through
 LDAP; compatible SIP handsets can use the same directory.
 
@@ -489,7 +490,7 @@ satellite's normal assistant.
 
 An **Automation contact** can also place a backend audio call to a reachable
 ESP/SIP phone or external number through a selected trunk: wait for answer,
-play TTS or HA Media, then hang up. Notifications can open the intended HA phone
+play TTS or HA Media, then hang up. Notifications can open the intended browser client
 and answer the identified call, or decline it with an explicit action.
 
 Start with the [automation cookbook](docs/AUTOMATION_DIALPLAN.md),

@@ -1,7 +1,7 @@
 # Voicemail
 
-A mailbox belongs to a phone, not to a dashboard card. SIP phones and the HA
-softphone call the same voicemail application. The card displays message
+A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser clients
+call the same voicemail application. The card displays message
 metadata; listening and deleting use the ordinary call and keypad commands.
 
 ## Configure the mailbox and menu voice
@@ -64,7 +64,7 @@ automation takes precedence over the phone's configured fallback.
 
 Configure a SIP handset's voicemail button to dial `*97`. This opens that
 identified phone's own mailbox without a PIN. The same number works from the
-HA softphone keypad. `mailbox` is an equivalent named destination.
+SIP account keypad. `mailbox` is an equivalent named destination.
 
 To access another mailbox, dial `*98` and enter its extension, or call
 `mailbox.<phone>` directly. That mailbox must have a configured PIN. No PIN
@@ -86,7 +86,7 @@ message 1, selecting 1 does not silently play or delete the next message.
 Caller numbers are announced digit by digit, including leading zeroes. A named
 caller is announced by name; the stored caller identity remains unchanged.
 
-The HA softphone card shows **Voicemail** when messages exist. Each row shows
+The SIP account card shows **Voicemail** when messages exist. Each row shows
 the caller and date. Selecting a row calls `*97` and selects that message.
 **Delete** uses the same call, waits for confirmation, then hangs up while
 keeping the list open. It refuses to replace an unrelated active call.

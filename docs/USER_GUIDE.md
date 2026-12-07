@@ -49,7 +49,7 @@ comes from the Home Assistant location name, for example `Casa`. Save a card
 associated with this account and keep that HA page open, register a SIP client,
 or enable call popups once on the receiving device. The enabled popup association
 keeps the account callable when its app or dashboard is closed. Another card or handset on that account does not create another
-extension. Stable **2026.11.0** creates a Home Assistant softphone instead; use
+extension. Stable **2026.11.0** creates a legacy browser phone instead; use
 the stable card labels below when selecting it.
 
 ## Add the dashboard phone
@@ -93,7 +93,7 @@ visual editor. The compact `custom:voip-stack-card` has three modes:
 
 | Mode | Select | Media owner |
 | --- | --- | --- |
-| `ha_softphone` | An existing SIP account | The answering browser or Companion session |
+| `sip_account` | An existing SIP account | The answering browser or Companion session |
 | `esp_mirror` | An existing physical ESPHome phone | The ESP phone |
 | `phonebook` | Shared directory, without another phone | No separate media session |
 
@@ -142,8 +142,9 @@ call observes the account without acquiring that call's media. Automatic answer
 runs in the document runtime even when no card is mounted.
 
 After editing a YAML dashboard, use **Reload card associations** to reread its
-saved configuration. Existing saved `ha_softphone`, `card_mode` and `device_id`
-values remain valid. See [account/document presence](ACCOUNTS_AND_CLIENTS.md#availability-and-live-documents)
+saved configuration. On upgrade from 2026.11, legacy `ha_softphone` mode is
+read automatically and normalized to `sip_account`; existing `card_mode` and
+`device_id` references remain valid. No manual YAML change is required. See [account/document presence](ACCOUNTS_AND_CLIENTS.md#availability-and-live-documents)
 for lease parameters and migration details.
 
 ### Receive calls over other Home Assistant views
@@ -155,14 +156,14 @@ creating another card type or another phone to provision.
 1. Open the intended phone under **Settings > Devices & services > VoIP Stack**
    and choose **Visit** on its Device page. Alternatively, open the phone
    card's **Options > Call popups**.
-2. Select the existing **Home Assistant phone**.
+2. Select the existing **SIP account**.
 3. Enable **Receive call popups on this device** and choose **Save**.
 4. Allow microphone access and enable browser audio when prompted. Allow
    camera access only if you want to transmit video.
 
 <table>
   <tr>
-    <td width="50%"><img src="images/voip-popup-settings.png" alt="Enable call popups for an existing Home Assistant phone"/></td>
+    <td width="50%"><img src="images/voip-popup-settings.png" alt="Enable call popups for an existing SIP account"/></td>
     <td width="50%"><img src="images/voip-popup-ringing.png" alt="Incoming call displayed over another Home Assistant view"/></td>
   </tr>
 </table>
@@ -267,7 +268,7 @@ control changes the operator state separately from membership. See
 The operator-state selectors also work when an ESP mirror is the only phone
 card on that page. In ESP mirror mode these controls operate the selected
 ESP's existing queue membership, and audio remains on that physical device.
-For an HA phone, **Send Camera** controls the camera of that card or popup.
+For a browser client, **Send Camera** controls the camera of that card or popup.
 In ESP mirror mode it uses the physical phone's native camera control.
 Receiving video remains independent. For example, a dashboard phone with Send
 Camera off can call a Companion phone and receive its camera when that phone
@@ -483,9 +484,9 @@ no preferred phone is configured but exactly one compatible phone exists, that
 phone is used. Otherwise the action asks for a phone selection instead of
 guessing.
 
-Choose the preferred phone from **Settings > Devices & services > VoIP Stack >
-Configure > Home Assistant phones**. Removing or renaming the original `Casa`
-phone is allowed after another preferred phone has been selected.
+For new cards, select the SIP account explicitly in the visual card editor.
+Existing preferred-phone references are retained on upgrade; `Casa` is an
+ordinary account name, not a required global identity.
 
 ## Add an ESPHome phone
 
@@ -556,8 +557,8 @@ The public actions are:
 | `voip_stack.hangup` | End the selected call |
 | `voip_stack.forward` | Redirect a pending or ringing HA-owned call |
 | `voip_stack.transfer` | Transfer an established call with SIP REFER |
-| `voip_stack.set_dnd` | Change DND on an HA phone |
-| `voip_stack.set_auto_answer` | Persist Auto Answer for an HA phone |
+| `voip_stack.set_dnd` | Change DND on a SIP account |
+| `voip_stack.set_auto_answer` | Persist Auto Answer for a SIP account |
 | `voip_stack.set_send_video` | Change the camera of the HA card or popup that owns the active call |
 
 The camera action requires an active call owned by that card or popup. Without
@@ -584,8 +585,7 @@ handset's hardware auto-answer configuration. Send Camera belongs to each card
 or popup; physical phones retain their own camera controls. Several clients of one
 account share its policies and compete for the same incoming conversation.
 
-Numeric extensions must be unique across HA phones, SIP accounts, ESPHome
-phones, manual contacts and Assist. If discovery introduces a duplicate,
+Numeric extensions must be unique across SIP accounts, ESPHome phones, manual contacts and Assist. If discovery introduces a duplicate,
 **Settings > System > Repairs** lists the extension and the conflicting
 names. Calls to that ambiguous number are rejected instead of selecting a
 phone or falling through to a trunk. Give each destination a different
@@ -813,14 +813,14 @@ select the phone by name. Selecting a mailbox does not itself redirect calls.
 ![Configure a phone's mailbox through the native HA action](images/mailbox-action-dark.png)
 
 Disabling the mailbox deletes that phone's mailbox, settings and messages.
-Removing its HA phone or ESP endpoint also removes its mailbox. Conversation
+Removing its SIP account or ESP endpoint also removes its mailbox. Conversation
 recordings are separate and are not deleted by disabling voicemail.
 
 ### Listen, delete or use a SIP voicemail key
 
 The card shows **Voicemail** while the phone is idle and has messages. Open it
 to see the callers and recording dates. Select a message to listen; use its
-Delete control to delete that message. The softphone calls the same voicemail
+Delete control to delete that message. The browser client calls the same voicemail
 menu used by a SIP handset and sends the keypad commands. Its list remains open.
 
 ![Mailbox messages with playback and Delete controls](images/phone-cards/softphone-voicemail.png)
@@ -867,7 +867,7 @@ and online presence, which uses `presence`. Removing the monitored phone ends
 its BLF subscription with `noresource`. Subscriptions can request up to one hour
 and must refresh before expiry.
 
-Logical HA phones can be monitored in the same way as registered SIP phones.
+SIP accounts can be monitored in the same way as registered SIP phones.
 Removing a card from the current view keeps the account available while its
 associated HA document remains connected. Closing the document withdraws that
 client. An enabled popup association keeps the account callable while closed;

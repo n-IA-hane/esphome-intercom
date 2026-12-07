@@ -270,13 +270,13 @@ sharing logs; authentication headers are not added by these diagnostic entries.
   Direct SIP only happens when the phonebook contains complete direct route
   data.
 
-## HA softphone does not ring
+## SIP account does not ring
 
 - Confirm HA reports both implicit SIP listeners ready in logs:
   `SIP UDP listener ready`, `SIP TCP listener ready` and
   `SIP endpoint enabled on UDP+TCP/<port>`.
 - Confirm the INVITE Request-URI reaches HA's advertised host and SIP port.
-- Check HA softphone DND and active-call state. A second inbound call while HA
+- Check SIP account DND and active-call state. A second inbound call while HA
   is ringing or in-call should receive busy.
 - For trunk calls, no route hint means the configured inbound default target;
   an explicit unresolved route hint terminates as `route_not_found`.
@@ -311,7 +311,7 @@ profiles can send 16 kHz/20 ms while receiving 48 kHz/10 ms. The peer must accep
 the declared alternatives, and packets must fit the receive envelope.
 
 Check the ESP firmware codec: FULL and P4 profiles use PCM; ESP32-S3 VoIP-only
-profiles can use Opus. HA softphone/trunk legs can negotiate additional codecs,
+profiles can use Opus. SIP account/trunk legs can negotiate additional codecs,
 but the bridge must support conversion to the format actually selected by the
 ESP. PCM and Opus are separate firmware choices.
 
@@ -482,13 +482,13 @@ declined; unused video sockets and reservations are released.
 - `speaker_only` profiles intentionally have no microphone path. They can play
   remote audio but cannot send local microphone audio back.
 - If one browser works and another does not, check which browser owns the HA
-  softphone media WebSocket for that active call.
+  browser media WebSocket for that active call.
 
 ## Trunk does not register
 
 - Confirm `trunk_enabled` is on; when off, no trunk runtime is created.
 - Check `sip_trunk.trunk_status_code`, `trunk_status_reason` and
-  `trunk_last_sip_event` in the HA softphone snapshot.
+  `trunk_last_sip_event` in the account state snapshot.
 - Confirm provider transport, server, port, username/auth username and password.
 - If the provider requires an outbound proxy, set `trunk_outbound_proxy`.
 - INFO logs should show REGISTER, challenge if present, and final registration
@@ -512,9 +512,9 @@ declined; unused video sockets and reservations are released.
 ## Card state looks wrong
 
 - ESP mirror cards should follow ESPHome entity state and ESP buttons. They do
-  not own RTP counters for the HA softphone leg.
-- HA softphone cards should follow `voip_stack` softphone snapshots/events.
+  not own RTP counters for the browser media leg.
+- SIP account cards should follow `voip_stack` account snapshots/events.
   The card must not infer terminal state locally.
 - Hard-refresh the dashboard after upgrading the frontend resource.
 - If multiple browsers are open, only the browser that attached the HA
-  softphone media WebSocket owns live browser audio for the active HA call.
+  browser media WebSocket owns live browser audio for the active HA call.

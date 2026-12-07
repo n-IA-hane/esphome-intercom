@@ -73,12 +73,13 @@ shows the existing account with no incoming-call rules. No call was placed._
 
 ## Upgrade existing HA phones
 
-Existing HA/browser phone records are converted to SIP accounts in place.
+On upgrade from 2026.11 to 2026.12, existing HA/browser phone records are
+converted to SIP accounts in place.
 Their HA subentry IDs, device IDs, entity registry records and entity IDs,
 extensions, names, routing rules and mailbox references are retained. Internal
 phone keys and registry unique IDs can be mapped to the SIP account identity;
 saved legacy references continue to identify that original account.
-A softphone named `Casa` gets the SIP username `Casa`. A softphone named
+A legacy browser phone named `Casa` gets the SIP username `Casa`. A phone named
 `Piano Terra` keeps its display name and gets the login `Piano Terra` if it
 had no SIP credentials. VoIP Stack creates a password when one is
 needed and keeps any existing credentials. The card signs in through HA.
@@ -105,8 +106,9 @@ remains active: its duration and permitted Hang up action stay available until
 the call actually ends. Merely observing the account does not acquire browser
 microphone or media ownership.
 
-Existing card configurations, including `mode: ha_softphone`, `card_mode` and
-`device_id`, keep their meaning. ESP mirror and directory cards retain their own
+On upgrade from 2026.11, saved `mode: ha_softphone` is read automatically and
+normalized to `mode: sip_account`; `card_mode` and `device_id` references keep
+their meaning. ESP mirror and directory cards retain their own
 roles. The integration and frontend update together; reload an already open HA
 page to load the new frontend. Recreating accounts or rewriting dashboards is
 not part of the upgrade.
