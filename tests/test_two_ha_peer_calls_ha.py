@@ -21,6 +21,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_test_home_assista
 
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
+from custom_components.voip_stack.ha.media.media_ports import RTP_RELAY_POOL_WIDTH
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
@@ -43,6 +44,15 @@ def free_port():
                 continue
             return port
     raise RuntimeError("No free UDP/TCP laboratory port")
+
+
+def free_rtp_base(*, other_base=None):
+    """Keep the simulated independent PBXs' RTP pools disjoint on this OS."""
+    for _ in range(128):
+        port = free_port()
+        if other_base is None or abs(port - other_base) >= RTP_RELAY_POOL_WIDTH:
+            return port
+    raise RuntimeError("No disjoint RTP laboratory port range")
 
 
 async def register_phone(pbx):
@@ -94,7 +104,7 @@ async def register_phone(pbx):
 
 
 
-async def make_pbx(hass, *, username, inbound_account, port, remote_port, transport, register=False):
+async def make_pbx(hass, *, username, inbound_account, port, remote_port, transport, rtp_base, register=False):
     from custom_components.voip_stack.ha.composition import endpoint_runtime
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
@@ -134,7 +144,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
     endpoints = EndpointRegistry()
     calls = CallRegistry(allow_dark_sessions=True)
     runtime = VoipStackRuntime(
-        transport_config={**entry_transport_config(entry), "sip_port": port, "rtp_port": free_port(), "advertise_host": "127.0.0.1",
+        transport_config={**entry_transport_config(entry), "sip_port": port, "rtp_port": rtp_base, "advertise_host": "127.0.0.1",
                           "sip_registrar_enabled": True},
         assist_config={}, trunk_config=trunk, trunk_configs=entry_trunk_configs(entry),
         default_trunk_id="remote", endpoints=endpoints, phones=PhoneAdapterRegistry(hass, endpoints),
@@ -149,7 +159,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
     async def close():
         from custom_components.voip_stack.pbx.call.termination import TerminationIntent
         for session in list(calls.sessions.values()):
-            await calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+            await calls.terminate_call_wait(session.call_id, intent=legacy_intent_from(TerminationIntent, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(hass)
         for audio, phone_transport, collector, phone in resources:
             phone_transport.close()
@@ -245,6 +255,8 @@ async def two_pbx(hass, tmp_path, monkeypatch, socket_enabled, request):
         second = await cleanup.enter_async_context(async_test_home_assistant(config_dir=str(tmp_path / "second")))
         cleanup.push_async_callback(second.async_stop, force=True)
         port_a, port_b = free_port(), free_port()
+        rtp_a = free_rtp_base()
+        rtp_b = free_rtp_base(other_base=rtp_a)
         middle = None
         if settings.get("asterisk"):
             from .asterisk_peer_fixture import asterisk_middle
@@ -253,11 +265,11 @@ async def two_pbx(hass, tmp_path, monkeypatch, socket_enabled, request):
                 password=PASSWORD, force_caller=settings.get("force_caller", False)))
         first_pbx = await make_pbx(hass, username="101", inbound_account="from_202",
             port=port_a, remote_port=middle.port if middle else port_b, transport=transport,
-            register=settings.get("register", False))
+            rtp_base=rtp_a, register=settings.get("register", False))
         cleanup.push_async_callback(first_pbx.close)
         second_pbx = await make_pbx(second, username="202", inbound_account="from_101",
             port=port_b, remote_port=middle.port if middle else port_a, transport=transport,
-            register=settings.get("register", False))
+            rtp_base=rtp_b, register=settings.get("register", False))
         cleanup.push_async_callback(second_pbx.close)
         for pbx in (first_pbx, second_pbx):
             assert await async_start_sip_trunk(pbx.hass, local_ip="127.0.0.1")
