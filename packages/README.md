@@ -5,13 +5,13 @@ change its `firmware_features` list to choose what is compiled. You do not need 
 find and remove a microphone callback, mixer input, button and timer in separate
 files to remove a feature.
 
-Use ESPHome 2026.11.0 to build the Intercom 2026.12 preview recipes. Their
+The recommended builder for the Intercom 2026.12 recipes is ESPHome 2026.11.1. Their
 shared packages select the required external components. The stable Intercom
 2026.11.0 recipes use ESPHome 2026.10. See the
-[preview build instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
+[builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
 
 The package layout exists in stable 2026.11.0; this guide also describes current
-preview services, including optional directory, BLF, MWI and S3 JPEG reception.
+services, including optional directory, BLF, MWI and S3 JPEG reception.
 Use the [matching source channel](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware),
 then start with the [device setup guide](../yamls/README.md#how-to-use) and use a coordinated source
 revision containing this layout. Updating an older YAML is covered in the
@@ -19,7 +19,7 @@ revision containing this layout. Updating an older YAML is covered in the
 
 ## Select features in the device YAML
 
-For example, the current preview's headless Waveshare S3 Audio FULL AFE profile
+For example, the headless Waveshare S3 Audio FULL AFE profile
 contains:
 
 ```yaml
@@ -31,7 +31,7 @@ packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-full-afe.yaml@dev
 ```
 
-Use that preview package together with all applicable
+Use that package together with all applicable
 [coordinated component overrides](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware);
 changing only the package ref is insufficient. Stable installations retain
 their release's sources and supported feature list.
@@ -447,7 +447,7 @@ contract tests inspect the composed result, not just the shortened device file.
 Builds and physical audio tests remain separate requirements.
 
 The helper does not rewrite every renderer, screenshot or IDF source override.
-For the current preview, use the complete
+Use the complete
 [source selection](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware)
 and review all applicable substitutions after switching sources.
 

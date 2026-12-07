@@ -25,7 +25,7 @@ esphome:
 esp32:
   framework:
     type: esp-idf
-    # Pin the official revision used for the S3 candidate; the version alone
+    # Pin the official revision used by the maintained S3 profiles; the version alone
     # does not identify the framework checkout.
     version: 5.5.6
     source: github://espressif/esp-idf@dd47ea3696b419fdb19cf747a6b96e2c4f6abcc5

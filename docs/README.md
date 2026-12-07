@@ -18,12 +18,11 @@ beyond the project overview in the [top-level README](../README.md).
 
 ## Release channels
 
-The stable release is **2026.11.0**. These `dev` guides also cover the
-**2026.12.0-dev** preview, including the VoIP Dashboard, global call popups,
-shared SIP accounts, queues, paging, desk-phone provisioning and managed ESP
-registration. Version notes at
-the relevant setup steps identify preview features. Existing PBX functions
-such as voicemail, transfers, parking, SIP BLF and MWI are already in stable.
+These guides cover **2026.12.0-dev**, including the VoIP Dashboard, global call
+popups, shared SIP accounts, queues, paging, desk-phone provisioning and managed
+ESP registration. Version notes at the relevant setup steps identify which
+release introduced a feature. Existing PBX functions such as voicemail,
+transfers, parking, SIP BLF and MWI are also available in **2026.11.0**.
 
 Choose the [release and installation path](../README.md#installation) first.
 Keep the ESP firmware's package and component sources coordinated with the
@@ -47,7 +46,7 @@ explains how to carry settings from an older YAML into the new device packages.
 | Share contacts and see ringing, busy and available phones | [LDAP directory](PHONEBOOK_PROTOCOL.md) and [SIP busy lamps](USER_GUIDE.md#busy-lamps-on-sip-phones) |
 | Choose a compact card, operator Dashboard or call popup | [Card views](USER_GUIDE.md#choose-a-card-view) and [global popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views) |
 | Build greetings, keypad menus and call routing in the HA editor | [Automation as dialplan cookbook](AUTOMATION_DIALPLAN.md) |
-| Review the current preview | [2026.12 changes](WHATS_NEW_2026_12_0_DEV.md) and [release history](../CHANGELOG.md) |
+| Review the current release changes | [2026.12 changes](WHATS_NEW_2026_12_0_DEV.md) and [release history](../CHANGELOG.md) |
 | Choose a board and maintained YAML | [Deployment guide](DEPLOYMENT_GUIDE.md) |
 | Start simple and add ESP voice, calls, music or presentation | [Package walkthrough](../packages/README.md#work-through-a-full-profile) |
 | Complete the shortest supported setup | [Quick start](../README.md#fastest-start) |
@@ -131,7 +130,7 @@ protocol and hardware evidence has the scope stated in each document.
 
 ## Release notes
 
-The current preview is [2026.12.0-dev](WHATS_NEW_2026_12_0_DEV.md). Earlier notes
+The latest documented changes are in [2026.12.0-dev](WHATS_NEW_2026_12_0_DEV.md). Earlier notes
 retain their named source versions and qualification limits:
 
 | Release | Notes |
@@ -159,7 +158,7 @@ Each ESPHome component ships its own README with the full option list, YAML snip
 - [`voip_stack`](https://github.com/n-IA-hane/esphome-voip-stack), the ESP SIP
   phone component.
 - [`esp_video_camera` Dev fork](https://github.com/n-IA-hane/esphome-esp-video-camera/tree/dev),
-  the ESP32-P4 Espressif V4L2 camera surface used by the preview's native camera
+  the ESP32-P4 Espressif V4L2 camera surface used by the native camera
   entity and SIP video sources. Stable profiles retain the
   [upstream component](https://github.com/Psix-anp/esphome-esp-video-camera).
 - [`esp_jpeg_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_jpeg_video_source),
@@ -168,7 +167,7 @@ Each ESPHome component ships its own README with the full option list, YAML snip
   the compile-gated P4 video sources and independent renderer. VoIP owns the
   transport adapter; rendering is reusable by other frame producers.
 - [`esp_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/dev),
-  the standalone JPEG receive/display component used by supported S3 preview
+  the standalone JPEG receive/display component used by supported S3
   profiles. A camera source and a receive display are separate capabilities.
 - [`esp_screenshot`](https://github.com/n-IA-hane/esphome-screenshot/tree/dev),
   native display snapshots for supported LVGL and P4 MIPI display backends.
@@ -200,7 +199,7 @@ Each ESPHome component ships its own README with the full option list, YAML snip
 For an offline or browsable copy, [build the documentation site](DOCUMENTATION_SITE.md).
 
 
-The [component compatibility reference](STABILIZATION.md) describes the preview
+The [component compatibility reference](STABILIZATION.md) describes the recommended
 builder, source selections and supported API behavior. Contributors can use the
 [session collector APIs](FINAL_SESSION_HARNESS.md) to integrate device, media and
 Dashboard observations into an existing test driver.

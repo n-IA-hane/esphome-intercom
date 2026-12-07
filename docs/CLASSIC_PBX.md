@@ -4,7 +4,7 @@ A normal SIP desk phone or softphone can call an ESP through a conventional
 PBX. The ESP can call back through the same PBX when the dialplan permits it.
 Baresip below is a reproducible test client, not a required part of the system.
 
-The current preview supports optional REGISTER with a PBX account and Digest
+VoIP Stack supports optional REGISTER with a PBX account and Digest
 authentication. PCM is the default; optional G.722 provides a common wideband
 format when declared on the ESP and permitted by the PBX. See
 [registered accounts](ESP_REGISTRATION.md) and
@@ -362,7 +362,7 @@ Current firmware also supports standard SDP with 16 kHz PCM sent
 by the ESP and 48 kHz PCM received by it. Keep the maintained full profile's
 existing audio capabilities; its AFE microphone remains at 16 kHz. For this
 configuration, use the component and package revisions matching the installed
-release. The current preview's complete
+release. The complete coordinated
 [source overrides](DEPLOYMENT_GUIDE.md#development-preview-firmware) belong in
 the maintained YAML's existing substitutions; selecting only one new component
 can mix incompatible generations.

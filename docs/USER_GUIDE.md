@@ -29,7 +29,7 @@ names; HA stores the identifiers for you.
 groups, voicemail, recording, parking, pickup and SIP BLF/MWI. The Dashboard,
 global popups, shared SIP accounts, persistent LDAP directory, queues, paging,
 physical-phone provisioning and managed ESP registration described here require
-**2026.12.0-dev** and matching preview firmware where applicable.
+**2026.12.0-dev** and matching firmware where applicable.
 Choose the intended release in HACS, restart HA and refresh its frontend after
 an update. The [changelog](../CHANGELOG.md) retains release history.
 
@@ -54,7 +54,7 @@ the stable card labels below when selecting it.
 ## Add the dashboard phone
 
 1. Add the **VoIP Stack card** to a dashboard.
-2. Select **SIP account** mode in the preview, or **Home Assistant softphone**
+2. Select **SIP account** mode, or **Home Assistant softphone**
    on stable **2026.11.0**.
 3. Choose the account created during setup in **SIP account**, or the stable
    phone in **Home Assistant phone**, for example `Casa`. Select it by name in
@@ -69,8 +69,8 @@ that answers becomes the media owner.
 
 ### Choose a card view
 
-The visual card picker exposes two public card types: **VoIP Stack Card** and,
-in the preview, **VoIP Dashboard**. Choose the existing phone by name in the
+The visual card picker exposes two public card types: **VoIP Stack Card** and
+**VoIP Dashboard**. Choose the existing phone by name in the
 visual editor. The compact `custom:voip-stack-card` has three modes:
 
 | Mode | Select | Media owner |
@@ -128,7 +128,7 @@ for lease parameters and migration details.
 
 ### Receive calls over other Home Assistant views
 
-The **2026.12.0-dev** preview includes optional global call popups for an
+Optional global call popups are available for an
 existing account. This associates the HA client with that account, rather than
 creating another card type or another phone to provision.
 
@@ -358,7 +358,7 @@ rewrite user-authored YAML or retain the old ID as an alias.
 
 This works with the existing remove-and-add lifecycle and Home Assistant's
 in-place entity renaming introduced in Core 2026.11. The minimum supported
-Home Assistant version for this development tree is 2026.11.1, as declared
+Home Assistant version is 2026.11.1, as declared
 in HACS metadata; stable 2026.11.0 retains its earlier requirement.
 
 ## Choose the calling phone in the editor
@@ -453,7 +453,7 @@ phone is allowed after another preferred phone has been selected.
 4. Add it through the normal ESPHome integration.
 5. Wait for VoIP Stack to discover its endpoint and publish it in the phonebook.
 
-The maintained preview profiles use ESPHome 2026.11.1, with the coordinated
+The maintained profiles use ESPHome 2026.11.1, with the coordinated
 component sources supplied by their packages. Custom profiles also enable
 native API actions:
 
@@ -560,7 +560,7 @@ explicit SIP addresses remain usable while you resolve the conflict.
    username and generated password.
 4. Use UDP or TCP according to the account and network configuration.
 
-The account supplies a persistent phone identity in the preview directory.
+The account supplies a persistent phone identity in the directory.
 Its active REGISTER Contact binding supplies the current SIP destination;
 registration expiry removes that SIP route without deleting the account,
 extension, mailbox or directory identity. A live associated HA document can
@@ -737,7 +737,7 @@ calls. See the [action reference](SERVICES.md#voip_stacktransfer).
 For two SIP audio calls already controlled by HA, the backend can join the
 remaining participants locally when appropriate, including static SIP peers.
 This is not a guarantee that every handset supports every REFER target or media
-change. The updated ESP development firmware supports blind audio transfers
+change. The ESP firmware supports blind audio transfers
 between IPv4 SIP endpoints over UDP or TCP. Rebuild and install the firmware;
 updating HA alone cannot add this support to an ESP. Spotpear Ball V2 FULL has
 been tested with HA browser phones in all four UDP/TCP transport combinations,
@@ -1141,6 +1141,6 @@ response fields and advanced concurrent-call selection.
 Start with your maintained device YAML and its default AEC/AFE profile. For a
 custom two-microphone delivery, analog PGA controls or a recording of individual
 PCM stages, see [Audio Stack's tuning guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md).
-These development options are opt-in; removing their YAML excludes the
+These diagnostic and tuning options are opt-in; removing their YAML excludes the
 corresponding capture/control code. The normal calling and Assist paths continue
 to use the same microphone and speaker owners.

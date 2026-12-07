@@ -110,7 +110,7 @@
   and retry waits retain their finite constraints; storage quotas still apply.
 - Expand the PBX and upgrade guides with shared SIP registrations, managed ESP
   provisioning, direct incoming routing and explicit Welcome menus. Preserve
-  the earlier hardware evidence separately from acceptance of this candidate.
+  the earlier hardware evidence separately from acceptance of this release.
 
 - Keep legacy incoming-trunk aliases attached to the original account after
   login migration. Deleting that account no longer rings another account
@@ -226,7 +226,7 @@
   dashboard. Keypad buttons retain keyboard focus, and voicemail actions
   identify the caller and date for screen readers.
 - Document the HA upgrade and backup restore paths, the matching ESPHome
-  preview builder, and optional G.722 on compatible ESP phones.
+  recommended builder, and optional G.722 on compatible ESP phones.
 
 ### Official component alignment and independent rendering
 
@@ -306,10 +306,10 @@
   do not require a household Core development installation.
 
 
-### Preview camera sources and documentation
+### Camera sources and documentation
 
 - Distinguish stable and preview setup instructions using their actual account
-  and card labels. Document physical-phone provisioning as an available preview
+  and card labels. Document physical-phone provisioning as an available
   feature, and align BOX V2 profile headers with the existing ESPHome 2026.12
   minimum.
 - Include the real Chromium decoder-recovery regression in the browser CI
@@ -477,7 +477,7 @@
   Thanks to [apaneiro](https://github.com/n-IA-hane/esphome-intercom/issues/162)
   for the report.
 
-Rolling development preview, recovered incrementally from stable `2026.11.0`.
+This release builds on stable `2026.11.0`.
 Existing PBX functions, including parking, pickup, voicemail,
 BLF and MWI, retain their normal owners and interfaces.
 

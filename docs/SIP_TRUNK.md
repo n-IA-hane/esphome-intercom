@@ -3,7 +3,7 @@
 Home Assistant can connect named SIP trunks to providers or PBXs, either with
 registration or as a static trunk authorized by source IP or a bound SIP
 account. ESP devices can keep
-using SIP through HA. Coordinated preview firmware can also configure
+using SIP through HA. Coordinated firmware can also configure
 independent registered accounts for another PBX; those accounts are separate
 from HA's trunk settings. See [ESP registration](ESP_REGISTRATION.md) for the
 required firmware channel.
@@ -506,7 +506,7 @@ routing without replacing the normal dial plan. See
 [Automation Dial Plan](AUTOMATION_DIALPLAN.md) for native UI-compatible
 examples.
 
-The preview removes the retired trunk menu settings while preserving the named
+The release removes the retired trunk menu settings while preserving the named
 trunk, credentials, configured inbound destination and unrelated policies. A
 previously enabled menu raises a Home Assistant Repair explaining how to
 create the explicit `Welcome` automation. Migration does not create an

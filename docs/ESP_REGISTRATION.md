@@ -14,7 +14,7 @@ its microphone, volume controls and sensors. Both refer to the same phone.
 
 ## Managed HA account or manual PBX account
 
-This guide describes the current preview's optional registration support.
+This guide describes optional ESP registration support.
 Stable firmware without that support continues to use its direct SIP path.
 
 Maintained managed profiles enable `ha_integration.auto_register: true` through
@@ -148,7 +148,7 @@ S3 VoIP-only profiles; FULL/P4 configurations are rejected. A successful
 REGISTER does not establish codec compatibility. Qualify the direct registered
 ESP-to-PBX route separately from a route where HA translates the media.
 
-The current ESP VoIP preview enables IPv4 reassembly in ESP-IDF so an incoming
+ESP VoIP enables IPv4 reassembly in ESP-IDF so an incoming
 fragmented SIP request can reach the parser. Rebuild the firmware to apply
 that SDK option. This receive requirement is separate from the RTP payload
 budget: maintained media formats still keep their packets within the path MTU.

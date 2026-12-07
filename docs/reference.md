@@ -619,7 +619,7 @@ optional action response contains `slot`, `call_id` and `generation`.
 The selected phone must own the call. Parking is available by default; configure
 its numbers and resolve any reported dial-plan conflicts. Retrieve the caller through the normal call action or SIP dialer
 using the slot number. See [Call parking](CALL_PARKING.md) for configuration,
-examples and the current development verification boundary.
+examples and the documented verification scope.
 
 
 ## Conversation recording

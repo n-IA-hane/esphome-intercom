@@ -11,7 +11,7 @@ ship prebuilt firmware binaries for these Espressif audio components.
 
 ## ESPHome integration and compatibility
 
-Development profiles use the complete official ESPHome source recorded in
+Maintained profiles use the complete official ESPHome source recorded in
 [the stabilization baseline](STABILIZATION.md). Upstream `spi` and `audio_http`
 include PSRAM DMA and persistent HTTP ring buffers through PRs
 [#18699](https://github.com/esphome/esphome/pull/18699) and
@@ -114,7 +114,7 @@ profiles do not resolve either H.264 dependency. `esp_h264` is Apache-2.0;
 products. The corresponding notices are retained under `licenses/`.
 
 Each wrapper declares its supported version range or exact dependency pin.
-The current development processors explicitly select ESP-SR 2.6.0. The AFE
+The processors explicitly select ESP-SR 2.6.0. The AFE
 integration selects official GMF at commit `5adde3e2`, whose manifest accepts
 ESP-SR 2.6.*. Its manager implementation matches the former provider; the DSP
 version stays explicitly pinned while the provider is changed. The wrapper uses

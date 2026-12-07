@@ -1,6 +1,6 @@
 # Home Assistant services
 
-For the 2026.12 development additions, see [group and queue actions](GROUPS_AND_QUEUES.md#actions)
+For the 2026.12 additions, see [group and queue actions](GROUPS_AND_QUEUES.md#actions)
 and [paging announcements](PAGING.md). Group declarations, operator login and
 announcement jobs are separate operations; changing one does not unregister a
 phone or change its global autoanswer preference.
@@ -416,7 +416,7 @@ persisted in that phone's config subentry and exposed by its native **Auto
 answer** switch. Every card bound to the phone sees the same setting; clearing
 one browser's cache does not reset it. A browser still needs persistent
 microphone permission before it can answer automatically. Its receiving HA
-frontend must be active, with a card loaded or, in the preview, global call
+frontend must be active, with a card loaded or global call
 popups enabled for that phone. Opening a receiving view can therefore be the
 moment it answers a waiting call. The logical phone's availability alone does
 not supply audio. See [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
@@ -445,7 +445,7 @@ phone. Select the Phone in the HA action editor; it supplies `device_id`.
 - `forward_to`: always forward future calls to this contact, extension or SIP URI.
 - `busy_to`: forward when busy or Do not disturb is enabled.
 - `unavailable_to`: forward when the endpoint is unavailable or the SIP attempt
-  reports temporary unavailability. In the preview, closing a browser card does
+  reports temporary unavailability. Closing a browser card does
   not make its enabled logical phone unavailable; use a no-answer rule if no
   receiving browser answers.
 - `ringing_timeout`: seconds before the no-answer action; zero is unlimited,
@@ -1074,7 +1074,7 @@ optional action response contains `slot`, `call_id` and `generation`.
 The selected phone must own the call. Parking is available by default; configure
 its numbers and resolve any reported dial-plan conflicts. Retrieve the caller through the normal call action or SIP dialer
 using the slot number. See [Call parking](CALL_PARKING.md) for configuration,
-examples and the current development verification boundary.
+examples and the documented verification scope.
 
 
 ## Conversation recording

@@ -1,13 +1,13 @@
 # Component sources and compatibility
 
-This reference explains the component selections used by the development
+This reference explains the component selections used by the maintained
 firmware. For installation, choose a board in the [firmware catalog](../yamls/README.md)
 and follow the [package walkthrough](../packages/README.md). For an existing
 configuration, see the [migration instructions](BREAKING_CHANGES.md).
 
 ## ESPHome builder
 
-The maintained preview profiles use ESPHome 2026.11.1. The reproducible test
+The maintained profiles use ESPHome 2026.11.1. The reproducible test
 builder is pinned to official source revision
 `3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee` in
 [`requirements-firmware-test.txt`](../requirements-firmware-test.txt).
@@ -74,7 +74,7 @@ See [P4 hardware and media](P4_HARDWARE_AND_MEDIA.md) for board-specific details
 
 ## Home Assistant compatibility
 
-The development integration requires stable Core 2026.11.1 or newer. Repair
+The integration requires Core 2026.11.1 or newer. Repair
 ownership uses the subentry argument when the installed official API supports
 it, retaining entry ownership otherwise.
 

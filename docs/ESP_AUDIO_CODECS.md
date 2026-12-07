@@ -122,7 +122,7 @@ and 20 ms. Its RTP announcement is always `opus/48000/2`, including mono use;
 these values do not describe the microphone's actual rate and channels.
 See [RFC 7587, section 7](https://www.rfc-editor.org/rfc/rfc7587.html#section-7).
 
-Opus remains optional and requires PSRAM. This candidate's validator accepts it
+Opus remains optional and requires PSRAM. The validator accepts it
 only on supported S3 VoIP-only profiles and rejects FULL/P4 configurations.
 Qualification for those profiles is pending. The commented FULL examples show
 the proposed schema; they cannot currently be enabled. A VoIP-only success does

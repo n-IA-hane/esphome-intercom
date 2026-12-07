@@ -127,7 +127,7 @@ and the upstream camera source at `0814536988d946e0e697cccef5063b208f6df901`.
 The updated firmware was retained on the device. No old firmware was restored.
 
 That reference used the [historical CSI format adaptation](https://github.com/n-IA-hane/esphome-intercom/blob/dabf197a9cac57c6624441a937eb32e5a88d3903/idf_components/esp_video_csi_compat/README.md)
-for its SDK/library combination. The current candidate selects the official
+for its SDK/library combination. The maintained firmware selects the official
 replacement described above. ISP performs the RAW-to-RGB conversion;
 CSI must receive the resulting format as a passthrough. That historical
 adaptation replaced one compilation unit in the build directory, preserving

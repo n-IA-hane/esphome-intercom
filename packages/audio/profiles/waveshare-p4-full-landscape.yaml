@@ -1,6 +1,6 @@
 # Physical audio/backend configuration; local GMF selection is explicit.
 substitutions:
-  # NS4150B Tst is 120ms typical; 250ms is a configurable candidate margin.
+  # NS4150B Tst is 120ms typical; 250ms is a configurable amplifier startup margin.
   speaker_amplifier_settle_ms: "250"
 esp_audio_stack:
   task_core: 1

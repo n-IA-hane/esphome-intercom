@@ -4,7 +4,7 @@ This guide covers installation, firmware selection and network settings.
 `transport: udp` or `transport: tcp` selects SIP signaling transport; RTP audio
 and video use UDP in both cases.
 
-The current development tree requires Home Assistant 2026.11.1 or newer and
+VoIP Stack requires Home Assistant 2026.11.1 or newer and
 uses the official ESPHome 2026.11.1 release recorded in
 [stabilization](STABILIZATION.md). Stable 2026.11.0 retains its Home Assistant
 2026.7 and ESPHome 2026.10 requirements. HA and ESP firmware do not need matching version
@@ -12,7 +12,7 @@ numbers: a HACS update and a device firmware update are separate operations.
 Rebuild an ESP when adopting firmware-side changes. Keep the selected release's
 YAML, packages and component revisions coordinated; a documentation or HACS
 update alone does not change the running firmware. Stable uses the coordinated
-`main` sources. The current preview includes optional registered ESP accounts,
+`main` sources. The maintained firmware includes optional registered ESP accounts,
 LDAP/BLF/MWI and S3 JPEG reception; use the
 [explicit preview sources](#development-preview-firmware) for those profiles.
 

@@ -73,7 +73,7 @@ HA's Actions editor. These dumps do not require verbose audio tracing.
 
 The dumps report component state, negotiated formats and existing counters.
 Older firmware must be rebuilt to add them; installing a HACS update does not
-change ESP firmware. The maintained preview packages provide these actions
+change ESP firmware. The maintained packages provide these actions
 through their coordinated component sources. Rebuild the matching board profile
 when upgrading firmware that does not expose them.
 

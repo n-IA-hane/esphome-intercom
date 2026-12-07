@@ -1,6 +1,6 @@
 # Your PBX should be nervous.
 
-2026.12.0-dev development preview. Changes since stable **2026.11.0**.
+2026.12.0-dev. Changes since **2026.11.0**.
 
 After updating VoIP Stack at the company where I work, I started looking at our
 FreeSWITCH installation a little differently. More and more of what I needed
@@ -13,7 +13,7 @@ Apparently, asking that question was enough to ruin another perfectly good
 development schedule.
 
 With SIP BLF and the VoIP Dashboard card, the operator console is already taking
-shape. This preview adds call queues with operator login, logout and pause,
+shape. This release adds call queues with operator login, logout and pause,
 alongside paging and more explicit incoming-number routing.
 
 The [VoIP Dashboard](../README.md#use-the-voip-dashboard) brings these jobs into
@@ -32,7 +32,7 @@ keeps proving its worth. Office hours, on-call rotations, presence, door control
 and custom call flows can use the same tools you already use to run everything
 else.
 
-Desk-phone provisioning is now part of the preview too: adopt a supported
+Desk-phone provisioning is available too: adopt a supported
 model, assign an existing SIP account and manage its lines, keys and directory
 from Home Assistant. The ideas, unfortunately, show no sign of stopping.
 
@@ -251,7 +251,7 @@ Turning it on selects a format the browser can actually transmit, including
 when the phone's initial H.264 format was suitable only for reception. The
 Dashboard's transfer form remains accessible during audio and video calls.
 
-## Upgrade and preview limits
+## Upgrade notes and limits
 
 Update the HA integration and the maintained ESP YAML packages together, then
 rebuild and install the ESP firmware. Manage ring groups, queues, conferences
@@ -274,10 +274,10 @@ routing, without overwriting a distinct configured provider. An explicit default
 or no-default choice remains the user's choice. Check the named trunk entries
 and outgoing selection after upgrading.
 
-This remains a development prerelease. The new paths have software and real
+The documented paths have software and real
 SIP/RTP laboratory coverage, including media content and teardown. That is
 distinct from physical qualification on every desk phone, ESP board and carrier.
-The Fanvil hardware check and office cutover remain separate steps.
+
 
 This release does not include another MWW or acoustic AFE tuning pass. The
 current stable release and existing release tags remain available.

@@ -1,7 +1,7 @@
 # ESP phones and Home Assistant
 
 Starting with 2026.10.0, the VoIP component supplies its Home Assistant
-interface directly. No VoIP HA package is required. Maintained preview recipes
+interface directly. No VoIP HA package is required. Maintained recipes
 use **ESPHome 2026.11.1** with their coordinated component sources.
 
 Keep your board's network, microphone and/or speaker configuration. Add the

@@ -27,7 +27,7 @@ If video setup, decoding, camera permission or transcoding fails, the SIP
 dialog and browser audio remain active whenever audio negotiation succeeded.
 
 The S3 receive renderer and current managed account/directory paths belong to
-the coordinated preview. Stable camera-only firmware does not gain a receive
+the coordinated firmware. Stable camera-only firmware does not gain a receive
 display through a HACS update. Follow
 [preview source selection](DEPLOYMENT_GUIDE.md#development-preview-firmware).
 

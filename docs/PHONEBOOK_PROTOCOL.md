@@ -20,7 +20,7 @@ for the difference between a phone, contact, extension and external number.
 ## Standard LDAP directory
 
 LDAP and the persistent managed-phone directory are part of **2026.12.0-dev**;
-use matching preview firmware for managed ESP directory provisioning. SIP BLF,
+use matching firmware for managed ESP directory provisioning. SIP BLF,
 presence and voicemail MWI are separate services already present in stable.
 
 Home Assistant owns one persistent directory. The phonebook sensor, JSON

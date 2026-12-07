@@ -30,7 +30,7 @@ Create SIP accounts for rooms or people, then use an account from a tablet,
 a Companion session or a registered handset. Several clients can share the
 same account and extension. ESP hardware and an external PBX are optional.
 
-In the preview, an HA card and registered clients can share that account too.
+An HA card and registered clients can share that account too.
 Each SIP client keeps its own registration; the first to answer gets the call.
 Managed ESPHome phones receive their HA credentials through the native API and
 then use ordinary SIP REGISTER. A manually configured ESP line can instead join
@@ -61,7 +61,7 @@ through three walls.**
 
 The sections below show the system in use. The [user guide](docs/USER_GUIDE.md)
 provides the complete controls and setup steps; the [release choices](#installation)
-identify stable and preview features.
+describe the available release channels.
 
 ## Answer your door and call another room
 
@@ -236,7 +236,7 @@ The [card guide](docs/USER_GUIDE.md#choose-a-card-view) includes configuration
 examples for both card types.
 
 The screenshots show their stated demonstrations and recorded devices. They
-illustrate the interface; they do not establish qualification of every preview
+illustrate the interface; they do not establish qualification of every
 firmware, call route or handset.
 
 ### Receive calls over another HA view
@@ -543,8 +543,8 @@ paths.
 
 ## Installation
 
-This development tree requires **Home Assistant 2026.11.1 or newer**.
-Use **ESPHome Device Builder 2026.11.1** for the maintained preview firmware
+VoIP Stack requires **Home Assistant 2026.11.1 or newer**.
+Use **ESPHome Device Builder 2026.11.1** for the maintained firmware
 profiles. Each profile loads its required components, including the selected
 December backports. The [component compatibility reference](docs/STABILIZATION.md) lists
 their sources. The stable **VoIP Stack 2026.11.0** release retains its
@@ -569,7 +569,7 @@ to create a second calling identity and add its card:
 | Release | Create the second phone or account | Configure each **VoIP Stack** card |
 | --- | --- | --- |
 | Stable **2026.11.0** | **Add phone**, keep **Phone type** at `browser`, then complete **Home Assistant softphone**. | Choose **Home Assistant softphone** mode, then select the phone by name in **Home Assistant phone**. |
-| Preview **2026.12.0-dev** | **Add SIP account** | Choose **SIP account** mode, then select the account's Device in **SIP account**. The preview's **VoIP Dashboard** uses **Calling phone** instead. |
+| **2026.12** | **Add SIP account** | Choose **SIP account** mode, then select the account's Device in **SIP account**. **VoIP Dashboard** uses **Calling phone** instead. |
 
 Give each phone or account a recognizable name and optional extension. Open its
 card on a separate device or browser session, allow microphone access and call

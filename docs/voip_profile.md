@@ -9,7 +9,7 @@ but direct ESP-to-ESP calls must work when a SIP URI is known.
 
 ## Security and registration
 
-The direct ESP profile can operate without registration. Current preview
+The direct ESP profile can operate without registration. Maintained
 firmware can additionally compile manual SIP accounts or receive a managed HA
 account through its existing private ESPHome API. Registered lines use bounded
 Digest MD5/SHA-256 authentication, renewal and UDP/TCP signaling in the same SIP

@@ -128,7 +128,7 @@ firmware README for incoming/outgoing compatibility warnings and SIP cleanup.
 
 ## Unlimited duration outside ringing
 
-The preview accepts explicit `0` for parking residence, queue maximum wait,
+VoIP Stack accepts explicit `0` for parking residence, queue maximum wait,
 conversation recording duration and voicemail message duration. These are
 independent settings: unlimited ringing does not make a queue's total wait
 unlimited, and unlimited parking residence does not change return ringing.

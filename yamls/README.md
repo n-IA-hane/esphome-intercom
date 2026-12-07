@@ -6,8 +6,8 @@ experimental and untested profiles are listed separately; appearing in this
 directory does not by itself mean that a board has passed hardware testing.
 
 The one-device-package layout and `firmware_features` examples describe the
-selected source tree. Stable 2026.11.0 and the current preview have distinct
-capabilities; keep the YAML, packages and components from one matching
+selected source tree. Capabilities differ between releases; keep the YAML,
+packages and components from one matching
 coordinated revision. Updating documentation does not add optional registration,
 LDAP or receive video to an older binary.
 
@@ -43,9 +43,9 @@ words and media playback. Choose the profile for the job you need.
 
 ## How to use
 
-Build the Intercom 2026.12 preview profiles with ESPHome 2026.11.0. Select
+The recommended builder for the Intercom 2026.12 profiles is ESPHome 2026.11.1. Select
 the YAML for your board as usual. The stable Intercom 2026.11.0 profiles use
-ESPHome 2026.10. See the [preview builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
+ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
 
 1. Download the YAML for your device and any companion files explicitly required
    by it, such as a custom partition CSV. Keep companion files beside the YAML.
@@ -250,7 +250,7 @@ it does not create branches or tags. The camera repository keeps its upstream
 `main`, and the official Voice PE base keeps its own pinned revision. In local
 mode, managed component sources use sibling checkouts. The helper does not
 manage every renderer, screenshot or IDF override. Follow the
-[complete preview source selection](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware)
+[complete source selection](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware)
 and inspect those additional substitutions explicitly. Review `git diff` after
 switching and keep the release's coordinated source manifest when provided.
 

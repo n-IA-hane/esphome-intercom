@@ -73,7 +73,7 @@ When a conference room starts:
 Use this when one phone should ring while another joins only on demand.
 Auto-answer is a separate per-phone policy. For a browser member to ring
 physically or auto-answer, its receiving HA frontend must be active with media
-permissions and a card loaded or, in the preview, global popups enabled. See
+permissions and a card loaded or global popups enabled. See
 [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
 ## Configure memberships
