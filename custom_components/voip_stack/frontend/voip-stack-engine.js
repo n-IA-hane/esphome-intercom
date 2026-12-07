@@ -1685,9 +1685,13 @@ class VoipStackEngine extends EventTarget {
     }
     record.refs++;
     if (this._busConnection) this._ensureSoftphoneScopeSubscription(this._busConnection, record);
-    for (const state of this._snapshotStore.values()) {
-      if (!normalised.endpoint_id && !normalised.device_id && state.endpoint_id !== record.resolvedEndpointId) continue;
-      if (!softphoneStateMatches(state, normalised)) continue;
+    // A preserved Device ID may have historical snapshots under a retired
+    // account identity. Replay only its current canonical selection: replaying
+    // the old endpoint first pins a newly mounted popup to that stale identity.
+    const state = normalised.endpoint_id || normalised.device_id
+      ? this._snapshotStore.forSelector(normalised)
+      : this._snapshotStore.endpoint(record.resolvedEndpointId);
+    if (state && softphoneStateMatches(state, normalised)) {
       try { cb(state); } catch (err) { console.error("voip-stack-engine softphone replay", err); }
     }
     return () => {

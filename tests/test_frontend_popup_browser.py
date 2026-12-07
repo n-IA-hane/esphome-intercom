@@ -1489,6 +1489,114 @@ def test_foreground_answer_link_reuses_existing_answer_once(popup_page, minimize
     assert page.evaluate("history.state.dialog") == "voip-stack-phone-dialog"
 
 
+def test_cold_answer_link_focuses_fresh_popup_over_stale_same_device_controller(popup_page, tmp_path):
+    """Use HA20261028.5's unawaited showDialog-then-append host boundary."""
+    import json
+
+    page = popup_page
+    page.goto("http://phone.test/?voip_answer=1&voip_endpoint=Desk&voip_call_id=cold-owner-A")
+    page.evaluate(BOOTSTRAP)
+    page.evaluate("""async () => {
+      window.hostOrder=[];window.prepares=0;window.releaseReady=null;
+      // Installed HA20261028.5 make-dialog-manager.ts calls showDialog without
+      // awaiting its Promise, and synchronously appends the element afterward.
+      // Capture phase replaces only this fixture's append-first HA boundary.
+      root.addEventListener('show-dialog',async event=>{
+        event.stopImmediatePropagation();
+        const {dialogTag,dialogImport,dialogParams}=event.detail;await dialogImport();
+        let dialog=root.shadowRoot.querySelector(dialogTag);
+        if(!dialog){dialog=document.createElement(dialogTag);root.provideHass(dialog);}
+        hostOrder.push({step:'showDialog',connected:dialog.isConnected});
+        const pending=dialog.showDialog(dialogParams);
+        if(dialog.parentNode!==root.shadowRoot)root.shadowRoot.append(dialog);
+        hostOrder.push({step:'appended',connected:dialog.isConnected});
+        Promise.resolve(pending).then(()=>hostOrder.push({step:'resolved',connected:dialog.isConnected}));
+      },{capture:true});
+      __voipStackEngine.prepareAudioCall=()=>{
+        prepares++;return new Promise(resolve=>{window.releaseReady=resolve;});
+      };
+      await import('/voip-stack-card.js');
+      const card=window.previousView=document.createElement('voip-stack-card');
+      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+      root.shadowRoot.append(card);root.provideHass(card);
+    }""")
+    page.wait_for_function("previousView._softphoneSnapshot?.endpoint_id==='browser:desk'&&__voipStackEngine._softphoneControllers.get(previousView._softphoneRuntimeKey())===previousView")
+    assert page.evaluate("prepares") == 0
+    assert page.evaluate("services") == []
+    page.evaluate("""() => {
+      // The physical HA device ID is preserved when a legacy browser identity
+      // migrates to its canonical SIP account. The old view retains its last
+      // snapshot; only new native HA requests resolve the canonical identity.
+      phone={...phone,kind:'sip_account',endpoint_type:'sip_account',ha_client_supported:true,
+        endpoint_id:'Desk'};
+      current={...current,endpoint_id:phone.endpoint_id,state:'ringing',direction:'incoming',
+        role:'callee',owner:'ha_softphone',call_id:'cold-owner-A',generation:7,dial_id:3,
+        caller:'Front door',can_answer:true,auto_answer:false};
+      const saved={device_id:phone.device_id,endpoint_id:'browser:desk',enabled:true,
+        binding_id:'browser-cold-migration-1234567890'};
+      popupBindings[saved.binding_id]={...saved};
+      localStorage.setItem('voip_stack_popup_phone',JSON.stringify(saved));
+      __voipStackPopup.syncPreference(true);
+    }""")
+    page.wait_for_function("__voipStackPopup.binding?.endpoint_id==='Desk'&&!!__voipStackPopup._unsubscribe")
+    # Native HA publishes the fresh canonical account on the existing device
+    # subscription. The old view rejects its mismatched legacy endpoint itself.
+    page.evaluate("push(current)")
+    def witness():
+        return page.evaluate("""()=>{
+          const popup=__voipStackPopup,card=popup.dialog?._phone,engine=__voipStackEngine;
+          return {url:location.href,hostOrder,prepares,services,binding:popup.binding,
+            state:popup.state,dialogError:popup.dialog?._error?.textContent,
+            streams:streams.map(s=>({active:s.active,request:s.request})),
+            previous:{connected:previousView.isConnected,endpoint:previousView._getSoftphoneEndpointId(),
+              controller:engine._softphoneControllers.get(previousView._softphoneRuntimeKey())===previousView},
+            popup:{open:popup.dialog?._dialog.open,connected:card?.isConnected,
+              endpoint:card?._getSoftphoneEndpointId(),call:card?._softphoneSnapshot?.call_id,
+              controller:!!card&&engine._softphoneControllers.get(card._softphoneRuntimeKey())===card,
+              consumed:card?._deepLinkAnswerConsumed,error:card?._errorMsg}};
+        }""")
+
+    try:
+        page.wait_for_function("__voipStackPopup.binding?.endpoint_id==='Desk'&&__voipStackPopup.dialog?._dialog.open&&__voipStackPopup.dialog?._phone?._softphoneSnapshot?.endpoint_id==='Desk'")
+    finally:
+        (tmp_path / "cold-popup-mount-observed.json").write_text(json.dumps(witness(), indent=2) + "\n")
+    (tmp_path / "cold-popup-before-ready.json").write_text(json.dumps(witness(), indent=2) + "\n")
+    try:
+        page.wait_for_function("prepares===1&&typeof releaseReady==='function'")
+    finally:
+        (tmp_path / "cold-popup-observed.json").write_text(json.dumps(witness(), indent=2) + "\n")
+    assert page.evaluate("hostOrder") == [
+        {"step": "showDialog", "connected": False},
+        {"step": "appended", "connected": True},
+        {"step": "resolved", "connected": True},
+    ]
+    assert page.evaluate("services") == []  # No backend Answer before audio READY.
+    page.evaluate("releaseReady()")
+    page.wait_for_function("services.filter(x=>x.service==='answer').length===1")
+    answer = page.evaluate("services.find(x=>x.service==='answer').data")
+    assert answer["device_id"] == "desk-device"
+    assert answer["call_id"] == "cold-owner-A"
+    assert answer["expected_generation"] == 7 and answer["dial_id"] == 3
+    assert answer["media_client_id"] == page.evaluate("__voipStackEngine.mediaClientId")
+    page.evaluate("""async()=>{
+      dispatchEvent(new Event('location-changed'));dispatchEvent(new PageTransitionEvent('pageshow'));
+      push({state:'ringing',call_id:'cold-owner-A'});
+      await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+    }""")
+    assert page.evaluate("prepares") == 1
+    assert page.evaluate("services.filter(x=>x.service==='answer').length") == 1
+    assert page.evaluate("new URL(location.href).searchParams.has('voip_answer')") is False
+    page.evaluate("""async()=>{
+      push({state:'idle',call_id:'cold-owner-A'});
+      push({state:'ringing',call_id:'cold-owner-B',generation:8,dial_id:4});
+      history.replaceState({},'','/?voip_answer=1&voip_endpoint=Desk&voip_call_id=cold-owner-A');
+      dispatchEvent(new Event('location-changed'));
+      await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+    }""")
+    assert page.evaluate("prepares") == 1
+    assert page.evaluate("services.filter(x=>x.service==='answer').length") == 1
+
+
 def test_answer_link_rejects_wrong_scope_and_changed_call_during_permission(popup_page):
     page = popup_page
     enable(page)
