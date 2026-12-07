@@ -249,7 +249,8 @@ async def test_legacy_native_phone_waits_for_verified_info_then_migrates_without
     assert not lab.runtime.endpoints.endpoints and not lab.entry.subentries
     assert lab.entry.data['esphome_mailboxes'][old]['enabled']
     issue_id = 'esphome_account_setup_' + lab.entry.entry_id + '_' + lab.device.id
-    assert ir.async_get(lab.hass).async_get_issue('voip_stack', issue_id) is not None
+    # Missing native information defers migration; it does not prove old firmware.
+    assert ir.async_get(lab.hass).async_get_issue('voip_stack', issue_id) is None
     lab.hass.config_entries.async_update_entry(lab.entry, minor_version=4)
     lab.native.runtime_data.device_info = original_info
     lab.native.runtime_data.services = {}

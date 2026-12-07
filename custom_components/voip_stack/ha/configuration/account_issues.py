@@ -117,10 +117,10 @@ def async_sync_managed_record_issues(hass, entry, invalid):
                      if isinstance(invalid[hardware], dict) and 'membership_reference' in invalid[hardware] else {})})
 
 
-def async_sync_esphome_account_setup_issue(hass, entry, device_id, *, pending):
-    """Preserve a migrated account while its firmware cannot register it yet."""
+def async_sync_esphome_account_setup_issue(hass, entry, device_id, *, capability: bool | None):
+    """Report missing actions only when the native inventory verifies their absence."""
     issue_id = 'esphome_account_setup_' + entry.entry_id + '_' + device_id
-    if not pending:
+    if capability is not False:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
     from homeassistant.helpers import device_registry as dr

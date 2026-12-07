@@ -452,7 +452,7 @@ def _base_assertions(route: str) -> tuple[str, ...]:
         assertions.append("ha_bridge_not_used")
     if route in ("ha_bridge", "name_via_ha"):
         assertions.append("ha_bridge_used")
-    if route == 'account_state':
+    if route == 'browser_phone':
         assertions.append("ha_card_mirror")
     return tuple(assertions)
 

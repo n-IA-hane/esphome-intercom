@@ -480,7 +480,7 @@ class EspHomeProvisioner:
                     self._sync_account_device(phone, rows[device_id])
                     mode = managed_phone_mode(self.hass, origin, device_id, phone.mac)
                     from ..configuration.account_issues import async_sync_esphome_account_setup_issue
-                    async_sync_esphome_account_setup_issue(self.hass, self.entry, device_id, pending=mode is not True)
+                    async_sync_esphome_account_setup_issue(self.hass, self.entry, device_id, capability=mode)
                     if phone.active and mode is False:
                         async_sync_esphome_account_name_issue(self.hass, device_id)
                         records[device_id] = replace(phone, active=False)

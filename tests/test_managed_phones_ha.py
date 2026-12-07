@@ -614,6 +614,9 @@ async def test_only_complete_mac_verified_real_native_actions_enroll(managed, mo
     assert not lab.entry.subentries
     assert not lab.registrar.accounts and not lab.sent
     assert [device.id for device in dr.async_get(lab.hass).devices] == [lab.device.id]
+    from homeassistant.helpers import issue_registry as ir
+    issue_id = 'esphome_account_setup_' + lab.entry.entry_id + '_' + lab.device.id
+    assert ir.async_get(lab.hass).async_get_issue('voip_stack', issue_id) is None
 
 
 async def test_manual_account_collision_is_rejected_without_partial_owner(managed, caplog):
@@ -945,6 +948,63 @@ async def test_offline_and_legacy_suspend_without_mailbox_or_credential_purge(ma
     await lab.controller.async_sync()
     assert phone_record(lab).active and phone_record(lab).password == phone.password
     assert len(lab.runtime.endpoints.endpoints) == 1
+
+
+async def test_setup_repair_requires_verified_missing_native_actions(managed):
+    """An offline inventory is unknown, while verified missing HA actions need repair."""
+    from homeassistant.helpers import issue_registry as ir
+
+    lab = managed
+    await lab.controller.async_sync()
+    phone = phone_record(lab)
+    await bind_account(lab, phone)
+    row = phone_subentry(lab)
+    account_id, password = row.subentry_id, phone.password
+    contacts = lab.registrar.registered_contacts(phone.username)
+    issue_id = 'esphome_account_setup_' + lab.entry.entry_id + '_' + lab.device.id
+    issues = ir.async_get(lab.hass)
+    assert issues.async_get_issue('voip_stack', issue_id) is None
+
+    native = lab.native.runtime_data
+    info = native.device_info
+    native.available = False
+    native.client.is_connected = False
+    native.first_connect_done.clear()
+    native.device_info = None
+    await lab.controller.async_sync()
+    assert phone_record(lab) == phone
+    assert phone_subentry(lab).subentry_id == account_id
+    assert phone_subentry(lab).data['password'] == password
+    assert lab.registrar.registered_contacts(phone.username) == contacts
+    assert issues.async_get_issue('voip_stack', issue_id) is None
+
+    native.available = True
+    native.client.is_connected = True
+    native.device_info = info
+    native.first_connect_done.set()
+    native.services = native_services(managed=False)
+    await lab.controller.async_sync()
+    issue = issues.async_get_issue('voip_stack', issue_id)
+    assert issue is not None and issue.translation_key == 'esphome_account_setup_required'
+    assert not phone_record(lab).active
+    assert phone_subentry(lab).subentry_id == account_id
+    assert phone_record(lab).password == password
+    assert lab.registrar.registered_contacts(phone.username) == contacts
+
+    native.first_connect_done.clear()
+    await lab.controller.async_sync()
+    assert issues.async_get_issue('voip_stack', issue_id) is None
+    assert not phone_record(lab).active
+    assert lab.registrar.registered_contacts(phone.username) == contacts
+
+    native.first_connect_done.set()
+    native.services = native_services()
+    await lab.controller.async_sync()
+    assert issues.async_get_issue('voip_stack', issue_id) is None
+    assert phone_record(lab).active
+    assert phone_record(lab).password == password
+    assert phone_subentry(lab).subentry_id == account_id
+    assert lab.registrar.registered_contacts(phone.username) == contacts
 
 
 def varint(value):

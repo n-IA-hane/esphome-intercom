@@ -265,7 +265,8 @@ class AccountIdentityMigrationPlan:
         async_sync_managed_record_issues(self.hass, self.entry, dict(self.invalid_managed))
         from .account_issues import async_sync_esphome_account_setup_issue
         for device_id in self.pending_esphome:
-            async_sync_esphome_account_setup_issue(self.hass, self.entry, device_id, pending=True)
+            # Missing verified native information defers migration, not firmware support.
+            async_sync_esphome_account_setup_issue(self.hass, self.entry, device_id, capability=None)
 
 
 def account_identity_migration_plan(hass, entry, *, account_updates=None, stored_references=(), physical_bindings=()):
