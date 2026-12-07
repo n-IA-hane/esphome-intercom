@@ -415,6 +415,7 @@ ha_tests=(
   tests/test_shared_account_policy_ha.py
   tests/test_shared_account_projection_ha.py
   tests/test_shared_account_codec_media_ha.py
+  tests/test_shared_codec_peer_ports_ha.py
   tests/test_shared_account_fork_invalid_media_ha.py
   tests/test_shared_account_mixed_defaults_ha.py
   tests/test_shared_account_fidelity_ha.py

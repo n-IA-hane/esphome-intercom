@@ -239,9 +239,9 @@ class CodecPeer(GenericRegisteredPeer):
     """Reuse the independent ordinary peer's wire transport, not HA's dialog/media owners."""
 
     def __init__(self, case, username, password):
-        self.media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.media.bind(("127.0.0.1", 0))
+        self.media, self.rtcp = _rtp_receiver_sockets()
         self.media.setblocking(False)
+        self.rtcp.setblocking(False)
         super().__init__(True, self.media.getsockname()[1])
         self.case, self.username, self.password = case, username, password
         self.user_agent = case.user_agent
@@ -542,6 +542,7 @@ class CodecPeer(GenericRegisteredPeer):
         if hasattr(self, "transport"):
             self.transport.close()
         self.media.close()
+        self.rtcp.close()
 
 
 def payload_duration_ms(case, payload):
@@ -600,7 +601,8 @@ def check_wire(case, packets, *, payload_limit=1200):
     }
 
 
-def _rtp_receiver_port():
+def _rtp_receiver_sockets():
+    """Reserve RTP and its advertised default RTCP port together."""
     for _ in range(64):
         port = 40000 + 2 * secrets.randbelow(5000)
         pair = []
@@ -609,13 +611,20 @@ def _rtp_receiver_port():
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 pair.append(sock)
                 sock.bind(("127.0.0.1", number))
-            return port
+            return pair
         except OSError:
-            pass
-        finally:
             for sock in pair:
                 sock.close()
     raise RuntimeError("No isolated FFmpeg receiver port")
+
+
+def _rtp_receiver_port():
+    pair = _rtp_receiver_sockets()
+    try:
+        return pair[0].getsockname()[1]
+    finally:
+        for sock in pair:
+            sock.close()
 
 
 async def decode_named_rtp(case, packets, receive_sdp, directory):
