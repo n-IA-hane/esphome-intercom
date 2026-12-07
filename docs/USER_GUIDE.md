@@ -67,6 +67,23 @@ After saving, the card controls the phone you selected. Incoming calls for that 
 move every connected card bound to the same Device to `ringing`. The browser
 that answers becomes the media owner.
 
+### Share one account across your phones
+
+An HA **SIP account** card, an ESP, Zoiper and a desk phone can all use the same
+account and extension. Incoming calls ring every available client; the first
+answer connects the call and the other clients stop ringing.
+
+1. Open **Settings > Devices & services > VoIP Stack** and the configuration
+   gear for the account you want to share. An ESP already enrolled in VoIP Stack
+   has its own **SIP account** here, ready to use.
+2. Enter that account's **SIP username** and **SIP password**, together with your
+   HA server's SIP address and port, in Zoiper or the other SIP phone.
+3. For an HA card, choose **SIP account** mode and select that account. The card
+   uses your HA login, so you do not enter the SIP password in it.
+
+This works with any SIP account, whether you first used it on a card, an ESP or
+another phone. See [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
+
 ### Choose a card view
 
 The visual card picker exposes two public card types: **VoIP Stack Card** and

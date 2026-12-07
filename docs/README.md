@@ -45,6 +45,7 @@ explains how to carry settings from an older YAML into the new device packages.
 | Learn the complete everyday workflow | [User guide](USER_GUIDE.md) |
 | Share contacts and see ringing, busy and available phones | [LDAP directory](PHONEBOOK_PROTOCOL.md) and [SIP busy lamps](USER_GUIDE.md#busy-lamps-on-sip-phones) |
 | Choose a compact card, operator Dashboard or call popup | [Card views](USER_GUIDE.md#choose-a-card-view) and [global popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views) |
+| View interface illustrations and the Android screen recording | [Media examples](MEDIA_EXAMPLES.md) |
 | Build greetings, keypad menus and call routing in the HA editor | [Automation as dialplan cookbook](AUTOMATION_DIALPLAN.md) |
 | Review the current release changes | [2026.12 changes](WHATS_NEW_2026_12_0_DEV.md) and [release history](../CHANGELOG.md) |
 | Choose a board and maintained YAML | [Deployment guide](DEPLOYMENT_GUIDE.md) |

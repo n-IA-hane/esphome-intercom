@@ -26,15 +26,18 @@ transfer, ring several rooms, take a message or let Assist deal with the visitor
 
 Home Assistant runs the telephone system. You can use browser phones in rooms,
 SIP desk phones, desktop softphones, ATAs and compatible door stations together.
-Create SIP accounts for rooms or people, then use an account from a tablet,
-a Companion session or a registered handset. Several clients can share the
-same account and extension. ESP hardware and an external PBX are optional.
+**One SIP account can be shared by an HA card, an ESP, a softphone such as
+Zoiper and a desk phone.** They use the same extension. Incoming calls ring all
+available clients; the first to answer takes the call and the others stop ringing.
 
-An HA card and registered clients can share that account too.
-Each SIP client keeps its own registration; the first to answer gets the call.
-Managed ESPHome phones receive their HA credentials through the native API and
-then use ordinary SIP REGISTER. A manually configured ESP line can instead join
-an existing shared account or register with another compatible PBX. See
+For example, if you already use an ESP phone, open **Settings > Devices & services > VoIP Stack** and the configuration gear for its **SIP account**. Use that
+account's **SIP username** and **SIP password**, with your HA server's SIP address,
+to register Zoiper or a desk phone. On a **VoIP Stack card**, choose **SIP account**
+mode and select the same account. You can share any account this way, including
+one created without an ESP. ESP hardware and an external PBX are optional.
+
+Managed ESPHome phones receive their credentials automatically and use ordinary
+SIP REGISTER. An ESP can also register with another compatible PBX. See
 [accounts and clients](docs/ACCOUNTS_AND_CLIENTS.md) and
 [ESP registration](docs/ESP_REGISTRATION.md).
 

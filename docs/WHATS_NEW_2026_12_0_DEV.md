@@ -72,12 +72,17 @@ declared capabilities. Global and account codec preference lists are no longer
 needed. Trunks retain independent audio/video allowlists, and each call leg
 keeps its own supported format, sample rate and packet time.
 
-Managed ESPHome phones now use ordinary SIP REGISTER too. With automatic
-registration enabled, HA provisions its named line through the existing native
-API. A manually configured ESP line can share a user-created account with a
-handset and card, or register to a different compatible PBX. One ESP can keep
-several registrations but still handles one call at a time. Its ESP mirror
-controls the physical microphone and speaker. See [ESP registration](ESP_REGISTRATION.md).
+**Cards, ESPs, Zoiper and desk phones can share one SIP account and extension.**
+When a call arrives, all available clients ring; the first answer connects it
+and the other clients stop ringing. Open the account's configuration gear in
+**Settings > Devices & services > VoIP Stack** to find its SIP username and
+password. Reuse those credentials on another SIP phone, or select the same
+account on a card in **SIP account** mode. An ESP's existing account works too.
+
+Managed ESPHome phones receive their credentials automatically and use ordinary
+SIP REGISTER. An ESP can also register with other compatible PBXs; it handles
+one call at a time across its lines. Its ESP mirror controls the physical
+microphone and speaker. See [ESP registration](ESP_REGISTRATION.md).
 
 ## Optional desk-phone provisioning
 

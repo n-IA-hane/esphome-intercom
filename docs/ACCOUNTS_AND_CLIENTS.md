@@ -5,13 +5,21 @@ mailbox, queue memberships and current calls. Physical phones and Home Assistant
 cards are clients of that account. A second card or another registered handset
 does not create another extension or queue agent.
 
-Several SIP registrations can coexist on the account: a desk phone, softphone
-and manually configured ESP line each retain their own Contact. An HA card
-uses HA authentication rather than sending SIP REGISTER. A managed ESP's
-automatically provisioned HA line is also a real SIP registration; its ESP
-mirror controls that physical phone and uses its microphone and speaker.
-To share a user-created account with an ESP, configure a manual line with that
-account's credentials. See [managed and manual ESP accounts](ESP_REGISTRATION.md).
+**An HA SIP account card, an ESP, Zoiper and a desk phone can share one account
+and extension.** Incoming calls ring all available clients. The first client to
+answer takes the call; the others stop ringing.
+
+Open **Settings > Devices & services > VoIP Stack** and the configuration gear
+for that **SIP account** to find its SIP username and password. Use the same
+credentials and HA SIP server address on another SIP phone. If you already have
+an enrolled ESP, you can reuse its existing account this way. For an HA card,
+choose **SIP account** mode and select the account; the card uses your HA login.
+The same procedure works for an account first created for a card or a desk phone.
+
+Each registered SIP client keeps its own Contact. Managed ESPHome phones receive
+their SIP credentials automatically; their ESP mirror controls the physical
+phone's microphone and speaker. An ESP can also register additional lines with
+other accounts or compatible PBXs. See [ESP registration](ESP_REGISTRATION.md).
 
 The account device and the physical phone device have different purposes:
 
