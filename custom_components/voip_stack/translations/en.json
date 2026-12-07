@@ -453,7 +453,7 @@
               "dnd": "Do not disturb",
               "video_enabled": "Allow video calls",
               "auto_answer": "Answer automatically in browsers",
-              "send_video": "Send my camera video",
+              "send_video": "Send video from the HA card",
               "voicemail_enabled": "Voicemail"
             },
             "data_description": {
@@ -461,7 +461,7 @@
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-              "send_video": "Controls only your local camera. Video sent by the other person appears automatically, even when your camera is off.",
+              "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
               "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
             }
           }
@@ -656,7 +656,7 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "send_video": "Send my camera video",
+                "send_video": "Send video from the HA card",
                 "voicemail_enabled": "Voicemail"
               },
               "data_description": {
@@ -664,7 +664,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-                "send_video": "Controls only your local camera. Video sent by the other person appears automatically, even when your camera is off.",
+                "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
               }
             }
@@ -745,7 +745,7 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "send_video": "Send my camera video",
+                "send_video": "Send video from the HA card",
                 "voicemail_enabled": "Voicemail"
               },
               "data_description": {
@@ -753,7 +753,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-                "send_video": "Controls only your local camera. Video sent by the other person appears automatically, even when your camera is off.",
+                "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
               }
             }
@@ -1313,7 +1313,7 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "send_video": "Send my camera video",
+                "send_video": "Send video from the HA card",
                 "voicemail_enabled": "Voicemail"
               },
               "data_description": {
@@ -1321,7 +1321,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in Home Assistant browsers. Set automatic answering on physical phones separately.",
-                "send_video": "Controls only your local camera. Video sent by the other person appears automatically, even when your camera is off.",
+                "send_video": "Uses the camera of the device running the card or popup. For a physical phone, use that phone's Send video control. Incoming video appears automatically.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
               }
             }

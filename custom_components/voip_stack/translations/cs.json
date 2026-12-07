@@ -453,7 +453,7 @@
               "dnd": "Nerušit",
               "video_enabled": "Povolit videohovory",
               "auto_answer": "Automaticky přijímat v prohlížeči",
-              "send_video": "Odesílat obraz z mé kamery",
+              "send_video": "Odesílat video z karty HA",
               "voicemail_enabled": "Hlasová schránka"
             },
             "data_description": {
@@ -461,7 +461,7 @@
               "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
               "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
               "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-              "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+              "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
               "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
             }
           }
@@ -656,7 +656,7 @@
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
-                "send_video": "Odesílat obraz z mé kamery",
+                "send_video": "Odesílat video z karty HA",
                 "voicemail_enabled": "Hlasová schránka"
               },
               "data_description": {
@@ -664,7 +664,7 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-                "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+                "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -745,7 +745,7 @@
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
-                "send_video": "Odesílat obraz z mé kamery",
+                "send_video": "Odesílat video z karty HA",
                 "voicemail_enabled": "Hlasová schránka"
               },
               "data_description": {
@@ -753,7 +753,7 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-                "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+                "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }
@@ -1313,7 +1313,7 @@
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
-                "send_video": "Odesílat obraz z mé kamery",
+                "send_video": "Odesílat video z karty HA",
                 "voicemail_enabled": "Hlasová schránka"
               },
               "data_description": {
@@ -1321,7 +1321,7 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v prohlížečích Home Assistantu. Automatické přijímání na fyzických telefonech se nastavuje zvlášť.",
-                "send_video": "Ovládá pouze místní kameru. Video od druhé osoby se zobrazí automaticky, i když je vaše kamera vypnutá.",
+                "send_video": "Používá kameru zařízení, na kterém je otevřená karta nebo vyskakovací okno. U fyzického telefonu použijte jeho ovládací prvek Odesílat video. Příchozí video se zobrazí automaticky.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná."
               }
             }

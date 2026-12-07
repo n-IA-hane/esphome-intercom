@@ -453,7 +453,7 @@
               "dnd": "Nicht stören",
               "video_enabled": "Videoanrufe erlauben",
               "auto_answer": "Im Browser automatisch annehmen",
-              "send_video": "Eigenes Kamerabild senden",
+              "send_video": "Video von der HA-Karte senden",
               "voicemail_enabled": "Anrufbeantworter"
             },
             "data_description": {
@@ -461,7 +461,7 @@
               "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
               "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
               "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-              "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+              "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
               "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
             }
           }
@@ -656,7 +656,7 @@
                 "dnd": "Nicht stören",
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
-                "send_video": "Eigenes Kamerabild senden",
+                "send_video": "Video von der HA-Karte senden",
                 "voicemail_enabled": "Anrufbeantworter"
               },
               "data_description": {
@@ -664,7 +664,7 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-                "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+                "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -745,7 +745,7 @@
                 "dnd": "Nicht stören",
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
-                "send_video": "Eigenes Kamerabild senden",
+                "send_video": "Video von der HA-Karte senden",
                 "voicemail_enabled": "Anrufbeantworter"
               },
               "data_description": {
@@ -753,7 +753,7 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-                "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+                "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }
@@ -1313,7 +1313,7 @@
                 "dnd": "Nicht stören",
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
-                "send_video": "Eigenes Kamerabild senden",
+                "send_video": "Video von der HA-Karte senden",
                 "voicemail_enabled": "Anrufbeantworter"
               },
               "data_description": {
@@ -1321,7 +1321,7 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Home Assistant-Browsern automatisch annehmen. Die automatische Annahme auf physischen Telefonen wird separat eingestellt.",
-                "send_video": "Steuert nur die eigene Kamera. Das Video der anderen Person wird automatisch angezeigt, auch wenn die eigene Kamera ausgeschaltet ist.",
+                "send_video": "Verwendet die Kamera des Geräts, auf dem die Karte oder das Popup geöffnet ist. Bei einem physischen Telefon den eigenen Regler Video senden verwenden. Eingehendes Video wird automatisch angezeigt.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer."
               }
             }

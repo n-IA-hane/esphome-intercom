@@ -178,6 +178,10 @@ def entry_route_mappings(
     from ...pbx.plan.parking_address import parking_addresses
 
     excluded = set(exclude_endpoint_ids)
+    if entry is not None and exclude_subentry_id:
+        current = entry.subentries.get(exclude_subentry_id)
+        if current is not None and current.subentry_type == "phone":
+            excluded.add(phone_endpoint_id(current))
     mappings: list[Mapping[str, Any]] = (
         contact_dicts(entry) if entry is not None else list(data.get(CONF_PHONEBOOK_CONTACTS, []) or [])
     )

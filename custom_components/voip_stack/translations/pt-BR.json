@@ -453,7 +453,7 @@
               "dnd": "Não perturbe",
               "video_enabled": "Permitir videochamadas",
               "auto_answer": "Atender automaticamente no navegador",
-              "send_video": "Enviar meu vídeo",
+              "send_video": "Enviar vídeo pelo cartão do HA",
               "voicemail_enabled": "Correio de voz"
             },
             "data_description": {
@@ -461,7 +461,7 @@
               "dnd": "Impedir que esta conta toque ao receber chamadas.",
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-              "send_video": "Controla apenas a sua câmera local. O vídeo enviado pela outra pessoa aparece automaticamente, mesmo com a sua câmera desligada.",
+              "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
               "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
             }
           }
@@ -656,7 +656,7 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "send_video": "Enviar meu vídeo",
+                "send_video": "Enviar vídeo pelo cartão do HA",
                 "voicemail_enabled": "Correio de voz"
               },
               "data_description": {
@@ -664,7 +664,7 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-                "send_video": "Controla apenas a sua câmera local. O vídeo enviado pela outra pessoa aparece automaticamente, mesmo com a sua câmera desligada.",
+                "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -745,7 +745,7 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "send_video": "Enviar meu vídeo",
+                "send_video": "Enviar vídeo pelo cartão do HA",
                 "voicemail_enabled": "Correio de voz"
               },
               "data_description": {
@@ -753,7 +753,7 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-                "send_video": "Controla apenas a sua câmera local. O vídeo enviado pela outra pessoa aparece automaticamente, mesmo com a sua câmera desligada.",
+                "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
@@ -1313,7 +1313,7 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "send_video": "Enviar meu vídeo",
+                "send_video": "Enviar vídeo pelo cartão do HA",
                 "voicemail_enabled": "Correio de voz"
               },
               "data_description": {
@@ -1321,7 +1321,7 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atender automaticamente nos navegadores do Home Assistant. O atendimento automático nos telefones físicos é configurado separadamente.",
-                "send_video": "Controla apenas a sua câmera local. O vídeo enviado pela outra pessoa aparece automaticamente, mesmo com a sua câmera desligada.",
+                "send_video": "Usa a câmera do dispositivo que exibe o cartão ou a janela de chamada. Para um telefone físico, use o controle Enviar vídeo do próprio telefone. O vídeo recebido aparece automaticamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
               }
             }
