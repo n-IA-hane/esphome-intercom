@@ -152,7 +152,8 @@ class PagingAccountDial:
         peers, entries = application_call_routes(self.hass, self.preparation)
         await async_prepare_account_candidates(self.candidates, GroupCandidateRuntime(
             registry=registry, endpoint_registry=runtime.endpoints,
-            browser_legs_for_member=lambda member, _peers, _entries: dialer.browser_legs_for_endpoint(self.endpoint, member),
+            browser_legs_for_member=lambda member, _peers, _entries: dialer.browser_legs_for_endpoint(
+                self.endpoint, member, include_popup_wakeup=False),
             logical_endpoint_for_member=lambda _member, _peers, _entries: self.endpoint,
             prepare_outbound_leg=prepare), call_id=self.session.call_id,
             members=[self.endpoint.username or self.endpoint.endpoint_id], peers=peers,

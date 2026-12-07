@@ -24,7 +24,7 @@ async def account_registry():
     await calls.shutdown()
 
 
-async def test_account_fork_requires_live_document_and_real_contact(monkeypatch, hass):
+async def test_account_fork_requires_ha_receiver_and_real_contact(monkeypatch, hass):
     from custom_components.voip_stack.ha.directory import account_dialing
     from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
     from pytest_homeassistant.common import MockConfigEntry
@@ -36,9 +36,9 @@ async def test_account_fork_requires_live_document_and_real_contact(monkeypatch,
                              kind=EndpointKind.SIP_ACCOUNT, availability=EndpointAvailability.AVAILABLE)
     entry = RosterEntry(id="shared", name="Shared", metadata={"sip_contacts": [
         {"uri": "sip:shared@127.0.0.1:25060", "transport": "udp"}]})
-    monkeypatch.setattr(account_dialing, "account_has_live_browser", lambda *_: False)
+    monkeypatch.setattr(account_dialing, "account_has_ha_receiver", lambda *_: False)
     assert account_dialing.select_account_plan(hass, endpoint, entry) is None
-    monkeypatch.setattr(account_dialing, "account_has_live_browser", lambda *_: True)
+    monkeypatch.setattr(account_dialing, "account_has_ha_receiver", lambda *_: True)
     assert account_dialing.select_account_plan(hass, endpoint, RosterEntry(id="shared")) is None
     fork = account_dialing.select_account_plan(hass, endpoint, entry)
     assert fork.endpoint_id == endpoint.endpoint_id

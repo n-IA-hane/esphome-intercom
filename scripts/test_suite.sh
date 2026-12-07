@@ -389,6 +389,7 @@ ha_tests=(
   tests/test_outbound_dial_paths_ha.py
   tests/test_browser_answer_noanswer_race_ha.py
   tests/test_browser_logical_availability_ha.py
+  tests/test_popup_closed_app_receiver_ha.py
   tests/test_account_consolidation_ha.py
   tests/test_account_settings_transactions_ha.py
   tests/test_account_identity_ha.py

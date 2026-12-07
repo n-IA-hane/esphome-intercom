@@ -47,8 +47,13 @@ can use the same account without creating another extension or queue agent.
 The first client to answer owns the media; opening another card observes that
 call without taking over its microphone or speaker.
 
-Account availability now requires a valid SIP registration or a live associated
-HA document. A saved card binding alone does not keep closed browsers online.
+An enabled account remains callable with a valid SIP registration, a live HA
+document or an enabled popup receiving association saved in HA. A saved card
+alone does not provide closed-app reception. With popups enabled once, a native
+HA notification can open the same incoming call while the app or dashboard is
+closed; its single Answer action prepares microphone/audio before connecting.
+Tapping the notification body opens HA. Dismissing it only removes the notice;
+the waiting call keeps its original deadline and configured fallback.
 Cards, dashboards and popups share the document's presence, command operation
 and ordered state store. Automatic answer remains active without a mounted
 card; media readiness and HA authorization still govern the answer itself.

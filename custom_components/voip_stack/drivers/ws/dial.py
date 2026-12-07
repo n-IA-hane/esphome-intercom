@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class BrowserLeg:
-    """One live document contact offered to an account."""
+    """A live document or a pending popup receiver offered to an account."""
 
     member: str
     endpoint_id: str
@@ -36,6 +36,7 @@ class BrowserLeg:
     presence_record: BrowserDocument | None = None
     tier: int = 0
     order: int = 0
+    popup_pending: bool = False
 
     @property
     def candidate_id(self) -> str:
@@ -166,11 +167,16 @@ class DocumentOffers(DialOffers[BrowserOffer]):
 
     def __init__(self, current, prepare=None, legs=None, *, late_answers=False) -> None:
         super().__init__()
-        self.current = current
+        self._document_current = current
         self.late_answers = late_answers
         self.prepare = prepare
         self.legs = legs if legs is not None else []
         self.prepare_slots: dict[str, asyncio.Lock] = {}
+
+    def current(self, leg):
+        # A durable receiver keeps this Dial waiting without pretending a page
+        # is connected. Only a real document can prepare and commit an answer.
+        return leg.popup_pending or self._document_current(leg)
 
     def bind_participant(self, payload, participant, grant, *, prepared=None):
         self.dial.require_accepting()
@@ -316,7 +322,7 @@ class DocumentOffers(DialOffers[BrowserOffer]):
             and participant.phase is LegPhase.RINGING), None)
         if template is not None:
             leg = replace(template, media_client_id=record.document_id,
-                presence_token=record.token, presence_record=record)
+                presence_token=record.token, presence_record=record, popup_pending=False)
         else:
             # Unlaunched tiers have no current ringing SIP participant. A
             # source/caller leg is never one of this Dial's outbound attempts.
@@ -342,7 +348,7 @@ class DocumentOffers(DialOffers[BrowserOffer]):
     def require_user(self, endpoint_id, document_id, user_id):
         """The command principal may speak only for its own live HA document."""
         offer = self.pending.get(f"browser:{endpoint_id}:{document_id}")
-        if (offer is None or not user_id or not self.current(offer.leg)
+        if (offer is None or offer.leg.popup_pending or not user_id or not self.current(offer.leg)
                 or offer.leg.presence_record.user_id != user_id):
             raise RuntimeError("The responding document belongs to another HA session")
         return offer

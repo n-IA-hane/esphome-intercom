@@ -46,8 +46,9 @@ an update. The [changelog](../CHANGELOG.md) retains release history.
 
 In **2026.12.0-dev**, the first setup creates one SIP account. Its default name
 comes from the Home Assistant location name, for example `Casa`. Save a card
-associated with this account or register a SIP client to make it available for
-incoming calls. Another card or handset on that account does not create another
+associated with this account and keep that HA page open, register a SIP client,
+or enable call popups once on the receiving device. The enabled popup association
+keeps the account callable when its app or dashboard is closed. Another card or handset on that account does not create another
 extension. Stable **2026.11.0** creates a Home Assistant softphone instead; use
 the stable card labels below when selecting it.
 
@@ -118,11 +119,13 @@ Select a contact from a phone's card to use it as the destination.
 
 ### Account availability and closed browsers
 
-An enabled account is available when it has a valid, unexpired SIP registration
-or a live HA document associated with that account. A saved card binding alone
-does not keep the account online. With no live Contact/document, the account's
-`unavailable` rule applies immediately; a present client that does not answer
-reaches `no_answer` instead.
+An enabled account is callable with a valid, unexpired SIP registration, a
+live HA document, or an enabled popup receiving association saved in HA.
+The enabled popup association remains a receiver while the app or dashboard is
+closed. A saved card alone does not do this. With none of these receivers, the
+account's `unavailable` rule applies; an offered call that is not answered reaches
+`no_answer` instead. An association does not create a live browser connection or
+supply audio before its frontend opens and prepares its microphone.
 
 Cards, dashboards and popups in the same HA document share one terminal runtime.
 Navigating HA panels or closing a view keeps that document contact and any
@@ -173,9 +176,18 @@ before selecting a different account for the popup.
 To turn popups off, clear **Receive call popups on this device** and save.
 The selected phone is remembered together with the disabled preference.
 Reloading a view, reconnecting to HA or restarting HA does not enable it again.
-Other tabs at the same HA address follow the saved choice. This controls popup
-presentation only; it does not change the phone's DND/Auto Answer settings or
-hang up media already owned by a phone card.
+Other tabs at the same HA address follow the saved choice. Turning popups off
+removes that instance's closed-app receiving association; another enabled popup,
+live document or SIP registration can still keep the account callable. This does
+not change DND/Auto Answer or hang up media already owned by a phone card.
+
+To receive an operating-system notification while the app is closed, configure
+the [native HA notification automation](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification).
+No dashboard needs to be opened before each call. Answer opens the frontend and
+prepares its microphone/audio before connecting the same call. The notification
+has one Answer button; tapping its body opens HA. Dismissing it removes only the
+notice, leaving the original ringing timeout and configured fallback in place.
+The popup setting does not turn Companion into a native SIP phone.
 
 Incoming calls now open over other HA views, including views without a phone
 card. The popup uses the same call controls and media as that phone's card.
@@ -845,8 +857,9 @@ and must refresh before expiry.
 Logical HA phones can be monitored in the same way as registered SIP phones.
 Removing a card from the current view keeps the account available while its
 associated HA document remains connected. Closing the document withdraws that
-client; without another live document or SIP registration, the account follows
-its unavailable rule. LDAP supplies contact identities and destinations; live
+client. An enabled popup association keeps the account callable while closed;
+without one, another live document or a SIP registration is required to avoid
+the unavailable rule. LDAP supplies contact identities and destinations; live
 availability and call activity arrive through the standard SIP subscriptions
 above.
 

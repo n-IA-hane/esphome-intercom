@@ -1076,31 +1076,36 @@ actions:
 
 ## Actionable doorbell notification
 
-Use **VoIP call received** with the receiving phone as Destination. The notification
-opens that phone's card or declines the triggering call. Microphone permission
-and audio remain with the browser or Companion view that answers.
+Use **VoIP call received** with the receiving account as Destination. The native
+HA automation sends a Companion notification even when the app and dashboard
+are completely closed. The phone does not need a dashboard open beforehand.
 
-Use a dashboard view with the intended phone card, or enable
-[global call popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views)
-for that phone in this Companion app. Answer opens its existing WebView;
-the app does not become a native operating-system SIP phone. Keep microphone
-permission enabled and allow for the mobile system suspending background apps.
+Configure the receiving device once: open [Call popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views),
+choose its existing SIP account, enable **Receive call popups on this device**
+and save. The enabled association keeps the account callable after the app or
+dashboard closes. A saved card alone does not provide this receiver. The HA
+automation below supplies the operating-system notification; the popup preference
+does not itself send one or turn Companion into a native SIP phone.
 
-For example, on OnePlus select the existing **Casa** HA phone in a VoIP Stack
-card on `/lovelace/phones`, then use that view in the URI below. The same setup
-works with global popups disabled. **Answer** opens the Companion WebView and
-lets the mounted card prepare microphone/audio ownership before it answers
-the exact ringing call. The phone's no-answer timer keeps running while the
-app opens and prepares its microphone. Leave enough ringing time for that
-startup before forwarding to voicemail or Assist; a short timeout can expire
-before a cold Companion view is ready. If Android or the WebView requires another user
-gesture, tap **Answer** on the card. Do not add a separate `voip_stack.answer`
-automation before the view is ready. The notification channel below is only
-an Android notification category, not a native telephone-call channel.
+**Answer** opens the Companion frontend from the relative root URL below,
+selects the exact account and Call-ID, and prepares microphone/audio before
+answering. No mounted card or pre-opened WebView is required. Keep microphone
+permission enabled. If the mobile system requires another user gesture, tap
+**Answer** in the popup. Do not run a separate `voip_stack.answer` automation
+before the frontend's media is ready.
 
-The variables below identify this notification, so an old button cannot act on
-a newer call. Copy them unchanged; you do not enter a Call-ID yourself. Replace
-the notification service, phone device, phonebook names and dashboard path.
+The notification has one **Answer** button. Tapping the notification body opens
+HA at `/`. Swiping or dismissing it only removes the notice;
+it sends no call command. The waiting call continues until its original
+no-answer deadline and follows the configured fallback, such as voicemail or an
+IVR. Allow enough ringing time for notification delivery and app startup.
+Neither the link nor the new document resets the deadline. The notification
+channel is an Android notification category, not a native telephone-call channel.
+
+The account and Call-ID expressions below select this exact incoming call, so
+an old Answer button cannot act on a newer call. Copy them unchanged. Replace
+the notification service, receiving account name and caller filter with your own
+selections. The root path does not require a fixed dashboard.
 
 ```yaml
 alias: VoIP - Actionable doorbell notification
@@ -1111,65 +1116,44 @@ triggers:
     destination: Home phone
     caller: Front Door
 actions:
-- variables:
-    decline_action: '{{ ''VOIP_DECLINE_'' ~ context.id }}'
-    notification_tag: '{{ ''voip_'' ~ context.id }}'
 - action: notify.mobile_app_your_phone
   data:
     title: 🔔 Front door
     message: Front Door is calling Home phone
     data:
-      tag: '{{ notification_tag }}'
+      tag: '{{ ''voip_'' ~ context.id }}'
       channel: doorbell
       importance: high
       ttl: 0
       priority: high
+      clickAction: /
+      url: /
       actions:
       - action: URI
         title: Answer
-        uri: /lovelace/phones?voip_answer=1&voip_endpoint={{ trigger.call.endpoint_id | urlencode
+        uri: /?voip_answer=1&voip_endpoint={{ trigger.call.endpoint_id | urlencode
           }}&voip_call_id={{ trigger.call.call_id | urlencode }}
-      - action: '{{ decline_action }}'
-        title: Decline
-- wait_for_trigger:
-  - trigger: event
-    event_type: mobile_app_notification_action
-    event_data:
-      action: '{{ decline_action }}'
-  timeout: 00:00:30
-- if:
-  - condition: template
-    value_template: '{{ wait.trigger is not none }}'
-  then:
-  - action: voip_stack.decline
-    data:
-      device_id: <home_phone_device_id>
-      call_id: "{{ trigger.call.call_id }}"
-    continue_on_error: true
-- action: notify.mobile_app_your_phone
-  data:
-    message: clear_notification
-    data:
-      tag: '{{ notification_tag }}'
 ```
 
 The Answer link selects both the phone and the original call. Keep both
-selectors in the URI, even if that dashboard contains only Casa. A stale link
-cannot answer a different call with another Call-ID. Decline waits only for the
-unique action sent in this notification and passes the original `call_id` with
-the receiving phone's `device_id`. If the call has already ended, the
-call guard rejects Decline; `continue_on_error` lets the automation remove its
-old notification afterwards. A separate notification tag prevents that cleanup
-from clearing a newer notification.
+selectors in the URI, even if you have only one receiving account. A stale link
+cannot answer a different call with another Call-ID. The notification tag is
+unique to this automation execution; dismissing it does not decline or hang up
+the waiting call.
 
 A call that ended or was routed elsewhere while media permission was pending
-must not be answered from the old link. The card rechecks the same call before
-the backend Answer request. The popup preference is independent of this
-explicit notification action and remains disabled after reconnect/reload.
+must not be answered from the old link. The frontend rechecks that exact call
+before the backend Answer request. The enabled popup receiving association stays
+saved while the app is closed. Disabling it removes that closed-app receiver;
+reconnecting or reloading does not enable it again.
 
-Decline terminates the call. To have Assist answer instead, use a routing or
-forwarding automation while the call is still active, such as the
-[unanswered-call recipe](#forward-an-unanswered-ha-call-to-assist).
+Test this recipe with a real incoming call while the receiving app and dashboard
+are closed. **Run actions** does not supply the original native call trigger.
+The caller's outgoing call must not open an incoming popup on that caller.
+
+To have Assist answer an unanswered call, configure a routing or forwarding
+fallback, such as the [unanswered-call recipe](#forward-an-unanswered-ha-call-to-assist).
+Dismissing the notification does not bypass that configured policy.
 
 This follows Home Assistant's [actionable notification pattern](https://companion.home-assistant.io/docs/notifications/actionable-notifications/).
 The same automation is available in

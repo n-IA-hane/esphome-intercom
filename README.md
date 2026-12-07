@@ -269,10 +269,13 @@ video in the popup too.
 
 Browser and Companion media require a running HA frontend, a secure context and
 media permissions. Mobile systems can suspend background clients. An enabled
-SIP account is online while it has a valid SIP registration or a live associated
-HA page. A saved card or popup selection alone does not keep a closed browser
-online. With no receiving client, the account follows its unavailable rule;
-a present client that does not answer follows its no-answer rule.
+SIP account remains callable with a valid SIP registration, a live associated
+HA page, or an enabled popup receiving association saved in HA. The popup
+association keeps incoming calls available while the app or dashboard is closed;
+a native HA notification automation can then open the exact call. A saved card
+alone does not provide that closed-app receiver. With none of these receivers,
+the account follows its unavailable rule; an unanswered offer follows its
+no-answer deadline. Audio still waits for the answering frontend to be ready.
 Companion uses its WebView, not a native operating-system telephone channel.
 See [popup setup](docs/USER_GUIDE.md#receive-calls-over-other-home-assistant-views)
 and [actionable notifications](docs/AUTOMATION_DIALPLAN.md#actionable-doorbell-notification).

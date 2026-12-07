@@ -1,4 +1,4 @@
-"""Account availability derived from valid SIP contacts and live documents."""
+"""Account receive paths from SIP contacts, live documents and saved popup opt-ins."""
 
 from homeassistant.core import callback
 
@@ -13,10 +13,13 @@ def account_has_ha_binding(hass, endpoint_id):
     return bool(bindings is not None and bindings.has_binding(str(endpoint_id)))
 
 
-def account_has_live_browser(hass, endpoint_id):
-    """A configured association alone is not a reachable browser contact."""
+def account_has_ha_receiver(hass, endpoint_id):
+    """Live pages and enabled popup receivers can receive an HA call."""
     runtime = runtime_data(hass)
-    return bool(runtime is not None and runtime.browser_documents.count(str(endpoint_id)))
+    return bool(runtime is not None and (
+        runtime.browser_documents.count(str(endpoint_id))
+        or (runtime.ha_bindings is not None
+            and runtime.ha_bindings.has_popup_binding(str(endpoint_id)))))
 
 
 @callback

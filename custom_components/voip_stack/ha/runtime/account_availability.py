@@ -1,4 +1,4 @@
-"""Project enabled configured accounts and their live SIP or browser contacts."""
+"""Project enabled accounts with SIP, live documents or durable popup receivers."""
 
 from dataclasses import replace
 
@@ -18,7 +18,9 @@ def project_account_availability(runtime, configured, selected=None):
         if disabled:
             availability = EndpointAvailability.UNAVAILABLE
         elif ((registrar is not None and registrar.registered_contacts(endpoint.username))
-              or runtime.browser_documents.count(endpoint.endpoint_id)):
+              or runtime.browser_documents.count(endpoint.endpoint_id)
+              or (runtime.ha_bindings is not None
+                  and runtime.ha_bindings.has_popup_binding(endpoint.endpoint_id))):
             availability = EndpointAvailability.AVAILABLE
         else:
             availability = EndpointAvailability.OFFLINE

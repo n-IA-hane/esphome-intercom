@@ -173,7 +173,8 @@ async def test_replacement_connection_is_immune_to_old_disconnect_and_renew(hass
 
 
 async def test_saved_binding_and_media_resume_do_not_create_new_call_presence(hass, phones):
-    phones.runtime.ha_bindings = SimpleNamespace(has_binding=lambda _identity: True)
+    phones.runtime.ha_bindings = SimpleNamespace(
+        has_binding=lambda _identity: True, has_popup_binding=lambda _identity: False)
     recompute_account_availability(hass)
     assert phones.endpoints.require("kitchen").availability.value == "offline"
     connection = Connection()

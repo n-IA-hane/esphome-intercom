@@ -415,10 +415,11 @@ Enable or disable Auto Answer on the selected logical HA phone. The value is
 persisted in that phone's config subentry and exposed by its native **Auto
 answer** switch. Every card bound to the phone sees the same setting; clearing
 one browser's cache does not reset it. A browser still needs persistent
-microphone permission before it can answer automatically. Its receiving HA
-frontend must be active, with a card loaded or global call
-popups enabled for that phone. Opening a receiving view can therefore be the
-moment it answers a waiting call. The logical phone's availability alone does
+microphone permission before it can answer automatically. Audio requires an
+active receiving frontend. An enabled popup association can keep the account
+callable while that frontend is closed; a native HA notification can open it,
+and Answer prepares its microphone/audio before connecting the waiting call.
+No dashboard needs to be open before the call. Account callability alone does
 not supply audio. See [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
 ### `voip_stack.set_send_video`
@@ -445,9 +446,10 @@ phone. Select the Phone in the HA action editor; it supplies `device_id`.
 - `forward_to`: always forward future calls to this contact, extension or SIP URI.
 - `busy_to`: forward when busy or Do not disturb is enabled.
 - `unavailable_to`: forward when the endpoint is unavailable or the SIP attempt
-  reports temporary unavailability. Closing a browser card does
-  not make its enabled logical phone unavailable; use a no-answer rule if no
-  receiving browser answers.
+  reports temporary unavailability. An enabled popup association keeps an
+  account callable when its app or dashboard is closed. Without one, a SIP
+  registration or live HA document is needed. An offered but unanswered call
+  follows the no-answer rule while the notification opens its frontend.
 - `ringing_timeout`: seconds before the no-answer action; zero is unlimited,
   YAML `null` restores PBX inheritance, and omission leaves the value unchanged.
 - `no_answer_action`: independent `none`, `hangup`, `forward` or `voicemail`;
@@ -1120,9 +1122,10 @@ manual URL configuration and state meanings.
 
 `voip_stack.reload_card_associations` takes no fields and requires administrative
 access. It reloads saved dashboard declarations, including YAML dashboards, and
-updates which accounts those cards select. Availability still requires a valid
-SIP registration or a live associated HA page; loading a saved declaration
-does not make a closed browser online. It does not reload the PBX or interrupt calls. Storage dashboard
+updates which accounts those cards select. A saved card declaration does not
+provide closed-app reception. A valid SIP registration, live associated HA page
+or independently enabled popup receiving association keeps an account callable;
+loading a saved card does not manufacture a live browser contact. It does not reload the PBX or interrupt calls. Storage dashboard
 edits already trigger reconciliation through HA events; this action provides an
 explicit reload after changing a YAML file. See
 [accounts and clients](ACCOUNTS_AND_CLIENTS.md).

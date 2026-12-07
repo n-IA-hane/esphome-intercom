@@ -96,7 +96,8 @@ async def dial_participation(runtime, session, member, peers, entries, *,
                 raise
 
         dial = DialAttempt(session, claims=tuple(prepared.claims.values()),
-            offers=DocumentOffers(current=lambda candidate: data.browser_documents.is_current(candidate.presence_record), prepare=prepare_document, legs=prepared.browser_legs),
+            offers=DocumentOffers(current=lambda candidate: data.browser_documents.is_current(candidate.presence_record),
+                prepare=prepare_document, legs=prepared.browser_legs, late_answers=True),
 
             attempts=prepared.attempts)
 

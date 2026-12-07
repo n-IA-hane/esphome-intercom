@@ -114,16 +114,19 @@ not part of the upgrade.
 An existing card continues to receive calls to the same device. For example,
 calling `Casa` or its extension `101` rings the clients of the `Casa` account.
 The upgrade preserves the account selected by an existing global popup or
-dynamically generated dashboard. Reception through that web client requires a
-live HA document connected to the account.
+dynamically generated dashboard. An enabled popup association keeps the account
+callable while its app or dashboard is closed; audio starts only after the
+answering frontend opens and prepares its media.
 
 ## Availability and live documents
 
-An account has an online contact when it has at least one valid, unexpired SIP
-registration or at least one live HA document associated with that account.
-A saved dashboard/card/popup binding is configuration; it does not keep a
-closed browser online. Static SIP addresses and OPTIONS responses do not replace
-a registration for this rule. Disabled-account policy, DND, busy state, queue
+An enabled account is callable when it has a valid, unexpired SIP registration,
+a live associated HA document, or an enabled popup receiving association saved
+in HA. The popup association remains a receiver with its app or dashboard closed.
+A saved dashboard/card alone does not. This does not invent a live browser
+contact or media: a notification can open the frontend later, and Answer must
+prepare its microphone/audio before connecting. Static SIP addresses and OPTIONS
+responses do not replace a SIP registration. Disabled-account policy, DND, busy state, queue
 login, pause and wrap-up remain separate restrictions.
 
 A document can contain a card, dashboard and popup for the same account. Those
@@ -180,17 +183,20 @@ last configuration; it does not manufacture a live web contact.
 
 ## Routing and notifications
 
-With no registered SIP Contact and no live associated document, the account is
-offline and routing applies its `unavailable` rule immediately. A document that
-is actually present but does not answer reaches the configured `no_answer`
-deadline. Merely saving a card or configuring a notification does not create
-an offer to a nonexistent browser.
+With no SIP registration, live associated document or enabled popup receiver,
+the account is offline and routing applies its `unavailable` rule. Merely saving
+a card or configuring a notification does not create the popup association.
+Enable and save popups once on the receiving device for closed-app reception.
 
-Automations can still originate calls, run applications and send notifications.
-An application or an explicit routing rule must own any intended wakeup/wait
-period. Opening a notified HA page associates the document and shows the current
-authorized state; it cannot resurrect an ended offer or answer a later call
-through an old identifier.
+An incoming call can then remain ringing while a native HA automation sends the
+Companion notification, without any frontend open beforehand. Answer opens the
+frontend for that account and Call-ID, prepares its media and connects only after
+it is ready. The notification has only an Answer action; tapping its body opens
+HA, while dismissing it removes only the notice. The original `no_answer`
+deadline and configured fallback keep running, including throughout startup;
+the deadline is not reset when a document joins.
+A call that ends or is routed elsewhere cannot be resurrected by its old link.
+An outgoing call does not open an incoming popup on its caller.
 
 The card uses HA authentication and the account's existing access controls.
 It neither performs SIP REGISTER nor exposes the account's SIP password.

@@ -110,19 +110,25 @@ class EndpointDialer:
             endpoint = preferred_browser_phone(self.hass)
         return self.browser_legs_for_endpoint(endpoint, member)
 
-    def browser_legs_for_endpoint(self, endpoint, member: str) -> tuple[BrowserLeg, ...]:
-        """Binding config never manufactures an offer for a disconnected page."""
+    def browser_legs_for_endpoint(self, endpoint, member: str, *, include_popup_wakeup=True) -> tuple[BrowserLeg, ...]:
+        """Offer live documents and one pending receiver for enabled call popups."""
         from ...runtime.entry import require_runtime_data
 
         if endpoint is None or not (endpoint.kind.is_softphone or endpoint.supports_ha_client):
             return ()
-        documents = require_runtime_data(self.hass).browser_documents
-        if documents is None:
-            return ()
-        return tuple(BrowserLeg(member, endpoint.endpoint_id, endpoint.name, endpoint.device_id,
+        runtime = require_runtime_data(self.hass)
+        documents = runtime.browser_documents
+        legs = tuple(BrowserLeg(member, endpoint.endpoint_id, endpoint.name, endpoint.device_id,
             media_client_id=document.document_id, presence_token=document.token,
             presence_record=document)
-            for document in documents.documents_for(endpoint.endpoint_id))
+            for document in documents.documents_for(endpoint.endpoint_id)) if documents is not None else ()
+        if (include_popup_wakeup and runtime.ha_bindings is not None
+                and runtime.ha_bindings.has_popup_binding(endpoint.endpoint_id)):
+            # Keep the offer while the app starts, including if its old page
+            # disconnects during ringing. No document, media or grant is invented.
+            legs += (BrowserLeg(member, endpoint.endpoint_id, endpoint.name, endpoint.device_id,
+                                popup_pending=True),)
+        return legs
 
     def prepare_outbound_leg(
         self,

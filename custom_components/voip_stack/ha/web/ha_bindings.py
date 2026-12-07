@@ -164,6 +164,11 @@ class HaCardBindings:
     def has_binding(self, endpoint_id):
         return any(row["enabled"] for row in self.references(endpoint_id))
 
+    def has_popup_binding(self, endpoint_id):
+        """An enabled popup is a durable receiver, independently of its live page."""
+        return any(row["source"] == "popup" and row["enabled"]
+                   for row in self.references(endpoint_id))
+
     def references(self, endpoint_id):
         return tuple(dict(row) for row in self._index.get(str(endpoint_id), ())) if self._owned() else ()
 
