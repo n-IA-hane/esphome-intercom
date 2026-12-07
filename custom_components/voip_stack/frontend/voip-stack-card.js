@@ -2595,10 +2595,14 @@ class VoipStackCard extends HTMLElement {
       if (softphoneAction) {
         return await this._startHaSoftphoneCall(deviceInfo, operationId, destination, options);
       }
-      if (supportsHaClient(deviceInfo)) {
-        throw new Error("Set card mode to Home Assistant softphone to call from HA");
+      // A native ESP can share a browser-capable SIP account. Its resolved
+      // controls belong to the selected hardware, not to browser media.
+      const nativeDevice = !!deviceInfo?.entities?.call && !!deviceInfo.device_id &&
+        (!this.config?.device_id || deviceInfo.device_id === this.config.device_id);
+      if (supportsHaClient(deviceInfo) && !nativeDevice) {
+        throw new Error("Select a physical ESP phone for ESP mirror mode");
       }
-      if (!deviceInfo?.host) throw new Error("Device not available");
+      if (!nativeDevice && !deviceInfo?.host) throw new Error("Device not available");
       this._activeDeviceInfo = deviceInfo;
       if (this._mirrorKeypadOpen) {
         const manualTarget = this._mirrorManualTarget.trim();

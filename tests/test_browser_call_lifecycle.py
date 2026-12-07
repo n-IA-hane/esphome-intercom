@@ -944,6 +944,7 @@ def test_card_camera_intent_preserves_unknown_destination_video_contract(tmp_pat
                             return {response:{...idle,sequence:2}};
                         }};
                     engine.configure(hass);
+                    engine.setCameraSendPreference(cameraIntent);
                     const card=document.createElement('voip-stack-card');window.card=card;
                     card.setConfig({mode:'ha_softphone',device_id:'browser-device',name:'Browser'});
                     card.style.cssText='display:block;width:420px;height:600px';

@@ -2,6 +2,9 @@
 
 ## 2026.12.0-dev
 
+- Keep ESP mirror calls on the selected phone's native controls even when its
+  SIP account also supports HA cards. Contact selection, answer and hangup stay
+  on the ESP; mirror calls do not acquire browser media.
 - Keep physical ESP phones available in the ESP mirror card editor when their
   SIP accounts also support HA cards. A removed phone can be reassigned to
   another physical phone without changing SIP account selection.

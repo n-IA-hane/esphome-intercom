@@ -769,6 +769,7 @@ def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsu
     page = popup_page
     peer = setup_camera_sender(page, request)
     page.evaluate("""()=>{
+      __voipStackEngine.setCameraSendPreference(true);
       const service=hass.callService;
       hass.callService=async(domain,action,data)=>{
         await service(domain,action,data);
@@ -905,6 +906,7 @@ def test_mailbox_dtmf_call_never_requests_camera_with_global_send_camera_enabled
 def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_page, request):
     page = popup_page
     peer = setup_camera_sender(page, request)
+    page.evaluate("__voipStackEngine.setCameraSendPreference(true)")
     setup_mailbox(page)
     page.get_by_role('button', name='Delete: Fixture,').click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._softphoneSnapshot.state==='idle'")
@@ -1817,6 +1819,7 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
         generation = 100 + index
         before = page.evaluate("cameraRequests")
         page.evaluate("""value=>{
+          __voipStackEngine.setCameraSendPreference(value.preference);
           push({state:'idle',call_id:'',generation:value.generation,direction:'outgoing',
             capabilities:['audio','video'],send_video:value.preference,video_camera_send_enabled:value.cameraEnabled,
             can_attach_media:false,media_owner:'other',media_prepared:false,video_active:false});
