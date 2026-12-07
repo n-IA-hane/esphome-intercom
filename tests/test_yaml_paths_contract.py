@@ -109,6 +109,21 @@ def test_global_selection_preserves_private_local_overrides(tmp_path: Path) -> N
     assert tool.selected([maintained, private], str(private)) == [private]
 
 
+@pytest.mark.parametrize('channel', ['dev', 'main', 'v2026.12.0-dev', 'v2026.12.0'])
+def test_audio_remote_ref_is_main_and_local_roundtrip_preserves_the_path(tmp_path, channel):
+    tool = _load_yaml_paths()
+    config = tmp_path / 'phone.yaml'
+    url, checkout = tool.REPOS['audio_stack_components_source']
+    local = tool.relative(config.parent, checkout / 'esphome/components')
+    original = 'substitutions:\n  audio_stack_components_source: "' + local + '"\n'
+    config.write_text(original)
+    tool.rewrite_sources(config, channel)
+    assert config.read_text() == 'substitutions:\n  audio_stack_components_source: "' + url + '@main"\n'
+    assert list(tool.source_errors(config, channel, True)) == []
+    tool.rewrite_sources(config, 'local')
+    assert config.read_text() == original
+
+
 def test_managed_files_include_new_public_yaml_and_exclude_gitignored_work(tmp_path: Path) -> None:
     tool = _load_yaml_paths()
     tool.ROOT = tmp_path
@@ -185,7 +200,7 @@ def test_single_device_entrypoint_gets_all_local_and_remote_source_overrides(tmp
     tool.rewrite_yaml(config, 'dev')
     text = config.read_text()
     assert 'packages/devices/waveshare-p4-phone-jpeg.yaml@dev' in text
-    assert 'github://n-IA-hane/esphome-audio-stack@dev' in text
+    assert 'github://n-IA-hane/esphome-audio-stack@main' in text
     assert 'github://n-IA-hane/esphome-video-renderer@dev' in text
     assert 'github://n-IA-hane/esphome-screenshot@dev' in text
     assert 'github://n-IA-hane/esphome-esp-video-camera@dev' in text

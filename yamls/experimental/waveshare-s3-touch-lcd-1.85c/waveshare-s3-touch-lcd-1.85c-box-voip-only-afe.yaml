@@ -62,7 +62,7 @@ substitutions:
   # Local sources keep repository builds reproducible. Release examples replace
   # these with the corresponding pinned public component revisions.
   voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
-  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@dev"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
 
   i2s_mclk_pin: GPIO2
   i2s_bclk_pin: GPIO48

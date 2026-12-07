@@ -108,7 +108,7 @@ substitutions:
   # release mode.
   ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
   voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
-  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@dev"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
   runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
   assets_base: "https://github.com/n-IA-hane/esphome-intercom/raw/dev/"
 

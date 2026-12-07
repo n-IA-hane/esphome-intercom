@@ -359,8 +359,11 @@ its C6 firmware/resource notes before changing LVGL or audio features.
 ### Development preview firmware
 
 Download the maintained YAML for your exact board from the repository's `dev`
-branch. These profiles already select the matching `@dev` device package and
-project components, including optional renderer and screenshot components.
+branch. These profiles select the matching `@dev` device package and preview
+components, including the optional renderer and screenshot components.
+**Audio Stack uses `@main` in both preview and stable profiles.** Coordinated CI
+records its exact commit alongside the other component SHAs. This does not
+change the Home Assistant integration channel.
 Keep the selected board's wiring, secrets and feature list. Updating HACS does
 not rebuild or upload ESP firmware.
 

@@ -24,6 +24,11 @@ PHONE_CATALOG = PHONE_REPOSITORY.rsplit('/', 1)[1]
 BACKEND_REPOSITORY = SOURCE_CATALOG['repositories']['esphome-intercom']['repository']
 
 
+def source_ref(name: str, channel: str) -> str:
+    """Use a repository's maintained ref when declared in the source catalog."""
+    return SOURCE_CATALOG['repositories'].get(name, {}).get('ref', channel)
+
+
 def git(path: Path, *args: str) -> str:
     return subprocess.check_output(['git', '-C', str(path), *args], text=True).strip()
 
@@ -51,7 +56,7 @@ def requested_repositories(manifest: dict | None, default_ref: str) -> dict[str,
 
 def requested_refs(manifest: dict | None, default_ref: str) -> dict[str, str]:
     repositories = requested_repositories(manifest, default_ref)
-    return ({name: default_ref for name in repositories} if manifest is None else
+    return ({name: source_ref(name, default_ref) for name in repositories} if manifest is None else
             {name: manifest['components'][name]['sha'] for name in repositories})
 
 
@@ -89,6 +94,11 @@ def checkout_sources(root: Path, manifest: dict | None, channel: str, backend: s
     refs[PHONE_CATALOG] = catalog_ref
     components = checkout(root, refs, repositories)
     phone_profiles = components.pop(PHONE_CATALOG)
+    for name, item in components.items():
+        recorded = (SOURCE_CATALOG['repositories'].get(name, {}) if manifest is None
+                    else manifest['components'][name])
+        if 'ref' in recorded:
+            item['ref'] = recorded['ref']
     receipt = {'version': 1, 'backend_sha': backend, 'components': components, 'phone_profiles': phone_profiles}
     if manifest is not None and 'public_backend_sha' in manifest:
         receipt['public_backend_sha'] = manifest['public_backend_sha']
@@ -111,13 +121,16 @@ def resolve_sources(manifest: dict | None, channel: str, backend: str,
     repositories[PHONE_CATALOG] = PHONE_REPOSITORY
     resolved = {}
     for name, repository in repositories.items():
+        selected_ref = source_ref(name, channel)
         output = subprocess.check_output(
-            ['git', 'ls-remote', '--exit-code', f'https://github.com/{repository}.git', f'refs/heads/{channel}'],
+            ['git', 'ls-remote', '--exit-code', f'https://github.com/{repository}.git', f'refs/heads/{selected_ref}'],
             text=True,
         ).strip().split()
         if len(output) != 2 or not re.fullmatch(r'[0-9a-f]{40}', output[0]):
             raise ValueError(f'Could not resolve immutable source: {name}')
         resolved[name] = {'repository': repository, 'sha': output[0]}
+        if 'ref' in SOURCE_CATALOG['repositories'].get(name, {}):
+            resolved[name]['ref'] = selected_ref
     catalog = resolved.pop(PHONE_CATALOG)
     receipt = {'version': 1, 'backend_sha': backend, 'components': resolved, 'phone_profiles': catalog}
     if public_backend_from_channel:

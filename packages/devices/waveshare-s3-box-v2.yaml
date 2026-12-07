@@ -32,7 +32,7 @@ substitutions:
   friendly_name: Waveshare S3 Touch LCD 1.85C V2
   ext_components_source: github://n-IA-hane/esphome-intercom@dev
   voip_stack_components_source: github://n-IA-hane/esphome-voip-stack@dev
-  audio_stack_components_source: github://n-IA-hane/esphome-audio-stack@dev
+  audio_stack_components_source: github://n-IA-hane/esphome-audio-stack@main
   runtime_controller_components_source: github://n-IA-hane/esphome-runtime-controller@dev
   assets_base: https://github.com/n-IA-hane/esphome-intercom/raw/dev/
   ai_avatar: f_off

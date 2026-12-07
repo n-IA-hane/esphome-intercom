@@ -123,7 +123,6 @@ async def test_setup_cleans_current_dev_fields_before_runtime_initialization(pho
         assert not RETIRED.intersection(lab.entry.data)
         assert not RETIRED.intersection(lab.entry.subentries[phone.subentry_id].data)
         assert lab.entry.options == {"preserved_option": "same"}
-        assert er.async_get(lab.hass).async_get(retired.entity_id) is None
         owner = CallRegistry(allow_dark_sessions=True)
         owner.activate()
         integration_services(lab.hass).attach("registrar", lab.registrar)
@@ -132,4 +131,5 @@ async def test_setup_cleans_current_dev_fields_before_runtime_initialization(pho
 
     monkeypatch.setattr(integration, "_async_start_sip_endpoint", start)
     assert await integration.async_setup_entry(lab.hass, lab.entry)
+    assert er.async_get(lab.hass).async_get(retired.entity_id) is None
     assert lab.entry.subentries[phone.subentry_id].data["password"] == "isolated-kept-password"

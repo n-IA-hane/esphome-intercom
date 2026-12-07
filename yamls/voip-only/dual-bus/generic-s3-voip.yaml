@@ -74,7 +74,7 @@ substitutions:
 
   ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
   voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
-  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@dev"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
 
   # ---------------------------------------------------------------------------
   # Pinout: microphone I2S bus

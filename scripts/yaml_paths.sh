@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Switch maintained ESPHome YAMLs between local checkouts and one remote ref."""
+"""Switch maintained ESPHome YAMLs between local checkouts and source channels."""
 
 from pathlib import Path
 import argparse
@@ -30,13 +30,13 @@ CAMERA_URLS = (CAMERA_URL, OWNED_CAMERA_URL)
 URLS[OWNED_CAMERA_URL] = CAMERA_ROOT
 OWNED_URLS = tuple(url for url in URLS if url != CAMERA_URL)
 EXACT_SOURCES = {}
+SOURCE_RESOLVER = runpy.run_path(str(Path(__file__).resolve().with_name("coordinated_sources.py")))
 
 
 def load_manifest(path):
     """Use the same immutable component set as coordinated CI and packaging."""
     manifest = json.loads(Path(path).read_text())
-    resolver = runpy.run_path(str(Path(__file__).resolve().with_name("coordinated_sources.py")))
-    resolver["requested_repositories"](manifest, "dev")
+    SOURCE_RESOLVER["requested_repositories"](manifest, "dev")
     backend = manifest.get("backend_sha", "")
     if not re.fullmatch(r"[0-9a-f]{40}", backend):
         raise ValueError("Manifest must include the immutable backend SHA")
@@ -52,7 +52,7 @@ def remote_source(url, ref):
     if url in CAMERA_URLS:
         preview = ref == "dev" or ref.endswith("-dev") or "-dev." in ref
         return (OWNED_CAMERA_URL, "dev") if preview else (CAMERA_URL, "main")
-    return url, ref
+    return url, SOURCE_RESOLVER["source_ref"](url.rsplit("/", 1)[-1], ref)
 
 
 def managed_files(base):
