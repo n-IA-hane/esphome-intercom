@@ -75,7 +75,8 @@ async def test_default_selection_agrees_across_setup_runtime_and_service(phone_l
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=identity, kind="sip_account",
             name=identity, username=identity, device_id="device-" + identity))
     lab.runtime.preferred_phone_device_id = configured
-    lab.runtime.ha_bindings = SimpleNamespace(has_binding=lambda identity: identity in bound)
+    lab.runtime.ha_bindings = SimpleNamespace(
+        has_binding=lambda identity: identity in bound, has_popup_binding=lambda _identity: False)
     selected_device = _preferred_phone_device_id(lab.runtime.endpoints, configured, ha_bound_endpoint_ids=bound)
     runtime_phone = preferred_browser_phone(lab.hass)
     assert selected_device == ("device-" + expected if expected else "")

@@ -159,7 +159,7 @@ async def test_pre_v3_default_softphone_checks_its_name_before_moving_legacy_acc
     (False, False, True, "offline"), (True, False, True, "available"),
     (False, True, True, "offline"), (True, True, True, "available"),
     (True, True, False, "unavailable")])
-async def test_account_availability_uses_current_contacts_and_ignores_saved_binding(phone_lab, monkeypatch, registered, bound, enabled, expected):
+async def test_account_availability_uses_current_contacts_and_ignores_saved_dashboard_binding(phone_lab, monkeypatch, registered, bound, enabled, expected):
     from custom_components.voip_stack.ha.directory.account_runtime import account_has_ha_binding, recompute_account_availability
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
     from .browser_document_test_inputs import connect_browser
@@ -170,7 +170,9 @@ async def test_account_availability_uses_current_contacts_and_ignores_saved_bind
         availability=EndpointAvailability.AVAILABLE, device_id="kept-device", entity_ids=frozenset({"sensor.kept"}))
     lab.runtime.endpoints.register(endpoint)
     lab.runtime.endpoints.claim_call(endpoint.endpoint_id, "kept-call")
-    lab.runtime.ha_bindings = SimpleNamespace(has_binding=lambda identity: bound and identity == endpoint.endpoint_id)
+    lab.runtime.ha_bindings = SimpleNamespace(
+        has_binding=lambda identity: bound and identity == endpoint.endpoint_id,
+        has_popup_binding=lambda _identity: False)
     monkeypatch.setattr(lab.registrar, "registered_contacts", Mock(return_value=[object()] if registered else []))
     assert account_has_ha_binding(lab.hass, endpoint.endpoint_id) is bound
     recompute_account_availability(lab.hass, endpoint.endpoint_id)
