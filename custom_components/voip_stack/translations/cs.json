@@ -19,7 +19,7 @@
           "max_dialog_subscription_expires": "Maximální platnost předplatného BLF"
         },
         "data_description": {
-          "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu ambientně přijímá SIP signalizaci přes UDP i TCP.",
+          "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu automaticky přijímá SIP signalizaci přes UDP i TCP.",
           "rtp_port": "Základní RTP UDP port pro média a přenosy HA.",
           "advertise_host": "Volitelné přepsání adresy zveřejňované v telefonních seznamech ESP. Použijte v případě, že se HA nachází za směrovačem, NAT, LXC, VPN nebo ve více podsítích a automaticky oznámená adresa není pro zařízení ESP dostupná.",
           "assist_intents": "Registrovat volitelné obslužné rutiny Assist pro volání, ukončení hovoru, přijetí a odmítnutí (např. \"Hey Jarvis, call Kitchen\"). Vyslovená jména kontaktů se dynamicky vyhodnocují oproti aktuálnímu telefonnímu seznamu VoIP.",
@@ -118,7 +118,7 @@
           "trunk_server": "Zadejte název hostitele nebo IP adresu od poskytovatele.",
           "trunk_username": "Zadejte uživatelské jméno poskytovatele. Při zapnuté registraci je povinné.",
           "trunk_password": "Při úpravě ponechte prázdné pro zachování uloženého hesla včetně mezer. Nové registrované připojení vyžaduje heslo.",
-          "trunk_inbound_default_target": "Vyberte, kdo má přijímat hovory na této lince."
+          "trunk_inbound_default_target": "Vyberte, kdo má přijímat hovory na tomto trunku."
         },
         "sections": {
           "advanced": {
@@ -142,7 +142,7 @@
               "trunk_port": "Port serveru",
               "trunk_domain": "Doména SIP",
               "trunk_auth_username": "Přihlašovací jméno",
-              "trunk_register_expires": "Doba registrace",
+              "trunk_register_expires": "Doba platnosti registrace (REGISTER)",
               "trunk_outbound_proxy": "Odchozí proxy"
             },
             "data_description": {
@@ -219,7 +219,7 @@
         }
       },
       "voicemail": {
-        "title": "Hlas hlasové schránky",
+        "title": "Hlasová schránka (TTS)",
         "description": "Vyberte entitu TTS v Home Assistantu pro společné telefonní menu.",
         "data": {
           "tts_entity_id": "Entita TTS"
@@ -841,7 +841,7 @@
       "step": {
         "user": {
           "title": "SIP trunk",
-          "description": "Pojmenujte tuto linku a zvolte, zda poskytovatel vyžaduje registraci.",
+          "description": "Pojmenujte tento trunk a zvolte, zda poskytovatel vyžaduje registraci.",
           "data": {
             "name": "Název připojení",
             "trunk_enabled": "Připojení zapnuto",
@@ -849,7 +849,7 @@
             "make_default": "Výchozí připojení pro odchozí hovory"
           },
           "data_description": {
-            "make_default": "Použije se, pokud žádné pravidlo nevybere pro odchozí hovor jiné připojení.",
+            "make_default": "Použije se, pokud žádné pravidlo nevybere pro odchozí hovor jiný trunk.",
             "name": "Název tohoto připojení k poskytovateli nebo ústředně v Home Assistantu.",
             "trunk_enabled": "Vypnutím zachováte nastavení bez používání připojení.",
             "trunk_register": "Zapněte, pokud poskytovatel vyžaduje registraci SIP. Vypněte pouze pro důvěryhodné propojení ústředen."
@@ -868,7 +868,7 @@
             "trunk_server": "Zadejte název hostitele nebo IP adresu od poskytovatele.",
             "trunk_username": "Zadejte uživatelské jméno poskytovatele. Při zapnuté registraci je povinné.",
             "trunk_password": "Při úpravě ponechte prázdné pro zachování uloženého hesla včetně mezer. Nové registrované připojení vyžaduje heslo.",
-            "trunk_inbound_default_target": "Vyberte, kdo má přijímat hovory na této lince."
+            "trunk_inbound_default_target": "Vyberte, kdo má přijímat hovory na tomto trunku."
           },
           "sections": {
             "advanced": {
@@ -892,7 +892,7 @@
                 "trunk_port": "Port serveru",
                 "trunk_domain": "Doména SIP",
                 "trunk_auth_username": "Přihlašovací jméno",
-                "trunk_register_expires": "Doba registrace",
+                "trunk_register_expires": "Doba platnosti registrace (REGISTER)",
                 "trunk_outbound_proxy": "Odchozí proxy"
               },
               "data_description": {
@@ -1727,7 +1727,7 @@
     },
     "default_trunk_missing": {
       "title": "Vyberte výchozí odchozí SIP trunk",
-      "description": "Žádný existující trunk není vybrán jako výchozí. Otevřete VoIP Stack, upravte požadovanou linku a zapněte \"Použít jako výchozí odchozí trunk\". Linku můžete také vybrat v možnostech telefonu nebo v akci volání. Odstranění linky nikdy bez upozornění nevybere jiného poskytovatele."
+      "description": "Žádný existující trunk není vybrán jako výchozí. Otevřete VoIP Stack, upravte požadovaný trunk a zapněte \"Použít jako výchozí odchozí trunk\". Trunk můžete také vybrat v možnostech telefonu nebo v akci volání. Odstranění trunku nikdy bez upozornění nevybere jiného poskytovatele."
     },
     "duplicate_extensions": {
       "title": "Duplicitní telefonní klapky",
@@ -1999,7 +1999,7 @@
       "message": "Hovor {call_id} je neznámý nebo byl ukončen."
     },
     "conference_full": {
-      "message": "Konference {conference} is plná."
+      "message": "Konference {conference} je plná."
     },
     "conference_phone_mismatch": {
       "message": "Konferenční hovor {call_id} nepatří k telefonu {phone}."
@@ -2098,7 +2098,7 @@
       "message": "Externí hovory jsou pro tento telefon zakázány."
     },
     "outgoing_trunk_not_selected": {
-      "message": "Není vybrán odchozí SIP trunk. Vyberte linku v možnostech telefonu nebo nastavte výchozí trunk."
+      "message": "Není vybrán odchozí SIP trunk. Vyberte trunk v možnostech telefonu nebo nastavte výchozí trunk."
     },
     "outgoing_trunk_unavailable": {
       "message": "Vybraný SIP trunk není dostupný. Zkontrolujte jeho senzor Připraveno."
