@@ -160,7 +160,7 @@ release behavior. For this release, use this explicit Automation menu.
    references. Registering a handset is optional.
 2. **ESP firmware.** Rebuild only the devices for which you want the new
    firmware. Choose the maintained recipe for your exact board and the
-   [matching ESPHome builder](STABILIZATION.md#build-the-preview-recipes).
+   [matching ESPHome builder](STABILIZATION.md#build-the-maintained-recipes).
    Transfer your device name, credentials, wiring and options into that recipe.
    HACS updates the integration and cards independently of firmware.
 3. **Returning to the previous version.** Restore the pre-upgrade backup,

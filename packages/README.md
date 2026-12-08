@@ -8,7 +8,7 @@ files to remove a feature.
 The recommended builder for the Intercom 2026.12 recipes is ESPHome 2026.11.1. Their
 shared packages select the required external components. The earlier Intercom
 2026.11.0 recipes use ESPHome 2026.10. See the
-[builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
+[builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 
 The package layout also exists in the earlier 2026.11.0 release; this guide also describes current
 services, including optional directory, BLF, MWI and S3 JPEG reception.

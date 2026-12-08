@@ -45,7 +45,7 @@ words and media playback. Choose the profile for the job you need.
 
 The recommended builder for the Intercom 2026.12 profiles is ESPHome 2026.11.1. Select
 the YAML for your board as usual. The earlier Intercom 2026.11.0 profiles use
-ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
+ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 
 1. Download the YAML for your device and any companion files explicitly required
    by it, such as a custom partition CSV. Keep companion files beside the YAML.
