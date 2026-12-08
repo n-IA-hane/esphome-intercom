@@ -1198,6 +1198,11 @@ This follows Home Assistant's [actionable notification pattern](https://companio
 The same automation is available in
 [`examples/doorbell-automation.yaml`](../examples/doorbell-automation.yaml).
 
+The recording starts with the Companion app closed. **Answer** opens Home Assistant
+and the configured global popup answers automatically. Tap the call bar to open
+the full popup controls; **Hang up** ends the call. A fixed receiving Dashboard
+or SIP account card does not need to be open.
+
 ![Answer a VoIP call from a Companion notification](images/mobile-notification-answer.gif)
 
 ## Existing event and state automations
