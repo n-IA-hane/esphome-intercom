@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.12.1-dev
+## 2026.12.0
 
 - Trigger Call received when the PBX offers a call to the receiving account,
   including phones that answer without sending 180 Ringing. Keep account and
@@ -9,7 +9,9 @@
   ESP is controlled through its native API only when that physical client is
   explicitly selected. ESP mirror controls retain their existing behavior.
 
-## 2026.12.0
+- Keep the Waveshare S3 Touch LCD 1.85C V2 FULL firmware within its OTA
+  partition with size optimization for both AEC and AFE display profiles.
+  The full feature set is retained.
 
 - Match Dashboard SIP accounts to their registered ESP clients without showing
   the selected account as another phone. Voicemail playback shows its active

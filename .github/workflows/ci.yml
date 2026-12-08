@@ -596,10 +596,6 @@ jobs:
           original = yaml_util.load_yaml(Path(profile))
           config = device_config(Path(os.environ['FIRMWARE_BUILD_DIR']),
                                  original['substitutions']['firmware_features'], profile)
-          if os.environ['FIRMWARE_VARIANT'] == 'full':
-              data = yaml_util.load_yaml(config)
-              data['substitutions'].update(audio_processor='afe', mic_mix='passthrough')
-              config.write_text(yaml_util.dump(data))
           PY
           set -o pipefail
           python -m esphome compile "$FIRMWARE_BUILD_DIR/device.yaml" 2>&1 | tee "test-results/${{ matrix.build_dir }}-firmware.log"
