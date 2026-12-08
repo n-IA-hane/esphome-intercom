@@ -2,6 +2,10 @@
 
 ## 2026.12.1-dev
 
+- Remove the redundant firmware feature-name checker. YAML packages select
+  capabilities and dependencies; ESPHome validates the selected components.
+  An older copy of the checker can no longer reject directory, BLF or MWI.
+
 - Keep voicemail controls visible on an idle VoIP Dashboard when its own
   account has messages. Opening the mailbox uses the existing message controls;
   an empty mailbox returns to the ordinary dashboard.

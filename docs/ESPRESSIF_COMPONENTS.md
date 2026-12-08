@@ -30,9 +30,9 @@ esp-audio-libs 4.1.0, micro-decoder 0.4.0 and sendspin-cpp 0.9.3. These versions
 are checked against the dependencies emitted by the actual ESPHome generator.
 
 The audio path adds the project-owned `esp_audio_stack`, optional `esp_aec` or
-`esp_afe`, `voip_stack` and `runtime_controller`. The schema-only
-`firmware_feature_check` validates feature names and dependencies; it creates no
-runtime task or audio owner.
+`esp_afe`, `voip_stack` and `runtime_controller`. Feature selection and its
+dependencies are resolved by the YAML packages. Selected components use their
+normal ESPHome schemas, without a separate feature-name validator.
 
 P4 uses an explicitly recorded `mipi_dsi` adaptation of the official ESPHome
 provider for serialized UI/video writes and composed-frame readback. Its

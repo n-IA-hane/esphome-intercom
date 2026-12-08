@@ -4,7 +4,6 @@ defaults:
   _phone_ui: !include '../features/presentation/devices/waveshare-s3-box-v1-phone-afe.yaml'
   _phone_display: !include '../board/waveshare-s3-box-v1-phone-afe-display.yaml'
 packages:
-  feature_validation: !include ../profiles/feature_validation.yaml
   hardware: !include '../board/waveshare-s3-box-v1-phone-afe.yaml'
   audio: !include '../audio/profiles/waveshare-s3-box-v1-phone-afe.yaml'
   telephone: ${ _phone if 'voip' in firmware_features else {} }

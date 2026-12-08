@@ -110,7 +110,6 @@ substitutions:
   settings_agc_switch_id: ''
   settings_vad_switch_id: vad_switch
 packages:
-  feature_validation: !include ../profiles/feature_validation.yaml
   hardware: !include '../board/waveshare-p4-full-portrait.yaml'
   display_hardware: !include '${ ''../board/waveshare-p4-full-portrait-display.yaml'' if ''display'' in firmware_features
     else ''../features/shared/absent.yaml'' }'

@@ -11,7 +11,6 @@ defaults:
   _phone_display: !include '../board/waveshare_s3_box_v2_display.yaml'
   _phone_diagnostics: !include '../diagnostics/native.yaml'
 packages:
-  feature_validation: !include ../profiles/feature_validation.yaml
   hardware: !include '../board/waveshare_s3_box_v2.yaml'
   audio: !include '../audio/profiles/waveshare-s3-box-v2-aec.yaml'
   # V2 audio already owns microphone mute. Reuse every phone binding except

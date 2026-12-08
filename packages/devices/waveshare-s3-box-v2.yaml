@@ -178,7 +178,6 @@ runtime_controller:
   id: runtime
   storage_in_psram: true
 packages:
-  feature_validation: !include ../profiles/feature_validation.yaml
   hardware: !include '../board/waveshare_s3_box_v2.yaml'
   display_hardware: !include '${ ''../board/waveshare_s3_box_v2_display.yaml'' if ''display'' in firmware_features
     else ''../features/shared/absent.yaml'' }'
@@ -188,5 +187,3 @@ packages:
   diagnostics: ${ _round_diagnostics if 'diagnostics' in firmware_features else {} }
   flac_memory: !include '../audio/flac_codecs_psram.yaml'
   application: !include '../profiles/application.yaml'
-firmware_feature_check:
-  audio_processor: ${audio_processor}

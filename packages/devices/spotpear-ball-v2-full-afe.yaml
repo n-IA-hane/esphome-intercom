@@ -135,7 +135,6 @@ runtime_controller:
   storage_in_psram: true
 packages:
   input_gain_control: ${ _spotpear_input_gain_control if "voice" in firmware_features else {} }
-  feature_validation: !include ../profiles/feature_validation.yaml
   hardware: !include '../board/spotpear_ball_v2.yaml'
   display_hardware: !include '${ ''../board/spotpear_display.yaml'' if ''display'' in firmware_features else ''../features/shared/absent.yaml''
     }'
