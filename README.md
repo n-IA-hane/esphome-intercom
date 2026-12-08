@@ -163,8 +163,6 @@ and [audio guide](docs/ESPRESSIF_COMPONENTS.md) cover presentation and audio cho
 
 ## Cards, dashboard and call popups
 
-Look how great it turned out. I personally love it.
-
 The phone is the identity you call; the card is how you control it. Choose the
 phone by name in the visual editor. A browser phone uses that browser's
 microphone, speaker and camera. An ESP mirror controls the physical phone,
