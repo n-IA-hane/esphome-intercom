@@ -158,10 +158,10 @@ Each ESPHome component ships its own README with the full option list, YAML snip
 
 - [`voip_stack`](https://github.com/n-IA-hane/esphome-voip-stack), the ESP SIP
   phone component.
-- [`esp_video_camera` Dev fork](https://github.com/n-IA-hane/esphome-esp-video-camera/tree/dev),
-  the ESP32-P4 Espressif V4L2 camera surface used by the native camera
-  entity and SIP video sources. Stable profiles retain the
-  [upstream component](https://github.com/Psix-anp/esphome-esp-video-camera).
+- [`esp_video_camera`](https://github.com/n-IA-hane/esphome-esp-video-camera),
+  the maintained ESP32-P4 Espressif V4L2 camera surface used by the native camera
+  entity and SIP video sources. Both release channels use this fork: stable
+  profiles select `main`, and development profiles select `dev`.
 - [`esp_jpeg_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_jpeg_video_source),
   [`esp_h264_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_h264_video_source)
   and [`p4_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/dev/esphome/components/p4_video_renderer),

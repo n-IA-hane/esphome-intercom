@@ -89,8 +89,8 @@ def test_p4_camera_package_path_is_relative_to_the_top_level_yaml() -> None:
 
 @pytest.mark.parametrize("ref,expected", [
     ("dev", "n-IA-hane/esphome-esp-video-camera@dev"),
-    ("main", "Psix-anp/esphome-esp-video-camera@main"),
-    ("v2026.12.0", "Psix-anp/esphome-esp-video-camera@main"),
+    ("main", "n-IA-hane/esphome-esp-video-camera@main"),
+    ("v2026.12.0", "n-IA-hane/esphome-esp-video-camera@main"),
     ("v2026.12.0-dev", "n-IA-hane/esphome-esp-video-camera@dev"),
 ])
 def test_remote_camera_source_follows_the_selected_channel(tmp_path: Path, ref, expected) -> None:
@@ -353,7 +353,7 @@ def test_absent_local_gmf_keeps_registry_dependency(tmp_path):
 
 
 @pytest.mark.parametrize("ref,expected", [("dev", "n-IA-hane/esphome-esp-video-camera@dev"),
-                                          ("main", "Psix-anp/esphome-esp-video-camera@main")])
+                                          ("main", "n-IA-hane/esphome-esp-video-camera@main")])
 def test_camera_package_defaults_includes_and_nested_git_roundtrip(tmp_path, ref, expected):
     tool = _load_yaml_paths()
     config = tmp_path / "waveshare-p4-camera.yaml"
@@ -378,6 +378,7 @@ def test_camera_package_defaults_includes_and_nested_git_roundtrip(tmp_path, ref
 
 
 @pytest.mark.parametrize("channel,source", [
+    ("main", "Psix-anp/esphome-esp-video-camera@main"),
     ("dev", "Psix-anp/esphome-esp-video-camera@main"),
     ("dev", "n-IA-hane/esphome-esp-video-camera@main"),
     ("main", "n-IA-hane/esphome-esp-video-camera@dev"),

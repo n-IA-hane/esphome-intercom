@@ -18,7 +18,7 @@ REPOSITORIES = {
     if name != 'esphome-intercom'
 }
 CAMERA = 'esphome-esp-video-camera'
-CAMERA_DEV_REPOSITORY = 'n-IA-hane/esphome-esp-video-camera'
+LEGACY_CAMERA_REPOSITORY = 'Psix-anp/esphome-esp-video-camera'
 PHONE_REPOSITORY = SOURCE_CATALOG['phone_profiles']['repository']
 PHONE_CATALOG = PHONE_REPOSITORY.rsplit('/', 1)[1]
 BACKEND_REPOSITORY = SOURCE_CATALOG['repositories']['esphome-intercom']['repository']
@@ -36,7 +36,7 @@ def git(path: Path, *args: str) -> str:
 def requested_repositories(manifest: dict | None, default_ref: str) -> dict[str, str]:
     """Choose channel defaults, or preserve an explicitly recorded commit set."""
     if manifest is None:
-        return {**REPOSITORIES, CAMERA: CAMERA_DEV_REPOSITORY if default_ref == 'dev' else REPOSITORIES[CAMERA]}
+        return dict(REPOSITORIES)
     if manifest.get('version') != 1 or set(manifest.get('components', {})) != set(REPOSITORIES):
         raise ValueError('Manifest must contain the complete coordinated component set')
     if 'public_backend_sha' in manifest and (
@@ -47,7 +47,7 @@ def requested_repositories(manifest: dict | None, default_ref: str) -> dict[str,
     for name, repository in REPOSITORIES.items():
         item = manifest['components'][name]
         sha = item.get('sha', '')
-        allowed = {repository, CAMERA_DEV_REPOSITORY} if name == CAMERA else {repository}
+        allowed = {repository, LEGACY_CAMERA_REPOSITORY} if name == CAMERA else {repository}
         if item.get('repository') not in allowed or not re.fullmatch(r'[0-9a-f]{40}', sha):
             raise ValueError(f'Invalid repository or immutable SHA for {name}')
         repositories[name] = item['repository']

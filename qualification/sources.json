@@ -20,7 +20,7 @@
     },
     "esphome-esp-video-camera": {
       "path": "../esphome-esp-video-camera",
-      "repository": "Psix-anp/esphome-esp-video-camera"
+      "repository": "n-IA-hane/esphome-esp-video-camera"
     },
     "esphome-video-renderer": {
       "path": "../esphome-video-renderer",

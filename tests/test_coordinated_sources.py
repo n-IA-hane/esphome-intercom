@@ -200,7 +200,7 @@ def test_ci_component_refs_cover_incremental_preview_tags(owner):
     assert json.loads(result.stdout) == [[expected for _, expected in cases]] * len(expressions)
 
 
-@pytest.mark.parametrize("channel,owner", [("dev", "n-IA-hane"), ("main", "Psix-anp")])
+@pytest.mark.parametrize("channel,owner", [("dev", "n-IA-hane"), ("main", "n-IA-hane")])
 def test_checkout_camera_uses_the_selected_repository_and_ref(tmp_path, monkeypatch, channel, owner):
     commands = []
     def fake_git(path, *args):
