@@ -57,6 +57,54 @@ def test_idle_dashboard_owner_can_open_existing_voicemail(popup_page):
     page.wait_for_function("host._els.phoneHost.hidden")
 
 
+
+def test_esp_account_mailbox_call_has_header_hangup(popup_page):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    page.evaluate("""async () => {
+      const account={...phone,kind:'sip_account',state:'idle',availability:'available',calls:[]};
+      phone={...account,device_id:'esp-hardware',account_device_id:account.device_id,
+        hardware_device_id:'esp-hardware'};
+      current={...current,voicemail:{available:true,enabled:true,new:0,old:1,total:1}};
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/list_devices')return {devices:[account],entity_ids:{}};
+        if(request.type==='voip_stack/resolve_device')return account;
+        return send(request);
+      };
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+        const record={callback,request,active:true};streams.push(record);
+        queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone]}));
+        return()=>{record.active=false;};
+      };
+      await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
+      window.host=document.createElement('voip-stack-dashboard-card');
+      host.setConfig({device_id:account.device_id});document.body.append(host);root.provideHass(host);
+    }""")
+    page.wait_for_function("host._phoneView?._accountSnapshot?.voicemail?.total===1")
+    assert page.evaluate("!host._tiles.has('endpoint:browser:desk')")
+    page.evaluate("""()=>{
+      push({state:'in_call',call_id:'mailbox-call',generation:3,can_control:true,
+        direction:'outgoing',peer_name:'Voicemail Desk'});
+      phone={...phone,state:'in_call',calls:[{id:'mailbox-call',generation:3,
+        state:'confirmed',direction:'outgoing',peer_name:'Voicemail Desk'}]};
+      for(const r of streams)if(r.active&&r.request.type==='voip_stack/subscribe_phone_states')
+        r.callback({kind:'delta',revision:2,phones:[phone]});
+    }""")
+    dashboard=page.locator('voip-stack-dashboard-card')
+    expect(dashboard.locator('.owner-call')).to_be_visible()
+    expect(dashboard.locator('.call-peer')).to_have_text('Voicemail Desk')
+    dashboard.get_by_role('button',name='Hang up',exact=True).click()
+    page.wait_for_function("services.some(x=>x.service==='hangup')")
+    action=page.evaluate("services.find(x=>x.service==='hangup').data")
+    assert action['device_id']=='desk-device'
+    assert action['call_id']=='mailbox-call'
+    assert action['expected_generation']==3
+
+
 @pytest.mark.parametrize("embedded", [False, True])
 @pytest.mark.parametrize("finish", ["cancel", "submit", "terminated", "park"])
 def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embedded, finish):

@@ -88,6 +88,40 @@ release();host.close();
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
+def test_dashboard_uses_the_selected_account_device_for_a_managed_phone():
+    script = f"""
+import assert from 'node:assert/strict';
+import {{ownerDeviceInfo, dashboardSections, phonePresentation}} from {json.dumps(MODEL.as_uri())};
+const call = {{id: 'mailbox-call', state: 'confirmed', peer_name: 'Voicemail'}};
+const p4 = {{endpoint_id: 'P4', device_id: 'hardware-p4', account_device_id: 'account-p4',
+  hardware_device_id: 'hardware-p4', kind: 'sip_account', state: 'in_call', availability: 'available', calls: [call]}};
+const test = {{endpoint_id: 'Test', device_id: 'account-test', kind: 'sip_account', state: 'idle', calls: []}};
+const phones = new Map([[p4.endpoint_id, p4], [test.endpoint_id, test]]);
+const devices = [{{endpoint_id: 'P4', device_id: 'account-p4', endpoint_type: 'sip_account'}}, test];
+const owner = ownerDeviceInfo(devices, phones, 'account-p4');
+assert.equal(owner.state, 'in_call');
+assert.equal(owner.device_id, 'account-p4');
+assert.equal(owner.hardware_device_id, 'hardware-p4');
+assert.deepEqual(phonePresentation(owner).primary, call);
+const first = dashboardSections(phones, [], 'account-p4');
+assert.equal(first.owner.endpoint_id, 'P4');
+assert.deepEqual(first.internals.map(row => row.endpoint_id), ['Test']);
+const swapped = dashboardSections(phones, [], 'account-test');
+assert.equal(swapped.owner.endpoint_id, 'Test');
+assert.deepEqual(swapped.internals.map(row => row.endpoint_id), ['P4']);
+const physical = {{endpoint_id: 'P4', device_id: 'hardware-p4', endpoint_type: 'esphome'}};
+assert.equal(ownerDeviceInfo([physical], phones, physical.device_id).device_id, physical.device_id);
+const secondLine = {{...p4, endpoint_id: 'Second line', account_device_id: 'account-line-two', calls: []}};
+const shared = new Map([[secondLine.endpoint_id, secondLine], ...phones]);
+assert.equal(dashboardSections(shared, [], 'account-p4').owner.endpoint_id, 'P4');
+assert.equal(dashboardSections(shared, [], 'hardware-p4').owner, null);
+assert.equal(p4.device_id, 'hardware-p4');
+"""
+    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
 def test_dashboard_semantic_icons_follow_actual_metadata_and_keep_availability_authoritative():
     script = f"""
 import assert from 'node:assert/strict';

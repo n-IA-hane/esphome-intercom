@@ -22,14 +22,23 @@ export function parseDashboardRoster(value) {
   } catch (_) { return []; }
 }
 
+function phoneForDevice(phones, deviceId) {
+  if (!deviceId) return null;
+  const rows = [...phones.values()];
+  const account = rows.find((phone) => (phone.account_device_id || phone.device_id) === deviceId);
+  if (account) return account;
+  const hardware = rows.filter((phone) => phone.device_id === deviceId || phone.hardware_device_id === deviceId);
+  return hardware.length === 1 ? hardware[0] : null;
+}
+
 export function ownerDeviceInfo(devices, phones, deviceId) {
   if (!deviceId) return null;
   const device = devices.find((entry) => entry.device_id === deviceId);
   if (!device) return null;
-  const phone = [...phones.values()].find((entry) => entry.device_id === deviceId);
+  const phone = phoneForDevice(phones, deviceId);
   const kind = phone?.kind || device.kind || device.endpoint_type || (device.browser_client ? "browser" : "esphome");
   if (!["browser", "sip_account", "sip_account", "esphome"].includes(kind)) return null;
-  return { ...device, ...phone, kind, browser_client: kind !== "esphome",
+  return { ...device, ...phone, device_id: device.device_id, kind, browser_client: kind !== "esphome",
     state: phone?.state || "unavailable", availability: phone?.availability || "unavailable",
     calls: phone?.calls || [] };
 }
@@ -41,15 +50,16 @@ export function dashboardSections(phones, roster, ownerId) {
       if (identity) rosterByIdentity.set(identity, entry);
     }
   }
+  const selected = phoneForDevice(phones, ownerId);
   const internals = [...phones.values()].map((phone) => {
-    const entry = rosterByIdentity.get(phone.endpoint_id) || rosterByIdentity.get(phone.device_id);
+    const entry = rosterByIdentity.get(phone.endpoint_id) || rosterByIdentity.get(phone.account_device_id) || rosterByIdentity.get(phone.device_id);
     return { ...phone, id: entry?.id || "", name: publicDisplayName(phone) || publicDisplayName(entry), icon: phone.icon || entry?.icon,
       metadata: { ...entry?.metadata, ...phone.metadata },
-      tile_key: `endpoint:${phone.endpoint_id}`, owner: !!ownerId && phone.device_id === ownerId };
+      tile_key: `endpoint:${phone.endpoint_id}`, owner: !!selected && phone.endpoint_id === selected.endpoint_id };
   });
   const owner = internals.find((phone) => phone.owner) || null;
   const endpointIds = new Set(internals.map((phone) => phone.endpoint_id));
-  const deviceIds = new Set(internals.map((phone) => phone.device_id).filter(Boolean));
+  const deviceIds = new Set(internals.flatMap((phone) => [phone.device_id, phone.account_device_id, phone.hardware_device_id]).filter(Boolean));
   const contacts = roster.filter((entry) => {
     const meta = entry.metadata || {};
     const endpointId = meta.endpoint_id || entry.endpoint_id;

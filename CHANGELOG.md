@@ -2,6 +2,10 @@
 
 ## 2026.12.1-dev
 
+- Match Dashboard SIP accounts to their registered ESP clients without showing
+  the selected account as another phone. Voicemail playback shows its active
+  call in the header with the normal Hang up action.
+
 - Remove the redundant firmware feature-name checker. YAML packages select
   capabilities and dependencies; ESPHome validates the selected components.
   An older copy of the checker can no longer reject directory, BLF or MWI.
