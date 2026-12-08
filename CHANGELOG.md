@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Add French integration translations and Assist sentence examples from
+  [koying (#155)](https://github.com/n-IA-hane/esphome-intercom/pull/155),
+  adapted to current SIP accounts. French UI coverage is partial; newer
+  untranslated entries retain English text.
+- Apply Czech wording improvements from
+  [hruba202 (#144)](https://github.com/n-IA-hane/esphome-intercom/pull/144)
+  to the current account and trunk forms.
+- Add current trunk display names to call events and preserve receiving and
+  placing line identities during transfers, from
+  [oraad (#167)](https://github.com/n-IA-hane/esphome-intercom/pull/167).
+
 ## 2026.12.0-dev
 
 - Keep ESP mirror calls on the selected phone's native controls even when its
