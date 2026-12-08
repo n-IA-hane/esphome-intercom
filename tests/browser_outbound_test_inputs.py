@@ -158,7 +158,10 @@ def browser_outbound(monkeypatch):
             "trunk_enabled": lambda cfg: cfg.get("trunk_enabled", False)},
         "ha.runtime.tasks": {"create_runtime_task": lambda _h, coro: asyncio.create_task(coro)},
         "ha.configuration.store": {"config_entry": lambda _h: None, "manual_roster_entries": lambda _h: []},
-        "ha.configuration.trunk_config": {"trunk_subentries": lambda _entry: []},
+        "ha.configuration.trunk_config": {
+            "trunk_subentries": lambda _entry: [],
+            "trunk_identity": lambda _record: pytest.fail("No trunk subentries are configured in this fixture"),
+        },
     }
     for name, values in boundaries.items():
         boundary = types.ModuleType(f"{PACKAGE}.{name}")

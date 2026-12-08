@@ -1,14 +1,13 @@
 """Resolve configured trunk display names for Home Assistant call events."""
 
-from ..configuration.entry import config_entry
-from ..configuration.trunk_config import trunk_identity, trunk_subentries
-
-
 def _trunk_titles(hass, identities) -> dict[str, str]:
     """Read current subentry titles for the identities one event carries."""
     wanted = {identity for identity in identities if identity}
     if not wanted:
         return {}
+    from ..configuration.entry import config_entry
+    from ..configuration.trunk_config import trunk_identity, trunk_subentries
+
     entry = config_entry(hass)
     if entry is None:
         return {}
