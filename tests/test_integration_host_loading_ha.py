@@ -10,6 +10,22 @@ import pytest
 pytestmark = pytest.mark.ha
 
 
+async def test_schema_validation_defers_host_import_to_the_executor(hass, monkeypatch):
+    from homeassistant.helpers import config_validation as cv
+    from custom_components import voip_stack
+
+    load_host = voip_stack._host
+    loop_thread = threading.get_ident()
+
+    def checked_load_host():
+        assert threading.get_ident() != loop_thread, "Schema validation imports the host on the HA event loop"
+        return load_host()
+
+    monkeypatch.setattr(voip_stack, "_host", checked_load_host)
+    config = {"unrelated_integration": {}}
+    assert await cv.async_validate(hass, voip_stack.CONFIG_SCHEMA, config) == config
+
+
 @pytest.mark.parametrize(("hook", "method", "result"), [
     ("async_setup", "setup", True),
     ("async_setup_entry", "setup_entry", True),

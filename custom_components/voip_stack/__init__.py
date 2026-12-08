@@ -24,7 +24,9 @@ def _host() -> IntegrationHost:
 
 
 def CONFIG_SCHEMA(config: ConfigType) -> ConfigType:
-    return _host().validate(config)
+    from homeassistant.helpers.config_validation import not_async_friendly
+
+    return not_async_friendly(_host)().validate(config)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
