@@ -439,12 +439,12 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
     invoke.assert_not_awaited()
 
 
-@pytest.mark.parametrize("selector_kind", ["username", "account_device", "hardware"])
+@pytest.mark.parametrize("selector_kind", ["hardware"])
 @pytest.mark.parametrize("operation", list(PhoneOperation))
-async def test_linked_sip_account_without_ha_binding_uses_native_controls(
+async def test_explicit_linked_hardware_uses_native_controls(
     managed, hass_admin_user, selector_kind, operation,
 ) -> None:
-    """Account Device selectors must reach the same native control as hardware."""
+    """An explicitly selected physical client keeps its native transport."""
     from copy import deepcopy
     from homeassistant.components.esphome.manager import _async_register_service
     from homeassistant.core import Context, ServiceCall
@@ -574,3 +574,42 @@ async def test_linked_account_owned_browser_leg_is_not_replaced_by_native_answer
     assert lab.sent[offset:] == []
     assert calls.get_session(session.call_id) is session and session.live
     calls.release_endpoint_claim(session.call_id, endpoint.endpoint_id)
+
+
+@pytest.mark.parametrize("selector_kind,operation", [
+    (selector, operation)
+    for selector in ("username", "account_device")
+    for operation in (None, *list(PhoneOperation))
+] + [("hardware", None)])
+async def test_account_selector_keeps_account_control_without_browser_binding(
+    managed, hass_admin_user, selector_kind, operation,
+):
+    """An account selection must not infer a physical client from HA presence."""
+    from homeassistant.core import Context, ServiceCall
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
+    from custom_components.voip_stack.ha.directory.account_runtime import account_has_ha_binding
+    from .test_managed_phones_ha import phone_record, phone_subentry
+
+    lab = managed
+    await lab.controller.async_sync()
+    endpoint = lab.runtime.endpoints.require(phone_record(lab).username)
+    sensor = PhoneEndpointCallStateSensor(lab.hass, endpoint, lab.runtime.endpoints)
+    er.async_get(lab.hass).async_get_or_create("sensor", "voip_stack", sensor.unique_id,
+        config_entry=lab.entry, config_subentry_id=phone_subentry(lab).subentry_id,
+        device_id=endpoint.account_device_id)
+    assert endpoint.account_device_id != endpoint.device_id
+    assert not account_has_ha_binding(lab.hass, endpoint.endpoint_id)
+    selector = {"username": endpoint.username, "account_device": endpoint.account_device_id,
+                "hardware": endpoint.device_id}[selector_kind]
+    call = ServiceCall(lab.hass, "voip_stack", operation.value if operation else "forward",
+        {"device_id": selector}, context=Context(user_id=hass_admin_user.id))
+    before = len(lab.sent)
+
+    handle = await lab.runtime.phones.resolve_source(call, operation)
+
+    assert handle.kind is (EndpointKind.BROWSER if operation is PhoneOperation.ANSWER
+                           else EndpointKind.SIP_ACCOUNT)
+    assert handle.endpoint_id == endpoint.endpoint_id
+    assert handle.device_id == endpoint.account_device_id
+    assert len(lab.sent) == before

@@ -220,9 +220,11 @@ destination attempt. Hanging up closes the same call and its pending offers.
 An unavailable account, missing registration or self-destination is rejected
 without manufacturing a new SIP peer.
 
-For a managed ESPHome phone with the native `start_call_on_line` action, HA
-sends the dial command over the existing ESPHome API. The ESP sends its own
-SIP INVITE on its HA line; HA does not first ring that ESP as a callback.
+When the physical ESPHome client is explicitly selected, and provides the
+native `start_call_on_line` action, HA sends the dial command over its existing
+ESPHome API. The ESP sends its own SIP INVITE on its HA line; HA does not first
+ring that ESP as a callback. Selecting the SIP account instead uses the account
+callback described above, even when an ESP is registered to it.
 An HA-only account uses its live browser client. A command from a card or
 Dashboard identifies that browser's media session and keeps that browser path,
 even when the account also has registered SIP clients. Without such a browser
@@ -346,6 +348,12 @@ the call is established.
 
 Answer the pending call on the selected phone. The Device picker supports
 integration-owned SIP accounts and compatible ESPHome mirror phones.
+
+For a SIP account, answering requires the browser media session that will
+receive the call. Cards and popups supply their own session. Selecting an
+account without a browser session does not remotely answer an associated ESP
+or desk phone. An explicitly selected physical ESPHome client uses its native
+answer control instead.
 
 If `call_id` is omitted and exactly one call is pending, that call is answered.
 Set `send_video: true` to send that browser phone's camera when SIP video is

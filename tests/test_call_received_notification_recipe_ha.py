@@ -82,7 +82,7 @@ async def test_exact_documented_recipe_notifies_once_with_canonical_receiving_ac
         "target": receiver, "source_endpoint_id": "front-door-account",
         "source_account_username": "front-door-account", "route_history": []}
     ingress = {**common, "scope": "sip_bridge", "sequence": 2, "route_kind": "group"}
-    recipient = {**common, "scope": "session", "sequence": 7, "route_kind": "direct",
+    recipient = {**common, "scope": "session", "event_type": "account_offered", "dest_account_username": receiver, "sequence": 7, "route_kind": "direct",
         "role": "callee", "endpoint_id": legacy, "target_endpoint_id": legacy,
         "account_username": receiver, "target_account_username": receiver,
         "target_account_device_id": device.id}
@@ -154,7 +154,7 @@ async def test_receiving_occurrence_allows_forward_return_and_new_generation(pho
         lab.hass.bus.async_fire(CALL_EVENT, {"call_id": session.call_id,
             "generation": generation if generation is not None else session.generation,
             "scope": "session", "direction": "incoming", "role": "callee",
-            "event_type": "ringing", "state": "ringing", "sequence": sequence,
+            "event_type": "account_offered", "state": "ringing", "sequence": sequence, "dest_account_username": account,
             "caller": "Front Door", "callee": account, "account_username": account,
             "target_account_username": account, "endpoint_id": "browser:legacy"})
         await lab.hass.async_block_till_done()
@@ -178,11 +178,11 @@ async def test_receiving_occurrence_allows_forward_return_and_new_generation(pho
         session = lab.runtime.sip.upsert("returning-call", state="ringing", owner="router",
             caller="Front Door", callee="Lobby", dest_endpoint_id="Lobby")
         assert session.generation > previous_generation
-        # The registry itself also emits this new receiving generation.
+        # A registry ringing update has no recipient launch in this generation.
         await lab.hass.async_block_till_done()
-        assert len(seen) == 3
+        assert len(seen) == 2
         await publish("Lobby", 2, previous_generation)
-        assert len(seen) == 3
+        assert len(seen) == 2
         await publish("Lobby", 2)
         assert len(seen) == 3
     finally:
@@ -405,7 +405,8 @@ async def test_interleaved_receiving_accounts_each_notify_once_per_route(phone_l
     async def publish(account, sequence):
         lab.hass.bus.async_fire(CALL_EVENT, {"call_id": session.call_id,
             "generation": session.generation, "scope": "session", "direction": "incoming",
-            "role": "callee", "state": "ringing", "event_type": "ringing", "sequence": sequence,
+            "role": "callee", "state": "ringing", "event_type": "account_offered", "sequence": sequence,
+            "dest_account_username": account,
             "callee": account, "route_kind": "group", "account_username": account,
             "target_account_username": account, "endpoint_id": "browser:legacy-" + account})
         await lab.hass.async_block_till_done()

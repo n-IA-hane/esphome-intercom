@@ -467,12 +467,21 @@ event fields; a call can use different receiving and placing lines.
 Public occurrence types are:
 
 - `route_requested`, `outgoing_call`, `calling`
-- `ringing`, `remote_ringing`, `forwarding`
+- `account_offered`, `ringing`, `remote_ringing`, `forwarding`
 - `answered`, `connected`
 - `calling_timeout_requested`, `ringing_timeout_requested`
 - `dtmf`
 - `ended`, `missed`, `failed`, `state_changed`
 - `application_occurrence`
+
+`account_offered` records the PBX admitting an offer to a receiving SIP
+account, independently of SIP provisional responses. Native `call_received`
+uses this occurrence rather than `ringing`. Several registered clients of one
+account share one receiving occurrence for a route attempt. Group filters
+observe one group offer; account filters observe their respective members.
+After forwarding, destination filters identify the new recipient; the original
+ingress called number remains available separately. A SIP callback to the
+calling account is not a received-call trigger for that account.
 
 Room and membership facts use `application_occurrence`; `type` identifies the
 specific fact, such as `conference_participant_joined`. An associated call state

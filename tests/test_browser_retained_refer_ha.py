@@ -16,9 +16,11 @@ from tests.terminal_test_inputs import legacy_intent_for, legacy_intent_from
 
 
 import asyncio
+from collections import defaultdict
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.core import callback
 
 from custom_components.voip_stack.ha.composition.routing import call_forwarder
 from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
@@ -35,9 +37,18 @@ pytestmark = pytest.mark.ha
 @pytest.fixture
 async def call_events(hass):
     events = []
-    unsubscribe = hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
+    account_offers = defaultdict(asyncio.Event)
+
+    @callback
+    def capture(event):
+        data = event.data
+        events.append(data)
+        if data.get("event_type") == "account_offered":
+            account_offers[data["call_id"], data["dest_account_username"]].set()
+
+    unsubscribe = hass.bus.async_listen(CALL_EVENT, capture)
     try:
-        yield events
+        yield events, account_offers
     finally:
         unsubscribe()
 
@@ -108,6 +119,7 @@ def send_refer(lab, target, *, sequence=42, peer_index=0):
 @pytest.mark.parametrize("outcome", ["answer", "decline", "cancel"])
 async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer(trunks, monkeypatch, call_events, target_kind, outcome):
     lab = trunks
+    events, account_offers = call_events
     session = await browser_call(lab, monkeypatch)
     source = sip_calls.sip_client_for(lab.calls, lab.calls.bridge_link_for(session.call_id))
     original = lab.phones[0].datagram_received
@@ -128,10 +140,16 @@ async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer
     assert session.live and not lab.phones[0].bye.is_set()
     assert sip_calls.sip_client_for(lab.calls, lab.calls.bridge_link_for(session.call_id)) is source
     if target_kind == "browser":
-        await asyncio.sleep(0)
-        offered = [event for event in call_events if event.get("endpoint_id") == "destination"
+        await asyncio.wait_for(account_offers[session.call_id, target].wait(), 5)
+        offered = [event for event in events if event.get("endpoint_id") == "destination"
             and event.get("call_id") == session.call_id]
-        assert [event["state"] for event in offered] == ["ringing"]
+        assert sorted((event["event_type"], event["state"]) for event in offered) == [
+            ("account_offered", "ringing"), ("ringing", "ringing"),
+        ]
+        assert all(event["generation"] == session.generation for event in offered)
+        account_offer = next(event for event in offered if event["event_type"] == "account_offered")
+        assert account_offer["dest_account_username"] == target
+        assert account_offer["direction"] == "incoming"
     if outcome == "cancel":
         transaction = source._incoming_refer_task
         transaction.cancel()
@@ -154,7 +172,7 @@ async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer
         assert not lab.runtime.endpoints.require("destination").active_call_id
         if target_kind == "browser" and outcome == "cancel":
             await asyncio.sleep(0)
-            terminal = [event for event in call_events if event.get("endpoint_id") == "destination"
+            terminal = [event for event in events if event.get("endpoint_id") == "destination"
                 and event.get("call_id") == session.call_id and event.get("terminal_reason")]
             assert len(terminal) == 1
             assert terminal[0]["reason"] == terminal[0]["terminal_reason"] == "cancelled"

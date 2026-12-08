@@ -363,7 +363,7 @@ use a direct script action for a greeting-and-forward sequence.
 | Trigger | When it runs | Main options |
 | --- | --- | --- |
 | `voip_stack.call_started` | A phone starts a call | Caller, destination, origin |
-| `voip_stack.call_received` | A phone or automation contact receives a call | Caller, destination, origin |
+| `voip_stack.call_received` | The PBX offers a call to an account, or an Automation contact is requested | Caller, destination, origin |
 | `voip_stack.route_requested` | Before the initial destination rings | Caller, destination, origin |
 | `voip_stack.call_unanswered` | The destination is still ringing after a duration | Destination and `for` |
 | `voip_stack.call_connected` | The call becomes connected | Caller, destination, origin |
@@ -373,6 +373,12 @@ use a direct script action for a greeting-and-forward sequence.
 | `voip_stack.phone_state_changed` | The selected phone's committed state changes | Phone, optional From and To |
 | `voip_stack.mailbox_changed` | The selected phone's mailbox counts or settings change | Phone |
 | `voip_stack.voicemail_received` | A saved voicemail recording is ready | Optional Mailbox |
+
+**Call received** does not wait for a phone to report that it is ringing. It
+also runs when the phone answers immediately or sends early media. Account
+filters follow the receiving account, including members reached through a
+group or an incoming trunk. A group destination filter runs once for that
+group offer; an account filter runs for that receiving member.
 
 The initial routing trigger is for a quick decision. A matching native trigger
 activates the existing decision window automatically; new automations do not

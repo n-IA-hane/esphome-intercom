@@ -112,6 +112,7 @@ async def test_received_trigger_ignores_outgoing_ringing_but_keeps_local_applica
         common = {"call_id": session.call_id, "generation": session.generation,
             "sequence": session.event_context.sequence, "callee": "Announcements"}
         hass.bus.async_fire(trigger.CALL_EVENT, {**common, "event_type": "ringing", "direction": "outgoing"})
+        hass.bus.async_fire(trigger.CALL_EVENT, {**common, "event_type": "ringing", "direction": "incoming"})
         await hass.async_block_till_done()
         assert seen == []
         hass.bus.async_fire(trigger.CALL_EVENT, {**common, "event_type": "automation_requested",
@@ -356,7 +357,8 @@ async def test_ha_script_modes_and_nested_script_keep_call_identity(
             hass.bus.async_fire(
                 trigger.CALL_EVENT,
                 {
-                    "event_type": "ringing",
+                    "event_type": "account_offered",
+                    "dest_account_username": "Reception",
                     "call_id": name,
                     "generation": session.generation,
                     "callee": "Reception",

@@ -46,10 +46,12 @@ async def async_send_dtmf(call: ServiceCall) -> dict:
                 or (execution is not None and selected is not None
                     and selected.state in {"ringing", "remote_ringing"})):
             return await _send_application_digits(call)
-        if execution is not None and execution.snapshot.get("device_id"):
-            call = ServiceCall(call.hass, call.domain, call.service,
-                {**call.data, "device_id": execution.snapshot["device_id"]},
-                context=call.context, return_response=call.return_response)
+        if execution is not None:
+            device_id = execution.snapshot.get("account_device_id") or execution.snapshot.get("device_id")
+            if device_id:
+                call = ServiceCall(call.hass, call.domain, call.service,
+                    {**call.data, "device_id": device_id},
+                    context=call.context, return_response=call.return_response)
     phone = await runtime.phones.resolve_source(call)
     endpoint_id = phone.endpoint_id
     if call_id:

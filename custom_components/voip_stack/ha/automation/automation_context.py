@@ -183,7 +183,11 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
     data["call_id"] = execution.token.call_id
     if call.service == "pickup":
         if not data.get("target_device_id") and not data.get("slot"):
-            data["target_device_id"] = str(execution.snapshot.get("device_id") or execution.snapshot.get("endpoint_id") or "")
+            data["target_device_id"] = str(
+                execution.snapshot.get("account_device_id")
+                or execution.snapshot.get("device_id")
+                or execution.snapshot.get("endpoint_id") or ""
+            )
         if execution.snapshot.get("leg_id"):
             data.setdefault("leg_id", execution.snapshot["leg_id"])
     if execution.ringing_guard is not None and call.service == "forward":
@@ -198,7 +202,7 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
         "start_recording",
         "stop_recording",
     } and not data.get("device_id"):
-        device_id = execution.snapshot.get("device_id")
+        device_id = execution.snapshot.get("account_device_id") or execution.snapshot.get("device_id")
         if device_id:
             data["device_id"] = device_id
     if call.service in {

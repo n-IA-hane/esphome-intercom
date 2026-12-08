@@ -12,9 +12,9 @@ substitutions:
   mic_id: ${mic_id}
   _v2_afe: ${ (audio_processor | lower) == 'afe' }
   _v2_average: ${ (mic_mix | lower) == 'average' }
-  # FULL AFE plus the native 360x360 assets needs the official size optimization
-  # to fit the existing OTA slots. DSP algorithms and assets remain unchanged.
-  v2_compiler_optimization: ${ 'SIZE' if _v2_afe and 'display' in firmware_features else 'PERF' }
+  # FULL display profiles need size optimization for the existing OTA slots,
+  # with either AEC or AFE. DSP algorithms and assets remain unchanged.
+  v2_compiler_optimization: ${ 'SIZE' if 'display' in firmware_features else 'PERF' }
   firmware_processing_modes: ${ afe_mode_options if _v2_afe else aec_mode_options }
   gmf_ai_audio_source: ''
   runtime_controller_debug: 'false'

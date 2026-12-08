@@ -68,6 +68,9 @@ def ha_event_payload(hass, payload):
             endpoint = runtime.endpoints.by_username(canonical) if runtime is not None else None
             if endpoint is not None:
                 result.update({prefix + key: value for key, value in ha_phone_device_fields(endpoint).items()})
+                if prefix == "dest_" and result.get("event_type") == "account_offered":
+                    result["destination"] = endpoint.name
+                    result["dest_extension"] = endpoint.extension
     if isinstance(result.get("participant_endpoint_ids"), (list, tuple)):
         usernames = (list(result['participant_account_usernames'])
                      if isinstance(result.get('participant_account_usernames'), (list, tuple)) else

@@ -32,6 +32,7 @@ from .offers import (
 from ..plan.ring_settings import ForkStrategy
 from ..call.route_selection import DestinationSelection, RouteChoice
 from ..call.phases import LegPhase
+from ..call.activity import CallActivityKind
 from ..call.causes import TerminalReason as TerminalReason
 from ..call.session import CallLeg, CallSession, SessionHandoff
 from ..call.claims import EndpointClaimReceipt
@@ -40,6 +41,7 @@ from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.clock import Clock, EventLoopClock, wait_until
 
 if TYPE_CHECKING:
+    from .forward_plan import ForwardPlan
     from ..call.media_capabilities import SourceMediaCapabilities
     from ..call.application_receipt import ApplicationCommitReceipt
     from ..call.control import CallControl
@@ -151,7 +153,7 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
         self.offers = offers
         offers.bind(self)
         self.commit_slot = asyncio.Lock()
-        self.routing_request: object | None = None
+        self.routing_request: ForwardPlan | None = None
         self.selected_payload: object | None = None
         self.selected_candidate: DialCandidate | None = None
         self.adoption: asyncio.Future[DialAdoption | None] = asyncio.get_running_loop().create_future()
@@ -159,6 +161,7 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
         self._dynamic: set[asyncio.Task[DialOutcome]] = set()
         self._route_retirement: ForkRetirement | None = None
         self._retirement_request: DialRetirementRequest | None = None
+        self._offered_accounts: set[str] = set()
         self._claims: dict[str, EndpointClaimReceipt] = {claim.endpoint_id: claim for claim in claims}
         self._resource = f"dial_attempt:{self.operation.operation_id}"
         session.artifacts.dial_attempt = self
@@ -240,6 +243,30 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
             raise RuntimeError("The offered account claim changed before Dial admission")
         preserve(self, "_claims")
         self._claims = {**self._claims, receipt.endpoint_id: receipt}
+
+    def account_offered(self, endpoint_id: str) -> bool:
+        """Publish the first launch to a claimed account and fence the branch before I/O."""
+        from ...core.transactions import preserve
+
+        if not self.accepting:
+            return False
+        claim = self._claims.get(endpoint_id)
+        if claim is None:
+            # Raw destinations have no receiving PBX account.
+            return True
+        if not claim.current:
+            return False
+        if claim.role == "source" or endpoint_id == self.session.participants.source_endpoint_id:
+            return True
+        if endpoint_id not in self._offered_accounts:
+            preserve(self, "_offered_accounts")
+            self._offered_accounts = self._offered_accounts | {endpoint_id}
+            plan = self.routing_request
+            group = plan.decision.entry if plan is not None and plan.decision.account is None else None
+            self.session.record_activity(CallActivityKind.ACCOUNT_OFFERED, endpoint_id=endpoint_id,
+                destination=group.display_name if group is not None and group.group is not None else "",
+                called_extension=group.extension if group is not None and group.group is not None else "")
+        return self.accepting and claim.current
 
     def offer_claim_replaced(self, endpoint_id: str) -> bool:
         """A newer positive admission cannot inherit an old offer's observation."""

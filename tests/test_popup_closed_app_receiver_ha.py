@@ -155,6 +155,8 @@ async def test_closed_popup_receiver_holds_incoming_call_until_its_response(
             (tmp_path / "ringing-timeout-before-cleanup.json").write_text(
                 json.dumps(diagnostic, indent=2) + "\n")
             raise
+        # The phone projection and native automation runner are separate HA deliveries.
+        await lab.hass.async_block_till_done()
         witness = {
             "popup_references": lab.runtime.ha_bindings.references(endpoint),
             "connected_documents": lab.runtime.browser_documents.count(endpoint),
@@ -177,8 +179,7 @@ async def test_closed_popup_receiver_holds_incoming_call_until_its_response(
         assert_no_browser_media_owner(lab)
         call_id = ringing["calls"][0]["call_id"]
         generation = ringing["calls"][0]["generation"]
-        assert any(event.get("call_id") == call_id
-            and event.get("generation") == generation for event in received)
+        assert [(event["call_id"], event["generation"]) for event in received] == [(call_id, generation)]
 
         if response == "decline_without_frontend":
             # The native HA API remains supported independently of the

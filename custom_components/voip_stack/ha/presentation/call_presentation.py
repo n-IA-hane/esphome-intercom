@@ -409,7 +409,12 @@ def activity_details(activity):
         details["destination"] = activity.destination
     if activity.source:
         details["route_source"] = activity.source
-    if kind is CallActivityKind.TRANSFERRED:
+    if kind is CallActivityKind.ACCOUNT_OFFERED:
+        details.update(direction="incoming", account_username=activity.endpoint_id,
+                       dest_account_username=activity.endpoint_id)
+        if activity.destination:
+            details.update(offered_group=activity.destination, offered_group_extension=activity.called_extension)
+    elif kind is CallActivityKind.TRANSFERRED:
         details["last_sip_event"] = activity.source or "REFER"
     elif kind is CallActivityKind.FORWARDING:
         details["last_sip_event"] = "ROUTE_FORWARD"

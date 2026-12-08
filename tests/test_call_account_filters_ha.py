@@ -100,10 +100,15 @@ async def test_native_account_trigger_fires_once_and_keeps_automatic_call_contex
     detach = await subject.async_attach_runner(
         lambda payload, *_args: lab.hass.async_create_task(action(payload)))
     try:
-        event = {"event_type": "ringing", "scope": "session", "direction": "incoming",
+        event = {"event_type": "account_offered", "scope": "session", "direction": "incoming",
             "call_id": session.call_id, "generation": session.generation,
             "sequence": session.event_context.sequence, "callee": "Reception",
+            "dest_account_username": "Reception",
             "source_account_username": "Selected account", "called_number": "+3902000"}
+        # SIP ringing alone is no longer the native receiving-call contract.
+        lab.hass.bus.async_fire(CALL_EVENT, {**event, "event_type": "ringing"})
+        await lab.hass.async_block_till_done()
+        assert seen == []
         lab.hass.bus.async_fire(CALL_EVENT, event)
         lab.hass.bus.async_fire(CALL_EVENT, event)
         await lab.hass.async_block_till_done()

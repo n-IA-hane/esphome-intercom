@@ -194,6 +194,13 @@ def fire_call_event(
         if event.get(owner_key) not in (None, ""):
             registry_fields.pop(owner_key, None)
     event.update(registry_fields)
+    if event["event_type"] == "account_offered":
+        # A launched member of a fork owns this offer even while the Call's
+        # destination still names the group or a previously connected party.
+        account = payload["dest_account_username"]
+        event.update(endpoint_id=account, account_username=account, dest_endpoint_id=account,
+                     dest_account_username=account, target_endpoint_id=account,
+                     target_account_username=account, direction="incoming")
     from .trunk_events import add_trunk_names
 
     add_trunk_names(hass, event)
