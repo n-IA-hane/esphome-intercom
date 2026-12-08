@@ -2,6 +2,10 @@
 
 ## 2026.12.1-dev
 
+- Keep voicemail controls visible on an idle VoIP Dashboard when its own
+  account has messages. Opening the mailbox uses the existing message controls;
+  an empty mailbox returns to the ordinary dashboard.
+
 - Deliver `call_received` to the receiving SIP account before answer, including
   direct SIP destinations and calls placed from a browser. Forwarding automations
   use the receiving account consistently without duplicating incoming events.

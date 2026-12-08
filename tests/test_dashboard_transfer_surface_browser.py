@@ -1,10 +1,51 @@
 """The real card keeps its transfer form usable inside the Dashboard."""
 
+import re
 import pytest
 
 from .test_frontend_popup_browser import popup_page as popup_page
 
 pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
+
+
+def test_idle_dashboard_owner_can_open_existing_voicemail(popup_page):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    page.evaluate("""async () => {
+      phone={...phone,kind:'sip_account',state:'idle',availability:'available',calls:[],
+        mailbox:{enabled:true,waiting:true,new:1,old:0}};
+      current={...current,voicemail:{available:true,enabled:true,new:1,old:0,total:1}};
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/resolve_device')return phone;
+        if(request.type==='voip_stack/voicemail/list')return {unread:1,total:1,
+          messages:[{id:'saved-message',caller:'Mailbox caller',created_at:1700000000,duration:6,read:false}]};
+        return send(request);
+      };
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+        const record={callback,request,active:true};streams.push(record);
+        queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone]}));
+        return()=>{record.active=false;};
+      };
+      await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
+      window.host=document.createElement('voip-stack-dashboard-card');
+      host.setConfig({device_id:phone.device_id});document.body.append(host);root.provideHass(host);
+    }""")
+    page.wait_for_function("host._phoneView?._accountSnapshot?.voicemail?.new===1")
+    mailbox = page.locator("voip-stack-dashboard-card").get_by_role("button", name="Voicemail", exact=True)
+    expect(mailbox).to_be_visible()
+    mailbox.click()
+    expect(page.locator("voip-stack-dashboard-card").get_by_role("button", name=re.compile("^Listen: Mailbox caller"))).to_be_visible()
+    expect(page.locator("voip-stack-dashboard-card").get_by_role("button", name=re.compile("^Delete: Mailbox caller"))).to_be_visible()
+    expect(page.locator("voip-stack-dashboard-card").get_by_role("button", name="Options", exact=True)).to_have_count(1)
+    assert page.evaluate("services") == []
+    assert page.evaluate("mics") == 0
+    page.evaluate("push({voicemail:{available:true,enabled:true,new:0,old:0,total:0}})")
+    expect(mailbox).to_be_hidden()
+    page.wait_for_function("host._els.phoneHost.hidden")
 
 
 @pytest.mark.parametrize("embedded", [False, True])

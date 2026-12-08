@@ -618,6 +618,13 @@ export function buildMainCardSkeleton(cardVersion) {
       .card.dashboard-inline-controls .runtime-controls {
         margin-top: 0;
       }
+      .card.dashboard-inline-mailbox > :not(.runtime-controls):not(#voip-voicemail-panel) {
+        display: none !important;
+      }
+      .card.dashboard-inline-mailbox .runtime-controls [aria-controls="voip-keypad-panel"],
+      .card.dashboard-inline-mailbox .runtime-controls [aria-controls="voip-settings-panel"] {
+        display: none !important;
+      }
       .card.dashboard-inline-options {
         border: 0;
         box-shadow: none;

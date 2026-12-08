@@ -2031,8 +2031,6 @@ class VoipStackCard extends HTMLElement {
     els.card.classList.toggle("settings-open", showSettingsPanel);
     els.card.classList.toggle("dashboard-inline-options", !!this._dashboardEmbedded && showSettingsPanel);
     const activeControls = showRuntimeOptions && ["in_call", "held"].includes(espState);
-    els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && !this._incomingPopupMode && activeControls &&
-      !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
     const canUseKeypad = transferring || accountMode || !!this._startCallService;
     els.runtimeControls.hidden = !showRuntimeOptions;
     const canMuteMicrophone = accountMode && voipStackEngine.canMuteMicrophone(
@@ -2176,9 +2174,17 @@ class VoipStackCard extends HTMLElement {
 
     // Error
     els.err.textContent = this._t(this._errorMsg);
+    const mailboxControls = !!els.voicemailBtn && !els.voicemailBtn.hidden;
+    const mailboxVisible = mailboxControls && this._mailboxOpen;
+    els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && !this._incomingPopupMode &&
+      (activeControls || mailboxControls) && !mailboxVisible &&
+      !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
+    els.card.classList.toggle("dashboard-inline-mailbox", !!this._dashboardEmbedded && mailboxVisible &&
+      !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
     if (this._dashboardEmbedded) {
       const presentation = {
-        video: visualMediaVisible, settings: showSettingsPanel, transfer: transferring, controls: activeControls,
+        video: visualMediaVisible, settings: showSettingsPanel, transfer: transferring,
+        controls: activeControls || mailboxControls, mailbox: mailboxVisible,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,
       };
