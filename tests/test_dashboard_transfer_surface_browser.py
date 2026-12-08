@@ -37,6 +37,8 @@ def test_idle_dashboard_owner_can_open_existing_voicemail(popup_page):
     page.wait_for_function("host._phoneView?._accountSnapshot?.voicemail?.new===1")
     mailbox = page.locator("voip-stack-dashboard-card").get_by_role("button", name="Voicemail", exact=True)
     expect(mailbox).to_be_visible()
+    expect(mailbox.locator(".voicemail-count")).to_have_text("1")
+    expect(mailbox.locator(".voicemail-count")).to_be_visible()
     mailbox.click()
     expect(page.locator("voip-stack-dashboard-card").get_by_role("button", name=re.compile("^Listen: Mailbox caller"))).to_be_visible()
     expect(page.locator("voip-stack-dashboard-card").get_by_role("button", name=re.compile("^Delete: Mailbox caller"))).to_be_visible()

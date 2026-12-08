@@ -621,6 +621,11 @@ export function buildMainCardSkeleton(cardVersion) {
       .card.dashboard-inline-mailbox > :not(.runtime-controls):not(#voip-voicemail-panel) {
         display: none !important;
       }
+      .voicemail-count {
+        display: inline-flex; align-items: center; justify-content: center;
+        min-width: 1.3em; padding: 1px 4px; border-radius: 999px;
+        background: var(--error-color, #db4437); color: white; font-size: 12px;
+      }
       .card.dashboard-inline-mailbox .runtime-controls [aria-controls="voip-keypad-panel"],
       .card.dashboard-inline-mailbox .runtime-controls [aria-controls="voip-settings-panel"] {
         display: none !important;
@@ -993,7 +998,11 @@ export function buildMainCardSkeleton(cardVersion) {
     const voicemailIcon = document.createElement("ha-icon");
     voicemailIcon.className = "settings-label-icon";
     voicemailIcon.setAttribute("icon", "mdi:voicemail");
-    voicemailBtn.append(voicemailLabel, voicemailIcon);
+    const voicemailCount = document.createElement("span");
+    voicemailCount.className = "voicemail-count";
+    voicemailCount.setAttribute("aria-hidden", "true");
+    voicemailCount.hidden = true;
+    voicemailBtn.append(voicemailLabel, voicemailIcon, voicemailCount);
     voicemailBtn.setAttribute("aria-label", translate("Voicemail"));
     voicemailBtn.title = translate("Voicemail");
     voicemailBtn.hidden = true;
@@ -1318,7 +1327,7 @@ export function buildMainCardSkeleton(cardVersion) {
       statusIndicator, statusText, statusReason,
       audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon,
       transferLabel: transferBtn.querySelector(".settings-label"),
-      runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
+      runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailCount, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
       routingPanel, routingControls, ringingControls, trunkRow, trunkSelect,
       autoAnswerRow, autoAnswerCheckbox, dndRow, dndCheckbox, ringtoneRow, ringtoneCheckbox,
       mailboxRow, mailboxCheckbox,

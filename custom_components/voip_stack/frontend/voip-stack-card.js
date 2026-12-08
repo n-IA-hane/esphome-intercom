@@ -2070,6 +2070,11 @@ class VoipStackCard extends HTMLElement {
         !this._accountSnapshot?.voicemail?.enabled ||
         !(this._accountSnapshot.voicemail.total > 0);
       els.voicemailBtn.setAttribute("aria-expanded", String(this._mailboxOpen));
+      if (els.voicemailCount) {
+        const unread = this._accountSnapshot?.voicemail?.new || 0;
+        els.voicemailCount.textContent = String(unread);
+        els.voicemailCount.hidden = !(unread > 0);
+      }
       els.voicemailPanel.hidden = !this._mailboxOpen || !this._accountSnapshot?.voicemail?.enabled;
     }
     if (els.parkBtn) {
