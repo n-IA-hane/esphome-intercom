@@ -24,29 +24,37 @@ def _host() -> IntegrationHost:
 
 
 def CONFIG_SCHEMA(config: ConfigType) -> ConfigType:
-    return _host().validate(config)
+    from homeassistant.helpers.config_validation import not_async_friendly
+
+    return not_async_friendly(_host)().validate(config)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    return await _host().setup(hass, config)
+    host = await hass.async_add_executor_job(_host)
+    return await host.setup(hass, config)
 
 
 async def async_setup_entry[Data](hass: HomeAssistant, entry: ConfigEntry[Data]) -> bool:
-    return await _host().setup_entry(hass, entry)
+    host = await hass.async_add_executor_job(_host)
+    return await host.setup_entry(hass, entry)
 
 
 async def async_unload_entry[Data](hass: HomeAssistant, entry: ConfigEntry[Data]) -> bool:
-    return await _host().unload_entry(hass, entry)
+    host = await hass.async_add_executor_job(_host)
+    return await host.unload_entry(hass, entry)
 
 
 async def async_remove_entry[Data](hass: HomeAssistant, entry: ConfigEntry[Data]) -> None:
-    await _host().remove_entry(hass, entry)
+    host = await hass.async_add_executor_job(_host)
+    await host.remove_entry(hass, entry)
 
 
 async def async_remove_config_entry_device[Data](hass: HomeAssistant, config_entry: ConfigEntry[Data],
                                                 device_entry: AnyDeviceEntry) -> bool:
-    return await _host().remove_device(hass, config_entry, device_entry)
+    host = await hass.async_add_executor_job(_host)
+    return await host.remove_device(hass, config_entry, device_entry)
 
 
 async def async_migrate_entry[Data](hass: HomeAssistant, config_entry: ConfigEntry[Data]) -> bool:
-    return await _host().migrate_entry(hass, config_entry)
+    host = await hass.async_add_executor_job(_host)
+    return await host.migrate_entry(hass, config_entry)
