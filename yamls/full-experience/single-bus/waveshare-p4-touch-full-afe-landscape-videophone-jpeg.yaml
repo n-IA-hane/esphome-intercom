@@ -90,12 +90,12 @@
 substitutions:
   # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
   voip_calling_timeout: 120s
-  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@main"
-  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@main"
-  camera_components_source: "github://n-IA-hane/esphome-esp-video-camera@main"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
+  camera_components_source: "github://n-IA-hane/esphome-esp-video-camera@dev"
   gmf_ai_audio_source: ""
   intercom_idf_root: ""
-  intercom_idf_ref: "main"
+  intercom_idf_ref: "dev"
   firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, display, diagnostics, video]
   # firmware_timer_stop_word: true  # Experimental. Say "Stop" to silence a ringing timer.
   # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
@@ -106,11 +106,11 @@ substitutions:
 
   # Toggled by scripts/yaml_paths.sh between local (../../../...) and remote
   # release mode.
-  ext_components_source: "github://n-IA-hane/esphome-intercom@main"
-  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@main"
+  ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
   audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
-  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@main"
-  assets_base: "https://github.com/n-IA-hane/esphome-intercom/raw/main/"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
+  assets_base: "https://github.com/n-IA-hane/esphome-intercom/raw/dev/"
 
   # Logical LVGL dimensions after software rotation. Runtime layout still reads
   # the active LVGL resolution so the main dashboard can be reused on nearby
@@ -194,7 +194,7 @@ substitutions:
 # controller, phonebook sync, ESP AFE controls, LVGL dashboard and media assets.
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-p4-full-landscape.yaml@main
+  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-p4-full-landscape.yaml@dev
 
 # Optional SIP codec in addition to the package's PCM defaults.
 # Uncomment the outer keys and the codec you need. Codec modules are compiled

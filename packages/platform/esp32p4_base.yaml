@@ -60,4 +60,4 @@ esp32:
       execute_from_psram: true
 
 defaults:
-  ext_components_source: '${ ext_components_source | default("github://n-IA-hane/esphome-intercom@main") }'
+  ext_components_source: '${ ext_components_source | default("github://n-IA-hane/esphome-intercom@dev") }'

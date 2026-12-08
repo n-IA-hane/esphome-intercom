@@ -50,10 +50,10 @@
 substitutions:
   # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
   voip_calling_timeout: 120s
-  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@main"
-  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@main"
-  ext_components_source: "github://n-IA-hane/esphome-intercom@main"
-  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@main"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
+  ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
   gmf_ai_audio_source: ""
   firmware_features: [voip, display]
   name: waveshare-s3-185c-voip
@@ -61,7 +61,7 @@ substitutions:
 
   # Local sources keep repository builds reproducible. Release examples replace
   # these with the corresponding pinned public component revisions.
-  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@main"
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
   audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
 
   i2s_mclk_pin: GPIO2
@@ -72,7 +72,7 @@ substitutions:
   speaker_enable_pin: GPIO15
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v1-phone-afe.yaml@main
+  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v1-phone-afe.yaml@dev
 
 # Register to another PBX
 # Keep the automatic Home Assistant endpoint and add a second SIP account in parallel.
