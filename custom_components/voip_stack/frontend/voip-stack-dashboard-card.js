@@ -203,7 +203,7 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this.shadowRoot) return;
     if (!this._els) {
       this._els = buildDashboardSkeleton(this.shadowRoot, (text) => this._t(text), {
-        command: (action) => this._ownerCommand(action), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
+        command: (action) => this._ownerCommand(action), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), voicemail: () => this._phoneView?.togglePhoneVoicemail?.(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
       });
       this._resizeObserver.observe(this._els.card);
       this._ensurePhoneView();
@@ -293,7 +293,11 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _renderPhoneSurface() {
     if (!this._els) return;
-    const {video,settings,keypad,transfer,controls,mailbox,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    const {video,settings,keypad,transfer,controls,mailbox,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    this._els.voicemail.hidden = !mailboxAvailable;
+    this._els.voicemail.setAttribute("aria-expanded", String(!!mailbox));
+    this._els.voicemailCount.textContent = String(mailboxUnread || 0);
+    this._els.voicemailCount.hidden = !(mailboxUnread > 0);
     this._els.phoneHost.hidden = !(video || settings || keypad || transfer || controls || mailbox);
     this._els.card.classList.toggle("controls-mode", !!controls && !(video || settings || keypad || transfer || mailbox));
     this._els.scroller.hidden = !!(video || settings || keypad || transfer || mailbox);

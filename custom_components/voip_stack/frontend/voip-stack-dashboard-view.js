@@ -43,6 +43,10 @@ const STYLES = `
   .header-tools .action > span:empty { display:none; }
   .header-tools .action ha-icon { display:flex; align-items:center; justify-content:center;
     width:21px; height:21px; line-height:1; }
+  .header-tools .voicemail { position:relative; }
+  .header-mail-count { position:absolute; top:-5px; right:-5px; min-width:17px;
+    border-radius:999px; padding:1px 4px; background:var(--error-color,#db4437);
+    color:white; font-size:11px; }
   :host ha-card.video-mode .dashboard-header,:host ha-card.video-mode .notice { display:none; }
   @supports (contain-intrinsic-block-size:280px) { ha-card.video-mode { min-height:0; } }
   .dashboard-header { flex:none; display:flex; align-items:center; gap:20px; padding:18px 22px;
@@ -194,7 +198,13 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   options.title = t("Options"); options.setAttribute("aria-label", t("Options"));
   const keypad = action("", "mdi:dialpad", "keypad"); keypad.onclick = callbacks.keypad;
   keypad.title = t("Keypad"); keypad.setAttribute("aria-label", t("Keypad"));
-  tools.append(keypad, options); header.append(identity, ownerCall, tools);
+  const voicemail = action("", "mdi:voicemail", "voicemail"); voicemail.onclick = callbacks.voicemail;
+  voicemail.title = t("Voicemail"); voicemail.setAttribute("aria-label", t("Voicemail"));
+  voicemail.hidden = true;
+  const voicemailCount = dashboardElement("span", "header-mail-count");
+  voicemailCount.setAttribute("aria-hidden", "true"); voicemailCount.hidden = true;
+  voicemail.appendChild(voicemailCount);
+  tools.append(voicemail, keypad, options); header.append(identity, ownerCall, tools);
   const notice = dashboardElement("p", "notice"); notice.setAttribute("role", "status"); notice.setAttribute("aria-live", "polite");
   const scroller = dashboardElement("div", "scroller"); scroller.tabIndex = 0;
   scroller.setAttribute("aria-label", `${t("Extensions")}, ${t("Contacts")}`);
@@ -216,7 +226,7 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   dialog.addEventListener("click", (event) => { if (event.target === dialog) { const box = dialog.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close(); } });
   const phoneHost = dashboardElement("div", "phone-view"); phoneHost.hidden = true;
   card.append(header, notice, scroller, phoneHost, dialog); shadow.append(style, card);
-  return { card, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, phoneHost, notice, scroller, sections, dialog, detailsTitle, detailsSummary, detailsRows };
+  return { card, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, dialog, detailsTitle, detailsSummary, detailsRows };
 }
 
 export function buildDashboardTile(key, callbacks) {

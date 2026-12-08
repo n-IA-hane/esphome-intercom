@@ -691,6 +691,12 @@ class VoipStackCard extends HTMLElement {
     this._toggleSettings();
   }
 
+  togglePhoneVoicemail() {
+    if (!this._els?.voicemailBtn || this._els.voicemailBtn.hidden) return;
+    this.focusPhoneView();
+    this._els.voicemailBtn.click();
+  }
+
   togglePhoneKeypad() {
     if (!this._els || this._els.keypadBtn.hidden) return;
     this.focusPhoneView();
@@ -2189,7 +2195,8 @@ class VoipStackCard extends HTMLElement {
     if (this._dashboardEmbedded) {
       const presentation = {
         video: visualMediaVisible, settings: showSettingsPanel, transfer: transferring,
-        controls: activeControls || mailboxControls, mailbox: mailboxVisible,
+        controls: activeControls, mailbox: mailboxVisible,
+        mailboxAvailable: mailboxControls, mailboxUnread: this._accountSnapshot?.voicemail?.new || 0,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,
       };

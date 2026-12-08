@@ -621,6 +621,9 @@ export function buildMainCardSkeleton(cardVersion) {
       .card.dashboard-inline-mailbox > :not(.runtime-controls):not(#voip-voicemail-panel) {
         display: none !important;
       }
+      .card.dashboard-inline-mailbox > .runtime-controls {
+        display: none !important;
+      }
       .voicemail-count {
         display: inline-flex; align-items: center; justify-content: center;
         min-width: 1.3em; padding: 1px 4px; border-radius: 999px;
