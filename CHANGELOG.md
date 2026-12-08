@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.12.1-dev
+## 2026.12.0
 
 - Match Dashboard SIP accounts to their registered ESP clients without showing
   the selected account as another phone. Voicemail playback shows its active
@@ -29,7 +29,8 @@
   placing line identities during transfers, from
   [oraad (#167)](https://github.com/n-IA-hane/esphome-intercom/pull/167).
 
-## 2026.12.0-dev
+- Keep the maintained camera fork on both release channels when switching YAML
+  sources. Release recipes use `main`; development recipes use `dev`.
 
 - Keep ESP mirror calls on the selected phone's native controls even when its
   SIP account also supports HA cards. Contact selection, answer and hangup stay

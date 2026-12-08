@@ -91,6 +91,7 @@ def test_p4_camera_package_path_is_relative_to_the_top_level_yaml() -> None:
     ("dev", "n-IA-hane/esphome-esp-video-camera@dev"),
     ("main", "n-IA-hane/esphome-esp-video-camera@main"),
     ("v2026.12.0", "n-IA-hane/esphome-esp-video-camera@main"),
+    ("v2026.12.0-rc.1", "n-IA-hane/esphome-esp-video-camera@main"),
     ("v2026.12.0-dev", "n-IA-hane/esphome-esp-video-camera@dev"),
 ])
 def test_remote_camera_source_follows_the_selected_channel(tmp_path: Path, ref, expected) -> None:
@@ -392,7 +393,8 @@ def test_camera_checker_rejects_wrong_owner_or_ref(tmp_path, channel, source):
     assert list(tool.source_errors(config, channel, True)) == []
 
 
-def test_exact_manifest_preserves_per_repository_revisions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("camera_owner", ["n-IA-hane", "Psix-anp"])
+def test_exact_manifest_preserves_per_repository_revisions(tmp_path: Path, camera_owner: str) -> None:
     import json
     tool = _load_yaml_paths()
     catalog = json.loads((ROOT / "qualification/sources.json").read_text())
@@ -402,7 +404,7 @@ def test_exact_manifest_preserves_per_repository_revisions(tmp_path: Path) -> No
             ((name, source) for name, source in catalog["repositories"].items()
              if name != "esphome-intercom"), 1)
     }
-    components["esphome-esp-video-camera"]["repository"] = "n-IA-hane/esphome-esp-video-camera"
+    components["esphome-esp-video-camera"]["repository"] = f"{camera_owner}/esphome-esp-video-camera"
     manifest = tmp_path / "sources.json"
     manifest.write_text(json.dumps({"version": 1, "backend_sha": "a" * 40,
                                     "components": components}))

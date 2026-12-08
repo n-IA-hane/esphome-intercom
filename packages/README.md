@@ -6,13 +6,13 @@ find and remove a microphone callback, mixer input, button and timer in separate
 files to remove a feature.
 
 The recommended builder for the Intercom 2026.12 recipes is ESPHome 2026.11.1. Their
-shared packages select the required external components. The stable Intercom
+shared packages select the required external components. The earlier Intercom
 2026.11.0 recipes use ESPHome 2026.10. See the
-[builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
+[builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 
-The package layout exists in stable 2026.11.0; this guide also describes current
+The package layout also exists in the earlier 2026.11.0 release; this guide also describes current
 services, including optional directory, BLF, MWI and S3 JPEG reception.
-Use the [matching source channel](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware),
+Use the [matching source channel](../docs/DEPLOYMENT_GUIDE.md#esphome-external-components),
 then start with the [device setup guide](../yamls/README.md#how-to-use) and use a coordinated source
 revision containing this layout. Updating an older YAML is covered in the
 [migration checklist](../docs/BREAKING_CHANGES.md#development-firmware-new-device-packages).
@@ -28,11 +28,11 @@ substitutions:
   # Keep the board's other substitutions, pins and component sources.
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-full-afe.yaml@dev
+  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-full-afe.yaml@main
 ```
 
 Use that package together with all applicable
-[coordinated component overrides](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware);
+[coordinated component overrides](../docs/DEPLOYMENT_GUIDE.md#esphome-external-components);
 changing only the package ref is insufficient. Stable installations retain
 their release's sources and supported feature list.
 
@@ -448,7 +448,7 @@ Builds and physical audio tests remain separate requirements.
 
 The helper does not rewrite every renderer, screenshot or IDF source override.
 Use the complete
-[source selection](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware)
+[source selection](../docs/DEPLOYMENT_GUIDE.md#esphome-external-components)
 and review all applicable substitutions after switching sources.
 
 ## Pair Sendspin with Music Assistant

@@ -9,6 +9,8 @@ from dataclasses import replace
 
 import pytest
 
+from homeassistant.core import callback
+
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
@@ -203,8 +205,16 @@ async def test_authenticated_accounts_keep_identity_on_one_signaling_flow(mailbo
     session = MwiSession(mailbox_lab, transport)
     session.registrar.accounts["bedroom"] = SipAccount("bedroom", "Bedroom", "test-only")
     messages, presence = [], []
-    unsub_message = mailbox_lab.hass.bus.async_listen(EVENT_SIP_MESSAGE, messages.append)
-    unsub_presence = mailbox_lab.hass.bus.async_listen(EVENT_SIP_PRESENCE, presence.append)
+    @callback
+    def collect_message(event):
+        messages.append(event)
+
+    @callback
+    def collect_presence(event):
+        presence.append(event)
+
+    unsub_message = mailbox_lab.hass.bus.async_listen(EVENT_SIP_MESSAGE, collect_message)
+    unsub_presence = mailbox_lab.hass.bus.async_listen(EVENT_SIP_PRESENCE, collect_presence)
     await session.start()
     try:
         for username in order:

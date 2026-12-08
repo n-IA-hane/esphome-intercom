@@ -148,7 +148,9 @@ Configure a working TTS entity and real receiving extensions before testing.
 The older trunk-routing migration sections below describe their original
 release behavior. For this release, use this explicit Automation menu.
 
-## Updating from 2026.11.0 to the 2026.12 preview
+<a id="updating-from-2026110-to-the-202612-preview"></a>
+
+## Updating from 2026.11.0 to 2026.12.0
 
 1. **Home Assistant only.** On HA 2026.11.1 or newer, make a Home Assistant
    backup while the previous integration is installed. Finish active calls,
@@ -158,7 +160,7 @@ release behavior. For this release, use this explicit Automation menu.
    references. Registering a handset is optional.
 2. **ESP firmware.** Rebuild only the devices for which you want the new
    firmware. Choose the maintained recipe for your exact board and the
-   [matching ESPHome builder](STABILIZATION.md#build-the-preview-recipes).
+   [matching ESPHome builder](STABILIZATION.md#build-the-maintained-recipes).
    Transfer your device name, credentials, wiring and options into that recipe.
    HACS updates the integration and cards independently of firmware.
 3. **Returning to the previous version.** Restore the pre-upgrade backup,
@@ -295,7 +297,7 @@ Choose the upgrade path for the parts you use:
 - **Shared contacts:** compatible managed ESPs use the
   [LDAP directory](PHONEBOOK_PROTOCOL.md#standard-ldap-directory), with an
   actual successful refresh replacing the shared snapshot and preserving
-  manual entries. Check listener/account settings and matching preview
+  manual entries. Check listener/account settings and matching release
   firmware. Current ESP firmware uses LDAP as its sole dynamic provider. Rebuild
   and upload the ESP when migrating from the removed JSON roster delivery.
 - **S3 displays:** a maintained LCD profile may include the optional

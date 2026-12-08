@@ -6,15 +6,16 @@ and video use UDP in both cases.
 
 VoIP Stack requires Home Assistant 2026.11.1 or newer and
 uses the official ESPHome 2026.11.1 release recorded in
-[stabilization](STABILIZATION.md). Stable 2026.11.0 retains its Home Assistant
+[stabilization](STABILIZATION.md). The earlier 2026.11.0 release retains its Home Assistant
 2026.7 and ESPHome 2026.10 requirements. HA and ESP firmware do not need matching version
 numbers: a HACS update and a device firmware update are separate operations.
 Rebuild an ESP when adopting firmware-side changes. Keep the selected release's
 YAML, packages and component revisions coordinated; a documentation or HACS
 update alone does not change the running firmware. Stable uses the coordinated
 `main` sources. The maintained firmware includes optional registered ESP accounts,
-LDAP/BLF/MWI and S3 JPEG reception; use the
-[explicit preview sources](#development-preview-firmware) for those profiles.
+LDAP/BLF/MWI and S3 JPEG reception. Download the matching board profile and
+component sources from `main`; the [development channel](#development-preview-firmware)
+is an optional alternative for rolling builds.
 
 ## Choose what to install
 
@@ -221,12 +222,12 @@ The available pages follow the selected board and firmware features.
 3. Open **Settings → Devices & services → Add integration**.
 4. Select **VoIP Stack** and complete the config flow.
 
-To install or refresh the rolling **2026.12.0-dev** preview, follow the
+To install or refresh the rolling **2026.12.1-dev** preview, follow the
 [Marketplace prerelease walkthrough](../README.md#install-a-prerelease).
-Restart HA after updating and reload the frontend. The preview
+Restart HA after updating and reload the frontend. The stable release
 includes shared SIP accounts, the Dashboard, optional call popups, queues,
 paging, desk-phone provisioning and updated ESP services.
-Use matching [firmware sources](#development-preview-firmware) when rebuilding
+Use matching [firmware sources](#esphome-external-components) when rebuilding
 an ESP. The integration and ESP firmware update separately.
 
 <table>

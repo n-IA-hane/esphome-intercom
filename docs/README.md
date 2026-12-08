@@ -18,7 +18,7 @@ beyond the project overview in the [top-level README](../README.md).
 
 ## Release channels
 
-These guides cover **2026.12.0-dev**, including the VoIP Dashboard, global call
+These guides cover stable **2026.12.0**, including the VoIP Dashboard, global call
 popups, shared SIP accounts, queues, paging, desk-phone provisioning and managed
 ESP registration. Version notes at the relevant setup steps identify which
 release introduced a feature. Existing PBX functions such as voicemail,
@@ -131,7 +131,7 @@ protocol and hardware evidence has the scope stated in each document.
 
 ## Release notes
 
-The latest documented changes are in [2026.12.0-dev](WHATS_NEW_2026_12_0_DEV.md). Earlier notes
+The latest documented changes are in [2026.12.0](WHATS_NEW_2026_12_0_DEV.md). Earlier notes
 retain their named source versions and qualification limits:
 
 | Release | Notes |
@@ -164,13 +164,13 @@ Each ESPHome component ships its own README with the full option list, YAML snip
   profiles select `main`, and development profiles select `dev`.
 - [`esp_jpeg_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_jpeg_video_source),
   [`esp_h264_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_h264_video_source)
-  and [`p4_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/dev/esphome/components/p4_video_renderer),
+  and [`p4_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/main/esphome/components/p4_video_renderer),
   the compile-gated P4 video sources and independent renderer. VoIP owns the
   transport adapter; rendering is reusable by other frame producers.
-- [`esp_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/dev),
+- [`esp_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/main),
   the standalone JPEG receive/display component used by supported S3
   profiles. A camera source and a receive display are separate capabilities.
-- [`esp_screenshot`](https://github.com/n-IA-hane/esphome-screenshot/tree/dev),
+- [`esp_screenshot`](https://github.com/n-IA-hane/esphome-screenshot/tree/main),
   native display snapshots for supported LVGL and P4 MIPI display backends.
 - [`esp_audio_stack`](https://github.com/n-IA-hane/esphome-audio-stack/tree/main/esphome/components/esp_audio_stack), the
   coordinated full-duplex audio backend for shared codec buses, dual I2S

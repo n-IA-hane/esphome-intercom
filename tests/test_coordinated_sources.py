@@ -184,6 +184,7 @@ def test_ci_component_refs_cover_incremental_preview_tags(owner):
         ({'base_ref': 'main', 'ref_name': '153/merge', 'ref_type': 'branch'}, 'main'),
         ({'base_ref': 'dev', 'ref_name': '153/merge', 'ref_type': 'branch'}, 'dev'),
         ({'base_ref': '', 'ref_name': 'v2026.11.0', 'ref_type': 'tag'}, 'main'),
+        ({'base_ref': '', 'ref_name': 'v2026.12.0-rc.1', 'ref_type': 'tag'}, 'main'),
         ({'base_ref': '', 'ref_name': 'v2026.11.1-dev', 'ref_type': 'tag'}, 'dev'),
         ({'base_ref': '', 'ref_name': 'v2026.11.1-dev.1', 'ref_type': 'tag'}, 'dev'),
     ]

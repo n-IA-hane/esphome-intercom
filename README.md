@@ -548,17 +548,20 @@ paths.
 
 ## Installation
 
+<a id="home-assistant-through-hacs"></a>
+
 VoIP Stack requires **Home Assistant 2026.11.1 or newer**.
 Use **ESPHome Device Builder 2026.11.1** for the maintained firmware
 profiles. Each profile loads its required components, including the selected
 December backports. The [component compatibility reference](docs/STABILIZATION.md) lists
-their sources. The stable **VoIP Stack 2026.11.0** release retains its
+their sources. The earlier **VoIP Stack 2026.11.0** release retains its
 Home Assistant 2026.7 and ESPHome 2026.10 requirements.
 
 | Channel | Version | Starting point |
 | --- | --- | --- |
-| [Stable](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.11.0) | **2026.11.0** | Stable PBX and phone cards, with matching firmware from `main`. |
-| [Preview](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0-dev) | **2026.12.0-dev** | Shared SIP accounts, Dashboard, popups, queues, paging, phone provisioning and current ESP/directory features. |
+| [Stable](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0) | **2026.12.0** | Shared SIP accounts, Dashboard, popups, queues, paging, phone provisioning and coordinated firmware from `main`. |
+| [Previous release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.11.0) | **2026.11.0** | Earlier requirements and its original installation and migration guidance. |
+| [Development channel](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1-dev) | **2026.12.1-dev** | Optional rolling builds; use the prerelease installation guide below. |
 
 To test a fix on the development channel, follow the [illustrated prerelease guide](#install-a-prerelease).
 
@@ -573,7 +576,7 @@ to create a second calling identity and add its card:
 
 | Release | Create the second phone or account | Configure each **VoIP Stack** card |
 | --- | --- | --- |
-| Stable **2026.11.0** | **Add phone**, keep **Phone type** at `browser`, then complete **Home Assistant softphone**. | Choose **Home Assistant softphone** mode, then select the phone by name in **Home Assistant phone**. |
+| Previous **2026.11.0** | **Add phone**, keep **Phone type** at `browser`, then complete **Home Assistant softphone**. | Choose **Home Assistant softphone** mode, then select the phone by name in **Home Assistant phone**. |
 | **2026.12** | **Add SIP account** | Choose **SIP account** mode, then select the account's Device in **SIP account**. **VoIP Dashboard** uses **Calling phone** instead. |
 
 Give each phone or account a recognizable name and optional extension. Open its

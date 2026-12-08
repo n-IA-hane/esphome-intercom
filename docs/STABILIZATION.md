@@ -14,14 +14,16 @@ builder is pinned to official source revision
 Use the existing board YAML in Device Builder; its shared packages select the
 additional components it needs.
 
-### Build the preview recipes
+<a id="build-the-preview-recipes"></a>
+
+### Build the maintained recipes
 
 To use the same builder from the repository root:
 
 ```sh
-uv venv .venv-preview
-uv pip install --python .venv-preview/bin/python -r requirements-firmware-test.txt
-.venv-preview/bin/esphome config path/to/your-board.yaml
+uv venv .venv-esphome
+uv pip install --python .venv-esphome/bin/python -r requirements-firmware-test.txt
+.venv-esphome/bin/esphome config path/to/your-board.yaml
 ```
 
 Replace the last argument with your board YAML. Use the same ESPHome executable

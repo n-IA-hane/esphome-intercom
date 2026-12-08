@@ -69,5 +69,5 @@ voip_stack:
     max_rtp_payload: 1400
 
 defaults:
-  esp_video_renderer_components_source: '${ esp_video_renderer_components_source | default("github://n-IA-hane/esphome-video-renderer@dev") }'
-  camera_components_source: '${ camera_components_source | default("github://n-IA-hane/esphome-esp-video-camera@dev") }'
+  esp_video_renderer_components_source: '${ esp_video_renderer_components_source | default("github://n-IA-hane/esphome-video-renderer@main") }'
+  camera_components_source: '${ camera_components_source | default("github://n-IA-hane/esphome-esp-video-camera@main") }'

@@ -25,11 +25,11 @@ contact and trunk, see [accounts and clients](ACCOUNTS_AND_CLIENTS.md) and
 The screenshots use Home Assistant's visual editors. Choose phones by their
 names; HA stores the identifiers for you.
 
-**Release scope:** stable **2026.11.0** includes compact phone cards, routing,
-groups, voicemail, recording, parking, pickup and SIP BLF/MWI. The Dashboard,
-global popups, shared SIP accounts, persistent LDAP directory, queues, paging,
-physical-phone provisioning and managed ESP registration described here require
-**2026.12.0-dev** and matching firmware where applicable.
+**Release scope:** stable **2026.12.0** includes the Dashboard, global popups,
+shared SIP accounts, persistent LDAP directory, queues, paging, physical-phone
+provisioning and managed ESP registration, with matching firmware where applicable.
+Compact phone cards, routing, groups, voicemail, recording, parking, pickup and
+SIP BLF/MWI are also available in the earlier **2026.11.0** release.
 Choose the intended release in HACS, restart HA and refresh its frontend after
 an update. The [changelog](../CHANGELOG.md) retains release history.
 
@@ -44,19 +44,19 @@ an update. The [changelog](../CHANGELOG.md) retains release history.
 6. Set **Advertise host** only when automatic detection does not produce an
    address reachable by every phone.
 
-In **2026.12.0-dev**, the first setup creates one SIP account. Its default name
+In **2026.12.0**, the first setup creates one SIP account. Its default name
 comes from the Home Assistant location name, for example `Casa`. Save a card
 associated with this account and keep that HA page open, register a SIP client,
 or enable call popups once on the receiving device. The enabled popup association
 keeps the account callable when its app or dashboard is closed. Another card or handset on that account does not create another
-extension. Stable **2026.11.0** creates a legacy browser phone instead; use
+extension. The earlier **2026.11.0** release creates a legacy browser phone instead; use
 the stable card labels below when selecting it.
 
 ## Add the dashboard phone
 
 1. Add the **VoIP Stack card** to a dashboard.
 2. Select **SIP account** mode, or **Home Assistant softphone**
-   on stable **2026.11.0**.
+   on the earlier **2026.11.0** release.
 3. Choose the account created during setup in **SIP account**, or the stable
    phone in **Home Assistant phone**, for example `Casa`. Select it by name in
    the visual device picker; you do not need to look up its ID.
@@ -402,7 +402,7 @@ rewrite user-authored YAML or retain the old ID as an alias.
 This works with the existing remove-and-add lifecycle and Home Assistant's
 in-place entity renaming introduced in Core 2026.11. The minimum supported
 Home Assistant version is 2026.11.1, as declared
-in HACS metadata; stable 2026.11.0 retains its earlier requirement.
+in HACS metadata; the earlier 2026.11.0 release retains its original requirement.
 
 ## Choose the calling phone in the editor
 

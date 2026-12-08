@@ -1,6 +1,6 @@
 # Your PBX should be nervous.
 
-2026.12.0-dev. Changes since **2026.11.0**.
+2026.12.0. Changes since **2026.11.0**.
 
 After updating VoIP Stack at the company where I work, I started looking at our
 FreeSWITCH installation a little differently. More and more of what I needed

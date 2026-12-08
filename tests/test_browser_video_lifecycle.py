@@ -169,8 +169,10 @@ def test_native_video_codecs_camera_switch_eof_observer_and_redial(tmp_path):
                         assert len(sockets) == 1
                         if codec == "VP8":
                             await page.wait_for_function("states.at(-1).can_send && states.at(-1).send_encoding==='VP8'")
-                            await wait_for(lambda: any(packet[1] & 1 for packet in packets[packet_start:]))
-                            key = next(packet for packet in packets[packet_start:] if packet[1] & 1)
+                            # Old JPEG frames can already be in flight before media_update.
+                            await wait_for(lambda: any(packet[6:8] != b"\xff\xd8" for packet in packets[packet_start:]))
+                            key = next(packet for packet in packets[packet_start:] if packet[6:8] != b"\xff\xd8")
+                            assert key[1] & 1, "The first VP8 frame must be a key frame"
                             sent_pixel = outgoing_center(key, "VP8")
                             assert sent_pixel[2] > 200 and sent_pixel[0] < 30 and sent_pixel[1] < 30
                             receipt["native_vp8_sender"] = {"pixel": sent_pixel, "bytes": len(key),

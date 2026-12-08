@@ -44,8 +44,8 @@ words and media playback. Choose the profile for the job you need.
 ## How to use
 
 The recommended builder for the Intercom 2026.12 profiles is ESPHome 2026.11.1. Select
-the YAML for your board as usual. The stable Intercom 2026.11.0 profiles use
-ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-preview-recipes).
+the YAML for your board as usual. The earlier Intercom 2026.11.0 profiles use
+ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 
 1. Download the YAML for your device and any companion files explicitly required
    by it, such as a custom partition CSV. Keep companion files beside the YAML.
@@ -250,7 +250,7 @@ it does not create branches or tags. The camera repository keeps its upstream
 `main`, and the official Voice PE base keeps its own pinned revision. In local
 mode, managed component sources use sibling checkouts. The helper does not
 manage every renderer, screenshot or IDF override. Follow the
-[complete source selection](../docs/DEPLOYMENT_GUIDE.md#development-preview-firmware)
+[complete source selection](../docs/DEPLOYMENT_GUIDE.md#esphome-external-components)
 and inspect those additional substitutions explicitly. Review `git diff` after
 switching and keep the release's coordinated source manifest when provided.
 
