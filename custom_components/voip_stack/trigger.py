@@ -241,7 +241,8 @@ class VoipCallTrigger(Trigger):
                 if event.event_type == SIP_DTMF_EVENT
                 else automation_event_type(payload)
             )
-            if self._kind == "call_received" and payload.get("direction") == "outgoing":
+            if (self._kind == "call_received" and payload.get("direction") == "outgoing"
+                    and payload.get("scope") != "sip_bridge"):
                 # A caller observing the remote party ring has received no
                 # offer. The application's own incoming projection remains
                 # available for a local automation destination on this call.
@@ -256,6 +257,12 @@ class VoipCallTrigger(Trigger):
                 if payload.get("scope") == "sip_bridge" and not payload.get("dest_account_username"):
                     return
                 if payload.get("dest_account_username"):
+                    payload["endpoint_id"] = payload["dest_account_username"]
+                    payload["account_username"] = payload["dest_account_username"]
+                    payload["direction"] = "incoming"
+                    from .ha.presentation.account_fields import ha_event_payload
+
+                    payload = ha_event_payload(self._hass, payload)
                     payload["endpoint_id"] = payload["dest_account_username"]
             if payload.get("scope") == "phone_policy":
                 if (self._kind == "call_unanswered" and self._options.get("for") is None

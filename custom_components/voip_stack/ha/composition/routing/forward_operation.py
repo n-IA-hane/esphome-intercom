@@ -265,6 +265,7 @@ class ForwardOperation:
                     raise RuntimeError("The pickup account has no current admission")
                 self.pickup_claim.capture_endpoint_claim(receipt)
             self.claimed_endpoint_id = candidate_endpoint_id
+            session.update_participants(target_endpoint_id=candidate_endpoint_id)
         sip_calls.attach_sip_client(registry,
             call_id,
             self.destination_call_id,

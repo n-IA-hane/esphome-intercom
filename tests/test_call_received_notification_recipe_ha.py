@@ -1,6 +1,7 @@
 """The documented notification recipe receives one canonical incoming account."""
 
 from copy import deepcopy
+import asyncio
 import json
 from pathlib import Path
 import re
@@ -267,7 +268,8 @@ async def test_real_sip_recipient_runs_exact_notification_recipe_once(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("registered_phones", [{"manual": ("transfer_b",)}], indirect=True)
+@pytest.mark.parametrize("registered_phones", [{"manual": ("transfer_b",)}, {}],
+                         ids=["manual-answer", "auto-answer"], indirect=True)
 async def test_registered_sip_only_recipient_notifies_once_without_frontend(
     trunks, registered_phones, tmp_path,
 ):
@@ -297,7 +299,9 @@ async def test_registered_sip_only_recipient_notifies_once_without_frontend(
         assert not (lab.runtime.ha_bindings
             and lab.runtime.ha_bindings.has_popup_binding(target.endpoint_id))
         await asyncio.to_thread(caller.command, "/dial transfer_b")
-        await asyncio.to_thread(recipient.wait_for, "Incoming call", 4)
+        async with asyncio.timeout(4):
+            while not any(text in recipient.read() for text in ("Incoming call", "Call established")):
+                await asyncio.sleep(.01)
         await lab.hass.async_block_till_done()
         (tmp_path / "sip-only-notification-witness.json").write_text(json.dumps({
             "recipient_received_real_INVITE": True, "target_username": target.username,
@@ -312,6 +316,73 @@ async def test_registered_sip_only_recipient_notifies_once_without_frontend(
     finally:
         remove()
         await end_call(lab, caller)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("forward", [False, True])
+async def test_browser_call_to_registered_sip_account_receives_once(
+    canonical_browser, registered_phones, hass_ws_client, tmp_path, forward,
+):
+    from homeassistant.core import callback
+    from homeassistant.helpers.script import Script
+    from .document_media_test_inputs import connected_document, document_context
+    from .test_browser_logical_availability_ha import open_browser_ws, ws_request
+
+    lab = canonical_browser
+    target = lab.runtime.endpoints.require("transfer_b")
+    received, events = [], []
+    script = Script(lab.hass, [{"action": "voip_stack.forward",
+        "data": {"destination": "transfer_c"}}], "Forward receiving SIP account", "automation")
+    runs = []
+
+    def run(payload, _description, context):
+        received.append(dict(payload["call"]))
+        if forward:
+            task = lab.hass.async_create_task(script.async_run({"trigger": payload}, context))
+            runs.append(task)
+            return task
+        done = lab.hass.loop.create_future()
+        done.set_result(None)
+        return done
+
+    @callback
+    def observed(event):
+        events.append(dict(event.data))
+
+    subject = VoipCallTrigger(lab.hass, TriggerConfig("voip_stack.call_received",
+        options={"destination": target.username}))
+    detach = await subject.async_attach_runner(run)
+    remove = lab.hass.bus.async_listen(CALL_EVENT, observed)
+    client = await open_browser_ws(lab, hass_ws_client)
+    document = "browser-to-sip-receiving-account"
+    await ws_request(client, "voip_stack/subscribe_browser_terminal",
+        endpoint_id=lab.browser_endpoint_id, document_id=document, connection_epoch=1)
+    command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "call", {
+        "device_id": "browser-casa", "destination": target.username, "media_client_id": document,
+    }, blocking=True, return_response=True,
+        context=document_context(lab.runtime, lab.browser_endpoint_id, document)))
+    call_id = ""
+    try:
+        async with connected_document(lab, lab.browser_endpoint_id, document, command=command):
+            reply = await command
+            call_id = reply["call"]["call_id"]
+            await asyncio.to_thread(registered_phones[2 if forward else 1].wait_for, "Call established", 4)
+            if runs:
+                await asyncio.gather(*runs)
+            await lab.hass.async_block_till_done()
+            (tmp_path / "browser-to-sip-received.json").write_text(json.dumps({
+                "events": events, "executions": received,
+            }, indent=2) + "\n")
+            assert len(received) == 1, events
+            assert received[0]["dest_account_username"] == target.username
+    finally:
+        if call_id:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": "browser-casa", "call_id": call_id,
+            }, blocking=True)
+        await client.close()
+        detach()
+        remove()
 
 
 async def test_interleaved_receiving_accounts_each_notify_once_per_route(phone_lab):
@@ -352,3 +423,76 @@ async def test_interleaved_receiving_accounts_each_notify_once_per_route(phone_l
     finally:
         remove()
         await lab.runtime.sip.shutdown()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
+@pytest.mark.parametrize("forward", [False, True])
+async def test_real_direct_recipient_without_account_plan(trunks, registered_phones, tmp_path, forward):
+    from homeassistant.core import callback
+    from homeassistant.helpers.script import Script
+    from custom_components.voip_stack.ha.runtime.entry import integration_services
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import ha_router_decision
+    from custom_components.voip_stack.ha.directory.account_dialing import account_dial_decision
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind, EndpointAvailability
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    lab = trunks
+    caller, recipient, _ = registered_phones
+    registrar = integration_services(lab.hass).get("registrar")
+    contact = registrar.registered_contacts("transfer_b")[0].contact_uri
+    account = "direct-recipient"
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=account, username=account,
+        name=account, kind=EndpointKind.SIP_ACCOUNT, availability=EndpointAvailability.AVAILABLE))
+    row = RosterEntry(account, name=account, sip_uri=contact,
+        metadata={"endpoint_id": account})
+    store_manual_roster_entries(lab.hass, [row])
+    lab.roster.append(row)
+    lab.runtime.directory.replace(lab.roster)
+    decision = ha_router_decision(lab.hass, account, lab.roster, source_endpoint_id="transfer_a")
+    selected = account_dial_decision(lab.hass, decision, all_transports=True)
+    assert selected.entry.reference.endpoint_id == account
+    assert selected.account is None
+    assert not registrar.registered_contacts(account)
+    assert lab.runtime.browser_documents.count(account) == 0
+    events, executions = [], []
+
+    script = Script(lab.hass, [{"action": "voip_stack.forward",
+        "data": {"destination": "transfer_c"}}], "Forward direct SIP recipient", "automation")
+    runs = []
+
+    def run(payload, _description, context):
+        executions.append(dict(payload["call"]))
+        if forward:
+            task = lab.hass.async_create_task(script.async_run({"trigger": payload}, context))
+            runs.append(task)
+            return task
+        done = lab.hass.loop.create_future()
+        done.set_result(None)
+        return done
+
+    remove = await VoipCallTrigger(lab.hass, TriggerConfig("voip_stack.call_received",
+        options={"destination": account})).async_attach_runner(run)
+    @callback
+    def observed(event):
+        events.append(dict(event.data))
+
+    detach = lab.hass.bus.async_listen(CALL_EVENT, observed)
+    try:
+        await asyncio.to_thread(caller.command, "/dial " + account)
+        await asyncio.to_thread(recipient.wait_for, "Incoming call", 4)
+        if forward:
+            await asyncio.to_thread(registered_phones[2].wait_for, "Call established", 4)
+            await asyncio.gather(*runs)
+        await lab.hass.async_block_till_done()
+        witness = {"target": account, "decision_account": None, "uri": contact,
+            "recipient_received_INVITE": True, "executions": executions, "events": events}
+        (tmp_path / "direct-recipient-witness.json").write_text(json.dumps(witness, indent=2) + "\n")
+        assert len(executions) == 1, witness
+        assert executions[0]["endpoint_id"] == account
+        assert executions[0]["direction"] == "incoming"
+    finally:
+        detach()
+        remove()
+        await end_call(lab, caller)
+    assert resources(lab)["call_scoped_quiescent"]

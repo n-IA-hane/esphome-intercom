@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Deliver `call_received` to the receiving SIP account before answer, including
+  direct SIP destinations and calls placed from a browser. Forwarding automations
+  use the receiving account consistently without duplicating incoming events.
+
 - Add French integration translations and Assist sentence examples from
   [koying (#155)](https://github.com/n-IA-hane/esphome-intercom/pull/155),
   adapted to current SIP accounts. French UI coverage is partial; newer
