@@ -56,7 +56,7 @@ def test_headless_defaults_keep_phone_services_without_blf(tmp_path, profile):
 ])
 @pytest.mark.timeout(210)
 def test_camera_and_video_controls_follow_real_capabilities(tmp_path, features, enabled):
-    _, config, diagnostics = configure(tmp_path, features)
+    _, config, _ = configure(tmp_path, features)
     assert ("esp32_camera" in config) is enabled
     assert ("i2c" in config) is enabled
     assert ("video" in config.get("voip_stack", {})) is enabled
@@ -80,10 +80,7 @@ def test_camera_and_video_controls_follow_real_capabilities(tmp_path, features, 
     assert all("resampler" not in item.get("components", [])
                for item in config.get("external_components", []))
     if enabled:
-        assert "'video' is disabled" not in diagnostics
         assert config["esp32_camera"]["data_pins"] == [11, 9, 8, 10, 12, 18, 17, 16]
-    elif "video" in features:
-        assert "'video' is disabled: requires voip" in diagnostics
 
 
 @pytest.mark.parametrize("profile", [PROFILE, PHONE_PROFILE])

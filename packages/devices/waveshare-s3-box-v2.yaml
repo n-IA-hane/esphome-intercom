@@ -182,7 +182,7 @@ packages:
   display_hardware: !include '${ ''../board/waveshare_s3_box_v2_display.yaml'' if ''display'' in firmware_features
     else ''../features/shared/absent.yaml'' }'
   video_receive: !include ${ '../voip/s3_video_call_page.yaml' if 'display' in firmware_features and 'voip' in firmware_features else '../features/shared/absent.yaml' }
-  audio: !include ${ '../audio/profiles/waveshare-s3-box-v2-afe.yaml' if _v2_afe else '../audio/profiles/waveshare-s3-box-v2-aec.yaml' }
+  audio: !include "../audio/profiles/waveshare-s3-box-v2-${ audio_processor | lower }.yaml"
   boot: !include '../features/shared/spotpear_boot.yaml'
   diagnostics: ${ _round_diagnostics if 'diagnostics' in firmware_features else {} }
   flac_memory: !include '../audio/flac_codecs_psram.yaml'
