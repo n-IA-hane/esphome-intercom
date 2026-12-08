@@ -2,8 +2,9 @@
 
 Use the Dahua compatibility profile when a door station expects an H.264 media
 section even when the Home Assistant browser is only receiving video. The
-profile also selects standard SIP audio formats at 20 ms instead of treating
-an unregistered door station as a generic directional PCM endpoint.
+profile also preserves its legacy 20 ms audio preference catalog. Ordinary
+unknown SIP destinations already start with the standard compressed-codec
+baseline, so that audio default alone does not require the Dahua profile.
 
 This configuration is available in the updated **2026.11.0** release.
 It requires no Python patch, fabricated User-Agent, or `registered: true` flag.
@@ -31,8 +32,9 @@ DMSS. A contact profile does not change those device settings.
    then an ordinary **Contact**, not an Automation contact.
 2. Enter a unique name and the device's complete **SIP URI**. Include its real
    extension, host, port and transport.
-3. Select **SIP compatibility profile: Dahua**.
-4. Start with **Dahua audio compatibility: Standard SIP codecs**.
+3. Open the closed **Compatibility** section and select **SIP compatibility
+   profile: Dahua**.
+4. In the same section, start with **Dahua audio compatibility: Standard SIP codecs**.
 5. Enable SIP video in VoIP Stack and video capability for the calling browser
    phone. Leave **Send camera** off for receive-only video.
 
@@ -89,6 +91,14 @@ an explicitly Dahua contact; a bare dialed number has no such profile.
 | Standard + Dahua PCM | `pcm` | Add PCM/16000 to the standard offer without requiring a User-Agent. |
 | Dahua PCM, match received codec | `symmetric` | Offer PCM, then match transmission to a valid received codec when it is also negotiated for TX. |
 
+`PCM/16000` in this profile is a legacy Dahua compatibility mapping for signed
+16-bit little-endian mono samples. It differs from standard
+[RFC 3551 L16](https://www.rfc-editor.org/rfc/rfc3551.html#section-4.5.11), which
+uses network byte order. The real Dahua User-Agent or an explicit PCM choice
+supplies this compatibility contract; the generic `PCM` label does not define
+that byte order. Standard codec mappings continue to follow SDP negotiation
+and fresh contact-scoped OPTIONS evidence.
+
 Explicit audio choices require `sip_profile: dahua`. `standard` and `pcm`
 change the offer without overriding the initial transmit selection from the
 answer. `symmetric` additionally follows the codec of validated incoming audio,
@@ -138,8 +148,9 @@ Replace the example URI with the active door-station URI. Keep Send camera off.
 Once valid PCM arrives, HA can send PCM back if the answer permits it. If the
 peer sends PCMU again, HA can follow it. A change of RTP clock starts a new
 RTP source as recommended by [RFC 7160](https://www.rfc-editor.org/rfc/rfc7160.html#section-4).
-This audio path does not send RTCP; symmetric-mode SDP advertises zero audio
-RTCP bandwidth as specified by RFC 3556, without disabling video feedback.
+Audio RTCP uses the integration's normal configured report interval, including
+in symmetric mode; the audio leg keeps its reports aligned with the actual
+RTP source and clock. Video feedback remains independent.
 DTMF retains the correct event clock and
 a codec change waits until an active telephone event finishes. The packet
 duration must remain compatible with the current send cadence.

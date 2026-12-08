@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 from esphome import yaml_util
 import pytest
@@ -33,6 +34,20 @@ def configure(directory, features, substitutions=None, profile=PROFILE):
     return path, yaml_util.load_yaml(expanded), result.stderr
 
 
+@pytest.mark.parametrize("profile", [PROFILE, PHONE_PROFILE])
+@pytest.mark.timeout(210)
+def test_headless_defaults_keep_phone_services_without_blf(tmp_path, profile):
+    root = Path(__file__).resolve().parents[1]
+    features = yaml_util.load_yaml(root / profile)["substitutions"]["firmware_features"]
+    _, config, _ = configure(tmp_path, features, profile=profile)
+    assert not config["voip_stack"].get("blf")
+    assert "ldap_directory" in config
+    assert config["voip_stack"]["registration"]["message_waiting"] is True
+    assert "esp32_camera" in config
+    assert "display" not in config and "lvgl" not in config
+    assert ("voice_assistant" in config) is (profile == PROFILE)
+
+
 @pytest.mark.parametrize("features,enabled", [
     (FULL, True),
     (["voip", "video"], True),
@@ -58,7 +73,7 @@ def test_camera_and_video_controls_follow_real_capabilities(tmp_path, features, 
     assert config["esp_audio_stack"]["output_sample_rate"] == 16000
     assert [config["esp_audio_stack"][key] for key in
             ("i2s_bclk_pin", "i2s_lrclk_pin", "i2s_din_pin", "i2s_dout_pin")] == [14, 21, 47, 1]
-    assert config["esphome"]["min_version"] == "2026.10.0"
+    assert config["esphome"]["min_version"] == "2026.11.0"
     assert config["esp32"]["flash_size"] == "8MB"
     assert config["esp32"]["flash_mode"] == "dio"
     assert config["psram"]["mode"] == "octal"

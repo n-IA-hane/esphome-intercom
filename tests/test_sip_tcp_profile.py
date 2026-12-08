@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
+from .support.sip_policy import configured_registrar_policy
+
 from .voip_phase1_support import (
     _reserved_udp_ports,
     asyncio,
@@ -19,6 +23,7 @@ from .voip_phase1_support import (
     types,
     unittest,
 )
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
 class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
@@ -32,6 +37,8 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
             return sip_listener.SipInviteResult(
                 200, "OK", answer_sdp=sdp.build_answer_directional(
                     local, local, rtp_port, invite.send_format, invite.recv_format,
+                    recv_formats=invite.recv_formats,
+                    dtmf_direction=invite.dtmf_direction,
                 ),
             )
 
@@ -55,7 +62,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 ]
                 writer.write(sip.build_request(
                     "INVITE", f"sip:Casa@{local}:{sip_port}", headers,
-                    sdp.build_offer(local, local, rtp_port + 2, [audio]).encode(),
+                    media_inputs.build_offer(local, local, rtp_port + 2, [audio]).encode(),
                 ))
                 await writer.drain()
                 while True:
@@ -245,6 +252,8 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 rtp_port,
                 invite.send_format,
                 invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
             )
             return sip_listener.SipInviteResult(200, "OK", answer_sdp=answer)
 
@@ -259,7 +268,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await server.start())
         reader, writer = await asyncio.open_connection(local, sip_port)
         try:
-            body = sdp.build_offer(local, local, rtp_port + 2, [audio]).encode()
+            body = media_inputs.build_offer(local, local, rtp_port + 2, [audio]).encode()
             raw = sip.build_request(
                 "INVITE",
                 f"sip:HA@{local}:{sip_port}",
@@ -300,7 +309,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
         with _reserved_udp_ports(3) as ports:
             sip_port, ha_rtp_port, dahua_rtp_port = ports
         audio = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("100", "Dahua VTO", "secret")],
             local_ip=local,
@@ -353,6 +362,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
             assert response is not None
             return sip.parse_message(response)
 
+        peer_tasks = []
         try:
             challenge = await send_and_read(
                 sip.build_request("REGISTER", request_uri, base_headers, b"")
@@ -416,7 +426,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(invite.method, "INVITE")
                 offered = sdp.offered_pcm_formats(
                     invite.body,
-                    allow_dahua_pcm=True,
+                    optional_mappings=legacy_pcm_compatibility(True).optional_mappings,
                 )
                 selected = next(item for item in offered if item.encoding == "PCM")
                 answer = sdp.build_answer_directional(
@@ -455,6 +465,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 await writer.drain()
 
             answer_task = asyncio.create_task(dahua_answer())
+            peer_tasks.append(answer_task)
             result = await client.invite(
                 target="100",
                 remote_host=source_addr[0],
@@ -472,10 +483,29 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
             assert client.dialog is not None
             self.assertEqual(client.dialog.send_format.encoding, "PCM")
             self.assertEqual(client.dialog.recv_format.encoding, "PCM")
-            client.bye()
+
+            async def dahua_terminate() -> None:
+                while True:
+                    raw = await sip_listener._read_sip_stream_message(reader)
+                    self.assertIsNotNone(raw)
+                    request = sip.parse_message(raw)
+                    if request.method == "BYE":
+                        writer.write(sip.build_uas_response(request, 200, "OK"))
+                        await writer.drain()
+                        return
+                    self.assertEqual(request.method, "ACK")
+
+            terminal = asyncio.create_task(dahua_terminate())
+            peer_tasks.append(terminal)
+            self.assertTrue(client.bye())
             await client.close()
+            await asyncio.wait_for(terminal, 2)
             self.assertEqual(server._dialog_queues, {})
         finally:
+            for task in peer_tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*peer_tasks, return_exceptions=True)
             writer.close()
             await writer.wait_closed()
             await server.stop()
@@ -496,6 +526,8 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 rtp_port,
                 invite.send_format,
                 invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
                 remote_sdp=invite.remote_sdp,
                 video_port=rtp_port + 2,
                 video_format=invite.answer_video_format,
@@ -506,12 +538,18 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 ),
             )
 
+        def accepted(invite):
+            from custom_components.voip_stack.drivers.sip.sip_server_state import answered_media_contract
+            body = answer(invite)
+            return sip_listener.SipInviteResult(200, "OK", answer_sdp=body,
+                media_contract=answered_media_contract(invite, body))
+
         async def on_invite(invite):
-            return sip_listener.SipInviteResult(200, "OK", answer_sdp=answer(invite))
+            return accepted(invite)
 
         async def on_media_update(_previous, updated, _method):
             updates.append((updated.remote_rtp_port, updated.video_format.direction))
-            return sip_listener.SipInviteResult(200, "OK", answer_sdp=answer(updated))
+            return accepted(updated)
 
         server = sip_listener.SipTcpServer(
             host=local,
@@ -542,7 +580,7 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 ("Contact", f"<sip:Wildix@{local}:43210>"),
                 ("Content-Type", "application/sdp"),
             ]
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 local,
                 local,
                 remote_rtp,
@@ -616,6 +654,8 @@ class SipTcpProfileTest(unittest.IsolatedAsyncioTestCase):
                 server_rtp,
                 invite.send_format,
                 invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
             )
             return sip_listener.SipInviteResult(200, "OK", answer_sdp=answer)
 

@@ -1,0 +1,310 @@
+# One account, SIP phones and Home Assistant cards
+
+A SIP account is the callable identity: extension, name, DND, routing rules,
+mailbox, queue memberships and current calls. Physical phones and Home Assistant
+cards are clients of that account. A second card or another registered handset
+does not create another extension or queue agent.
+
+**An HA SIP account card, an ESP, Zoiper and a desk phone can share one account
+and extension.** Incoming calls ring all available clients. The first client to
+answer takes the call; the others stop ringing.
+
+Open **Settings > Devices & services > VoIP Stack** and the configuration gear
+for that **SIP account** to find its SIP username and password. Use the same
+credentials and HA SIP server address on another SIP phone. If you already have
+an enrolled ESP, you can reuse its existing account this way. For an HA card,
+choose **SIP account** mode and select the account; the card uses your HA login.
+The same procedure works for an account first created for a card or a desk phone.
+
+Each registered SIP client keeps its own Contact. Managed ESPHome phones receive
+their SIP credentials automatically; their ESP mirror controls the physical
+phone's microphone and speaker. An ESP can also register additional lines with
+other accounts or compatible PBXs. See [ESP registration](ESP_REGISTRATION.md).
+
+The account device and the physical phone device have different purposes:
+
+| Device | Configuration |
+| --- | --- |
+| SIP account | Extension, credentials, DND, routing, queues and mailbox |
+| Physical phone | MAC/model, language, provisioning, lines and programmable keys |
+
+Choose **Associated physical phones** in the account editor to assign the account
+to a handset and an explicit line slot. The physical phone's **Lines** editor
+shows the same association. Both edit the physical phone's canonical line list;
+there is no second list of associations to reconcile.
+
+## Reading the integration page
+
+Under **Hubs**, **VoIP Stack** is the PBX configuration. Home Assistant puts
+the PBX device and its system-wide **Call** event in the expandable group
+**Devices that don't belong to a sub-entry**. The devices in this group are
+managed directly by the integration. Accounts, physical phones and trunks
+appear under their own configurations.
+
+Home Assistant translates menus with your profile language. Automatic entity
+names such as **Call state** use the system language under **Settings > System
+> General**. Different choices can produce a device page with English menus
+and Italian entity names. A custom entity name takes precedence.
+
+Open the configuration gear beside a **SIP account configuration** to edit the
+account name, extension, SIP credentials and associated physical phones.
+Each physical-phone row shows the phone's name and line, while retaining the
+same saved binding. **Incoming calls**, **Groups and queues**, **Outgoing caller
+ID** and **Account options** start closed. Each incoming-call rule has one menu
+for no rule, voicemail, ending the call or a directory destination.
+**Can call external numbers** belongs to **Outgoing caller ID** and applies to
+all clients sharing the account. Audio formats are negotiated automatically
+from each client's capabilities; the account has no codec preference list.
+
+The separate **Physical phone configuration** opens hardware properties,
+lines and keys. These translated editor types distinguish the two roles;
+changing a display name does not create another account or phone.
+
+<table>
+  <tr>
+    <td valign="top"><img src="images/sip-account-settings.png" width="340" alt="Native SIP account editor with common fields and four closed sections"/></td>
+    <td valign="top"><img src="images/sip-account-routing.png" width="340" alt="Four native incoming-call menus displaying No rule instead of internal identifiers"/></td>
+  </tr>
+</table>
+
+_Actual native Home Assistant LAB forms. The account draft uses demonstration
+credentials; its password was cleared without saving. The routing example
+shows the existing account with no incoming-call rules. No call was placed._
+
+## Upgrade existing HA phones
+
+On upgrade from 2026.11 to 2026.12, existing HA/browser phone records are
+converted to SIP accounts in place.
+Their HA subentry IDs, device IDs, entity registry records and entity IDs,
+extensions, names, routing rules and mailbox references are retained. Internal
+phone keys and registry unique IDs can be mapped to the SIP account identity;
+saved legacy references continue to identify that original account.
+A legacy browser phone named `Casa` gets the SIP username `Casa`. A phone named
+`Piano Terra` keeps its display name and gets the login `Piano Terra` if it
+had no SIP credentials. VoIP Stack creates a password when one is
+needed and keeps any existing credentials. The card signs in through HA.
+
+The upgrade preserves every saved login, including values that
+resemble retired generated names. A migration association does not prove who
+chose the current login. Upgrades from older versions follow the same rule;
+new accounts without an explicit login still derive it from their name.
+An account routing conflict is reported in Home Assistant Repairs. Correct the
+conflicting configuration, then confirm its retry action to ask HA to repeat
+the migration. A retry does not invent replacement credentials.
+
+Migration also handles an installation with empty legacy parent settings.
+A blocked migration can be retried after correcting its reported problem; a
+completed migration leaves no stale retry Repair. Repair guidance identifies the affected configuration
+without including passwords or raw exception text. If a genuine conflict
+remains, correct it before retrying; deleting and recreating an account would
+discard the identity that migration is intended to preserve.
+
+Account snapshots and updates contain only calls belonging to the selected
+account. Global diagnostics require their administrative interface; enabling
+debug logging does not broaden an account reader's permissions. A held call
+remains active: its duration and permitted Hang up action stay available until
+the call actually ends. Merely observing the account does not acquire browser
+microphone or media ownership.
+
+On upgrade from 2026.11, saved `mode: ha_softphone` is read automatically and
+normalized to `mode: sip_account`; `card_mode` and `device_id` references keep
+their meaning. ESP mirror and directory cards retain their own
+roles. The integration and frontend update together; reload an already open HA
+page to load the new frontend. Recreating accounts or rewriting dashboards is
+not part of the upgrade.
+
+An existing card continues to receive calls to the same device. For example,
+calling `Casa` or its extension `101` rings the clients of the `Casa` account.
+The upgrade preserves the account selected by an existing global popup or
+dynamically generated dashboard. An enabled popup association keeps the account
+callable while its app or dashboard is closed; audio starts only after the
+answering frontend opens and prepares its media.
+
+## Availability and live documents
+
+An enabled account is callable when it has a valid, unexpired SIP registration,
+a live associated HA document, or an enabled popup receiving association saved
+in HA. The popup association remains a receiver with its app or dashboard closed.
+A saved dashboard/card alone does not. This does not invent a live browser
+contact or media: a notification can open the frontend later, and Answer must
+prepare its microphone/audio before connecting. Static SIP addresses and OPTIONS
+responses do not replace a SIP registration. Disabled-account policy, DND, busy state, queue
+login, pause and wrap-up remain separate restrictions.
+
+A document can contain a card, dashboard and popup for the same account. Those
+views share one web contact, one snapshot store and one command/media runtime.
+Separate tabs/windows have separate document identities. The same document can
+be associated with several accounts while preserving each account's identity.
+A generic HA page does not make every account online.
+
+Online does not depend on CONTROL permission, microphone/camera permission,
+HTTP/HTTPS, autoplay, AudioContext state or a call's audio READY. A limited HA
+user's live document can contribute to presence; that grants no permission to
+read protected call data, answer, control a call or attach its media. Those
+operations keep the existing HA authorization and media ownership checks.
+Browser APIs report their own capture/playback errors when media is requested.
+
+The global document runtime retains presence and media while views are
+unmounted, a popup is closed, or the user navigates between HA panels in the
+same document. Background visibility alone does not withdraw presence. Closing
+the HA connection withdraws its contacts; a connection that disappears without
+an observed close expires on the server. An old connection or callback cannot
+renew or remove a replacement's contact.
+
+The document lease is **60 seconds**, renewed once per document every
+**20 seconds** for all its associated accounts. An unobserved disappearance
+expires 60 seconds after the last valid renewal. An observed connection close
+withdraws its contacts immediately; it does not wait for that deadline. There
+is no timer per card or popup. Presence expiry is separate from the audio
+preparation deadline and an active call's media resume grace.
+
+A suspended, frozen or discarded browser is not guaranteed to renew or respond.
+When it cannot renew in time, its contact expires even if the underlying
+connection has not yet been observed closing. A discarded document need not run
+cleanup, so server expiry remains necessary. The shorter approved lease is not
+a guarantee of background-mobile reachability or a browser scheduling allowance.
+The runtime requests a renewal on the document's `resume` event. It does not
+mark a hidden document offline or grant presence merely because it becomes
+visible. See [Chrome's timer throttling explanation](https://developer.chrome.com/blog/timer-throttling-in-chrome-88)
+and [Page Lifecycle API](https://developer.chrome.com/docs/web-platform/page-lifecycle-api).
+
+The HA connection remains the primary observed-close owner. In the dependency
+environment used for WEB tests (HA 2026.11.1 with aiohttp 3.14.5), HA requests WebSocket
+heartbeat at 55 seconds; aiohttp's transport checks for the corresponding pong
+within half that interval. Those transport pongs are not evidence that the
+document's JavaScript is running, so they cannot replace the renewable document
+lease. No private HA heartbeat implementation is patched. Alias selectors keep
+separate cleanup handles to the same contact: closing one alias does not remove
+a still-retained document, and an old connection's final handle cannot remove
+the replacement.
+
+Saved card/dashboard declarations and explicit popup preferences remain in the
+configuration index. After changing a dashboard YAML file, use **VoIP Stack:
+Reload card associations** to reread it. A failed dashboard read retains the
+last configuration; it does not manufacture a live web contact.
+
+## Routing and notifications
+
+With no SIP registration, live associated document or enabled popup receiver,
+the account is offline and routing applies its `unavailable` rule. Merely saving
+a card or configuring a notification does not create the popup association.
+Enable and save popups once on the receiving device for closed-app reception.
+
+An incoming call can then remain ringing while a native HA automation sends the
+Companion notification, without any frontend open beforehand. Answer opens the
+frontend for that account and Call-ID, prepares its media and connects only after
+it is ready. The notification has only an Answer action; tapping its body opens
+HA, while dismissing it removes only the notice. The original `no_answer`
+deadline and configured fallback keep running, including throughout startup;
+the deadline is not reset when a document joins.
+A call that ends or is routed elsewhere cannot be resurrected by its old link.
+An outgoing call does not open an incoming popup on its caller.
+
+The card uses HA authentication and the account's existing access controls.
+It neither performs SIP REGISTER nor exposes the account's SIP password.
+Microphone preparation occurs for a browser originate/answer operation. If
+required audio preparation fails before answer, only that document's candidate
+is rejected. Other SIP/web candidates remain eligible. The document remains
+online while its connection is live.
+
+## Document commands and snapshots
+
+Card and dashboard Call/Answer controls use the same document operation. The
+runtime acquires the required audio, checks the current call and Dial occurrence
+again after waits, and submits the command with its account/document identity.
+Automatic answer uses the same operation and does not depend on mounting a
+card. Receive-only paging does not acquire a microphone or camera. Optional
+camera failure does not invalidate prepared audio.
+
+A prepared, authorized media descriptor is observed before the service result,
+so the browser can attach and send READY while the PBX waits to commit answer.
+The UI uses committed server state; command progress and media-driver progress
+are distinct. A later media failure follows active participation/resume
+semantics and cannot turn an answered call back into an unanswered INVITE.
+
+One document store orders subscription pushes and query replies before sending
+them to views. An old query or retired connection cannot restore a terminated
+call. Account snapshots expose `connected_documents`, the number of unexpired
+account/document contacts, replacing `connected_cards` (the former count of
+state subscriptions). Reading account state is passive and does not itself
+create presence. The internal terminal subscription carries `document_id` and
+`connection_epoch`; answer/candidate-failure commands also capture generation
+and `dial_id` to fence late results from an earlier offer.
+
+## Shared calls and media ownership
+
+Registered SIP Contacts and live web documents are candidates of the same
+account Dial. A normal call adopts the first valid committed answer; a click
+alone does not select the winner. Losing candidates release their own resources.
+Several views in one document share a candidate, while separate live documents
+have distinct candidates. Account admission and answer statistics remain one
+logical account event. Paging and conference keep their explicit multi-recipient
+acceptance policy and use the same presence source.
+
+Opening a card while a handset is talking displays the account's conversation
+without opening browser audio or a camera. Closing that observing card does not
+hang up the handset. The account remains the unit for DND, routing, queue login,
+pause, voicemail and call activity.
+
+To move audio explicitly between handset and card, park the conversation in an
+existing PBX slot and retrieve it from the other client. This uses the same
+parking, ownership and cleanup mechanism as other PBX calls.
+
+For example, with the default parking configuration, transfer the handset's
+current call to `700` or use **P** on the card that owns the media. HA reports a
+slot such as `701`. Open the other client of that same account and call that
+reported slot. Parking releases the old client while retaining the remote
+party's call; retrieval attaches the new client. Merely opening a card is still
+observation, not a request to move audio.
+
+Programmable **Monitor/retrieve parking** (`park`) and **Park current call**
+(`park_call`) are separate functions. The former watches a configured slot;
+the latter requests the model's Call Park action for the current conversation.
+Existing `park` keys retain their monitor behavior and target numbers. See
+[the key examples](PHONE_PROVISIONING.md#parking-monitor-and-action).
+
+The account device's activity records logical calling, answered and terminal
+phases. When supplied by that same call occurrence, the result includes its
+reason, SIP status and answering party. Several Contacts do not create several
+copies of an account phase; unrelated trunk diagnostics are not its call result.
+
+## DND and phone capabilities
+
+DND belongs to the account. Compatible provisioned phones can synchronize their
+native per-line DND with HA through authenticated feature-event subscriptions.
+The server publishes the current state at subscription and after changes;
+explicit ON/OFF operations are idempotent.
+
+Support is declared by the selected model profile. A phone's local DND setting
+remains local when its model/firmware does not implement the qualified feature
+protocol. A rejected call (`486` or `603`) is never interpreted as a persistent
+DND command. Software protocol qualification and a physical handset test are
+separate evidence.
+
+Browser **Auto Answer** and **Send Video** remain HA client preferences. They do
+not enable hardware auto-answer on every handset sharing the account. For a
+backend TTS or media announcement, use the existing
+[`voip_stack.announce` action](USER_GUIDE.md#make-an-announcement-without-a-browser).
+
+## Adopt a phone before assigning an account
+
+With phone discovery enabled, HA shows announced phones for review, even
+when provisioning is off. Enable provisioning before adopting one. Account assignment is optional during adoption: an
+unassigned handset remains available for later association. DHCP addresses are
+not the phone's stable identity. Its MAC/model and private provisioning
+credential identify it; an optional network hint does not determine online
+state.
+
+Removing the last managed line invalidates old credential-bearing output and
+generates the vendor revocation for the line that the integration owned. The
+private provisioning URL remains usable for delivering that revocation. Unmanaged
+slots and unrelated settings are preserved.
+
+The unassigned profile contains no SIP or LDAP account passwords. Account
+deletion, account password rotation and physical dissociation are different
+operations: dissociating one handset does not disable a shared account on its
+other clients. Delivery waits for calls on the old managed line to finish, and
+download alone does not prove the handset applied a removal.
+
+See [managed phones](PHONE_PROVISIONING.md), [routing](PHONE_ROUTING.md) and
+[groups and queues](GROUPS_AND_QUEUES.md) for the respective controls.

@@ -5,7 +5,7 @@ from pathlib import Path
 from collections.abc import Iterator
 import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from homeassistant.helpers.entity import Entity
 
 import pytest
@@ -13,7 +13,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.exceptions import Unauthorized
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
+from .test_managed_phones_ha import phone_lab as phone_lab, managed as managed
 
 pytestmark = pytest.mark.ha
 
@@ -33,7 +34,7 @@ def _enable_custom_integrations(enable_custom_integrations) -> Iterator[None]:
 
 @pytest.mark.parametrize(
     "kind",
-    ["connectivity", "state", "event", "dnd", "conference", "answer", "video", "text"],
+    ["connectivity", "state", "event", "dnd", "answer"],
 )
 async def test_phone_entity_rename_preserves_identity(
     hass: HomeAssistant, kind: str
@@ -45,14 +46,11 @@ async def test_phone_entity_rename_preserves_identity(
     from custom_components.voip_stack.event import PhoneEndpointCallEvent
     from custom_components.voip_stack.switch import (
         PhoneEndpointDndSwitch,
-        PhoneEndpointConferenceRingSwitch,
         PhoneEndpointAutoAnswerSwitch,
-        PhoneEndpointSendVideoSwitch,
     )
-    from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.authorization import _require_endpoint_permission
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.web.authorization import _require_endpoint_permission
 
     endpoint = PhoneEndpoint(
         endpoint_id="desk",
@@ -68,18 +66,23 @@ async def test_phone_entity_rename_preserves_identity(
         "state": ("sensor", PhoneEndpointCallStateSensor),
         "event": ("event", PhoneEndpointCallEvent),
         "dnd": ("switch", PhoneEndpointDndSwitch),
-        "conference": ("switch", PhoneEndpointConferenceRingSwitch),
         "answer": ("switch", PhoneEndpointAutoAnswerSwitch),
-        "video": ("switch", PhoneEndpointSendVideoSwitch),
-        "text": (
-            "text",
-            lambda *args: PhoneEndpointSettingText(*args, setting=_SETTINGS[0]),
-        ),
     }
     domain, factory = factories[kind]
     entity = factory(hass, endpoint, registry)
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+
+    calls = CallRegistry(allow_dark_sessions=True)
+    calls.activate()
+    entry.runtime_data = VoipStackRuntime(
+        transport_config={}, assist_config={}, trunk_config={},
+        endpoints=registry, phones=None, sip=calls,
+    )
+    compose_call_runtime(hass, entry.runtime_data)
     platform = EntityPlatform(
         hass=hass,
         logger=logging.getLogger(__name__),
@@ -102,8 +105,15 @@ async def test_phone_entity_rename_preserves_identity(
     try:
         previous = original
         for new in [f"{domain}.renamed_once", f"{domain}.renamed_twice", original]:
+            additions_before = added.await_count
             er.async_get(hass).async_update_entity(previous, new_entity_id=new)
             await hass.async_block_till_done()
+            # Core's supported fallback re-adds subclasses which define their
+            # own lifecycle without a matching class-level rename hook.
+            assert added.await_count - additions_before == (
+                1 if kind in {"state", "event"} else 0
+            )
+            assert platform.entities == {new: entity}
             assert entity.entity_id == new
             assert entity.unique_id == stable_unique_id
             assert hass.states.get(previous) is None
@@ -127,18 +137,19 @@ async def test_phone_entity_rename_preserves_identity(
                 _require_endpoint_permission(hass, user, current, "control")
             previous = new
         assert added.await_count == (
-            0 if hasattr(Entity, "async_entity_id_changed") else 3
+            3 if kind in {"state", "event"} else 0
         )
     finally:
         unsubscribe()
         await platform.async_reset()
+        await entry.runtime_data.services.shutdown(calls)
 
 
 async def test_shared_entity_permissions_follow_registry_not_name(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.authorization import require_websocket_control
-    from custom_components.voip_stack.entity_identity import (
+    from custom_components.voip_stack.ha.web.authorization import require_websocket_control
+    from custom_components.voip_stack.ha.runtime.entity_identity import (
         shared_entity_ids,
         phonebook_state,
     )
@@ -188,13 +199,14 @@ async def test_shared_entity_permissions_follow_registry_not_name(
 async def test_esphome_rename_updates_owned_roles_without_adopting_device(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.esphome_state_bridge import (
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.presentation.esphome_state_bridge import (
         register_state_event_bridge,
     )
     from homeassistant.helpers import device_registry as dr
+    from homeassistant.config_entries import ConfigSubentry
 
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
@@ -218,11 +230,17 @@ async def test_esphome_rename_updates_owned_roles_without_adopting_device(
         phones=SimpleNamespace(),
     )
     entry.runtime_data = runtime
+    hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="phone", title="ESP", unique_id="phone:ESP",
+        data={"kind": "sip_account", "name": "ESP", "username": "ESP",
+              "managed_esphome": True, "device_id": device.id},
+    ))
     runtime.endpoints.register(
         PhoneEndpoint(
-            endpoint_id=f"esphome:{device.id}",
+            endpoint_id="ESP",
             name="ESP",
-            kind=EndpointKind.ESPHOME,
+            username="ESP",
+            kind=EndpointKind.SIP_ACCOUNT,
             device_id=device.id,
             entity_ids=frozenset({entity.entity_id}),
             active_call_id="current-call",
@@ -254,7 +272,7 @@ async def test_shared_entity_rename_keeps_subscriptions(
 ) -> None:
     from custom_components.voip_stack.event import VoipStackCallEvent
     from custom_components.voip_stack.sensor import VoipPhonebookSensor
-    from custom_components.voip_stack.entity_identity import shared_entity_ids
+    from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
 
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
@@ -262,8 +280,8 @@ async def test_shared_entity_rename_keeps_subscriptions(
         entity = VoipStackCallEvent(hass, entry)
         role = "call_event"
     else:
-        entity = VoipPhonebookSensor(hass)
-        monkeypatch.setattr(entity, "_refresh_tracked_entities", AsyncMock())
+        from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
+        entity = VoipPhonebookSensor(PhonebookCoordinator(hass, None))
         role = "phonebook"
     platform = EntityPlatform(
         hass=hass,
@@ -301,28 +319,31 @@ async def test_shared_entity_rename_keeps_subscriptions(
         await platform.async_reset()
 
 
-@pytest.mark.parametrize("domain, role", [("text", "voip_ring_groups"), ("switch", "voip_ring_on_conference")])
-async def test_phonebook_tracks_renamed_esphome_roles(hass: HomeAssistant, monkeypatch, domain: str, role: str) -> None:
-    from custom_components.voip_stack.sensor import VoipPhonebookSensor
-
+@pytest.mark.parametrize("domain, role", [("text", "voip_ring_groups"), ("text", "voip_conference_groups"),
+    ("switch", "voip_ring_on_conference"), ("sensor", "voip_state")])
+async def test_provisioner_watches_only_retained_state_after_native_entity_rename(managed, monkeypatch, domain: str, role: str) -> None:
+    lab = managed
+    hass = lab.hass
     registry = er.async_get(hass)
     entity = registry.async_get_or_create(domain, "esphome", f"board-{role}",
-                                          suggested_object_id="board_voip_ring_groups")
-    sensor = VoipPhonebookSensor(hass)
-    monkeypatch.setattr(sensor, "_schedule_and_wait_recompute", AsyncMock())
-    scheduled = []
-    monkeypatch.setattr(sensor, "_schedule_recompute", lambda: scheduled.append(True))
-    await sensor.async_added_to_hass()
+        suggested_object_id="board_voip_ring_groups", config_entry=lab.native, device_id=lab.device.id)
+    scheduled = MagicMock()
+    monkeypatch.setattr(lab.controller, "schedule", scheduled)
+    lab.controller.start()
     try:
         hass.states.async_set(entity.entity_id, "before")
         registry.async_update_entity(entity.entity_id, new_entity_id=f"{domain}.renamed_groups")
         await hass.async_block_till_done()
-        assert sensor._tracked_entities == {f"{domain}.renamed_groups"}
+        assert (f"{domain}.renamed_groups" in lab.controller._state_entities) is (role == "voip_state")
+        assert entity.entity_id not in lab.controller._state_entities
         hass.states.async_set(f"{domain}.renamed_groups", "first")
         await hass.async_block_till_done()
-        scheduled.clear()
+        scheduled.reset_mock()
         hass.states.async_set(f"{domain}.renamed_groups", "second")
         await hass.async_block_till_done()
-        assert scheduled == [True]
+        if role == "voip_state":
+            scheduled.assert_called_once_with()
+        else:
+            scheduled.assert_not_called()
     finally:
-        await sensor.async_will_remove_from_hass()
+        await lab.controller.async_close()

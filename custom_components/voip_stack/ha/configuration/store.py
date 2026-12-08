@@ -1,0 +1,92 @@
+"""Config-entry backed storage helpers for VoIP Stack."""
+
+from __future__ import annotations
+
+import logging
+
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+
+from .entry import config_entry
+from ..runtime.entry import sip_registrar
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def sip_account_dicts(hass: HomeAssistant) -> list[dict]:
+    entry = config_entry(hass)
+    if entry is None:
+        return []
+    from .phone_config import sip_account_dicts_from_subentries
+
+    return sip_account_dicts_from_subentries(entry)
+
+
+def sip_accounts(hass: HomeAssistant):
+    from ...drivers.sip.sip_registrar import account_from_mapping
+
+    accounts = []
+    for raw in sip_account_dicts(hass):
+        try:
+            accounts.append(account_from_mapping(raw))
+        except ValueError as err:
+            _LOGGER.warning("Ignoring invalid SIP account in config entry: %s", err)
+    return accounts
+
+
+def phonebook_contact_dicts(hass: HomeAssistant) -> list[dict]:
+    entry = config_entry(hass)
+    if entry is None:
+        return []
+    from .contact_config import contact_dicts
+
+    return contact_dicts(entry)
+
+
+def manual_roster_entries(hass: HomeAssistant):
+    from ...pbx.plan.roster import RosterError, parse_roster_json
+
+    try:
+        return parse_roster_json(phonebook_contact_dicts(hass))
+    except (RosterError, ValueError, TypeError) as err:
+        _LOGGER.warning("Ignoring invalid manual phonebook contacts in config entry: %s", err)
+        return []
+
+
+def store_manual_roster_entries(hass: HomeAssistant, entries) -> None:
+    from ...pbx.plan.roster import dump_roster_json, parse_roster_json
+
+    entry = config_entry(hass)
+    if entry is None:
+        raise ConfigEntryError("VoIP Stack config entry is required for phonebook contacts")
+    contacts = parse_roster_json(dump_roster_json(list(entries)))
+    payload = [
+        {
+            "id": item.id,
+            "name": item.name,
+            "address": item.address,
+            "sip_uri": item.sip_uri,
+            "extension": item.extension,
+            "number": item.number,
+            "port": item.port,
+            "ha_bridge": item.ha_bridge,
+            "enabled": item.enabled,
+            "metadata": item.metadata,
+        }
+        for item in contacts
+    ]
+    from .contact_writer import replace_contacts
+
+    replace_contacts(hass, entry, payload)
+
+
+def update_sip_accounts(hass: HomeAssistant, accounts: list[dict]) -> None:
+    entry = config_entry(hass)
+    if entry is None:
+        raise ConfigEntryError("VoIP Stack config entry is required for SIP accounts")
+    from .phone_config import replace_sip_account_subentries
+
+    replace_sip_account_subentries(hass, entry, accounts)
+    registrar = sip_registrar(hass)
+    if registrar is not None:
+        registrar.update_accounts(sip_accounts(hass))

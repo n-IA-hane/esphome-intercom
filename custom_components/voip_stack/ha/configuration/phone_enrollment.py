@@ -1,0 +1,92 @@
+"""Identify native DHCP observations and persist an administrator's enrollment grant."""
+
+import hashlib
+import ipaddress
+import re
+import time
+
+from .physical_phone import matches_announced_model
+
+
+def _model_matches(profile_id, vendor, model):
+    brand, _, name = profile_id.partition("/")
+    return matches_announced_model(brand, name, vendor, model)
+
+
+def dhcp_identity(info):
+    """Identify an inventory candidate from a vendor OUI and a known model hostname."""
+    if not all(isinstance(getattr(info, key, None), str) for key in ("macaddress", "ip", "hostname")):
+        raise ValueError("invalid_phone_discovery")
+    raw_mac = info.macaddress.lower()
+    if not re.fullmatch(r"[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2}", raw_mac):
+        raise ValueError("invalid_phone_discovery")
+    mac = re.sub(r"[:-]", "", raw_mac)
+    host = ipaddress.ip_address(info.ip)
+    if (host.version != 4 or not host.is_private or host.is_loopback
+            or host.is_link_local or host.is_unspecified or host.is_multicast):
+        raise ValueError("invalid_phone_discovery")
+    hostname = info.hostname.lower()
+    if mac.startswith("000413") and re.fullmatch(r"snom360(?:-[a-z0-9][a-z0-9._-]*)?", hostname):
+        return mac, host.compressed, "snom", "snom360"
+    # DHCP option 12 factory values and IEEE assignments are cited in the capability matrix.
+    # Backfilled HA cache records pass through this same check as native manifest matches.
+    if mac[:6] in {"001565", "249ad8", "3497d7", "44dbd2", "644f56", "805e0c",
+                   "805ec0", "b061a9", "c4fc22", "ec1da9", "f01653"}:
+        if hostname == "w70b":
+            return mac, host.compressed, "yealink", "W70B"
+        prefix, _, model = hostname.partition("-")
+        if prefix == "sip" and model in {
+            "t23g", "t23p", "t27g", "t27p", "t29g", "t31g", "t33g", "t40g", "t40p",
+            "t41p", "t41s", "t42g", "t42s", "t42u", "t43u", "t46g", "t46s", "t46u",
+            "t48g", "t48s", "t52s", "t53", "t53w", "t54s", "t57w",
+        }:
+            return mac, host.compressed, "yealink", model.upper()
+    raise ValueError("invalid_phone_discovery")
+
+
+def phone_dhcp_host(hass, phone):
+    """Return a unique, current HA address for the selected handset and model."""
+    if "dhcp" not in getattr(getattr(hass, "config", None), "components", ()):
+        return ""
+    from homeassistant.components.dhcp import async_discovered_service_info
+
+    def mac_of(info):
+        value = getattr(info, "macaddress", "")
+        return value.lower().replace(":", "").replace("-", "") if isinstance(value, str) else ""
+
+    records = async_discovered_service_info(hass)
+    host = ""
+    for info in records:
+        if mac_of(info) != phone.get("mac"):
+            continue
+        try:
+            _, address, vendor, model = dhcp_identity(info)
+        except ValueError:
+            return ""
+        if (host and host != address) or not _model_matches(phone.get("profile_id", ""), vendor, model):
+            return ""
+        host = address
+    if host and any(getattr(other, "ip", None) == host and mac_of(other) != phone["mac"] for other in records):
+        return ""
+    return host
+
+
+def phone_enrollment_identity(phone):
+    """Bind a provisioning exchange to the same physical record and credential."""
+    values = (phone["phone_id"], phone["mac"], phone["profile_id"], phone["provisioning_token"])
+    return hashlib.sha256("\0".join(values).encode()).hexdigest()
+
+
+def arm_dhcp_enrollment(hass, phone):
+    """Called only on confirmation of discovery or an explicit admin retry."""
+    if phone.get("enabled", True) and (host := phone_dhcp_host(hass, phone)):
+        phone["pnp_enrollment"] = {"issued": time.time(), "host": host, "identity": phone_enrollment_identity(phone)}
+
+
+def enrollment_matches(hass, phone, source, vendor, model):
+    grant = phone.get("pnp_enrollment") or {}
+    return (isinstance(grant, dict) and grant.get("identity") == phone_enrollment_identity(phone)
+            and isinstance(grant.get("issued"), (int, float)) and isinstance(grant.get("host"), str)
+            and 0 <= time.time() - grant["issued"] < 3600
+            and _model_matches(phone["profile_id"], vendor, model)
+            and phone_dhcp_host(hass, phone) == source)

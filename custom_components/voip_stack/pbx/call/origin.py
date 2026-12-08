@@ -1,0 +1,83 @@
+"""Immutable routing authority owned by a call, separate from HA variables."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from collections.abc import Collection
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .session import CallSession
+
+
+@dataclass(frozen=True, slots=True)
+class CallOrigin:
+    """Immutable ingress facts used by routing and permissions."""
+
+    ingress: str = ""
+    origin: str = ""
+    inbound_trunk_id: str = ""
+
+    def __post_init__(self) -> None:
+        for key, value in (("ingress", self.ingress), ("origin", self.origin),
+                           ("inbound_trunk_id", self.inbound_trunk_id)):
+            if not isinstance(value, str):
+                raise TypeError("Routing origin fields must be strings")
+
+    def as_metadata(self) -> dict[str, str]:
+        """Project immutable ingress facts for a boundary payload."""
+        return {key: value for key, value in (
+            ("ingress", self.ingress), ("origin", self.origin),
+            ("inbound_trunk_id", self.inbound_trunk_id)) if value}
+
+
+@dataclass(frozen=True, slots=True)
+class CallPermissions:
+    endpoint_ids: tuple[str, ...] = ()
+    registration_only_caller: str = ""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.endpoint_ids, str) or any(not isinstance(value, str) for value in self.endpoint_ids):
+            raise TypeError("Permission subjects must be endpoint identities")
+        if not isinstance(self.registration_only_caller, str):
+            raise TypeError("Registration-only caller must be an identity")
+        object.__setattr__(self, "endpoint_ids", tuple(dict.fromkeys(
+            value.strip() for value in self.endpoint_ids if value.strip()
+        )))
+
+    @classmethod
+    def for_session(
+        cls, session: CallSession | None, *, include_claims: bool = False
+    ) -> CallPermissions:
+        """Capture the existing participant restrictions of one Call."""
+        if session is None:
+            return cls()
+        authority = session.routing_permissions
+        participants = session.participants
+        values = (*authority.endpoint_ids, participants.source_endpoint_id,
+                  participants.dest_endpoint_id, participants.endpoint_id,
+                  *(session.endpoint_claims if include_claims else ()))
+        return cls(tuple(dict.fromkeys(str(value) for value in values if value)),
+                   authority.registration_only_caller)
+
+    @classmethod
+    def inherit(cls, *sessions: CallSession | None) -> CallPermissions:
+        """Combine restrictions without copying transport or controller authority."""
+        facts = tuple(cls.for_session(session, include_claims=True) for session in sessions
+                      if session is not None)
+        return cls(tuple(sorted({identity for fact in facts for identity in fact.endpoint_ids})),
+                   next((fact.registration_only_caller for fact in facts
+                         if fact.registration_only_caller), ""))
+
+    def denied(self, blocked_endpoint_ids: Collection[str], *acting_endpoint_ids: str) -> str:
+        """Return the first restricted participant under an explicit routing policy."""
+        if self.registration_only_caller:
+            return self.registration_only_caller
+        blocked = frozenset(blocked_endpoint_ids)
+        return next((str(identity) for identity in (*acting_endpoint_ids, *self.endpoint_ids)
+                     if identity and identity in blocked), "")
+
+    def as_metadata(self) -> dict[str, tuple[str, ...] | str]:
+        """Project restrictions for a boundary payload without granting authority."""
+        return {"policy_endpoint_ids": self.endpoint_ids,
+                "registration_only_caller": self.registration_only_caller}

@@ -26,6 +26,7 @@ from inbound_routing_qualification import (  # noqa: E402
     FlowSnapshot,
     HomeAssistantApi,
 )
+from qualification_paths import lab_path  # noqa: E402
 from live_voip_qualification import candidate_revision  # noqa: E402
 from run_answered_sipp_lab import lab_token, runtime_quiescence  # noqa: E402
 
@@ -421,7 +422,7 @@ def _refer_scenario(target: str) -> str:
 
 async def _run_refer() -> dict[str, object]:
     from custom_components.voip_stack.core import sip_transfer
-    from custom_components.voip_stack.sip_client import SipCallClient
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
     callee = ReferCalleePeer(20020)
     callee.start()
@@ -460,7 +461,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--credentials",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/.credentials"),
+        default=lab_path("HA_LAB_CREDENTIALS", ".credentials"),
+        help="private credentials path, or HA_LAB_CREDENTIALS / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--out-dir",

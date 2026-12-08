@@ -1,0 +1,138 @@
+"""Remote SIP endpoint termination with one teardown owner."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import logging
+
+from homeassistant.core import HomeAssistant
+
+from ..runtime.tasks import create_runtime_task
+from ..runtime.entry import call_runtime_artifacts as call_registry
+from ...pbx.call.phases import LegPhase
+from ...pbx.call.termination import TerminationInitiator, TerminationIntent, TerminationPreparation
+from ...drivers.sip.termination import parse_sip_terminal
+from .signaling import prepare_sip_termination
+from ..runtime.entry import call_runtime_artifacts
+from ...pbx.call.causes import TerminalReason
+_LOGGER = logging.getLogger(__name__)
+
+__all__ = ["EndpointTerminationHandler"]
+
+
+@dataclass(slots=True)
+class _EndpointTerminationHandler:
+    """Terminate one call generation through its sole cleanup owner."""
+
+    hass: HomeAssistant
+
+    async def handle(
+        self,
+        call_id: str,
+        reason: str = "remote_hangup",
+    ) -> None:
+        """Translate transport termination into the shared terminal path."""
+
+        registry = call_registry(self.hass)
+        source = registry.resolve_session_id(call_id)
+        session = registry.sessions.get(source)
+        leg = session.legs.get(call_id) if session is not None else None
+        if session is not None and call_id in session.retired_signaling_ids:
+            return
+        if session is not None and call_id != session.call_id and leg is None:
+            return
+        if session is None or not session.live:
+            return
+        outcome = parse_sip_terminal(reason,
+            initiator=TerminationInitiator.REMOTE_PEER, call_id=call_id)
+        await self.terminate(
+            call_id, outcome.intent,
+            preparation=prepare_sip_termination(self.hass, session, outcome.intent,
+                observation=outcome.observation),
+        )
+
+    async def terminate(
+        self,
+        call_id: str,
+        intent: TerminationIntent,
+        *, generation: int | None = None, preparation: TerminationPreparation | None = None,
+    ) -> bool:
+        """Claim, signal, drain and project one call exactly once."""
+
+        claimed = self._claim(call_id, intent, generation=generation, preparation=preparation)
+        if claimed is None:
+            return False
+        await self._drain(*claimed, intent)
+        return True
+
+    def request(self, call_id: str, intent: TerminationIntent, *, generation: int | None = None,
+                preparation: TerminationPreparation | None = None) -> bool:
+        """Claim immediately and let the runtime drain from a sync callback."""
+
+        claimed = self._claim(call_id, intent, generation=generation, preparation=preparation)
+        if claimed is None:
+            return False
+        create_runtime_task(self.hass, self._drain(*claimed, intent))
+        return True
+
+    def _claim(self, call_id: str, intent: TerminationIntent, *, generation: int | None = None,
+               preparation: TerminationPreparation | None = None):
+        registry = call_registry(self.hass)
+        session = registry.sessions.get(registry.resolve_session_id(call_id))
+        if generation is not None and (session is None or session.generation != generation):
+            return None
+        leg = session.legs.get(call_id) if session is not None else None
+        if (intent.initiator is TerminationInitiator.REMOTE_PEER
+                and session is not None and call_id in session.retired_signaling_ids):
+            return None
+        if (intent.initiator is TerminationInitiator.REMOTE_PEER
+                and session is not None and call_id != session.call_id and leg is None):
+            return None
+        if (intent.initiator is TerminationInitiator.REMOTE_PEER
+                and leg is not None and leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}):
+            return None
+        source_call_id, _ = registry.bridge_for(call_id)
+        call_id = source_call_id or registry.resolve_session_id(call_id) or call_id
+        if not registry.begin_termination(call_id, intent, preparation=preparation):
+            _LOGGER.debug(
+                "Ignoring duplicate SIP termination call_id=%s reason=%s",
+                call_id,
+                intent.reason,
+            )
+            return None
+        return call_id, registry, session.generation if session is not None else None
+
+    async def _drain(
+        self,
+        call_id,
+        registry,
+        generation,
+        intent: TerminationIntent,
+    ) -> None:
+        await registry.terminate_call_wait(call_id, intent=intent, generation=generation)
+
+    async def terminate_reason(
+        self,
+        call_id: str,
+        reason: TerminalReason,
+        initiator: TerminationInitiator = TerminationInitiator.INTERNAL,
+        *, detail: str = "", generation: int | None = None,
+    ) -> bool:
+        """Terminate from a reason when no special SIP disposition is needed."""
+
+        return await self.terminate(
+            call_id,
+            TerminationIntent(reason, initiator=initiator, detail=detail),
+            generation=generation,
+        )
+
+
+def EndpointTerminationHandler(hass: HomeAssistant) -> _EndpointTerminationHandler:
+    """Return the sole termination service owned by the active PBX runtime."""
+
+    runtime = call_runtime_artifacts(hass)
+    service = getattr(runtime, "_termination_service", None)
+    if not isinstance(service, _EndpointTerminationHandler):
+        service = _EndpointTerminationHandler(hass)
+        runtime._termination_service = service
+    return service

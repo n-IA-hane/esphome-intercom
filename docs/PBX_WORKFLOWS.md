@@ -1,9 +1,5 @@
 # Using the PBX features
 
-This page covers the updated **2026.11.0** release. If you downloaded an
-earlier build with the same version label, redownload it in HACS, restart HA
-and reload the dashboard. Version 2026.10.1 did not include these additions.
-
 Home Assistant owns the phones, calls and settings. A card is the control
 panel for one phone. Closing the card does not remove that phone's forwarding
 rules or mailbox. ESP hardware is optional.
@@ -14,14 +10,15 @@ rules or mailbox. ESP hardware is optional.
 | --- | --- |
 | Add a second provider or external PBX | Integration menu > Add SIP trunk |
 | Choose which line a phone uses | Phone card > Options > Call routing |
-| Send unanswered calls elsewhere | Enable Ringing timeout and choose an outcome |
+| Send unanswered calls elsewhere | Choose a no-answer outcome; inherit or override the PBX duration |
 | Take messages when nobody answers | Create the phone's mailbox and no-answer rule; configure a voice for spoken menus |
-| Listen to your messages | Voicemail in the HA phone card, or dial `*97` |
+| Listen to your messages | Voicemail in the SIP account card, or dial `*97` |
 | Continue a conversation on another phone | Park it, then dial its assigned slot |
 | Hand an answered call to another person | Transfer from the card, or consult first from a compatible SIP handset |
 | Answer a different phone that is still ringing | Dial `pickup.<phone>` or `*8` followed by its extension |
 | Save a conversation | Enable recording controls or use Start recording in an automation |
 | Change routing according to presence or time | Use native VoIP triggers and actions in an HA automation |
+| Play a welcome message and collect a choice or extension | Route to an Automation contact and use its native call trigger |
 
 ## Add and choose telephone lines
 
@@ -44,16 +41,35 @@ before updating an existing installation.
 ![First step for adding a named SIP trunk](images/pbx-add-trunk-dark.png)
 
 The first line becomes the default automatically. The screenshot shows adding
-another line, which also offers **Use as the default outgoing trunk**.
+another line, which also offers **Default outgoing connection**.
+Press **Next** to enter the provider server, SIP credentials and incoming
+destination. Connection, incoming-number rules, caller identity, media and
+advanced settings have separate closed sections. A blank password when editing
+an existing trunk keeps the saved credential.
 A call can choose a line explicitly; otherwise the phone's preference applies,
 then the integration's default. **Use default** follows the current default,
 rather than permanently selecting the line that happened to be default before.
 Deleting the default does not silently move calls onto another provider.
 
-Incoming routing is independent. For example, set line A's fallback destination
+Incoming routing is independent. For example, set line A's incoming destination
 to Kitchen and line B's to Office. Calls whose called number already matches a
 phonebook destination use that match first. Choose the real phone name in the
 picker, including the phone named after your HA instance.
+
+A new trunk proposes the preferred HA account as its incoming destination.
+Keeping it rings that account immediately after the normal routing decision.
+The selector offers VoIP Stack devices and their entities, and accepts manual
+names, extensions or SIP URIs. Existing configured targets are preserved.
+Incoming calls have no automatic greeting or trunk-wide keypad collector.
+
+For a menu, create an **Automation contact** named `Welcome`, choose it in that
+trunk's destination selector and add **VoIP call received** filtered to its
+native device or call-event entity. Add **Speak to the caller** or **Play audio
+to the caller**, then **Wait for keypad input**, and forward the result in the
+same execution. The [complete Welcome recipe](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
+collects `1`, `2` or a full extension, waits for a pause between digits and can
+optionally accept `#`. All actions act on that same call. Manual call selectors
+remain under **Specific call**; a native VoIP trigger supplies them automatically.
 
 Each line also has its own permitted audio and video codecs. An empty video
 list makes that trunk audio-only. **Send Camera** only controls your camera:
@@ -71,26 +87,26 @@ Open that phone's card, then **Options > Call routing**. The same settings are
 available through **VoIP Stack: Configure phone routing**, using HA's device
 picker. This includes ESP mirror cards: the policy is stored in HA.
 
-![Phone options and expanded call-routing settings](images/pbx-phone-routing-green.png)
+![Phone options and expanded call-routing settings](images/phone-cards/softphone-routing.png)
 
-The screenshot shows a 20-second voicemail rule being prepared before saving.
-Enable **Ringing timeout** to choose how long this phone rings and what happens
-afterwards. The outgoing-line selector chooses a specific trunk or follows the
+The screenshot shows the available routing controls before a timeout is enabled.
+Use **Override PBX ringing limit** for a phone-specific duration, or inherit
+the PBX setting. The no-answer outcome can be selected independently. The outgoing-line selector chooses a specific trunk or follows the
 integration default. The Save button becomes available when you edit the rule.
 
 For example, to let Kitchen ring for 20 seconds and then take a message:
 
 1. Enable Kitchen's mailbox as described below.
-2. Enable **Ringing timeout** and enter **20 seconds**.
+2. Enable **Override PBX ringing limit** and enter **20 seconds**.
 3. Choose **Voicemail** under **After timeout**.
 4. Leave the mailbox destination empty to use Kitchen's own mailbox.
 
 Choose **Forward** and another phone name or extension to ring that phone
 instead. Choose **Hang up** to end the attempt. Forwarding every incoming call,
 forwarding when busy/DND and forwarding when unavailable are separate rules.
-Leave rules unset if you do not want them. No ringing timeout means no extra
-PBX application deadline; caller cancellation and SIP/network timeouts still
-apply.
+Leave forwarding rules unset if you do not need them. An unset account duration
+inherits the PBX setting; explicit zero is unlimited. Caller cancellation and
+SIP transaction timers remain active. See [ringing policy](RINGING_POLICY.md).
 
 An automation can override these defaults for its own call. A call-control
 action such as Forward or Send to voicemail takes control; an automation that
@@ -112,7 +128,7 @@ Enabling the mailbox alone does not redirect unanswered calls: configure the
 no-answer rule separately. Disabling **Enable this phone's mailbox** permanently
 deletes that mailbox, its messages, PIN and settings. Re-enabling starts empty.
 
-On an HA softphone, **Voicemail** appears when messages exist. Open it to see the
+On a SIP account, **Voicemail** appears when messages exist. Open it to see the
 caller and date, select a message to listen, or use Delete for that message.
 The card uses the phone's ordinary call and DTMF controls. It does not replace
 an unrelated active call to perform a mailbox operation.
@@ -146,7 +162,7 @@ number is `700`; available slots start at `701`.
 
 Suppose you are talking on Kitchen and want to continue on Office:
 
-1. While on the call, press **Park** in the HA phone card. A SIP handset can
+1. While on the call, press **Park** in the SIP account card. A SIP handset can
    transfer the call to **700** instead. These are two ways to perform the same
    parking operation, not two consecutive steps.
 2. Note the assigned slot, for example **701**. Your phone is released while
@@ -159,8 +175,10 @@ that parked it, or another configured destination.
 
 Directed pickup is different: if Kitchen (extension 101) is still ringing,
 dial **`*8101`** or **`pickup.Kitchen`** from Office to answer it there. No parking
-step is needed. Current parking and directed pickup support audio calls and
-reject active video before moving the call. Directed pickup targets a ringing phone, including a member of a ring group.
+step is needed. The ordinary card workflow supports audio calls; browser Park
+is disabled while video is active. Directed pickup targets a ringing phone,
+including a member of a ring group. See the [media limits](CALL_PARKING.md#current-verification-boundary)
+for the different SIP parking and pickup paths.
 Groups containing only HA browser phones use the same pickup confirmation as
 mixed SIP/browser groups. See [parking and pickup](CALL_PARKING.md).
 
@@ -174,7 +192,7 @@ handset's REFER/Replaces support. Busy-lamp subscriptions use standard SIP
 See [the user guide](USER_GUIDE.md#forward-or-transfer-a-call).
 
 To record an answered conversation, enable **Show recording controls** in the
-HA softphone card editor, then use **Record call** and **Stop recording**. Showing
+SIP account card editor, then use **Record call** and **Stop recording**. Showing
 the buttons does not start recording automatically. HA actions offer the same
 controls; hangup also finishes the file. Saved conversation recordings are
 separate from voicemail messages.
@@ -184,12 +202,18 @@ use this recorder, and conference recording is not supported. The recording
 finished event supplies the saved file for further automation. See
 [conversation recording](CALL_RECORDING.md).
 
+Parking residence, queue maximum wait, recording duration and voicemail message
+duration each accept explicit `0` for no deadline of that kind. Their finite
+initial values and existing settings remain unchanged. Caller hangup, storage
+quota, queue exits and the finite limits for input and media preparation still
+apply. See [duration settings](RINGING_POLICY.md#unlimited-duration-outside-ringing).
+
 ## Keep ordinary call automations simple
 
-The published preview already supports backend Automation callers, TTS and
-recorded media playback. They are useful building blocks, not new requirements
-for the phone features above. A scheduled automation can call a destination,
-wait for the answer, play a message and hang up without an open browser.
+Backend Automation callers can play TTS and recorded media. They are optional
+building blocks for the phone features above. A scheduled automation can call
+a destination, wait for the answer, play a message and hang up without an open
+browser.
 
 Actions in the same ordinary Automation-call sequence follow its call; native
 VoIP triggers also provide their own call context. You do not need to find the

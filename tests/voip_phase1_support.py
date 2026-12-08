@@ -25,13 +25,16 @@ CORE_MODULES = {
     "audio_format", "audio_pcm", "codec_capabilities", "g711",
     "g722_codec", "opus_codec", "rtp", "sdp", "sip", "sip_auth",
     "sip_dialog", "sip_resolution", "sip_transaction", "sip_transfer",
-    "video_rtcp", "video_rtp",
+    "video_rtcp", "video_rtp", "rtp_payload", "sdp_types",
 }
 
 
 def _install_runtime_data_ha_fakes() -> None:
     """Keep pure protocol tests independent from a Home Assistant install."""
 
+    existing_core = sys.modules.get("homeassistant.core")
+    if existing_core is not None and not hasattr(existing_core, "Context"):
+        existing_core.Context = type("Context", (), {})
     if "homeassistant.config_entries" in sys.modules:
         return
     package = types.ModuleType("homeassistant")
@@ -46,6 +49,7 @@ def _install_runtime_data_ha_fakes() -> None:
 
     config_entries.ConfigEntry = ConfigEntry
     core.HomeAssistant = object
+    core.Context = type("Context", (), {})
     sys.modules.setdefault("homeassistant", package)
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules.setdefault("homeassistant.core", core)
@@ -72,13 +76,18 @@ def _load_intercom_module(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = (PKG_DIR / ("core" if is_core else "")).joinpath(*name.split(".")).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[full_name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        # A failed isolated import must never be reused as a half-built module.
+        sys.modules.pop(full_name, None)
+        raise
     return module
 
 
@@ -91,28 +100,42 @@ sdp = _load_intercom_module("sdp")
 codec_capabilities = _load_intercom_module("codec_capabilities")
 g722_codec = _load_intercom_module("g722_codec")
 rtp = _load_intercom_module("rtp")
-roster = _load_intercom_module("roster")
-router = _load_intercom_module("router")
-debug_capture = _load_intercom_module("debug_capture")
-sip_client = _load_intercom_module("sip_client")
-sip_tcp_io = _load_intercom_module("sip_tcp_io")
-sip_listener = _load_intercom_module("sip_listener")
-sip_registrar = _load_intercom_module("sip_registrar")
+roster = _load_intercom_module("pbx.plan.roster")
+router = _load_intercom_module("pbx.plan.router")
+debug_capture = _load_intercom_module("core.utilities.debug_capture")
+sip_client = _load_intercom_module("drivers.sip.sip_client")
+sip_tcp_io = _load_intercom_module("drivers.sip.sip_tcp_io")
+sip_listener = _load_intercom_module("drivers.sip.sip_listener")
+sip_registrar = _load_intercom_module("drivers.sip.sip_registrar")
 sip_auth = _load_intercom_module("sip_auth")
 sip_transfer = _load_intercom_module("sip_transfer")
-sip_runtime = _load_intercom_module("sip_runtime")
-sip_rtp_bridge = _load_intercom_module("sip_rtp_bridge")
-sip_bridge = _load_intercom_module("sip_bridge")
-sip_trunk = _load_intercom_module("sip_trunk")
-sip_endpoint = _load_intercom_module("sip_endpoint")
-dtmf = _load_intercom_module("dtmf")
+sip_runtime = _load_intercom_module("ha.sip.signaling")
+sip_rtp_bridge = _load_intercom_module("drivers.sip.sip_rtp_bridge")
+sip_bridge = _load_intercom_module("ha.media.sip_bridge")
+sip_trunk = _load_intercom_module("drivers.sip.sip_trunk")
+sip_endpoint = _load_intercom_module("drivers.sip.sip_endpoint")
+dtmf = _load_intercom_module("core.dtmf")
+
+
+def _alias_canonical_media_core(package_name):
+    """Keep one set of production media values beneath isolated HA adapters."""
+    # Isolating the HTTP adapters must not create another runtime dataclass,
+    # port registry, or media owner under a second Python package identity.
+    for name in ("ha.runtime.entry", "pbx.bridge.media_leg", "ha.media.media_ports", "drivers.sip.audio_media_leg",
+                 "ha.media.local_call_media", "drivers.ws.media_session_updates", "pbx.runtime.registry",
+                 "pbx.call.session", "ha.media.media_signaling"):
+        sys.modules[f"{package_name}.{name}"] = _load_intercom_module(name)
+    canonical = tuple(f"{PKG_NAME}.{name}" for name in ("core", "pbx", "drivers"))
+    for name, module in tuple(sys.modules.items()):
+        if any(name == prefix or name.startswith(prefix + ".") for prefix in canonical):
+            sys.modules[package_name + name[len(PKG_NAME):]] = module
 
 
 def _load_audio_ws_runtime_module():
     """Load audio_ws_view with minimal HA adapters and real media primitives."""
 
     package_name = "voip_stack_audio_runtime_test"
-    module_name = f"{package_name}.audio_ws_view"
+    module_name = f"{package_name}.ha.web.audio_ws_view"
     if module_name in sys.modules:
         return sys.modules[module_name]
 
@@ -120,31 +143,32 @@ def _load_audio_ws_runtime_module():
     package.__path__ = [str(PKG_DIR)]
     sys.modules[package_name] = package
     dependencies = {
-        "rtp": rtp,
-        "audio_ws": _load_intercom_module("audio_ws"),
-        "call_registry": _load_intercom_module("call_registry"),
-        "const": _load_intercom_module("const"),
-        "debug_capture": debug_capture,
-        "dtmf": dtmf,
-        "media_debug": _load_intercom_module("media_debug"),
-        "queue_utils": _load_intercom_module("queue_utils"),
-        "sip_client": sip_client,
-        "rtp_audio_receiver": _load_intercom_module("rtp_audio_receiver"),
-        "websocket_owner": _load_intercom_module("websocket_owner"),
+        "core.rtp": rtp,
+        "core.media.audio_ws": _load_intercom_module("core.media.audio_ws"),
+        "pbx.call.registry": _load_intercom_module('pbx.call.registry'),
+        "ha.configuration.const": _load_intercom_module("ha.configuration.const"),
+        "core.utilities.debug_capture": debug_capture,
+        "core.dtmf": dtmf,
+        "ha.diagnostics.media_debug": _load_intercom_module("ha.diagnostics.media_debug"),
+        "core.utilities.queue_utils": _load_intercom_module("core.utilities.queue_utils"),
+        "drivers.sip.sip_client": sip_client,
+        "core.media.rtp_audio_receiver": _load_intercom_module("core.media.rtp_audio_receiver"),
+        "ha.web.websocket_owner": _load_intercom_module("ha.web.websocket_owner"),
     }
     for name, module in dependencies.items():
         sys.modules[f"{package_name}.{name}"] = module
+    _alias_canonical_media_core(package_name)
 
-    websocket_api = types.ModuleType(f"{package_name}.websocket_api")
-    websocket_api.CALL_EVENT = "voip_stack_call_event"
-    websocket_api._ha_softphone_store = (
+    browser_phone_data = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_data")
+    browser_phone_data._browser_phone_store = (
         lambda hass, _endpoint_id="default": hass.store
     )
-    websocket_api._publish_ha_softphone_state = (
+    browser_phone_runtime = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_runtime")
+    browser_phone_runtime._publish_account_state = (
         lambda _hass, endpoint_id="default": None  # noqa: ARG005
     )
-    sys.modules[websocket_api.__name__] = websocket_api
-
+    sys.modules[browser_phone_data.__name__] = browser_phone_data
+    sys.modules[browser_phone_runtime.__name__] = browser_phone_runtime
     homeassistant = sys.modules.setdefault("homeassistant", types.ModuleType("homeassistant"))
     if not hasattr(homeassistant, "__path__"):
         homeassistant.__path__ = []
@@ -170,7 +194,7 @@ def _load_audio_ws_runtime_module():
         exceptions, "UnknownUser", type("UnknownUser", (Exception,), {})
     )
 
-    spec = importlib.util.spec_from_file_location(module_name, PKG_DIR / "audio_ws_view.py")
+    spec = importlib.util.spec_from_file_location(module_name, PKG_DIR / "ha/web/audio_ws_view.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
@@ -193,25 +217,27 @@ def _load_video_ws_runtime_module():
     core = sys.modules["homeassistant.core"]
     core.callback = getattr(core, "callback", lambda target: target)
     package_name = "voip_stack_video_runtime_test"
-    module_name = f"{package_name}.video_ws_view"
+    module_name = f"{package_name}.ha.web.video_ws_view"
     if module_name in sys.modules:
         return sys.modules[module_name]
 
     package = types.ModuleType(package_name)
     package.__path__ = [str(PKG_DIR)]
     sys.modules[package_name] = package
-    websocket_api = types.ModuleType(f"{package_name}.websocket_api")
-    websocket_api.CALL_EVENT = "voip_stack_call_event"
-    websocket_api._ha_softphone_store = (
+    _alias_canonical_media_core(package_name)
+    browser_phone_data = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_data")
+    browser_phone_data._browser_phone_store = (
         lambda hass, _endpoint_id="default": hass.store
     )
-    websocket_api._publish_ha_softphone_state = (
+    browser_phone_runtime = types.ModuleType(f"{package_name}.ha.presentation.browser_phone_runtime")
+    browser_phone_runtime._publish_account_state = (
         lambda _hass, endpoint_id="default": None  # noqa: ARG005
     )
-    sys.modules[websocket_api.__name__] = websocket_api
+    sys.modules[browser_phone_data.__name__] = browser_phone_data
+    sys.modules[browser_phone_runtime.__name__] = browser_phone_runtime
 
     spec = importlib.util.spec_from_file_location(
-        module_name, PKG_DIR / "video_ws_view.py"
+        module_name, PKG_DIR / "ha/web/video_ws_view.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -242,7 +268,75 @@ def _load_sip_transport_with_homeassistant_stubs():
 
     network.async_get_announce_addresses = async_get_announce_addresses
     sys.modules["homeassistant.components.network"] = network
-    return _load_intercom_module("fsm")
+    return _load_intercom_module("drivers.sip.outcomes")
+
+
+@contextlib.contextmanager
+def optional_codec_backends(available):
+    """Exercise the real directional probe with working or failing adapters."""
+    payload = importlib.import_module(f"{PKG_NAME}.core.rtp_payload")
+    classes = {"OPUS": ("OpusEncoder", "OpusDecoder"),
+               "G722": ("G722Encoder", "G722Decoder")}
+    available = frozenset(available)
+    assert available <= classes.keys()
+    def unavailable(*_args, **_kwargs):
+        raise RuntimeError("Independent optional codec backend failure")
+    with contextlib.ExitStack() as stack:
+        for name, adapters in classes.items():
+            if name not in available:
+                for adapter in adapters:
+                    stack.enter_context(patch.object(payload, adapter, unavailable))
+        codec_capabilities.codec_available.cache_clear()
+        try:
+            for name in classes:
+                for receive in (False, True):
+                    assert codec_capabilities.codec_available(name, receive=receive) is (name in available)
+            yield
+        finally:
+            codec_capabilities.codec_available.cache_clear()
+
+
+@contextlib.contextmanager
+def recorded_tcp_connections(sent):
+    """Record real SIP/TCP writer calls when an INVITE outgrows UDP."""
+    writers = []
+
+    class Writer:
+        def __init__(self, address):
+            self.address = address
+            self.closed = False
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(data)
+            sent.append((data, self.address))
+
+        async def drain(self):
+            return None
+
+        def is_closing(self):
+            return self.closed
+
+        def close(self):
+            self.closed = True
+
+        async def wait_closed(self):
+            return None
+
+        def get_extra_info(self, name, default=None):
+            return self.address if name == "peername" else default
+
+    async def connect(host, port, **_kwargs):
+        writer = Writer((host, port))
+        writers.append(writer)
+        return asyncio.StreamReader(), writer
+
+    with patch.object(asyncio, "open_connection", side_effect=connect):
+        try:
+            yield writers
+        finally:
+            for writer in writers:
+                writer.close()
 
 
 @contextlib.contextmanager
@@ -269,6 +363,7 @@ __all__ = [
     "_load_sip_transport_with_homeassistant_stubs",
     "_load_video_ws_runtime_module",
     "_reserved_udp_ports",
+    "recorded_tcp_connections",
     "asyncio",
     "audio_format",
     "audio_pcm",

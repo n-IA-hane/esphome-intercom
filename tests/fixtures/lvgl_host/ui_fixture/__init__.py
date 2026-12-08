@@ -7,8 +7,10 @@ DEPENDENCIES = ["host"]
 ui_fixture_ns = cg.esphome_ns.namespace("ui_fixture")
 UiPhone = ui_fixture_ns.class_("UiPhone")
 UiRuntime = ui_fixture_ns.class_("UiRuntime")
+UiVideo = ui_fixture_ns.class_("UiVideo")
 CONFIG_SCHEMA = cv.Schema({cv.Optional("phone_id"): cv.declare_id(UiPhone),
-                         cv.Optional("runtime_id"): cv.declare_id(UiRuntime)})
+                         cv.Optional("runtime_id"): cv.declare_id(UiRuntime),
+                         cv.Optional("video_id"): cv.declare_id(UiVideo)})
 
 # These are backend boundaries of the imported phone pages, not a SIP model.
 # Their production names and widget bindings stay unchanged in the fixture.
@@ -19,11 +21,25 @@ for name in ("voip_stack.call_toggle", "voip_stack.decline_call", "voip_stack.ne
         return cg.new_Pvariable(action_id, template_arg)
 
 
+UiStopAction = ui_fixture_ns.class_("UiStopAction", automation.Action)
+
+
+@automation.register_action("voip_stack.stop", UiStopAction,
+                            automation.maybe_simple_id({cv.GenerateID(): cv.use_id(UiPhone)}),
+                            synchronous=True)
+async def stop_to_code(config, action_id, template_arg, args):
+    var = cg.new_Pvariable(action_id, template_arg)
+    cg.add(var.set_parent(await cg.get_variable(config["id"])))
+    return var
+
+
 async def to_code(config):
     if "phone_id" in config:
         cg.new_Pvariable(config["phone_id"])
     if "runtime_id" in config:
         cg.new_Pvariable(config["runtime_id"])
+    if "video_id" in config:
+        cg.new_Pvariable(config["video_id"])
 
 
 UiDialAction = ui_fixture_ns.class_("UiDialAction", automation.Action)

@@ -4,15 +4,98 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 from homeassistant.core import Context
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, ToolInput
 from homeassistant.setup import async_setup_component
 from homeassistant.components.conversation.agent_manager import async_converse
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 import yaml
 
-from custom_components.voip_stack import assist_intents
+from custom_components.voip_stack.ha.assist import assist_intents
+from custom_components.voip_stack.llm import async_get_tools
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
 
 pytestmark = pytest.mark.ha
 EXAMPLES = Path(__file__).parents[1] / "examples/home-assistant/custom_sentences"
+
+
+@pytest.fixture
+def contact_directory(hass, monkeypatch):
+    """Use native HA areas and phonebook state with a bounded ESP inventory."""
+    def configure(entries=(), *, device_count=1):
+        area = ar.async_get(hass).async_create("Casa")
+        entry = MockConfigEntry(domain="esphome")
+        entry.add_to_hass(hass)
+        registry = dr.async_get(hass)
+        devices = []
+        for name in ("Spotpear", "Box")[:device_count]:
+            device = registry.async_get_or_create(
+                config_entry_id=entry.entry_id, identifiers={("esphome", name)}, name=name)
+            registry.async_update_device(device.id, area_id=area.id)
+            devices.append({"device_id": device.id, "name": name, "route_id": name.lower()})
+        monkeypatch.setattr(assist_intents, "_voip_devices", AsyncMock(return_value=devices))
+        phonebook = er.async_get(hass).async_get_or_create("sensor", "voip_stack", "voip_stack_phonebook")
+        hass.states.async_set(phonebook.entity_id, "ready", {"roster_json": dump_roster_json(list(entries))})
+        return devices
+
+    return configure
+
+
+async def test_exact_contact_wins_over_device_area(hass, contact_directory):
+    contact_directory([RosterEntry("Casa"), RosterEntry("paging-casa", name="Paging Group Casa")])
+    resolution = await assist_intents._resolve_contact_or_area(hass, "Casa")
+    assert resolution == assist_intents.ContactResolution(
+        canonical="Casa", matches=("Casa",), source="phonebook")
+
+
+@pytest.mark.parametrize("device_count", [1, 2])
+async def test_area_only_target_uses_area_owner(hass, contact_directory, device_count):
+    contact_directory(device_count=device_count)
+    resolution = await assist_intents._resolve_contact_or_area(hass, "Casa")
+    if device_count == 1:
+        assert resolution == assist_intents.ContactResolution(
+            canonical="Spotpear", matches=("Spotpear",), source="area")
+    else:
+        assert resolution == assist_intents.ContactResolution(
+            error="ambiguous_area_device", matches=("Spotpear", "Box"), source="area")
+
+
+async def test_explicit_contact_alias_ambiguity_is_preserved(hass, contact_directory):
+    contact_directory([
+        RosterEntry("desk", name="Desk", metadata={"aliases": ["Family"]}),
+        RosterEntry("mobile", name="Mobile", metadata={"alias": "Family"}),
+    ])
+    resolution = await assist_intents._resolve_contact_or_area(hass, "Family")
+    assert resolution == assist_intents.ContactResolution(error="ambiguous", matches=("Desk", "Mobile"))
+
+
+async def test_satellite_llm_call_uses_exact_contact_and_origin_context(hass, contact_directory):
+    devices = contact_directory([RosterEntry("Casa")])
+    hass.config.location_name = "Casa"
+    assist_intents.async_register_assist_intents(hass)
+    records = []
+
+    async def action(call):
+        records.append(call)
+
+    # This local recorder is the native ESP API boundary, never a real call.
+    hass.services.async_register("esphome", "spotpear_start_call", action)
+    context = Context()
+    llm_context = LLMContext(platform="conversation", context=context, language="it",
+                             assistant="conversation", device_id=devices[0]["device_id"])
+    tools = async_get_tools(hass, llm_context, LLM_API_ASSIST)
+    assert tools is not None
+    assert {tool.name for tool in tools.tools} == set(assist_intents.INTENT_TYPES)
+    call = next(tool for tool in tools.tools if tool.name == "VoipCall")
+    result = await call.async_call(hass, ToolInput("VoipCall", {"target": "Casa"}), llm_context)
+    assert result.data["response_type"] == "action_done"
+    assert result.data["speech"]["plain"]["speech"] == "Calling Casa."
+    assert len(records) == 1
+    assert records[0].domain == "esphome"
+    assert records[0].service == "spotpear_start_call"
+    assert records[0].data == {"dest": "Casa"}
+    assert records[0].context is context
 
 
 async def prepare(hass, monkeypatch, language, *, legacy=False, silent=False):

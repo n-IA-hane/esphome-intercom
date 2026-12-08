@@ -7,12 +7,15 @@ from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.setup import async_setup_component
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
+
+from .support.ha_frontend import prepare_frontend_dependency
 
 
 DOMAIN = "voip_stack"
 SERVICE = "set_external_call_access"
 BLOCKED = "external_call_blocked_endpoints"
+
 pytestmark = pytest.mark.ha
 
 
@@ -32,19 +35,24 @@ def _custom_integrations(enable_custom_integrations):
 @pytest.fixture
 async def phones(hass):
     """Load real service registration without opening SIP or media sockets."""
-    from custom_components.voip_stack.config import entry_transport_config
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
+    # Isolate the service boundary with the declared frontend owner ready.
+    # Its actual dependency ordering is covered by test_popup_frontend_ha.
     hass.config.components.update({"assist_pipeline", "http", "lovelace", "network"})
+    prepare_frontend_dependency(hass)
     hass.http = MagicMock()
     hass.http.async_register_static_paths = AsyncMock()
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    entry = MockConfigEntry(domain=DOMAIN, data={"sip_port": 5099})
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({"sip_port": 5099}))
     entry.add_to_hass(hass)
     registry = EndpointRegistry()
     for kind in EndpointKind:
@@ -75,8 +83,8 @@ async def _set(hass, kind, allowed, *, context=None):
 
 @pytest.mark.parametrize("kind", ["browser", "sip_account", "esphome"])
 async def test_default_allow_disable_and_enable_are_persisted(hass, phones, kind):
-    from custom_components.voip_stack.config import entry_transport_config
-    from custom_components.voip_stack.trunk_policy import external_call_denied
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
 
     entry, _registry = phones
     endpoint_id = f"phone-{kind}"
@@ -100,8 +108,8 @@ async def test_default_allow_disable_and_enable_are_persisted(hass, phones, kind
 
 
 async def test_rename_preserves_restriction_without_reloading_active_runtime(hass, phones, monkeypatch):
-    from custom_components.voip_stack.config_entry_runtime import entry_runtime_signature
-    from custom_components.voip_stack.trunk_policy import external_call_denied
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_runtime_signature
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
 
     entry, registry = phones
     reload = AsyncMock()
@@ -148,7 +156,7 @@ async def test_unknown_phone_is_rejected_without_modifying_configuration(hass, p
 
 
 async def test_reenabling_one_phone_preserves_other_phones_restrictions(hass, phones):
-    from custom_components.voip_stack.trunk_policy import external_call_denied
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
 
     entry, _registry = phones
     await _set(hass, "browser", False)
@@ -176,7 +184,7 @@ async def test_reconfigure_preserves_latest_permission_changed_during_wizard(
 ):
     from homeassistant.config_entries import SOURCE_RECONFIGURE
     from homeassistant.data_entry_flow import FlowResultType
-    from custom_components.voip_stack.const import CONF_SIP_VIDEO
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
 
     entry, _registry = phones
     monkeypatch.setattr(hass.config_entries, "async_reload", AsyncMock(return_value=True))
@@ -215,3 +223,24 @@ async def test_service_requires_one_explicit_phone_and_boolean(hass, phones, dat
     with pytest.raises(vol.Invalid):
         await hass.services.async_call(DOMAIN, SERVICE, data, blocking=True)
     assert dict(entry.data) == before
+
+
+async def test_account_editor_writer_and_native_action_share_the_existing_permission(hass, phones):
+    from custom_components.voip_stack.ha.configuration.account_policy import async_update_external_call_access
+    from custom_components.voip_stack.pbx.plan.trunk_policy import external_call_denied
+
+    entry, registry = phones
+    runtime, transport = entry.runtime_data, entry.runtime_data.transport_config
+    registry.claim_call("phone-sip_account", "active-call")
+    await _set(hass, "sip_account", False)
+    async_update_external_call_access(hass, entry, "phone-sip_account", True)
+    assert external_call_denied(entry.data, "phone-sip_account") == ""
+    async_update_external_call_access(hass, entry, "phone-sip_account", False)
+    assert entry.data[BLOCKED] == ["phone-sip_account"]
+    assert transport[BLOCKED] == ("phone-sip_account",)
+    assert entry.runtime_data is runtime and runtime.transport_config is transport
+    assert registry.require("phone-sip_account").active_call_id == "active-call"
+    response = await _set(hass, "sip_account", True)
+    assert response == {"device_id": "device-sip_account", "endpoint_id": "phone-sip_account", "allowed": True}
+    assert not entry.data.get(BLOCKED)
+    assert all("allow_external_calls" not in row.data for row in entry.subentries.values())

@@ -8,6 +8,9 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from dataclasses import replace
+
+from .permanent_media_support import close_relay, make_memory_relay
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +36,7 @@ def _load(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = PKG_DIR / ("core" if is_core else "") / Path(*name.split(".")).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -44,8 +47,8 @@ def _load(name: str):
 
 audio_format = _load("audio_format")
 rtp = _load("rtp")
-dtmf = _load("dtmf")
-sip_rtp_bridge = _load("sip_rtp_bridge")
+dtmf = _load("core.dtmf")
+sip_rtp_bridge = _load("drivers.sip.sip_rtp_bridge")
 
 
 class AudioRtpSenderStateTest(unittest.TestCase):
@@ -70,30 +73,35 @@ class _Transport:
     def close(self) -> None:
         self.closed = True
 
+    def is_closing(self) -> bool:
+        return self.closed
+
 
 class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_first_info_digit_uses_separate_inter_digit_timeout(
         self,
     ) -> None:
-        queue: asyncio.Queue[str] = asyncio.Queue()
-        result = asyncio.create_task(
-            dtmf.collect_info_digits(
-                queue,
-                routes={"1666": "P4", "667": "S3"},
-                timeout=0.03,
-                first_digit_timeout=0.3,
-            )
-        )
+        from .support.module_loader import load_voip_stack_module
+        runtime = load_voip_stack_module('pbx.runtime.registry')
+        keypad = load_voip_stack_module('pbx.call.dtmf')
+        registry = runtime.CallRegistry(allow_dark_sessions=True)
+        session = registry.upsert("input", state="ringing")
+        application = types.SimpleNamespace(session=session)
+        session.control.bind_application(application)
+        acquisition = session.dtmf_input.acquire(application, source=keypad.DtmfSource.CALLER)
+        result = asyncio.create_task(acquisition.collect(keypad.DigitPolicy(
+            maximum=32, first_digit_timeout=.3, inter_digit_timeout=.03, complete_on_pause=True)))
 
         # Model the caller listening to an IVR prompt. This is deliberately
         # later than the inter-digit timeout and would fail with the former
         # single deadline started at INVITE time.
         await asyncio.sleep(0.15)
         for digit in "1666":
-            queue.put_nowait(digit)
+            session.dtmf_input.feed(digit, source=keypad.DtmfSource.CALLER, application=application)
             await asyncio.sleep(0.005)
 
-        self.assertEqual(await result, ("1666", "P4"))
+        self.assertEqual(await result, keypad.DigitCollection("1666", keypad.DigitCompletion.PAUSE))
+        acquisition.close()
 
     def _relay(
         self,
@@ -125,15 +133,7 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
             dtmf_timestamp=2000,
             dtmf_ssrc=0x2222,
         )
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=left,
-            right=right,
-            left_port=42000,
-            right_port=42002,
-        )
-        relay.left_transport = _Transport()
-        relay.right_transport = _Transport()
-        return relay
+        return make_memory_relay(left, right, transports=(_Transport(), _Transport()))
 
     async def test_legacy_info_ingress_originates_negotiated_rfc4733(self) -> None:
         relay = self._relay()
@@ -151,21 +151,22 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(packets[0].marker)
         self.assertEqual(sum(bool(packet.payload[1] & 0x80) for packet in packets), 3)
         self.assertEqual(relay.right_dtmf_tx_events, 1)
-        await relay.stop()
+        await close_relay(relay)
 
     async def test_destination_fmtp_restriction_is_enforced(self) -> None:
         relay = self._relay(events=frozenset({1}))
         self.assertFalse(relay.relay_dtmf("left", "2"))
         self.assertEqual(relay._dtmf_tasks, set())
-        await relay.stop()
+        await close_relay(relay)
 
     async def test_missing_rfc4733_schedules_dialog_fallback(self) -> None:
         relay = self._relay()
-        relay.right.dtmf_payload_type = None
-        relay.right.send_dtmf_payload_type = None
+        relay.right_media.prepare_media_update(replace(relay.right_media.contract,
+            dtmf_payload_type=None, recv_dtmf_formats=(), send_dtmf_formats=(),
+            dtmf_direction=None)).commit()
         fallback: list[tuple[str, str]] = []
 
-        async def send_info(side: str, digit: str) -> bool:
+        async def send_info(side: str, digit: str, _duration_ms: int) -> bool:
             fallback.append((side, digit))
             return True
 
@@ -173,13 +174,14 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(relay.relay_dtmf("left", "0"))
         await asyncio.sleep(0)
         self.assertEqual(fallback, [("left", "0")])
-        await relay.stop()
+        await close_relay(relay)
 
     async def test_outbound_event_uses_answer_payload_not_receive_payload(self) -> None:
         relay = self._relay()
-        relay.right.send_dtmf_payload_type = 121
-        relay.right.send_dtmf_clock_rate = 16000
-        relay.right.send_dtmf_events = frozenset({5})
+        outgoing = sip_rtp_bridge.RtpDtmfFormat(121, 16000, frozenset({5}))
+        relay.right_media.prepare_media_update(replace(relay.right_media.contract,
+            send_dtmf_formats=(outgoing,), dtmf_direction=replace(
+                relay.right_media.contract.dtmf_direction, send=outgoing))).commit()
 
         self.assertTrue(relay.relay_dtmf("left", "5", duration_ms=40))
         await asyncio.sleep(0.16)
@@ -189,7 +191,7 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
         packets = [rtp.parse_packet(raw) for raw, _addr in transport.sent]
         self.assertEqual({packet.payload_type for packet in packets}, {121})
         self.assertEqual(relay.right.dtmf_payload_type, 110)
-        await relay.stop()
+        await close_relay(relay)
 
     async def test_different_clock_uses_a_separate_rtp_source(self) -> None:
         relay = self._relay(audio_rate=16000)
@@ -203,7 +205,7 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
                 marker=True,
             )
         )
-        relay.handle_packet("left", incoming, ("192.0.2.10", 40000))
+        relay.left_media.stream.receive(incoming, ("192.0.2.10", 40000))
         await asyncio.sleep(0)
 
         transport = relay.right_transport
@@ -213,7 +215,7 @@ class SipRtpDtmfTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generated.ssrc, 0x2222)
         self.assertEqual(generated.sequence, 200)
         self.assertIsNone(relay.left.rx_ssrc)
-        await relay.stop()
+        await close_relay(relay)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ def _load_module(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
@@ -39,9 +39,9 @@ def _load_module(name: str):
     return module
 
 
-phone_endpoint = _load_module("phone_endpoint")
-endpoint_registry = _load_module("endpoint_registry")
-config_validation = _load_module("config_validation")
+phone_endpoint = _load_module("pbx.account.phone_endpoint")
+endpoint_registry = _load_module("pbx.account.endpoint_registry")
+config_validation = _load_module("ha.configuration.config_validation")
 
 
 def endpoint(
@@ -201,7 +201,7 @@ class EndpointRegistryTest(unittest.TestCase):
 
     def test_route_namespace_rejects_cross_field_collisions(self) -> None:
         collisions = (
-            endpoint("office", "kitchen"),
+            endpoint("office", "Office", username="KITCHEN-SIP"),
             endpoint("office", "Office", extension="KITCHEN-SIP"),
             endpoint("office", "Office", username="401"),
         )
@@ -214,10 +214,11 @@ class EndpointRegistryTest(unittest.TestCase):
 
     def test_route_namespace_uses_the_same_normalization_as_the_router(self) -> None:
         registry = endpoint_registry.EndpointRegistry()
-        registry.register(endpoint("kitchen-one", "Kitchen-1"))
-
-        with self.assertRaises(endpoint_registry.EndpointCollisionError):
-            registry.register(endpoint("kitchen-two", "Kitchen 1"))
+        first = registry.register(endpoint("kitchen-one", "Kitchen-1"))
+        second = registry.register(endpoint("kitchen-two", "Kitchen 1"))
+        self.assertEqual(registry.by_name("Kitchen-1"), first)
+        self.assertEqual(registry.by_name("Kitchen 1"), second)
+        self.assertIsNone(registry.by_name("Kitchen1"))
 
     def test_rejects_stable_device_and_entity_collisions(self) -> None:
         for candidate in (
@@ -243,7 +244,7 @@ class EndpointRegistryTest(unittest.TestCase):
             endpoint("office", "Office", extension="402", device_id="dev-office")
         )
         with self.assertRaises(endpoint_registry.EndpointCollisionError):
-            self.registry.update("office", name="Kitchen")
+            self.registry.update("office", username="401")
 
         self.assertEqual(self.registry.get("office"), office)
         self.assertEqual(self.registry.by_name("Office"), office)
@@ -306,13 +307,10 @@ class EndpointRegistryTest(unittest.TestCase):
         self.assertEqual(set(ctx.exception.endpoint_ids), {"kitchen", "office"})
 
     def test_extension_cannot_shadow_another_endpoint_name_or_username(self) -> None:
-        for candidate in (
-            endpoint("office", "Office", extension="Kitchen"),
-            endpoint("office", "Office", extension="kitchen-sip"),
-        ):
-            with self.subTest(candidate=candidate):
-                with self.assertRaises(endpoint_registry.EndpointCollisionError):
-                    self.registry.register(candidate)
+        allowed = self.registry.register(endpoint('office-label', 'Kitchen', username='office-label', extension='Kitchen'))
+        self.assertEqual(self.registry.by_username('office-label'), allowed)
+        with self.assertRaises(endpoint_registry.EndpointCollisionError):
+            self.registry.register(endpoint('office', 'Office', extension='KITCHEN-SIP'))
 
     @pytest.mark.fault
     def test_call_claim_is_idempotent_busy_safe_and_guarded_on_release(self) -> None:

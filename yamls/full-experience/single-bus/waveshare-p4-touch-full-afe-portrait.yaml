@@ -88,11 +88,17 @@
 # =============================================================================
 
 substitutions:
-  camera_components_source: "github://Psix-anp/esphome-esp-video-camera@main"
+  # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
+  voip_calling_timeout: 120s
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@main"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@main"
+  camera_components_source: "github://n-IA-hane/esphome-esp-video-camera@main"
   gmf_ai_audio_source: ""
   intercom_idf_root: ""
   intercom_idf_ref: "main"
-  firmware_features: [voice, wake_word, voip, music, sendspin, timers, display, diagnostics]
+  firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, display, diagnostics]
+  # firmware_timer_stop_word: true  # Experimental. Say "Stop" to silence a ringing timer.
+  # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
   runtime_controller_debug: "false"
   name: waveshare-p4-touch
   friendly_name: Waveshare P4 Touch
@@ -118,8 +124,8 @@ substitutions:
   mic_gain_min: "-20"
   mic_gain_max: "30"
 
-  # Home Assistant weather entity used by the P4 dashboard page.
-  weather_entity_id: weather.casa
+  # Replace this example with your Home Assistant weather entity.
+  weather_entity_id: weather.home
 
   voice_assist_idle_phase_id: "1"
   voice_assist_listening_phase_id: "2"
@@ -185,3 +191,25 @@ substitutions:
 
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-p4-full-portrait.yaml@main
+
+# Optional SIP codec in addition to the package's PCM defaults.
+# Uncomment the outer keys and the codec you need. Codec modules are compiled
+# only when declared. See docs/ESP_AUDIO_CODECS.md for rates and packet times.
+# voip_stack:
+#   audio:
+#     codecs:
+#       - codec: g722
+#         tx:
+#           - {sample_rate: 16000, frame_ms: 20}
+#           - {sample_rate: 16000, frame_ms: 10}
+#         rx:
+#           - {sample_rate: 16000, frame_ms: 20}
+#           - {sample_rate: 16000, frame_ms: 10}
+#
+#       # Opus qualification is pending; the current validator rejects FULL/P4.
+#       # Keep this example commented until this exact profile is qualified.
+#       - codec: opus
+#         tx:
+#           - {sample_rate: 16000, frame_ms: 20}
+#         rx:
+#           - {sample_rate: 48000, frame_ms: 20}

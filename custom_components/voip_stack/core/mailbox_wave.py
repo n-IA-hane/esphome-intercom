@@ -1,27 +1,35 @@
 """Finalize a format-changing recording as one canonical mailbox WAV."""
 
+from __future__ import annotations
+
 import os
+from pathlib import Path
 import tempfile
 import wave
 
-from .audio_format import AudioFormat
+from .audio_format import AudioFormat, PcmFormat
 from .audio_pcm import PcmFrameConverter
 
 
-def wave_format(message):
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .media_archive import ArchiveEntry, ArchiveSegment
+
+
+def wave_format(message: ArchiveEntry) -> tuple[AudioFormat, int]:
     segments = message["segments"]
     rate = max(item["sample_rate"] for item in segments)
     width = max(item["sample_width"] for item in segments)
     channels = max(item["channels"] for item in segments)
-    destination = AudioFormat(rate, {2: "s16le", 3: "s24le", 4: "s32le"}[width], channels, 20)
+    destination = AudioFormat(rate, {2: PcmFormat.S16LE, 3: PcmFormat.S24LE, 4: PcmFormat.S32LE}[width], channels, 20)
     total_frames = max(round(item["start"] * rate) + round(item["frames"] * rate / item["sample_rate"])
                        for item in segments)
     return destination, total_frames
 
 
-def write_wave(root, message, path):
+def write_wave(root: Path, message: ArchiveEntry, path: Path) -> ArchiveSegment:
     """Preserve native quality, upsampling only when stored formats differ."""
-    from pathlib import Path
     from .media_archive import ArchiveError, _segment_path
 
     destination, _total_frames = wave_format(message)
@@ -42,7 +50,7 @@ def write_wave(root, message, path):
                         count = min(start - written, destination.nominal_frame_samples)
                         output.writeframesraw(bytes(count * stride))
                         written += count
-                    source = AudioFormat(segment["sample_rate"], {2: "s16le", 3: "s24le", 4: "s32le"}[segment["sample_width"]],
+                    source = AudioFormat(segment["sample_rate"], {2: PcmFormat.S16LE, 3: PcmFormat.S24LE, 4: PcmFormat.S32LE}[segment["sample_width"]],
                                          segment["channels"], 20)
                     converter = PcmFrameConverter(source, destination)
                     remaining = round(segment["frames"] * rate / source.sample_rate)

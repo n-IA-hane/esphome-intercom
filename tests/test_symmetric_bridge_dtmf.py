@@ -6,6 +6,7 @@ import struct
 import pytest
 
 from .voip_phase1_support import rtp, sdp, sip_rtp_bridge
+from .permanent_media_support import close_relay, make_memory_relay
 
 
 class _Transport:
@@ -14,6 +15,12 @@ class _Transport:
 
     def sendto(self, raw, address):
         self.sent.append(rtp.parse_packet(raw))
+
+    def is_closing(self):
+        return False
+
+    def close(self):
+        pass
 
 
 @pytest.mark.asyncio
@@ -32,27 +39,27 @@ async def test_symmetric_codec_dtmf_uses_live_clock_and_defers_mid_event_switch(
             ssrc=111, dtmf_ssrc=222, clock_rate=8000,
         ) for name in ("left", "right")
     }
-    relay = sip_rtp_bridge.SipRtpRelay(left=peers["left"], right=peers["right"], left_port=42000, right_port=42002)
-    relay.left_transport = _Transport()
-    relay.right_transport = _Transport()
-    peer = peers[side]
+    relay = make_memory_relay(peers["left"], peers["right"], transports=(_Transport(), _Transport()))
+    leg = getattr(relay, side + "_media")
+    peer = getattr(relay, side)
     output = relay.left_transport if side == "left" else relay.right_transport
     encoder = relay.left_encoder if side == "left" else relay.right_encoder
 
     def receive(pt, seq):
         payload = struct.pack("<320h", *([1000] * 320)) if pt == 97 else b"\xce" * 160
-        relay.handle_packet(side, rtp.build_packet(rtp.RtpPacket(
+        leg.stream.receive(rtp.build_packet(rtp.RtpPacket(
             payload_type=pt, sequence=seq, timestamp=seq * 320, ssrc=333, payload=payload,
         )), (peer.host, peer.port))
 
     receive(97, 1)
     assert encoder.fmt == pcm
-    assert peer.clock_rate == 8000  # No audio has been sent back yet.
-    event = asyncio.create_task(relay._send_dtmf_event(side, peer, "5", duration_ms=40))
+    assert leg.sender.clock_rate == 8000  # No audio has been sent back yet.
+    event = leg.schedule_dtmf("5", duration_ms=40, connection=leg.attachment)
+    assert event is not None
     await asyncio.sleep(0)
-    assert relay._dtmf_locks[side].locked()
-    assert peer.clock_rate == 16000
-    assert peer.ssrc != 111
+    assert leg._dtmf_lock.locked()
+    assert leg.sender.clock_rate == 16000
+    assert leg.sender.ssrc != 111
     receive(0, 2)
     assert encoder.fmt == pcm  # A validated packet cannot split an event.
     await event
@@ -65,3 +72,4 @@ async def test_symmetric_codec_dtmf_uses_live_clock_and_defers_mid_event_switch(
     receive(0, 3)
     assert encoder.fmt == pcmu
     assert relay.dropped == 0
+    await close_relay(relay)

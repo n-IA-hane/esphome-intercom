@@ -9,17 +9,31 @@ ordinary SIP/2.0 messages.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import ipaddress
 import re
 from secrets import token_hex
-from typing import Iterable
+from typing import Iterable, Protocol
+from xml.etree import ElementTree
 from urllib.parse import quote, unquote
 
 
 CRLF = "\r\n"
+
+
+def is_picture_fast_update(content_type: str, body: bytes) -> bool:
+    """Recognize RFC 5168 without treating media control as a DTMF event."""
+    if content_type.split(";", 1)[0].strip().lower() != "application/media_control+xml":
+        return False
+    try:
+        root = ElementTree.fromstring(body)
+        return root.tag == "media_control" and root.find("./vc_primitive/to_encoder/picture_fast_update") is not None
+    except ElementTree.ParseError:
+        return False
 SIP_VERSION = "SIP/2.0"
 MAX_SIP_MESSAGE_BYTES = 8192
 MAX_SIP_BODY_BYTES = 4096
+DEFAULT_EVENT_SUBSCRIPTION_EXPIRES = 3600
 RFC5168_PICTURE_FAST_UPDATE_BODY = (
     b'<?xml version="1.0" encoding="utf-8"?>\r\n'
     b"<media_control><vc_primitive><to_encoder>"
@@ -46,7 +60,7 @@ SUPPORTED_METHODS = frozenset(
 )
 SUPPORTED_OPTION_TAGS = frozenset({"100rel", "from-change", "replaces", "timer", "tdialog"})
 RECOGNIZED_OPTION_TAGS = SUPPORTED_OPTION_TAGS | {"gruu"}
-KNOWN_UNSUPPORTED_METHODS = frozenset()
+KNOWN_UNSUPPORTED_METHODS: frozenset[str] = frozenset()
 _TOKEN_SEPARATORS = set("()<>@,;:\\\"/[]?={} \t")
 _QUOTED_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 _TAG_RE = re.compile(r"(?:^|;)tag=([^;>\s]+)", re.IGNORECASE)
@@ -71,6 +85,15 @@ _SINGLETON_HEADERS = frozenset({"call-id", "cseq", "from", "to"})
 
 class SipError(ValueError):
     """Malformed or unsupported SIP message."""
+
+
+class SipMessageTooLarge(SipError):
+    """A framed request can be rejected before reading its oversized body."""
+
+    def __init__(self, headers: bytes, status: int):
+        super().__init__("SIP request exceeds the configured size limit")
+        self.headers = headers
+        self.status = status
 
 
 class SipSessionIntervalTooSmall(SipError):
@@ -139,7 +162,13 @@ def extract_tag(header: str) -> str:
     return match.group(1) if match else ""
 
 
-def mark_sip_event(target: object, event: str, status: int = 0, reason: str = "") -> None:
+class SipEventState(Protocol):
+    last_sip_event: str
+    last_sip_status_code: int
+    last_sip_reason: str
+
+
+def mark_sip_event(target: SipEventState, event: str, status: int = 0, reason: str = "") -> None:
     target.last_sip_event = event
     if status:
         target.last_sip_status_code = int(status)
@@ -161,7 +190,7 @@ class SipUri:
             raise SipError("SIP URI requires non-empty host")
         if any(ord(ch) < 0x21 or ch in '<>"/@,;?\\' for ch in host):
             raise SipError("SIP URI contains an invalid host")
-        safe_user = quote(user, safe="!$&'()*+,-./:;=?_~")
+        safe_user = quote(user, safe="!$&'()*+,-./;=?_~")
         authority = format_host_port(host, self.port)
         scheme = self.scheme.strip().lower()
         if scheme not in {"sip", "sips"}:
@@ -198,14 +227,19 @@ class SipMessage:
         wanted = name.lower()
         canonical = _CANONICAL_HEADER_NAMES.get(wanted, wanted)
         compact = _COMPACT_HEADER_NAMES.get(canonical)
-        return [
+        values = [
             value
             for key, value in self.headers
             if key.lower() == canonical or (compact is not None and key.lower() == compact)
         ]
+        if canonical == "via":
+            return [item for value in values for item in _split_comma_header_values(value)]
+        return values
 
     def header(self, name: str, default: str = "") -> str:
         values = self.header_values(name)
+        if values and name.lower() in {"via", "v"}:
+            return values[0]
         return values[-1] if values else default
 
 
@@ -249,6 +283,8 @@ class SipSessionTimer:
     local_refresher: bool = False
     deadline: float = 0.0
     refresh_at: float = 0.0
+    refresh_method: str = ""
+    transient_retry_used: bool = False
 
     def configure(
         self,
@@ -257,6 +293,7 @@ class SipSessionTimer:
         local_role: str,
         now: float = 0.0,
     ) -> None:
+        self.transient_retry_used = False
         if timer is None:
             self.interval = 0
             self.local_refresher = False
@@ -287,6 +324,10 @@ def apply_session_refresh_response(
     """Apply one RFC 4028 refresh response to dialog timer state."""
     if response is None:
         return "failed"
+    if response.status_code in {405, 501}:
+        return "unsupported"
+    if response.status_code == 491:
+        return "retry_later"
     if response.status_code == 422:
         try:
             minimum = parse_session_expires(response.header("Min-SE")).seconds
@@ -295,7 +336,7 @@ def apply_session_refresh_response(
         state.interval = max(state.interval, minimum)
         return "retry"
     if not 200 <= int(response.status_code or 0) < 300:
-        return "failed"
+        return "failed" if response.status_code in {408, 481} else "rejected"
     value = response.header("Session-Expires")
     if not value:
         state.configure(None, local_role=local_role)
@@ -470,15 +511,23 @@ def parse_host_port(
         suffix = authority[closing + 1 :]
         if suffix and not suffix.startswith(":"):
             raise SipError(f"bad SIP address: {value!r}")
-        port = int(suffix[1:]) if suffix else default_port
+        port = _parse_numeric_field(suffix[1:], "SIP port") if suffix else default_port
     elif authority.count(":") == 1:
         host, raw_port = authority.rsplit(":", 1)
-        port = int(raw_port) if raw_port else default_port
+        port = _parse_numeric_field(raw_port, "SIP port") if raw_port else default_port
     else:
         host, port = authority, default_port
     if not host or (port is not None and not 1 <= int(port) <= 65535):
         raise SipError(f"bad SIP address: {value!r}")
     return host, port
+
+
+def _parse_numeric_field(value: str, field: str) -> int:
+    """Keep malformed wire numbers inside the public parser error contract."""
+    try:
+        return int(value)
+    except ValueError as error:
+        raise SipError(f"invalid {field}: {value!r}") from error
 
 
 def contact_target_uri(message: SipMessage) -> str:
@@ -627,10 +676,28 @@ def unsupported_required_options(message: SipMessage) -> tuple[str, ...]:
     return tuple(sorted(option_tags(message, "Require") - RECOGNIZED_OPTION_TAGS))
 
 
+def max_forwards(message: SipMessage) -> int:
+    """Read the remaining RFC 7332 forwarding budget without resetting it."""
+    raw = message.header("Max-Forwards", "70")
+    if not raw.isascii() or not raw.isdecimal() or not 0 <= int(raw) <= 255:
+        raise SipError("bad Max-Forwards header")
+    return int(raw)
+
+
+def identity_uri(value: str) -> str:
+    """Validate a dialog identity without treating tel URIs as SIP routes."""
+    raw = str(value or "").strip()
+    if raw.lower().startswith("tel:"):
+        if len(raw) <= 4 or any(char.isspace() or ord(char) < 32 or char in '<>"' for char in raw):
+            raise SipError("bad telephone identity URI")
+        return raw
+    return str(parse_sip_uri(raw))
+
+
 def format_name_addr(uri: str | SipUri, display_name: str = "") -> str:
     """Render one standards-compliant SIP name-address."""
 
-    uri_text = str(parse_sip_uri(str(uri)))
+    uri_text = identity_uri(str(uri))
     display = str(display_name or "").strip()
     if not display:
         return f"<{uri_text}>"
@@ -724,7 +791,7 @@ def _split_semicolon_params(value: str) -> tuple[str, tuple[tuple[str, str | Non
 
 
 def parse_via(value: str) -> SipVia:
-    head, params = _split_semicolon_params(value.strip())
+    head, params = _split_semicolon_params(_split_comma_header_values(value.strip())[0])
     bits = head.split()
     if len(bits) != 2 or not bits[0].upper().startswith("SIP/2.0/"):
         raise SipError(f"bad Via header: {value!r}")
@@ -739,7 +806,7 @@ def parse_via(value: str) -> SipVia:
     rport_raw = param_map.get("rport")
     rport = None
     if rport_raw not in (None, ""):
-        rport = int(rport_raw)
+        rport = _parse_numeric_field(rport_raw, "Via rport")
         if not 1 <= rport <= 65535:
             raise SipError(f"bad Via rport: {rport_raw!r}")
     return SipVia(
@@ -757,7 +824,7 @@ def parse_cseq(value: str) -> SipCSeq:
     parts = (value or "").strip().split()
     if len(parts) != 2:
         raise SipError(f"bad CSeq header: {value!r}")
-    number = int(parts[0])
+    number = _parse_numeric_field(parts[0], "CSeq number")
     method = parts[1].upper()
     if not 0 <= number <= 0x7FFFFFFF:
         raise SipError(f"bad CSeq number: {value!r}")
@@ -963,7 +1030,7 @@ def parse_message(data: bytes) -> SipMessage:
     if start.startswith(SIP_VERSION + " "):
         if len(parts) < 3:
             raise SipError("malformed SIP status line")
-        code = int(parts[1])
+        code = _parse_numeric_field(parts[1], "SIP status code")
         if not 100 <= code <= 699:
             raise SipError(f"SIP status code out of range: {code}")
         if any(ord(ch) < 0x20 for ch in parts[2]):
@@ -996,7 +1063,10 @@ def _render_headers(headers: Iterable[tuple[str, str]], body: bytes) -> str:
     return CRLF.join(out)
 
 
-def build_request(method: str, uri: str | SipUri, headers: Iterable[tuple[str, str]], body: bytes = b"") -> bytes:
+def build_request(
+    method: str, uri: str | SipUri, headers: Iterable[tuple[str, str]],
+    body: bytes = b"", *, compact_headers: bool = False,
+) -> bytes:
     method = method.upper()
     if method not in SUPPORTED_METHODS:
         raise SipError(f"unsupported SIP method {method}")
@@ -1005,6 +1075,8 @@ def build_request(method: str, uri: str | SipUri, headers: Iterable[tuple[str, s
         raise SipError("SIP request URI must not use name-address syntax")
     parse_sip_uri(uri_text)
     body = body or b""
+    if compact_headers:
+        headers = ((_COMPACT_HEADER_NAMES.get(key.lower(), key), value) for key, value in headers)
     head = f"{method} {uri_text} {SIP_VERSION}{CRLF}{_render_headers(headers, body)}"
     return head.encode("utf-8") + b"\r\n\r\n" + body
 
@@ -1033,6 +1105,12 @@ def build_uas_response(
 ) -> bytes:
     """Build one standards-shaped response shared by every UAS role."""
 
+    if int(status_code) > 100 and not to_tag and not extract_tag(request.header("To")):
+        # Stable for a retransmitted request, without retaining another cache.
+        seed = "\0".join((request.header("Call-ID"), request.header("From"),
+                           request.header("CSeq"), request.header("Via")))
+        to_tag = hashlib.sha256(seed.encode()).hexdigest()[:20]
+
     vias = request.header_values("Via")
     headers = [("Via", top_via or vias[0])] if vias else []
     headers.extend(("Via", value) for value in vias[1:])
@@ -1047,10 +1125,13 @@ def build_uas_response(
             ("Record-Route", value)
             for value in request.header_values("Record-Route")
         )
-    if 200 <= int(status_code) < 300 and request.method in {"INVITE", "UPDATE", "SUBSCRIBE", "NOTIFY"}:
+    establishes_dialog = request.method == "INVITE" and 101 <= int(status_code) < 300
+    successful_target_refresh = (200 <= int(status_code) < 300
+                                 and request.method in {"UPDATE", "SUBSCRIBE", "NOTIFY"})
+    if establishes_dialog or successful_target_refresh:
         if contact_uri:
             headers.append(("Contact", f"<{contact_uri}>"))
-        if request.method in {"INVITE", "UPDATE"}:
+        if 200 <= int(status_code) < 300 and request.method in {"INVITE", "UPDATE"}:
             headers.extend(session_timer_response_headers(request))
     if request.method == "INVITE" and 101 <= int(status_code) < 300:
         headers.append(("Supported", _contact_supported_options(contact_uri)))
@@ -1064,8 +1145,7 @@ def build_uas_response(
         quoted = clean_reason.replace("\\", "\\\\").replace('"', '\\"')
         headers.extend(
             (
-                ("Reason", f'X-Voip-Stack;cause={int(status_code)};text="{quoted}"'),
-                ("X-Voip-Stack-Decline-Reason", clean_reason),
+                ("Reason", f'SIP;cause={int(status_code)};text="{quoted}"'),
             )
         )
     return build_response(status_code, reason, headers, body)
@@ -1094,7 +1174,7 @@ def dialog_headers(
     contact_display_name: str = "",
     via_sent_by: tuple[str, int | None] | None = None,
 ) -> list[tuple[str, str]]:
-    """Build the common headers used by the ESP/HA phase-1 profile."""
+    """Build standard request headers for the current SIP dialog."""
     contact = parse_sip_uri(contact_uri)
     via_host, via_port = via_sent_by or (contact.host, contact.port)
     sent_by = format_host_port(via_host, via_port)
@@ -1123,3 +1203,53 @@ def dialog_headers(
         headers.append(("Content-Type", content_type))
     parse_sip_uri(request_uri)
     return headers
+
+
+def is_merged_request(request: SipMessage, prior: SipMessage) -> bool:
+    """RFC 3261 merged initial requests share identity outside a transaction."""
+    return (not extract_tag(request.header("To"))
+            and request.header("Call-ID") == prior.header("Call-ID")
+            and extract_tag(request.header("From")) == extract_tag(prior.header("From"))
+            and parse_cseq(request.header("CSeq")) == parse_cseq(prior.header("CSeq")))
+
+
+def oversized_request_envelope(data: bytes, status: int = 0) -> tuple[SipMessage, int] | None:
+    """Recover only bounded transaction headers for a size-limit response."""
+    prefix = data[:MAX_SIP_MESSAGE_BYTES]
+    end = prefix.find(b"\r\n\r\n")
+    head = prefix[:end] if end >= 0 else prefix.rsplit(b"\r\n", 1)[0]
+    try:
+        lines = head.decode("utf-8").split("\r\n")
+        method, uri, version = lines[0].split()
+        if version != SIP_VERSION or method == "ACK" or not is_sip_token(method):
+            return None
+        parse_sip_uri(uri)
+        headers = []
+        length = 0
+        for line in lines[1:]:
+            if not line or line[0].isspace() or ":" not in line:
+                return None
+            key, value = line.split(":", 1)
+            key, value = key.strip(), value.strip()
+            canonical = _CANONICAL_HEADER_NAMES.get(key.lower(), key.lower())
+            canonical = next((name for name, compact in _COMPACT_HEADER_NAMES.items()
+                              if compact == canonical), canonical)
+            if canonical == "content-length":
+                length = int(value)
+            if canonical in {"via", "from", "to", "call-id", "cseq"}:
+                if any(ord(char) < 32 for char in value):
+                    return None
+                headers.append((canonical, value))
+        envelope = SipMessage(method=method, uri=uri, headers=tuple(headers))
+        for name in ("From", "To", "Call-ID", "CSeq"):
+            if len(envelope.header_values(name)) != 1:
+                return None
+        parse_via(envelope.header_values("Via")[0])
+        if parse_cseq(envelope.header("CSeq")).method != method:
+            return None
+        body_bytes = len(data) - end - 4 if end >= 0 else 0
+        status = status or (413 if max(length, body_bytes) > MAX_SIP_BODY_BYTES else
+                            513 if len(data) > MAX_SIP_MESSAGE_BYTES else 0)
+        return (envelope, status) if status else None
+    except (ValueError, IndexError, SipError):
+        return None

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -23,8 +25,144 @@ VIDEO_ENGINE = (
     / "voip-stack-video.js"
 )
 VIDEO_MODEL = VIDEO_ENGINE.with_name("voip-stack-video-model.js")
+MODULE_LOADER = ROOT / "tests/support/frontend_module_loader.js"
 VIDEO_WORKER = VIDEO_ENGINE.with_name("voip-stack-video-worker.js")
 BROWSER_PROBE = ROOT / "tools" / "sip_video_browser_probe.py"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_codec_worker_recovers_closed_decoder_on_current_keyframe_only() -> None:
+    script = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const messages = [], decoders = [];
+let closedWorker = false, peak = 0;
+class Decoder {
+  static async isConfigSupported(config) { return {supported:true, config}; }
+  constructor(callbacks) {
+    this.callbacks=callbacks;this.state='unconfigured';this.decodeQueueSize=0;
+    this.inputs=[];decoders.push(this);
+    peak=Math.max(peak,decoders.filter(item=>item.state!=='closed').length);
+  }
+  configure(config) { this.config=config;this.state='configured'; }
+  addEventListener() {}
+  close() { this.state='closed'; }
+  decode(chunk) { assert.equal(this.state,'configured');this.inputs.push(chunk); }
+  fail() {
+    // WebCodecs Close VideoDecoder precedes its asynchronous error callback.
+    this.state='closed';this.callbacks.error(new Error('Decoding error.'));
+  }
+}
+const context=vm.createContext({VideoDecoder:Decoder,Uint8Array,Number,String,Math,
+  EncodedVideoChunk:class {constructor(value){Object.assign(this,value);}},
+  self:{postMessage(message){messages.push(message);},close(){closedWorker=true;}}});
+vm.runInContext(SOURCE,context);
+const send=(data)=>context.self.onmessage({data});
+const frame=(generation,keyFrame)=>({type:'decode',generation,keyFrame,timestamp:0,
+  buffer:new ArrayBuffer(4),offset:0,length:4});
+(async()=>{
+  const config={codec:'avc1.42801f',optimizeForLatency:true};
+  await send({type:'configure_decoder',requestId:1,generation:7,config});
+  const old=decoders[0];
+  await send(frame(7,true));old.fail();
+  assert.equal(messages.at(-1).type,'decoder_error');
+  await send(frame(7,false));await send(frame(6,true));
+  assert.equal(decoders.length,1,'delta/stale key must not allocate a decoder');
+  await send(frame(7,true));
+  assert.equal(decoders.length,2,'current key must recover the closed decoder');
+  const recovered=decoders[1];
+  assert.equal(recovered.config,config);
+  assert.equal(recovered.inputs.length,1);
+  assert.equal(peak,1,'never overlap live codec resources');
+  const count=messages.length;
+  old.callbacks.error(new Error('late failure'));
+  let staleClosed=0;old.callbacks.output({close(){staleClosed++;}});
+  assert.equal(messages.length,count);
+  assert.equal(staleClosed,1);
+  assert.equal(recovered.state,'configured');
+  await send(frame(7,false));assert.equal(recovered.inputs.length,2);
+  await send({type:'close'});
+  assert.equal(recovered.state,'closed');assert.equal(closedWorker,true);
+  recovered.callbacks.error(new Error('late teardown failure'));
+  await send(frame(7,true));
+  assert.equal(decoders.length,2,'teardown cannot resurrect decoder');
+  assert.equal(messages.length,count+1); // One dequeue update for the delta.
+})().catch(error=>{console.error(error);process.exit(1);});
+""".replace("SOURCE", json.dumps(VIDEO_WORKER.read_text()))
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.browser_real
+@pytest.mark.skipif(not shutil.which("chromium") or not shutil.which("ffmpeg"),
+                    reason="Chromium and FFmpeg are required")
+def test_real_chromium_worker_recovers_after_h264_decode_error():
+    """One bad bootstrap must not make later independently valid IDRs unusable."""
+    playwright = pytest.importorskip("playwright.sync_api")
+    encoded = subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=red:size=32x32:rate=1",
+        "-frames:v", "1", "-c:v", "libx264", "-profile:v", "baseline", "-threads", "1",
+        "-x264-params", "repeat-headers=1:bframes=0:slices=1", "-f", "h264", "pipe:1",
+    ], capture_output=True, timeout=15)
+    assert encoded.returncode == 0, encoded.stderr.decode(errors="replace")
+    nals = [nal for nal in re.split(b"\x00\x00(?:\x00)?\x01", encoded.stdout) if nal]
+    idr = next(nal for nal in nals if nal[0] & 31 == 5)
+    assert {nal[0] & 31 for nal in nals}.issuperset({7, 8, 5})
+    source = {path.name: path.read_bytes() for path in VIDEO_ENGINE.parent.glob("voip-stack-video*.js")}
+
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
+        try:
+            page = browser.new_page()
+
+            def route(request):
+                url = urlsplit(request.request.url)
+                if url.hostname != "voip-codec.test":
+                    request.abort()
+                elif url.path == "/":
+                    request.fulfill(content_type="text/html", body="<!doctype html><canvas></canvas>")
+                elif url.path.removeprefix("/") in source:
+                    request.fulfill(content_type="text/javascript", body=source[url.path.removeprefix("/")])
+                else:
+                    request.abort()
+
+            page.context.route("**/*", route)
+            page.goto("https://voip-codec.test/")
+            page.evaluate("""async()=>{
+              const {VoipStackVideo}=await import('/voip-stack-video.js');
+              const video=window.video=new VoipStackVideo();
+              video._generation=2;video._receiver._canvas=document.querySelector('canvas');
+              video._negotiated={receive:{encoding:'H264',codec:'avc1.42801f',clock_rate:90000}};
+              await video._receiver._setupDecoder('avc1.42801f',2);
+              window.codecErrors=[];
+              video._receiver._decoderWorker.addEventListener('message',({data:m})=>{
+                if(m.type==='decoder_error')codecErrors.push(m.error);
+              });
+              window.submit=(data,timestamp)=>{
+                const bytes=new Uint8Array(data.length+6);bytes[0]=1;bytes[1]=1;
+                new DataView(bytes.buffer).setUint32(2,timestamp,false);bytes.set(data,6);
+                video._receiver._decodeMessage(bytes.buffer);
+              };
+            }""")
+            # Exercise native codec failure after the consumer's bootstrap gate.
+            # Missing parameter sets are now withheld, while malformed ones
+            # must still report an error and permit a later valid IDR.
+            invalid = (b"\x00\x00\x00\x01\x67\xff\xff\xff"
+                       b"\x00\x00\x00\x01\x68\xff\xff\xff"
+                       b"\x00\x00\x00\x01" + idr)
+            page.evaluate("data=>submit(data,0)", list(invalid))
+            page.wait_for_function("video.stats.decode_errors===1", timeout=5000)
+            assert page.evaluate("video.stats.rendered") == 0
+            assert page.evaluate("codecErrors.length") == 1
+            assert page.evaluate("video._receiver._decoder.decodeQueueSize") == 0
+            page.evaluate("data=>submit(data,90000)", list(encoded.stdout))
+            page.wait_for_function("video.stats.rendered===1", timeout=5000)
+            assert page.evaluate("video.stats.decode_errors") == 1
+            assert page.evaluate("[video._receiver._canvas.width,video._receiver._canvas.height]") == [32, 32]
+            page.evaluate("video.close()")
+            assert page.evaluate("video._receiver._decoder===null && video._receiver._decoderWorker===null")
+        finally:
+            browser.close()
 
 
 def test_browser_probe_keeps_waits_light_and_bounded() -> None:
@@ -90,8 +228,6 @@ import fs from "fs";
 import vm from "vm";
 import assert from "assert/strict";
 
-const source = fs.readFileSync({json.dumps(str(VIDEO_ENGINE))}, "utf8");
-const modelSource = fs.readFileSync({json.dumps(str(VIDEO_MODEL))}, "utf8");
 const cameraStorage = new Map();
 const context = vm.createContext({{
   EventTarget,
@@ -111,23 +247,12 @@ const context = vm.createContext({{
   WebSocket: {{ OPEN: 1, CONNECTING: 0 }},
   EncodedVideoChunk: class EncodedVideoChunk {{ constructor(init) {{ Object.assign(this, init); }} }},
 }});
-const modelModule = new vm.SourceTextModule(modelSource, {{ context }});
-await modelModule.link(() => {{ throw new Error("video model has no imports"); }});
-await modelModule.evaluate();
-const module = new vm.SourceTextModule(source, {{
-  context,
-  initializeImportMeta(meta) {{
-    meta.url = "https://ha.example/voip-stack-video.js?v=runtime-contract";
-  }},
-  importModuleDynamically: async (specifier) => {{
-    assert.equal(specifier, "./voip-stack-video-model.js?v=runtime-contract");
-    return modelModule;
-  }},
-}});
-await module.link((specifier) => {{
-  throw new Error(`unexpected static import: ${{specifier}}`);
-}});
-await module.evaluate();
+const {{ createFrontendLoader }} = await import({json.dumps(str(MODULE_LOADER))});
+const frontend = createFrontendLoader({json.dumps(str(VIDEO_ENGINE.parent))}, context,
+  "https://ha.example/voip-stack-video.js?v=runtime-contract");
+const module = await frontend.load("voip-stack-video.js");
+const modelModule = await frontend.load("voip-stack-video-model.js");
+const codecSupport = (await frontend.load("voip-stack-video-codecs.js")).namespace;
 const Video = module.namespace.VoipStackVideo;
 const {{ cameraEncoderContract }} = modelModule.namespace;
 
@@ -159,7 +284,7 @@ class ProbeEncoder {{
   }}
 }}
 const encoderPreference = new Video();
-const hardwareConfig = await encoderPreference._supportedConfig(
+const hardwareConfig = await codecSupport.supportedConfig(
   ProbeEncoder,
   {{ codec: "avc1.42C00D" }},
   true,
@@ -174,7 +299,7 @@ class SoftwareFallbackEncoder {{
     return {{ supported: config.hardwareAcceleration === "prefer-software", config }};
   }}
 }}
-const softwareConfig = await encoderPreference._supportedConfig(
+const softwareConfig = await codecSupport.supportedConfig(
   SoftwareFallbackEncoder,
   {{ codec: "avc1.42C00D" }},
   true,
@@ -186,7 +311,7 @@ assert.deepEqual(fallbackProbes, [
 assert.equal(softwareConfig.hardwareAcceleration, "prefer-software");
 assert.equal(softwareConfig.latencyMode, "quality");
 
-// Camera intent comes from the logical-phone snapshot, not localStorage.
+// Camera intent comes from the authenticated call media contract, not localStorage.
 const preferences = new Video();
 assert.equal(preferences.cameraEnabled, false);
 assert.equal(cameraStorage.size, 0);
@@ -199,7 +324,7 @@ await preferences.setCameraEnabled(false);
 assert.equal(receiveOnlyEvents, 0);
 preferences.close = async () => {{}};
 preferences._wsUrl = async () => "/signed";
-// start() projects send_video before any camera sender can be prepared.
+// A saved preference cannot enable the camera before authenticated negotiation.
 const originalWebSocket = context.WebSocket;
 context.window = {{
   isSecureContext: true,
@@ -218,7 +343,7 @@ await assert.rejects(
     send_video: true,
   }}),
 );
-assert.equal(preferences.cameraEnabled, true);
+assert.equal(preferences.cameraEnabled, false);
 context.WebSocket = originalWebSocket;
 
 // RFC 6184 Main/High streams can arrive in decode order with non-monotonic
@@ -226,7 +351,7 @@ context.WebSocket = originalWebSocket;
 const timestamps = new Video();
 timestamps._clockRate = 90000;
 assert.deepEqual(
-  [0, 3000, 1000, 2000].map((value) => timestamps._unwrapRtpTimestamp(value)),
+  [0, 3000, 1000, 2000].map((value) => timestamps._receiver._unwrapRtpTimestamp(value)),
   [0, 33333, 11111, 22222],
 );
 
@@ -237,7 +362,7 @@ noCanvas._active = true;
 noCanvas._canReceive = true;
 assert.equal(noCanvas.visible, false);
 let noCanvasClosed = false;
-noCanvas._queueDecodedFrame({{
+noCanvas._receiver._queueDecodedFrame({{
   timestamp: 1,
   displayWidth: 1,
   displayHeight: 1,
@@ -250,14 +375,14 @@ assert.equal(noCanvas._stats.dropped_no_canvas, 1);
 noCanvas._stats.rendered = 1;
 // Historical diagnostics must not reveal a newly created receiver before
 // it renders its own first frame after renegotiation.
-noCanvas._cleanupReceiver();
+noCanvas._receiver._cleanupReceiver();
 noCanvas._canReceive = true;
 assert.equal(noCanvas.visible, false);
 
 const wrapped = new Video();
 wrapped._clockRate = 90000;
 assert.deepEqual(
-  [0xffffff00, 0x100].map((value) => wrapped._unwrapRtpTimestamp(value)),
+  [0xffffff00, 0x100].map((value) => wrapped._receiver._unwrapRtpTimestamp(value)),
   [0, 5689],
 );
 
@@ -273,14 +398,14 @@ const chunk = (type) => ({{
   timestamp: 0,
   copyTo(target) {{ target.set([1, 2]); }},
 }});
-sender._sendEncodedChunk(chunk("key"));
-assert.equal(sender._sendDropUntilKeyFrame, true);
+sender._sender._sendEncodedChunk(chunk("key"));
+assert.equal(sender._sender._sendDropUntilKeyFrame, true);
 sender._ws.bufferedAmount = 0;
-sender._sendEncodedChunk(chunk("delta"));
+sender._sender._sendEncodedChunk(chunk("delta"));
 assert.equal(sent.length, 0);
-sender._sendEncodedChunk(chunk("key"));
+sender._sender._sendEncodedChunk(chunk("key"));
 assert.equal(sent.length, 1);
-assert.equal(sender._sendDropUntilKeyFrame, false);
+assert.equal(sender._sender._sendDropUntilKeyFrame, false);
 
 // A synchronous decoder failure must re-enter keyframe acquisition and emit
 // an RTCP feedback request through the media WebSocket.
@@ -288,7 +413,7 @@ const receiver = new Video();
 const controls = [];
 receiver._clockRate = 90000;
 receiver._ws = {{ readyState: 1, send(value) {{ controls.push(value); }} }};
-receiver._decoder = {{
+receiver._receiver._decoder = {{
   state: "configured",
   decodeQueueSize: 0,
   decode() {{ throw new Error("decoder rejected frame"); }},
@@ -298,24 +423,24 @@ const bytes = new Uint8Array(frame);
 bytes[0] = 1;
 bytes[1] = 1;
 new DataView(frame).setUint32(2, 9000, false);
-receiver._decodeMessage(frame);
+receiver._receiver._decodeMessage(frame);
 assert.equal(receiver._stats.decode_errors, 1);
-assert.equal(receiver._dropUntilKeyFrame, true);
+assert.equal(receiver._receiver._dropUntilKeyFrame, true);
 assert.equal(JSON.parse(controls.at(-1)).type, "request_key_frame");
 
 // Codec setup without a buffered key frame must retain the resync gate. A
 // later delta cannot be treated as independently decodable.
 const emptyFlush = new Video();
-emptyFlush._dropUntilKeyFrame = true;
-emptyFlush._flushPendingDecode();
-assert.equal(emptyFlush._dropUntilKeyFrame, true);
+emptyFlush._receiver._dropUntilKeyFrame = true;
+emptyFlush._receiver._flushPendingDecode();
+assert.equal(emptyFlush._receiver._dropUntilKeyFrame, true);
 
 // Remote RTCP PLI/FIR control must force the next camera encode to be a key
 // frame, while unrelated JSON remains available to the negotiation handler.
 const camera = new Video();
-camera._forceCameraKeyFrame = false;
+camera._sender._forceCameraKeyFrame = false;
 assert.equal(camera._handleEncoderControl({{ type: "force_key_frame", feedback: "pli" }}), true);
-assert.equal(camera._forceCameraKeyFrame, true);
+assert.equal(camera._sender._forceCameraKeyFrame, true);
 assert.equal(camera._handleEncoderControl({{ type: "media_update" }}), false);
 const epochs = [];
 camera._ws = {{ readyState: 1, send(value) {{ epochs.push(JSON.parse(value)); }} }};
@@ -332,8 +457,8 @@ const jpegPostsA = [];
 const jpegWorkerA = {{
   postMessage(message, transfer = []) {{ jpegPostsA.push([message, transfer]); }},
 }};
-jpeg._decoderWorker = jpegWorkerA;
-jpeg._decoder = {{
+jpeg._receiver._decoderWorker = jpegWorkerA;
+jpeg._receiver._decoder = {{
   state: "configured",
   kind: "jpeg",
   worker: jpegWorkerA,
@@ -351,36 +476,36 @@ const jpegFrame = (timestamp) => {{
 const frameA = jpegFrame(1);
 const frameB = jpegFrame(2);
 const frameBLatest = jpegFrame(3);
-jpeg._decodeJpegMessage(frameA);
+jpeg._receiver._decodeJpegMessage(frameA);
 assert.equal(jpegPostsA.length, 1);
 jpeg._generation = 2;
-jpeg._jpegDecodePending = false;
-jpeg._jpegQueuedBuffer = null;
-jpeg._jpegDecodeToken = null;
+jpeg._receiver._jpegDecodePending = false;
+jpeg._receiver._jpegQueuedBuffer = null;
+jpeg._receiver._jpegDecodeToken = null;
 const jpegPostsB = [];
 const jpegWorkerB = {{
   postMessage(message, transfer = []) {{ jpegPostsB.push([message, transfer]); }},
 }};
-jpeg._decoderWorker = jpegWorkerB;
-jpeg._decoder = {{
+jpeg._receiver._decoderWorker = jpegWorkerB;
+jpeg._receiver._decoder = {{
   state: "configured",
   kind: "jpeg",
   worker: jpegWorkerB,
 }};
-jpeg._decodeJpegMessage(frameB);
-jpeg._decodeJpegMessage(frameBLatest);
+jpeg._receiver._decodeJpegMessage(frameB);
+jpeg._receiver._decodeJpegMessage(frameBLatest);
 assert.equal(jpegPostsB.length, 1);
 let staleBitmapClosed = false;
-jpeg._handleDecoderWorkerMessage(jpegWorkerA, 1, {{
+jpeg._receiver._handleDecoderWorkerMessage(jpegWorkerA, 1, {{
   type: "jpeg_bitmap",
   generation: 1,
   timestamp: 1,
   bitmap: {{ width: 1, height: 1, close() {{ staleBitmapClosed = true; }} }},
 }});
 assert.equal(staleBitmapClosed, true);
-assert.equal(jpeg._jpegDecodePending, true);
-assert.equal(jpeg._jpegQueuedBuffer, frameBLatest);
-jpeg._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
+assert.equal(jpeg._receiver._jpegDecodePending, true);
+assert.equal(jpeg._receiver._jpegQueuedBuffer, frameBLatest);
+jpeg._receiver._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
   type: "jpeg_bitmap",
   generation: 2,
   timestamp: 2,
@@ -392,13 +517,13 @@ assert.equal(jpegPostsB.length, 2);
 // the public counter exact without causing one card render per malformed AU.
 let jpegErrorEvents = 0;
 jpeg.addEventListener("state", () => {{ jpegErrorEvents++; }});
-jpeg._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
+jpeg._receiver._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
   type: "jpeg_decoder_error",
   generation: 2,
   error_count: 1,
   error: "bad jpeg",
 }});
-jpeg._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
+jpeg._receiver._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
   type: "jpeg_decoder_error",
   generation: 2,
   error_count: 5,
@@ -406,7 +531,7 @@ jpeg._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
 }});
 assert.equal(jpeg._stats.decode_errors, 5);
 assert.equal(jpegErrorEvents, 2);
-jpeg._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
+jpeg._receiver._handleDecoderWorkerMessage(jpegWorkerB, 2, {{
   type: "jpeg_decoder_error",
   generation: 2,
   error_count: 5,
@@ -448,12 +573,12 @@ const updateEpoch = new Video();
 const updateWs = {{ readyState: 1 }};
 updateEpoch._ws = updateWs;
 updateEpoch._callId = "epoch";
-updateEpoch._lastRenderedAt = 10;
-updateEpoch._lastRenderedTimestamp = 999999;
-updateEpoch._lastDecodedAt = 10;
-updateEpoch._lastDecodedTimestamp = 999999;
-updateEpoch._cleanupSender = async () => {{}};
-updateEpoch._cleanupReceiver = () => {{}};
+updateEpoch._receiver._lastRenderedAt = 10;
+updateEpoch._receiver._lastRenderedTimestamp = 999999;
+updateEpoch._receiver._lastDecodedAt = 10;
+updateEpoch._receiver._lastDecodedTimestamp = 999999;
+updateEpoch._sender._cleanupSender = async () => {{}};
+updateEpoch._receiver._cleanupReceiver = () => {{}};
 updateEpoch._setupCodecs = async () => {{}};
 await updateEpoch._applyMediaUpdate({{
   encoding: "H264",
@@ -461,10 +586,10 @@ await updateEpoch._applyMediaUpdate({{
   can_receive: false,
   can_send: false,
 }}, updateWs, "epoch");
-assert.equal(updateEpoch._lastRenderedAt, 0);
-assert.equal(updateEpoch._lastRenderedTimestamp, null);
-assert.equal(updateEpoch._lastDecodedAt, 0);
-assert.equal(updateEpoch._lastDecodedTimestamp, null);
+assert.equal(updateEpoch._receiver._lastRenderedAt, 0);
+assert.equal(updateEpoch._receiver._lastRenderedTimestamp, null);
+assert.equal(updateEpoch._receiver._lastDecodedAt, 0);
+assert.equal(updateEpoch._receiver._lastDecodedTimestamp, null);
 
 // A direct/transcode topology change must release the old server-side owner
 // and reconnect. Reconfiguring codecs on the same WebSocket would leave its
@@ -592,12 +717,12 @@ cameraRace._negotiated = {{ send: {{ codec: "vp8", encoding: "VP8" }} }};
 let cameraSetups = 0;
 let releaseCameraSetup;
 const cameraSetupGate = new Promise((resolve) => {{ releaseCameraSetup = resolve; }});
-cameraRace._replaceSender = () => {{
+cameraRace._sender._replaceSender = () => {{
   cameraSetups++;
   const setup = cameraSetupGate.then(() => {{
-    cameraRace._encoder = {{ state: "configured" }};
+    cameraRace._sender._encoder = {{ state: "configured" }};
   }});
-  cameraRace._senderSetupPromise = setup;
+  cameraRace._sender._senderSetupPromise = setup;
   return setup;
 }};
 const enableOne = cameraRace.setCameraEnabled(true);
@@ -617,23 +742,23 @@ const oldReader = {{
 }};
 const oldEncoder = {{ state: "configured", close() {{ this.state = "closed"; }} }};
 const oldTrack = {{ stopped: false, stop() {{ this.stopped = true; }} }};
-ownership._cameraReader = oldReader;
-ownership._encoder = oldEncoder;
-ownership._cameraStream = {{ getTracks() {{ return [oldTrack]; }} }};
-ownership._encodeTask = Promise.resolve();
-const oldCleanup = ownership._cleanupSender();
-assert.equal(ownership._cameraReader, null);
+ownership._sender._cameraReader = oldReader;
+ownership._sender._encoder = oldEncoder;
+ownership._sender._cameraStream = {{ getTracks() {{ return [oldTrack]; }} }};
+ownership._sender._encodeTask = Promise.resolve();
+const oldCleanup = ownership._sender._cleanupSender();
+assert.equal(ownership._sender._cameraReader, null);
 const newReader = {{ cancel() {{ throw new Error("must remain owned by B"); }} }};
 const newEncoder = {{ state: "configured", close() {{ throw new Error("must remain open"); }} }};
 const newStream = {{ getTracks() {{ return []; }} }};
-ownership._cameraReader = newReader;
-ownership._encoder = newEncoder;
-ownership._cameraStream = newStream;
+ownership._sender._cameraReader = newReader;
+ownership._sender._encoder = newEncoder;
+ownership._sender._cameraStream = newStream;
 releaseReaderCancel();
 await oldCleanup;
-assert.equal(ownership._cameraReader, newReader);
-assert.equal(ownership._encoder, newEncoder);
-assert.equal(ownership._cameraStream, newStream);
+assert.equal(ownership._sender._cameraReader, newReader);
+assert.equal(ownership._sender._encoder, newEncoder);
+assert.equal(ownership._sender._cameraStream, newStream);
 assert.equal(oldEncoder.state, "closed");
 assert.equal(oldTrack.stopped, true);
 
@@ -641,36 +766,36 @@ assert.equal(oldTrack.stopped, true);
 // call teardown forever. Published media ownership is removed synchronously
 // and the one-shot cleanup deadline releases the caller.
 const stuckCleanup = new Video();
-stuckCleanup._cameraReader = {{ cancel: () => new Promise(() => {{}}) }};
-stuckCleanup._encodeTask = new Promise(() => {{}});
-stuckCleanup._encoder = {{ state: "configured", close() {{ this.state = "closed"; }} }};
-stuckCleanup._cameraStream = {{ getTracks: () => [{{ stop() {{}} }}] }};
+stuckCleanup._sender._cameraReader = {{ cancel: () => new Promise(() => {{}}) }};
+stuckCleanup._sender._encodeTask = new Promise(() => {{}});
+stuckCleanup._sender._encoder = {{ state: "configured", close() {{ this.state = "closed"; }} }};
+stuckCleanup._sender._cameraStream = {{ getTracks: () => [{{ stop() {{}} }}] }};
 const stuckStarted = performance.now();
-await stuckCleanup._cleanupSender();
+await stuckCleanup._sender._cleanupSender();
 assert.ok(performance.now() - stuckStarted < 1000);
-assert.equal(stuckCleanup._cameraReader, null);
-assert.equal(stuckCleanup._encoder, null);
+assert.equal(stuckCleanup._sender._cameraReader, null);
+assert.equal(stuckCleanup._sender._encoder, null);
 
 // Unexpected camera EOF releases the published sender immediately instead
 // of leaving the card in a false video-transmitting state.
 const cameraEof = new Video();
 cameraEof._generation = 3;
-cameraEof._senderGeneration = 4;
+cameraEof._sender._senderGeneration = 4;
 cameraEof._cameraEnabled = true;
 cameraEof._cameraAllowed = true;
 cameraEof._canSend = true;
 const eofReader = {{ read: async () => ({{ done: true }}) }};
 const eofEncoder = {{ state: "configured", encodeQueueSize: 0, close() {{ this.state = "closed"; }} }};
 let eofTrackStopped = 0;
-cameraEof._cameraReader = eofReader;
-cameraEof._encoder = eofEncoder;
-cameraEof._cameraStream = {{ getTracks: () => [{{ stop() {{ eofTrackStopped++; }} }}] }};
-const eofTask = cameraEof._encodeCamera(15, eofReader, eofEncoder, 3, 4);
-cameraEof._encodeTask = eofTask;
+cameraEof._sender._cameraReader = eofReader;
+cameraEof._sender._encoder = eofEncoder;
+cameraEof._sender._cameraStream = {{ getTracks: () => [{{ stop() {{ eofTrackStopped++; }} }}] }};
+const eofTask = cameraEof._sender._encodeCamera(15, eofReader, eofEncoder, 3, 4);
+cameraEof._sender._encodeTask = eofTask;
 await eofTask;
-assert.equal(cameraEof._cameraReader, null);
-assert.equal(cameraEof._encoder, null);
-assert.equal(cameraEof._cameraStream, null);
+assert.equal(cameraEof._sender._cameraReader, null);
+assert.equal(cameraEof._sender._encoder, null);
+assert.equal(cameraEof._sender._cameraStream, null);
 assert.equal(cameraEof._canSend, false);
 assert.equal(eofEncoder.state, "closed");
 assert.equal(eofTrackStopped, 1);
@@ -686,20 +811,23 @@ h264Low._negotiated = {{
     fmtp: "profile-level-id=42800d;packetization-mode=1",
   }},
 }};
-const h264LowContract = h264Low._cameraCaptureContract();
+const h264LowContract = h264Low._sender._cameraCaptureContract();
 assert.equal(h264LowContract.maxFs, 396);
 assert.deepEqual(
   [h264LowContract.maxWidth, h264LowContract.maxHeight],
   [352, 288],
 );
-assert.equal(h264LowContract.maxFr, 20);
+// Level 1.3 admits 11880 macroblocks/s over this 396-MB picture.
+assert.equal(h264LowContract.maxFr, 30);
+h264Low._negotiated.send.max_framerate = 20;
+assert.equal(h264Low._sender._cameraCaptureContract().maxFr, 20);
 
 const h264OneB = new Video();
 h264OneB._encoding = "H264";
 h264OneB._negotiated = {{
   send: {{ codec: "avc1.42B00B", profile_level_id: "42b00b" }},
 }};
-const h264OneBContract = h264OneB._cameraCaptureContract();
+const h264OneBContract = h264OneB._sender._cameraCaptureContract();
 assert.equal(h264OneBContract.maxFs, 99);
 assert.deepEqual(
   [h264OneBContract.maxWidth, h264OneBContract.maxHeight],
@@ -712,7 +840,7 @@ h264Default._encoding = "H264";
 h264Default._negotiated = {{
   send: {{ codec: "avc1.42801F", profile_level_id: "42801f" }},
 }};
-const h264DefaultContract = h264Default._cameraCaptureContract();
+const h264DefaultContract = h264Default._sender._cameraCaptureContract();
 assert.deepEqual(
   [h264DefaultContract.idealWidth, h264DefaultContract.idealHeight],
   [640, 360],
@@ -727,7 +855,7 @@ vp8Limited._encoding = "VP8";
 vp8Limited._negotiated = {{
   send: {{ codec: "vp8", encoding: "VP8", fmtp: "max-fr=12;max-fs=1200" }},
 }};
-const vp8Contract = vp8Limited._cameraCaptureContract();
+const vp8Contract = vp8Limited._sender._cameraCaptureContract();
 assert.deepEqual(
   [vp8Contract.maxWidth, vp8Contract.maxHeight, vp8Contract.maxFr],
   [640, 360, 12],
@@ -746,7 +874,7 @@ jpegLimited._negotiated = {{
     encoding: "JPEG",
   }},
 }};
-const jpegContract = jpegLimited._cameraCaptureContract();
+const jpegContract = jpegLimited._sender._cameraCaptureContract();
 assert.equal(jpegContract.maxFr, 3);
 assert.deepEqual(
   [jpegContract.constraints.frameRate.ideal, jpegContract.constraints.frameRate.max],
@@ -784,21 +912,39 @@ class TestWorker {{
 }}
 context.Worker = TestWorker;
 const workerDecoder = new Video();
-workerDecoder._codecWorkerUrl = () => "/worker.js";
+workerDecoder._receiver._workerUrl = () => "/worker.js";
 workerDecoder._generation = 21;
-await workerDecoder._setupDecoder("avc1.42801F", 21);
-const decoderWorker = workerDecoder._decoderWorker;
-assert.equal(workerDecoder._decoder.worker, decoderWorker);
+await workerDecoder._receiver._setupDecoder("avc1.42801F", 21);
+const decoderWorker = workerDecoder._receiver._decoderWorker;
+assert.equal(workerDecoder._receiver._decoder.worker, decoderWorker);
 assert.equal(decoderWorker.options.type, "module");
-workerDecoder._dropUntilKeyFrame = false;
-const workerFrame = new ArrayBuffer(8);
+workerDecoder._receiver._dropUntilKeyFrame = false;
+// Complete red160x120 Annex B bootstrap from the real FFmpeg decoder fixture.
+const workerPayload = Uint8Array.from(Buffer.from("000000016742c01fd902847e5c0440000003004000000523c60c920000000168cb83cb200000000165888404bc4628000a8bc7000128d8e0002fad2727272727272727275d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d75d78", "hex"));
+const workerFrame = new ArrayBuffer(6 + workerPayload.length);
 new Uint8Array(workerFrame).set([1, 1]);
+new Uint8Array(workerFrame).set(workerPayload, 6);
 new DataView(workerFrame).setUint32(2, 9000, false);
-workerDecoder._decodeMessage(workerFrame);
+workerDecoder._receiver._decodeMessage(workerFrame);
 assert.equal(workerMessages.at(-1)[0].type, "decode");
 assert.equal(workerMessages.at(-1)[1][0], workerFrame);
-workerDecoder._cleanupReceiver();
+workerDecoder._receiver._decoder.decodeQueueSize = 7;
+workerDecoder._receiver._handleDecoderWorkerMessage(decoderWorker, 21, {{
+  type: "decoder_error", generation: 21, error: "Decoding error.",
+}});
+assert.equal(workerDecoder._receiver._decoder.decodeQueueSize, 0);
+assert.equal(workerDecoder._receiver._dropUntilKeyFrame, true);
+const currentErrors = workerDecoder.stats.decode_errors;
+workerDecoder._receiver._handleDecoderWorkerMessage(decoderWorker, 20, {{
+  type: "decoder_error", generation: 20,
+}});
+assert.equal(workerDecoder.stats.decode_errors, currentErrors);
+workerDecoder._receiver._cleanupReceiver();
 assert.equal(decoderWorker.terminated, true);
+workerDecoder._receiver._handleDecoderWorkerMessage(decoderWorker, 21, {{
+  type: "decoder_error", generation: 21,
+}});
+assert.equal(workerDecoder.stats.decode_errors, currentErrors);
 
 // Rendering is demand-driven by decoded frames and coalesces a burst to the
 // newest frame. No timer wakes up merely to ask whether a frame exists.
@@ -814,12 +960,12 @@ assert.equal(rendered.visible, false);
 let draws = 0;
 let firstClosed = 0;
 let secondClosed = 0;
-rendered._canvas = {{ getContext: () => ({{ drawImage() {{ draws++; }} }}) }};
-rendered._queueDecodedFrame({{
+rendered._receiver._canvas = {{ getContext: () => ({{ drawImage() {{ draws++; }} }}) }};
+rendered._receiver._queueDecodedFrame({{
   timestamp: 1, displayWidth: 1, displayHeight: 1,
   close() {{ firstClosed++; }},
 }});
-rendered._queueDecodedFrame({{
+rendered._receiver._queueDecodedFrame({{
   timestamp: 2, displayWidth: 1, displayHeight: 1,
   close() {{ secondClosed++; }},
 }});
@@ -831,11 +977,11 @@ assert.equal(secondClosed, 1);
 assert.equal(rendered._stats.rendered, 1);
 assert.equal(rendered._stats.dropped_render_coalesce, 1);
 assert.equal(rendered.visible, true);
-rendered._cleanupReceiver();
+rendered._receiver._cleanupReceiver();
 assert.equal(rendered.visible, false);
 rendered._canReceive = true;
 assert.equal(rendered.visible, false);
-rendered._queueDecodedFrame({{
+rendered._receiver._queueDecodedFrame({{
   timestamp: 3, displayWidth: 1, displayHeight: 1, close() {{}},
 }});
 renderCallback();
@@ -844,12 +990,12 @@ assert.equal(rendered._stats.rendered, 2);
 // A newly mounted card has an empty canvas even within the same call.
 rendered.setCanvas({{ getContext: () => ({{ drawImage() {{ draws++; }} }}) }});
 assert.equal(rendered.visible, false);
-rendered._queueDecodedFrame({{
+rendered._receiver._queueDecodedFrame({{
   timestamp: 4, displayWidth: 1, displayHeight: 1, close() {{}},
 }});
 renderCallback();
 assert.equal(rendered.visible, true);
-rendered.setCanvas(rendered._canvas);
+rendered.setCanvas(rendered._receiver._canvas);
 assert.equal(rendered.visible, true);
 
 
@@ -863,9 +1009,9 @@ await decoderOwner._setupCodecs({{
   can_send: false,
   receive: {{ codec: "avc1.42E01F", encoding: "H264" }},
 }}, 11);
-const decoderA = decoderOwner._decoder;
+const decoderA = decoderOwner._receiver._decoder;
 decoderOwner._generation = 12;
-decoderOwner._decoder = {{ state: "configured" }};
+decoderOwner._receiver._decoder = {{ state: "configured" }};
 let staleFrameClosed = false;
 decoderA.init.output({{ close() {{ staleFrameClosed = true; }} }});
 decoderA.init.error();
@@ -898,8 +1044,6 @@ import fs from "fs";
 import vm from "vm";
 import assert from "assert/strict";
 
-const source = fs.readFileSync({json.dumps(str(VIDEO_ENGINE))}, "utf8");
-const modelSource = fs.readFileSync({json.dumps(str(VIDEO_MODEL))}, "utf8");
 const context = vm.createContext({{
   EventTarget,
   performance,
@@ -913,23 +1057,12 @@ const context = vm.createContext({{
   WebSocket: {{ OPEN: 1, CONNECTING: 0 }},
   EncodedVideoChunk: class EncodedVideoChunk {{ constructor(init) {{ Object.assign(this, init); }} }},
 }});
-const modelModule = new vm.SourceTextModule(modelSource, {{ context }});
-await modelModule.link(() => {{ throw new Error("video model has no imports"); }});
-await modelModule.evaluate();
-const module = new vm.SourceTextModule(source, {{
-  context,
-  initializeImportMeta(meta) {{
-    meta.url = "https://ha.example/voip-stack-video.js?v=runtime-contract";
-  }},
-  importModuleDynamically: async (specifier) => {{
-    assert.equal(specifier, "./voip-stack-video-model.js?v=runtime-contract");
-    return modelModule;
-  }},
-}});
-await module.link((specifier) => {{
-  throw new Error(`unexpected static import: ${{specifier}}`);
-}});
-await module.evaluate();
+const {{ createFrontendLoader }} = await import({json.dumps(str(MODULE_LOADER))});
+const frontend = createFrontendLoader({json.dumps(str(VIDEO_ENGINE.parent))}, context,
+  "https://ha.example/voip-stack-video.js?v=runtime-contract");
+const module = await frontend.load("voip-stack-video.js");
+const modelModule = await frontend.load("voip-stack-video-model.js");
+const codecSupport = (await frontend.load("voip-stack-video-codecs.js")).namespace;
 const Video = module.namespace.VoipStackVideo;
 
 const asymmetric = {{
@@ -986,7 +1119,7 @@ assert.deepEqual(
 // independently uses the decoder clock.
 const wire = [];
 media._ws = {{ readyState: 1, bufferedAmount: 0, send(value) {{ wire.push(value); }} }};
-media._sendEncodedChunk({{
+media._sender._sendEncodedChunk({{
   type: "key",
   byteLength: 2,
   timestamp: 1000000,
@@ -994,13 +1127,13 @@ media._sendEncodedChunk({{
 }});
 assert.equal(new DataView(wire.at(-1).buffer).getUint32(2, false), 45000);
 assert.deepEqual(
-  [0, 9000].map((value) => media._unwrapRtpTimestamp(value)),
+  [0, 9000].map((value) => media._receiver._unwrapRtpTimestamp(value)),
   [0, 100000],
 );
 
 // H.264 level asymmetry is directional: camera constraints follow TX level
 // 1.3 even though the decoder may accept High Profile Level 3.1.
-const capture = media._cameraCaptureContract();
+const capture = media._sender._cameraCaptureContract();
 assert.equal(capture.maxFs, 396);
 assert.deepEqual([capture.maxWidth, capture.maxHeight], [352, 288]);
 
@@ -1022,9 +1155,9 @@ codecs._cameraEnabled = true;
 codecs._negotiated = asymmetric;
 codecs._updateMediaSummary(asymmetric);
 const senderCodecs = [];
-codecs._ensureSender = async (codec) => {{
+codecs._sender._ensureSender = async (codec) => {{
   senderCodecs.push(codec);
-  codecs._encoder = {{ state: "configured" }};
+  codecs._sender._encoder = {{ state: "configured" }};
 }};
 await codecs._setupCodecs(asymmetric, 7);
 await Promise.resolve();
@@ -1043,8 +1176,8 @@ splitEncoding._negotiated = {{
   receive: {{ codec: "jpeg", encoding: "JPEG", clock_rate: 90000, payload_type: 26 }},
 }};
 let jpegCalls = 0;
-splitEncoding._decodeJpegMessage = () => {{ jpegCalls++; }};
-splitEncoding._decodeMessage(new ArrayBuffer(8));
+splitEncoding._receiver._decodeJpegMessage = () => {{ jpegCalls++; }};
+splitEncoding._receiver._decodeMessage(new ArrayBuffer(8));
 assert.equal(jpegCalls, 1);
 assert.equal(splitEncoding._mediaContract("send").encoding, "VP8");
 
@@ -1054,8 +1187,8 @@ const updates = new Video();
 const updateWs = {{ readyState: 1 }};
 updates._ws = updateWs;
 updates._callId = "hold-resume";
-updates._cleanupSender = async function() {{ this._canSend = false; }};
-updates._cleanupReceiver = function() {{ this._canReceive = false; }};
+updates._sender._cleanupSender = async function() {{ this._canSend = false; }};
+updates._receiver._cleanupReceiver = function() {{ this._canReceive = false; }};
 const applied = [];
 updates._setupCodecs = async function(payload) {{
   applied.push({{
@@ -1107,8 +1240,6 @@ import fs from "fs";
 import vm from "vm";
 import assert from "assert/strict";
 
-const source = fs.readFileSync({json.dumps(str(VIDEO_ENGINE))}, "utf8");
-const modelSource = fs.readFileSync({json.dumps(str(VIDEO_MODEL))}, "utf8");
 const context = vm.createContext({{
   EventTarget,
   performance,
@@ -1123,23 +1254,12 @@ const context = vm.createContext({{
   WebSocket: {{ OPEN: 1, CONNECTING: 0 }},
   EncodedVideoChunk: class EncodedVideoChunk {{ constructor(init) {{ Object.assign(this, init); }} }},
 }});
-const modelModule = new vm.SourceTextModule(modelSource, {{ context }});
-await modelModule.link(() => {{ throw new Error("video model has no imports"); }});
-await modelModule.evaluate();
-const module = new vm.SourceTextModule(source, {{
-  context,
-  initializeImportMeta(meta) {{
-    meta.url = "https://ha.example/voip-stack-video.js?v=runtime-contract";
-  }},
-  importModuleDynamically: async (specifier) => {{
-    assert.equal(specifier, "./voip-stack-video-model.js?v=runtime-contract");
-    return modelModule;
-  }},
-}});
-await module.link((specifier) => {{
-  throw new Error(`unexpected static import: ${{specifier}}`);
-}});
-await module.evaluate();
+const {{ createFrontendLoader }} = await import({json.dumps(str(MODULE_LOADER))});
+const frontend = createFrontendLoader({json.dumps(str(VIDEO_ENGINE.parent))}, context,
+  "https://ha.example/voip-stack-video.js?v=runtime-contract");
+const module = await frontend.load("voip-stack-video.js");
+const modelModule = await frontend.load("voip-stack-video-model.js");
+const codecSupport = (await frontend.load("voip-stack-video-codecs.js")).namespace;
 const Video = module.namespace.VoipStackVideo;
 
 class ControlledReader {{
@@ -1207,7 +1327,7 @@ class JpegWorker {{
 context.Worker = JpegWorker;
 
 const sender = new Video();
-sender._codecWorkerUrl = () => "/voip-stack-video-worker.js";
+sender._sender._workerUrl = () => "/voip-stack-video-worker.js";
 sender._generation = 3;
 sender._cameraAllowed = true;
 sender._cameraEnabled = true;
@@ -1227,11 +1347,11 @@ sender._ws = {{
   bufferedAmount: 0,
   send(value) {{ wire.push(value); }},
 }};
-await sender._replaceSender("jpeg", 3, "", false);
-const senderGeneration = sender._senderGeneration;
+await sender._sender._replaceSender("jpeg", 3, "", false);
+const senderGeneration = sender._sender._senderGeneration;
 assert.equal(workers.length, 1);
-assert.equal(sender._encoder.kind, "jpeg");
-assert.equal(sender._encoder.state, "configured");
+assert.equal(sender._sender._encoder.kind, "jpeg");
+assert.equal(sender._sender._encoder.state, "configured");
 assert.equal(workers[0].options.type, "module");
 assert.equal(workers[0].messages[0][0].type, "configure_jpeg_encoder");
 assert.equal(typeof context.VideoEncoder, "undefined");
@@ -1257,7 +1377,7 @@ await new Promise((resolve) => setImmediate(resolve));
 reader.push(latest);
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(middle.closed, 1);
-assert.equal(sender._jpegQueuedFrame, latest);
+assert.equal(sender._sender._jpegQueuedFrame, latest);
 assert.equal(
   workers[0].messages.filter(([message]) => message.type === "encode_jpeg").length,
   1,
@@ -1285,9 +1405,9 @@ assert.equal(sent[1], 1);
 assert.equal(new DataView(sent.buffer).getUint32(2, false), 90000);
 assert.deepEqual([...sent.slice(6)], [0xff, 0xd8, 0xff, 0xd9]);
 
-const cleanup = sender._cleanupSender();
-assert.equal(sender._encoder, null);
-assert.equal(sender._jpegEncoderWorker, null);
+const cleanup = sender._sender._cleanupSender();
+assert.equal(sender._sender._encoder, null);
+assert.equal(sender._sender._jpegEncoderWorker, null);
 assert.equal(workers[0].terminated, true);
 assert.equal(track.stopped, true);
 await cleanup;
@@ -1302,6 +1422,168 @@ workers[0].onmessage({{
   }},
 }});
 assert.equal(wire.length, sentBeforeStaleCallback);
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--no-warnings",
+            "--experimental-vm-modules",
+            "--input-type=module",
+            "-e",
+            script,
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_hardware_camera_encoder_over_bitrate_falls_back_to_software() -> None:
+    script = f"""
+import fs from "fs";
+import vm from "vm";
+import assert from "assert/strict";
+
+const warnings = [];
+const context = vm.createContext({{
+  EventTarget,
+  performance,
+  console: {{ ...console, warn: (message) => warnings.push(String(message)) }},
+  Blob,
+  URL,
+  setTimeout,
+  clearTimeout,
+  CustomEvent: class CustomEvent extends Event {{
+    constructor(type, init) {{ super(type); this.detail = init?.detail; }}
+  }},
+  WebSocket: {{ OPEN: 1, CONNECTING: 0 }},
+}});
+const {{ createFrontendLoader }} = await import({json.dumps(str(MODULE_LOADER))});
+const frontend = createFrontendLoader({json.dumps(str(VIDEO_ENGINE.parent))}, context,
+  "https://ha.example/voip-stack-video.js?v=runtime-contract");
+const module = await frontend.load("voip-stack-video.js");
+const modelModule = await frontend.load("voip-stack-video-model.js");
+const codecSupport = (await frontend.load("voip-stack-video-codecs.js")).namespace;
+const Video = module.namespace.VoipStackVideo;
+
+const track = {{
+  getSettings() {{ return {{ width: 640, height: 360, frameRate: 15 }}; }},
+  stop() {{}},
+}};
+context.navigator = {{
+  mediaDevices: {{
+    async getUserMedia() {{
+      return {{ getVideoTracks: () => [track], getTracks: () => [track] }};
+    }},
+  }},
+}};
+context.MediaStreamTrackProcessor = class {{
+  constructor() {{
+    // The camera never delivers a frame; the test drives encoder output.
+    this.readable = {{ getReader: () => ({{
+      read: () => new Promise(() => {{}}),
+      cancel: async () => {{}},
+    }}) }};
+  }}
+}};
+const encoders = [];
+let softwareSupported = true;
+context.VideoEncoder = class {{
+  static async isConfigSupported(config) {{
+    const supported = config.hardwareAcceleration !== "prefer-software" || softwareSupported;
+    return {{ supported, config }};
+  }}
+  constructor(init) {{
+    this.init = init;
+    this.state = "unconfigured";
+    this.encodeQueueSize = 0;
+    this.configs = [];
+    encoders.push(this);
+  }}
+  configure(config) {{ this.configs.push(config); this.state = "configured"; }}
+  close() {{ this.state = "closed"; }}
+}};
+
+async function startSender() {{
+  const sender = new Video();
+  sender._generation = 3;
+  sender._cameraAllowed = true;
+  sender._cameraEnabled = true;
+  sender._negotiated = {{
+    can_send: true,
+    can_receive: false,
+    send: {{ codec: "vp8", encoding: "VP8", clock_rate: 90000, payload_type: 104 }},
+  }};
+  sender._ws = {{ readyState: 1, bufferedAmount: 0, send() {{}} }};
+  await sender._sender._replaceSender("vp8", 3, "", false);
+  return [sender, encoders.at(-1)];
+}}
+// Emit 15 fps output for a little over 2 s, with frames of laterBytes after
+// the first second, and return how many chunks went out before the encoder
+// was flagged.
+function emit(encoder, bytes, laterBytes = bytes) {{
+  const warned = warnings.length;
+  let flaggedAfter = null;
+  for (let i = 0; i <= 31; i++) {{
+    encoder.init.output({{
+      type: i === 0 ? "key" : "delta",
+      byteLength: i > 15 ? laterBytes : bytes,
+      timestamp: Math.round(i * 1000000 / 15),
+      copyTo(target) {{ target.fill(0); }},
+    }});
+    if (flaggedAfter === null && warnings.length > warned) flaggedAfter = i + 1;
+  }}
+  return flaggedAfter;
+}}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// A hardware encoder at ~16 Mbit/s against a 600 kbit/s target must be
+// switched to software and emit a key frame next. Its first two 135 KB delta
+// frames exceed the 150 KB allowed in the first half second, so it is caught
+// on the third chunk.
+const [overshooting, hardware] = await startSender();
+assert.equal(hardware.configs[0].hardwareAcceleration, "prefer-hardware");
+overshooting._sender._forceCameraKeyFrame = false;
+assert.equal(emit(hardware, 135000), 3);
+await settle();
+assert.equal(hardware.configs.length, 2);
+assert.equal(hardware.configs[1].hardwareAcceleration, "prefer-software");
+assert.equal(hardware.configs[1].bitrate, 600000);
+assert.equal(overshooting._sender._forceCameraKeyFrame, true);
+assert.match(warnings.at(-1), /switching to software encoding/);
+emit(hardware, 135000);
+await settle();
+assert.equal(hardware.configs.length, 2);
+
+// An encoder that starts on target and overshoots later is caught once its
+// total passes 4 times the target over the time elapsed: 60 KB delta frames
+// from 1 s take it past that at 1.4 s, on the 22nd chunk.
+const [, late] = await startSender();
+assert.equal(emit(late, 5000, 60000), 22);
+await settle();
+assert.equal(late.configs.length, 2);
+
+// An encoder moderately over its target, here by 25%, is left alone,
+// including a large first key frame.
+const [, nearTarget] = await startSender();
+nearTarget.init.output({{
+  type: "key", byteLength: 60000, timestamp: 0, copyTo(target) {{ target.fill(0); }},
+}});
+assert.equal(emit(nearTarget, 6250), null);
+await settle();
+assert.equal(nearTarget.configs.length, 1);
+
+// Without a software encoder, keep the hardware one rather than lose video.
+softwareSupported = false;
+const [, noSoftware] = await startSender();
+emit(noSoftware, 135000);
+await settle();
+assert.equal(noSoftware.configs.length, 1);
+assert.equal(noSoftware.state, "configured");
 """
     completed = subprocess.run(
         [
@@ -1552,5 +1834,162 @@ assert.equal(posted.at(-1)[0].timestamp, 11);
         capture_output=True,
         text=True,
         timeout=10,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_camera_sender_falls_back_to_video_element_without_track_processor() -> None:
+    """Safari/WebKit and Firefox lack MediaStreamTrackProcessor."""
+    script = f"""
+import fs from "fs";
+import vm from "vm";
+import assert from "assert/strict";
+
+
+async function load(context) {{
+  const {{ createFrontendLoader }} = await import({json.dumps(str(MODULE_LOADER))});
+  const frontend = createFrontendLoader({json.dumps(str(VIDEO_ENGINE.parent))}, context,
+    "https://ha.example/voip-stack-video.js?v=x");
+  return (await frontend.load("voip-stack-video.js")).namespace.VoipStackVideo;
+}}
+
+for (const useRvfc of [true, false]) {{
+  const videos = [];
+  class FakeVideo {{
+    constructor() {{
+      this.style = {{}};
+      this.attrs = {{}};
+      this.readyState = 4;
+      this.videoWidth = 360; // upright portrait, as WebKit reports on iPhone
+      this.videoHeight = 640;
+      this.currentTime = 0;
+      this.paused = true;
+      this.removed = false;
+      this.rvfc = null;
+      videos.push(this);
+      if (useRvfc) {{
+        this.requestVideoFrameCallback = (cb) => {{ this.rvfc = cb; return 1; }};
+        this.cancelVideoFrameCallback = () => {{ this.rvfc = null; }};
+      }}
+    }}
+    setAttribute(k, v) {{ this.attrs[k] = v; }}
+    async play() {{ this.paused = false; }}
+    pause() {{ this.paused = true; }}
+    remove() {{ this.removed = true; }}
+  }}
+  const track = Object.assign(new EventTarget(), {{
+    readyState: "live",
+    stopped: false,
+    getSettings() {{ return {{ width: 640, height: 360, frameRate: 15 }}; }},
+    stop() {{ this.stopped = true; this.readyState = "ended"; }},
+  }});
+  const frames = [];
+  class FakeCanvas {{
+    constructor() {{
+      this.width = 0;
+      this.height = 0;
+      this.drawn = [];
+    }}
+    getContext() {{
+      return {{ fillRect() {{}}, drawImage: (...args) => {{ this.drawn = [args]; }} }};
+    }}
+  }}
+  class FakeVideoFrame {{
+    constructor(src, init) {{
+      assert.ok(src instanceof FakeCanvas, "frames must come from the orientation-correct canvas");
+      assert.equal(src.drawn.length, 1);
+      this.width = src.width;
+      this.height = src.height;
+      this.timestamp = init.timestamp;
+      this.closed = 0;
+      frames.push(this);
+    }}
+    close() {{ this.closed++; }}
+  }}
+  const body = {{ children: [], appendChild(el) {{ this.children.push(el); }} }};
+  const context = vm.createContext({{
+    EventTarget, performance, console, Blob, URL, setTimeout, clearTimeout,
+    setInterval, clearInterval,
+    CustomEvent: class CustomEvent extends Event {{
+      constructor(type, init) {{ super(type); this.detail = init?.detail; }}
+    }},
+    WebSocket: {{ OPEN: 1, CONNECTING: 0 }},
+    EncodedVideoChunk: class {{ constructor(init) {{ Object.assign(this, init); }} }},
+    document: {{
+      createElement: (tag) => {{
+        if (tag === "canvas") return new FakeCanvas();
+        assert.equal(tag, "video");
+        return new FakeVideo();
+      }},
+      body,
+    }},
+    VideoFrame: FakeVideoFrame,
+    navigator: {{ mediaDevices: {{ async getUserMedia() {{
+      return {{ getVideoTracks: () => [track], getTracks: () => [track] }};
+    }} }} }},
+  }});
+  assert.equal(typeof context.MediaStreamTrackProcessor, "undefined");
+  context.Worker = class {{
+    constructor() {{ this.messages = []; workers.push(this); }}
+    postMessage(message, transfer = []) {{
+      this.messages.push([message, transfer]);
+      if (message.type === "configure_jpeg_encoder") {{
+        queueMicrotask(() => this.onmessage({{
+          data: {{ type: "reply", requestId: message.requestId, ok: true }},
+        }}));
+      }}
+    }}
+    terminate() {{}}
+  }};
+  const workers = [];
+  const Video = await load(context);
+  const sender = new Video();
+  sender._sender._workerUrl = () => "/w.js";
+  sender._generation = 3;
+  sender._cameraAllowed = true;
+  sender._cameraEnabled = true;
+  sender._negotiated = {{
+    can_send: true, can_receive: false,
+    send: {{ codec: "jpeg", encoding: "JPEG", clock_rate: 90000, payload_type: 26 }},
+  }};
+  sender._ws = {{ readyState: 1, bufferedAmount: 0, send() {{}} }};
+  await sender._sender._replaceSender("jpeg", 3, "", false);
+  assert.ok(sender._sender._cameraReader, "fallback reader installed");
+  assert.equal(videos.length, 1);
+  assert.equal(videos[0].attrs.playsinline, "");
+  assert.equal(videos[0].muted, true);
+  assert.equal(body.children[0], videos[0]);
+
+  // Drive a frame into the encoder.
+  if (useRvfc) {{
+    await new Promise((r) => setImmediate(r));
+    videos[0].currentTime = 0.1;
+    videos[0].rvfc(0, {{ mediaTime: 0.1 }});
+  }} else {{
+    videos[0].currentTime = 0.1;
+  }}
+  for (let i = 0; i < 40 && !workers[0].messages.some(([m]) => m.type === "encode_jpeg"); i++) {{
+    await new Promise((r) => setTimeout(r, 25));
+  }}
+  assert.ok(workers[0].messages.some(([m]) => m.type === "encode_jpeg"), `frame reached encoder (rvfc=${{useRvfc}})`);
+  assert.equal(frames[0].timestamp, 100000);
+  // Track settings were landscape 640x360 but the upright video is portrait:
+  // the frame must keep the upright orientation instead of being rotated.
+  assert.equal(frames[0].width, 360);
+  assert.equal(frames[0].height, 640);
+  const configure = workers[0].messages.find(([m]) => m.type === "configure_jpeg_encoder")[0];
+  assert.equal(configure.width, 360, "encoder must be configured with the upright size");
+  assert.equal(configure.height, 640);
+
+  await sender._sender._cleanupSender();
+  assert.equal(track.stopped, true);
+  assert.equal(videos[0].removed, true);
+  assert.equal(videos[0].srcObject, null);
+}}
+"""
+    completed = subprocess.run(
+        ["node", "--no-warnings", "--experimental-vm-modules", "--input-type=module", "-e", script],
+        cwd=ROOT, check=False, capture_output=True, text=True, timeout=20,
     )
     assert completed.returncode == 0, completed.stderr or completed.stdout

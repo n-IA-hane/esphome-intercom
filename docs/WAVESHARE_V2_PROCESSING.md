@@ -5,7 +5,8 @@ For other boards and microphone wiring, see Audio Stack's
 
 Use the [unified FULL YAML](../yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml)
 for the V2 board (SKU 30684). V1 and the headless Waveshare S3 Audio are different
-hardware profiles. ESPHome 2026.10.0 or newer is required.
+hardware profiles. Maintained recipes use ESPHome 2026.11.1; the
+2026-10-22 measurements below retain their original builder and firmware.
 
 The V2 FULL profile is supported, including standalone AEC/downmix and
 dual-microphone AFE choices. Use the unified entrypoint for new installations;
@@ -41,7 +42,7 @@ SR HIGH and **SR LOW** (`sr_low_cost`). The separate VoIP-only presets retain
 FD choices. The historical FD measurements below describe their identified
 firmware, not the current FULL default.
 
-SIP may use UDP or TCP; RTP audio remains UDP. The existing `transport.yaml`
+SIP may use UDP or TCP; RTP audio remains UDP. The shared [`packages/voip/transport.yaml`](../packages/voip/transport.yaml)
 sets this scalar directly, without separate duplicate transport packages.
 Older `full-aec.yaml` and `full-afe.yaml` entrypoints remain compatible aliases.
 
@@ -50,6 +51,12 @@ The processor receives its normal one/two-channel input, independently of
 whether the microphones came from TDM or conventional I2S Left/Right slots.
 See the [general microphone-delivery guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md)
 for codec-free wiring and actual channel-count limitations.
+
+FULL display profiles also include a separate JPEG receive
+path with VoIP. It does not create a camera or an H.264 decoder on this S3 board.
+See [S3 receive display](SIP_VIDEO.md#esp32-s3-receive-display) and
+[preview sources](DEPLOYMENT_GUIDE.md#development-preview-firmware). Negotiated
+video pauses the wake-word recognizer without changing its saved enable choice.
 
 ## One physical calibration for this board
 

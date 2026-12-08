@@ -4,6 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
+
+from .permanent_media_support import make_memory_relay, close_relay, MemoryDatagramTransport
+from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from unittest import mock
 
 from .voip_phase1_support import (
@@ -16,7 +20,17 @@ from .voip_phase1_support import (
 )
 
 
-class RtpProfileTest(unittest.TestCase):
+class PermanentRelayFixture:
+    def make_relay(self, *args, **kwargs):
+        relay = make_memory_relay(*args, **kwargs)
+        if isinstance(self, unittest.IsolatedAsyncioTestCase):
+            self.addAsyncCleanup(close_relay, relay)
+        else:
+            self.addCleanup(lambda: asyncio.run(close_relay(relay)))
+        return relay
+
+
+class RtpProfileTest(PermanentRelayFixture, unittest.TestCase):
     def test_rtp_packet_round_trip(self) -> None:
         packet = rtp.RtpPacket(
             payload_type=96,
@@ -49,7 +63,7 @@ class RtpProfileTest(unittest.TestCase):
     def test_audio_receive_payload_limit_accepts_boundary_and_rejects_oversized(
         self,
     ) -> None:
-        fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+        fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)
         limit = rtp.audio_payload_size_limit(fmt)
 
         self.assertEqual(limit, 160)
@@ -58,8 +72,8 @@ class RtpProfileTest(unittest.TestCase):
             rtp.validate_audio_payload_size(b"x" * (limit + 1), fmt)
 
     def test_opus_receive_payload_limit_is_ptime_aware_and_hard_capped(self) -> None:
-        opus_20_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 20)
-        opus_120_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 120)
+        opus_20_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 20, max_frame_ms=20)
+        opus_120_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 120, max_frame_ms=120)
 
         self.assertEqual(rtp.audio_payload_size_limit(opus_20_ms), 8 * 1277)
         self.assertEqual(
@@ -68,12 +82,12 @@ class RtpProfileTest(unittest.TestCase):
         )
 
     def test_g722_receive_limit_uses_the_rtp_octet_clock(self) -> None:
-        fmt = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20)
+        fmt = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20, max_frame_ms=20)
 
         self.assertEqual(rtp.audio_payload_size_limit(fmt), 160)
 
     def test_dahua_pcm_receive_limit_accepts_exact_twenty_ms_frame(self) -> None:
-        fmt = sdp.RtpPcmFormat(97, "PCM", 16000, 1, 20)
+        fmt = sdp.RtpPcmFormat(97, "PCM", 16000, 1, 20, max_frame_ms=20)
 
         self.assertEqual(rtp.audio_payload_size_limit(fmt), 640)
         rtp.validate_audio_payload_size(bytes(640), fmt)
@@ -126,8 +140,10 @@ class RtpProfileTest(unittest.TestCase):
             dtmf.build_telephone_event_payload("1", duration=0)
 
     def test_relay_follows_same_ssrc_nat_port_rebind(self) -> None:
-        class FakeTransport:
+        class FakeTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -136,27 +152,29 @@ class RtpProfileTest(unittest.TestCase):
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 16)
         left = sip_rtp_bridge.RtpPeer("192.0.2.10", 40000, 96, fmt)
         right = sip_rtp_bridge.RtpPeer("192.0.2.20", 41000, 96, fmt)
-        relay = sip_rtp_bridge.SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
+        relay = self.make_relay(left=left, right=right, left_port=42000, right_port=42002)
         output = FakeTransport()
-        relay.right_transport = output  # type: ignore[assignment]
+        relay.right_media.stream.rtp_transport = output  # type: ignore[assignment]
 
-        def packet(ssrc: int) -> bytes:
+        def packet(ssrc: int, sequence: int) -> bytes:
             return rtp.build_packet(
                 rtp.RtpPacket(
                     payload_type=96,
-                    sequence=1,
-                    timestamp=1,
+                    sequence=sequence,
+                    timestamp=sequence * fmt.nominal_frame_bytes // 2,
                     ssrc=ssrc,
                     payload=b"\0" * fmt.nominal_frame_bytes,
                 )
             )
 
-        relay.handle_packet("left", packet(0x1234), (left.host, 45000))
-        self.assertEqual(left.port, 45000)
-        relay.handle_packet("left", packet(0x1234), (left.host, 45002))
-        self.assertEqual(left.port, 45002)
-        relay.handle_packet("left", packet(0x9999), (left.host, 45004))
-        self.assertEqual(left.port, 45002)
+        relay.left_media.stream.receive(packet(0x1234, 1), (left.host, 45000))
+        self.assertEqual(relay.left.port, 45000)
+        relay.left_media.stream.receive(packet(0x1234, 2), (left.host, 45002))
+        self.assertEqual(relay.left.port, 45002)
+        relay.left_media.stream.receive(packet(0x1234, 2), (left.host, 45004))
+        self.assertEqual(relay.left.port, 45002)
+        relay.left_media.stream.receive(packet(0x9999, 3), (left.host, 45006))
+        self.assertEqual(relay.left.port, 45002)
         self.assertEqual(len(output.sent), 2)
 
     def test_debug_snapshot_reports_only_required_audio_transcoding(self) -> None:
@@ -178,16 +196,10 @@ class RtpProfileTest(unittest.TestCase):
             rtp_format=pcm,
             send_rtp_format=pcm,
         )
-        with (
-            mock.patch.object(sip_rtp_bridge, "RtpPayloadEncoder", return_value=object()),
-        ):
-            relay = sip_rtp_bridge.SipRtpRelay(
-                left=left,
-                right=right,
-                left_port=42000,
-                right_port=42002,
-                debug=True,
-            )
+        relay = self.make_relay(left=left, right=right, debug=True)
+        encoders = [relay.left_encoder, relay.right_encoder]
+        for encoder in encoders:
+            encoder.close = mock.Mock(wraps=encoder.close)
         self.assertEqual(
             relay.snapshot()["audio_transcoding"],
             [
@@ -195,15 +207,26 @@ class RtpProfileTest(unittest.TestCase):
                 "right_to_left: L16/16000/1/20 -> OPUS/48000/2/20",
             ],
         )
+        for encoder in encoders:
+            encoder.close.assert_not_called()
+        asyncio.run(relay.stop())
+        for encoder in encoders:
+            encoder.close.assert_not_called()
+        asyncio.run(close_relay(relay))
+        for encoder in encoders:
+            encoder.close.assert_called_once_with()
 
-        compatible = sip_rtp_bridge.SipRtpRelay(
+        compatible = self.make_relay(
             left=left, right=left, left_port=42004, right_port=42006, debug=True
         )
         self.assertNotIn("audio_transcoding", compatible.snapshot())
+        asyncio.run(compatible.stop())
 
     def test_compatible_opus_relay_preserves_payload_and_rewrites_header(self) -> None:
-        class FakeTransport:
+        class FakeTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -227,7 +250,7 @@ class RtpProfileTest(unittest.TestCase):
             rtp_format=right_format,
             send_rtp_format=right_format,
         )
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
@@ -235,7 +258,7 @@ class RtpProfileTest(unittest.TestCase):
             debug=True,
         )
         output = FakeTransport()
-        relay.right_transport = output  # type: ignore[assignment]
+        relay.right_media.stream.rtp_transport = output  # type: ignore[assignment]
         source_payload = b"\xf8\xff\xfe"
         source = rtp.RtpPacket(
             payload_type=106,
@@ -246,9 +269,7 @@ class RtpProfileTest(unittest.TestCase):
             payload=source_payload,
         )
 
-        relay.handle_packet(
-            "left",
-            rtp.build_packet(source),
+        relay.left_media.stream.receive(rtp.build_packet(source),
             (left.host, left.port),
         )
 
@@ -265,8 +286,10 @@ class RtpProfileTest(unittest.TestCase):
         )
 
     def test_relay_accepts_authenticated_signaling_host_for_nat_media(self) -> None:
-        class FakeTransport:
+        class FakeTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -281,7 +304,7 @@ class RtpProfileTest(unittest.TestCase):
             signaling_host="198.51.100.20",
         )
         right = sip_rtp_bridge.RtpPeer("192.0.2.20", 41000, 96, fmt)
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
@@ -289,8 +312,8 @@ class RtpProfileTest(unittest.TestCase):
         )
         output = FakeTransport()
         return_output = FakeTransport()
-        relay.right_transport = output  # type: ignore[assignment]
-        relay.left_transport = return_output  # type: ignore[assignment]
+        relay.right_media.stream.rtp_transport = output  # type: ignore[assignment]
+        relay.left_media.stream.rtp_transport = return_output  # type: ignore[assignment]
         packet = rtp.build_packet(
             rtp.RtpPacket(
                 payload_type=96,
@@ -301,19 +324,21 @@ class RtpProfileTest(unittest.TestCase):
             )
         )
 
-        relay.handle_packet("left", packet, ("198.51.100.20", 45000))
-        relay.handle_packet("left", packet, ("203.0.113.20", 45000))
-        relay.handle_packet("right", packet, (right.host, right.port))
+        relay.left_media.stream.receive(packet, ("198.51.100.20", 45000))
+        relay.left_media.stream.receive(packet, ("203.0.113.20", 45000))
+        relay.right_media.stream.receive(packet, (right.host, right.port))
 
-        self.assertEqual(left.host, "198.51.100.20")
-        self.assertEqual(left.port, 45000)
+        self.assertEqual(relay.left.host, "198.51.100.20")
+        self.assertEqual(relay.left.port, 45000)
         self.assertEqual(len(output.sent), 1)
         self.assertEqual(return_output.sent[-1][1], ("198.51.100.20", 45000))
-        self.assertEqual(relay.dropped, 1)
+        self.assertEqual(relay.left_media.counters["drop_addr"], 1)
 
     def test_relay_enforces_negotiated_audio_direction(self) -> None:
-        class FakeTransport:
+        class FakeTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -326,11 +351,11 @@ class RtpProfileTest(unittest.TestCase):
         right = sip_rtp_bridge.RtpPeer(
             "192.0.2.20", 41000, 96, fmt, can_send=True, can_receive=True
         )
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left, right=right, left_port=42000, right_port=42002
         )
         output = FakeTransport()
-        relay.right_transport = output  # type: ignore[assignment]
+        relay.right_media.stream.rtp_transport = output  # type: ignore[assignment]
         packet = rtp.build_packet(
             rtp.RtpPacket(
                 payload_type=96,
@@ -341,19 +366,22 @@ class RtpProfileTest(unittest.TestCase):
             )
         )
 
-        relay.handle_packet("left", packet, (left.host, left.port))
+        relay.left_media.stream.receive(packet, (left.host, left.port))
         self.assertEqual(output.sent, [])
-        left.can_send = True
-        right.can_receive = False
-        relay.handle_packet("left", packet, (left.host, left.port))
+        relay.left_media.prepare_media_update(replace(relay.left_media.contract, local_audio_direction="sendrecv")).commit()
+        relay.right_media.prepare_media_update(replace(relay.right_media.contract, local_audio_direction="recvonly")).commit()
+        relay.left_media.stream.receive(packet, (left.host, left.port))
         self.assertEqual(output.sent, [])
-        right.can_receive = True
-        relay.handle_packet("left", packet, (left.host, left.port))
+        relay.right_media.prepare_media_update(replace(relay.right_media.contract, local_audio_direction="sendrecv")).commit()
+        packet = rtp.build_packet(replace(rtp.parse_packet(packet), sequence=2, timestamp=321))
+        relay.left_media.stream.receive(packet, (left.host, left.port))
         self.assertEqual(len(output.sent), 1)
 
     def test_relay_connection_hold_blocks_only_traffic_toward_held_leg(self) -> None:
-        class FakeTransport:
+        class FakeTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
@@ -368,7 +396,7 @@ class RtpProfileTest(unittest.TestCase):
             connection_held=True,
         )
         right = sip_rtp_bridge.RtpPeer("192.0.2.20", 41000, 96, fmt)
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
@@ -376,8 +404,8 @@ class RtpProfileTest(unittest.TestCase):
         )
         toward_left = FakeTransport()
         toward_right = FakeTransport()
-        relay.left_transport = toward_left  # type: ignore[assignment]
-        relay.right_transport = toward_right  # type: ignore[assignment]
+        relay.left_media.stream.rtp_transport = toward_left  # type: ignore[assignment]
+        relay.right_media.stream.rtp_transport = toward_right  # type: ignore[assignment]
         packet = rtp.build_packet(
             rtp.RtpPacket(
                 payload_type=96,
@@ -388,10 +416,10 @@ class RtpProfileTest(unittest.TestCase):
             )
         )
 
-        relay.handle_packet("right", packet, (right.host, right.port))
+        relay.right_media.stream.receive(packet, (right.host, right.port))
         self.assertEqual(toward_left.sent, [])
-        self.assertEqual(relay.drop_connection_hold, 1)
-        relay.handle_packet("left", packet, (left.host, left.port))
+        self.assertEqual(relay.left_media.counters["tx_suppressed"], 1)
+        relay.left_media.stream.receive(packet, (left.host, left.port))
         self.assertEqual(len(toward_right.sent), 1)
 
     def test_relay_reconfiguration_is_prepared_before_atomic_commit(self) -> None:
@@ -401,7 +429,7 @@ class RtpProfileTest(unittest.TestCase):
         right.sequence = 100
         right.timestamp = 200
         right.ssrc = 300
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
@@ -419,11 +447,11 @@ class RtpProfileTest(unittest.TestCase):
         )
 
         commit = relay.prepare_peer_reconfiguration("right", updated)
-        self.assertIs(relay.right, right)
+        self.assertEqual(relay.right.port, right.port)
         self.assertEqual(relay.right.port, 41000)
         # Model media continuing while the final SIP response is sent.
-        right.sequence = 101
-        right.timestamp = 520
+        relay.right_media.sender.sequence = 101
+        relay.right_media.sender.timestamp = 520
         commit()
 
         self.assertIs(relay.right, updated)
@@ -436,15 +464,15 @@ class RtpProfileTest(unittest.TestCase):
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 16)
         left = sip_rtp_bridge.RtpPeer("192.0.2.10", 40000, 96, fmt)
         right = sip_rtp_bridge.RtpPeer("192.0.2.20", 41000, 96, fmt)
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
             right_port=42002,
         )
         codec_state = (
-            relay.left_to_right,
-            relay.right_to_left,
+            relay.left_media.sender,
+            relay.right_media.sender,
             relay.left_decoder,
             relay.right_decoder,
             relay.left_encoder,
@@ -466,8 +494,8 @@ class RtpProfileTest(unittest.TestCase):
         self.assertEqual(
             codec_state,
             (
-                relay.left_to_right,
-                relay.right_to_left,
+                relay.left_media.sender,
+                relay.right_media.sender,
                 relay.left_decoder,
                 relay.right_decoder,
                 relay.left_encoder,
@@ -479,7 +507,7 @@ class RtpProfileTest(unittest.TestCase):
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
         left = sip_rtp_bridge.RtpPeer("192.0.2.10", 40000, 96, fmt)
         right = sip_rtp_bridge.RtpPeer("192.0.2.20", 41000, 96, fmt)
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
@@ -499,7 +527,7 @@ class RtpProfileTest(unittest.TestCase):
         self.assertEqual(relay.right.host, "198.51.100.20")
 
 
-class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
+class RtpPacketizationTest(PermanentRelayFixture, unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _packet(
         fmt: sdp.RtpPcmFormat,
@@ -519,8 +547,10 @@ class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
     async def test_shorter_source_frames_are_accumulated_without_pacer(self) -> None:
         loop = asyncio.get_running_loop()
 
-        class TimedTransport:
+        class TimedTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[float, bytes]] = []
 
             def sendto(self, data: bytes, _addr: tuple[str, int]) -> None:
@@ -547,19 +577,17 @@ class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
             rtp_format=l16,
             send_rtp_format=l16,
         )
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
             right_port=42002,
         )
         output = TimedTransport()
-        relay.left_transport = output  # type: ignore[assignment]
+        relay.left_media.stream.rtp_transport = output  # type: ignore[assignment]
 
         for sequence in range(2):
-            relay.handle_packet(
-                "right",
-                self._packet(
+            relay.right_media.stream.receive(self._packet(
                     l16,
                     sequence,
                     bytes(l16.audio_format.nominal_frame_bytes),
@@ -578,8 +606,10 @@ class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
     async def test_split_source_frame_preserves_rtp_timestamp_clock(self) -> None:
         loop = asyncio.get_running_loop()
 
-        class TimedTransport:
+        class TimedTransport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[tuple[float, bytes]] = []
 
             def sendto(self, data: bytes, _addr: tuple[str, int]) -> None:
@@ -606,21 +636,19 @@ class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
             rtp_format=l16,
             send_rtp_format=l16,
         )
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
             right_port=42002,
         )
         output = TimedTransport()
-        relay.right_transport = output  # type: ignore[assignment]
-        payload = sip_rtp_bridge.RtpPayloadEncoder(pcma).encode(
+        relay.right_media.stream.rtp_transport = output  # type: ignore[assignment]
+        payload = RtpPayloadEncoder(pcma).encode(
             bytes(pcma.audio_format.nominal_frame_bytes)
         )
 
-        relay.handle_packet(
-            "left",
-            self._packet(pcma, 0, payload),
+        relay.left_media.stream.receive(self._packet(pcma, 0, payload),
             (left.host, left.port),
         )
         await relay.stop()
@@ -638,8 +666,10 @@ class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_split_source_burst_preserves_every_rtp_frame(self) -> None:
-        class Transport:
+        class Transport(MemoryDatagramTransport):
             def __init__(self) -> None:
+                self.closed = False
+                self.close_calls = 0
                 self.sent: list[bytes] = []
 
             def sendto(self, data: bytes, _addr: tuple[str, int]) -> None:
@@ -666,25 +696,23 @@ class RtpPacketizationTest(unittest.IsolatedAsyncioTestCase):
             rtp_format=l16,
             send_rtp_format=l16,
         )
-        relay = sip_rtp_bridge.SipRtpRelay(
+        relay = self.make_relay(
             left=left,
             right=right,
             left_port=42000,
             right_port=42002,
         )
         # Cross the 16-bit RTP sequence boundary on every run.
-        right.sequence = 65520
+        relay.right_media.sender.sequence = 65520
         output = Transport()
-        relay.right_transport = output  # type: ignore[assignment]
-        encoder = sip_rtp_bridge.RtpPayloadEncoder(source)
+        relay.right_media.stream.rtp_transport = output  # type: ignore[assignment]
+        encoder = RtpPayloadEncoder(source)
         payload = encoder.encode(bytes(source.audio_format.nominal_frame_bytes))
 
         # Reproduce the 383 ms scheduler pause from the real capture. Incoming
         # datagrams are delivered as one burst when the HA loop resumes.
         for sequence in range(20):
-            relay.handle_packet(
-                "left",
-                self._packet(source, sequence, payload),
+            relay.left_media.stream.receive(self._packet(source, sequence, payload),
                 (left.host, left.port),
             )
         await relay.stop()

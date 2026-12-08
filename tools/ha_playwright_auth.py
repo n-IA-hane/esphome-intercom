@@ -21,9 +21,6 @@ except ModuleNotFoundError:
     )
 
 
-ROOT = Path(__file__).resolve().parents[1]
-PRIVATE_ROOT = Path("/home/codex/.secrets/esphome-intercom")
-
 
 def _origin(value: str) -> str:
     parsed = urlsplit(str(value or ""))
@@ -40,10 +37,7 @@ def _storage_candidates() -> tuple[Path, ...]:
     configured = os.environ.get("PLAYWRIGHT_STORAGE_STATE", "")
     if configured:
         return (Path(configured).expanduser(),)
-    return (
-        PRIVATE_ROOT / "ha_playwright_storage.json",
-        ROOT / ".secrets" / "ha_playwright_storage.json",
-    )
+    return ()
 
 
 def _storage_path() -> Path:
@@ -61,14 +55,16 @@ def _storage_path() -> Path:
         raise RuntimeError(
             f"no Playwright storage state is available for {expected_origin}"
         )
-    raise RuntimeError("no Playwright storage state is available")
+    raise RuntimeError("set PLAYWRIGHT_STORAGE_STATE to an authenticated browser state")
 
 
 def _credentials_path() -> Path:
     configured = os.environ.get("HA_PLAYWRIGHT_REFRESH_CREDENTIALS", "")
     if configured:
         return Path(configured).expanduser()
-    return PRIVATE_ROOT / "ha_home_auth.json"
+    raise RuntimeError(
+        "set HA_PLAYWRIGHT_REFRESH_CREDENTIALS to the private refresh credentials"
+    )
 
 
 @lru_cache(maxsize=4)

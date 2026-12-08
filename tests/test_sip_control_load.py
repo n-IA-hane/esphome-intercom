@@ -1,5 +1,7 @@
 """Control transactions remain serviceable while ordinary routing is saturated."""
 
+from tests import media_negotiation_inputs as media_inputs
+
 from .test_refer_correlation import Peer
 from .voip_phase1_support import asyncio, audio_format, sdp, sip, sip_listener, sip_transfer, unittest
 
@@ -14,7 +16,7 @@ class ControlLoadTest(unittest.IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         release = asyncio.Event()
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        offer = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", 45000, [fmt], [fmt]).encode()
+        offer = media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1", 45000, [fmt], [fmt]).encode()
 
         async def route(invite):
             if invite.call_id.startswith("load-"):
@@ -24,6 +26,7 @@ class ControlLoadTest(unittest.IsolatedAsyncioTestCase):
                 return sip_listener.SipInviteResult(180, "Ringing", defer_final=True)
             return sip_listener.SipInviteResult(200, "OK", answer_sdp=sdp.build_answer_directional(
                 "127.0.0.1", "127.0.0.1", 41000, invite.send_format, invite.recv_format,
+                recv_formats=invite.recv_formats, dtmf_direction=invite.dtmf_direction,
                 remote_sdp=invite.remote_sdp))
 
         server = None

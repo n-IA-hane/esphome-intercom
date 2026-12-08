@@ -5,10 +5,9 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.condition import Condition
 
-from .automation_context import current_execution
-from .endpoint_lifecycle import call_registry
-from .phone_endpoint import EndpointAvailability
-from .runtime_data import endpoint_directory
+from .ha.automation.automation_context import current_execution
+from .ha.runtime.entry import call_runtime_artifacts as call_registry
+from .pbx.account.phone_endpoint import EndpointAvailability
 
 
 class CallStateCondition(Condition):
@@ -80,7 +79,12 @@ class PhoneAvailableCondition(Condition):
         self._phone = config.options["phone"]
 
     def _async_check(self, **kwargs):
-        phone = endpoint_directory(self._hass).resolve(self._phone)
+        from .ha.directory.phone_selectors import resolve_phone
+        from homeassistant.exceptions import ServiceValidationError
+        try:
+            phone = resolve_phone(self._hass, self._phone)
+        except ServiceValidationError:
+            return False
         return (
             phone is not None
             and phone.availability is EndpointAvailability.AVAILABLE
@@ -108,7 +112,7 @@ class DtmfResultCondition(Condition):
             {
                 vol.Required("options"): {
                     vol.Required("status", default="received"): vol.In(
-                        ["received", "timeout"]
+                        ["received", "timeout", "completed"]
                     ),
                     vol.Optional("digits"): cv.string,
                 }
@@ -124,7 +128,9 @@ class DtmfResultCondition(Condition):
         result = execution.dtmf_result if execution is not None else None
         return (
             result is not None
-            and result["status"] == self._options["status"]
+            and (result["status"] in {"received", "timeout"}
+                 if self._options["status"] == "completed"
+                 else result["status"] == self._options["status"])
             and (
                 "digits" not in self._options
                 or result["digits"] == self._options["digits"]
@@ -147,7 +153,8 @@ class PhoneStateCondition(Condition):
         self._options = config.options
 
     def _async_check(self, **kwargs):
-        from .phone_state import phone_states, resolve_phone
+        from .ha.presentation.phone_state import phone_states
+        from .ha.directory.phone_selectors import resolve_phone
         from homeassistant.exceptions import ServiceValidationError
         try:
             phone = resolve_phone(self._hass, self._options["phone"])
@@ -162,7 +169,8 @@ class HasRingingCallCondition(PhoneStateCondition):
         return vol.Schema({vol.Required("options"): {vol.Required("phone"): cv.string}})(config)
 
     def _async_check(self, **kwargs):
-        from .phone_state import phone_states, resolve_phone
+        from .ha.presentation.phone_state import phone_states
+        from .ha.directory.phone_selectors import resolve_phone
         from homeassistant.exceptions import ServiceValidationError
         try:
             phone = resolve_phone(self._hass, self._options["phone"])
@@ -180,7 +188,8 @@ class HasVoicemailCondition(PhoneStateCondition):
         }})(config)
 
     def _async_check(self, **kwargs):
-        from .phone_state import mailbox_state, resolve_phone
+        from .ha.presentation.mailbox_state import mailbox_state
+        from .ha.directory.phone_selectors import resolve_phone
         from homeassistant.exceptions import ServiceValidationError
         try:
             phone = resolve_phone(self._hass, self._options["phone"])

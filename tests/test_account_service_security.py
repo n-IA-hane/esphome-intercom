@@ -9,10 +9,12 @@ import importlib.util
 from pathlib import Path
 import sys
 import types
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "account_services.py"
+COMPONENT = ROOT / "custom_components" / "voip_stack"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/services/account_services.py"
 PACKAGE = "voip_stack_account_security_test"
 GENERATED_SECRET = "generated-secret-MUST-NOT-BE-PUBLISHED"
 
@@ -31,7 +33,7 @@ class _SipAccount:
 
 def _load_account_services(monkeypatch, notifications: list[str], events: list[dict]):
     package = types.ModuleType(PACKAGE)
-    package.__path__ = [str(MODULE.parent)]
+    package.__path__ = [str(COMPONENT)]
     monkeypatch.setitem(sys.modules, PACKAGE, package)
 
     homeassistant = types.ModuleType("homeassistant")
@@ -55,30 +57,30 @@ def _load_account_services(monkeypatch, notifications: list[str], events: list[d
     monkeypatch.setitem(sys.modules, "homeassistant.core", core)
     monkeypatch.setitem(sys.modules, "homeassistant.exceptions", exceptions)
 
-    const = types.ModuleType(f"{PACKAGE}.const")
+    const = types.ModuleType(f"{PACKAGE}.ha.configuration.const")
     const.DOMAIN = "voip_stack"
-    registrar = types.ModuleType(f"{PACKAGE}.sip_registrar")
+    registrar = types.ModuleType(f"{PACKAGE}.drivers.sip.sip_registrar")
     registrar.SipAccount = _SipAccount
     registrar.dump_account = asdict
     registrar.generate_password = lambda: GENERATED_SECRET
     registrar.normalize_username = lambda value: str(value).strip()
-    store = types.ModuleType(f"{PACKAGE}.store")
+    store = types.ModuleType(f"{PACKAGE}.ha.configuration.store")
     store.sip_account_dicts = lambda hass: [dict(item) for item in hass.accounts]
     store.update_sip_accounts = lambda hass, accounts: setattr(
         hass, "accounts", [dict(item) for item in accounts]
     )
-    runtime_data = types.ModuleType(f"{PACKAGE}.runtime_data")
+    runtime_data = types.ModuleType(f"{PACKAGE}.ha.runtime.entry")
     runtime_data.sip_registrar = lambda hass: hass.data.get("voip_stack", {}).get(
         "sip_registrar"
     )
-    websocket = types.ModuleType(f"{PACKAGE}.websocket_api")
+    websocket = types.ModuleType(f"{PACKAGE}.ha.web.websocket_api")
     websocket._fire_call_event = lambda _hass, payload, _scope: events.append(
         dict(payload)
     )
     for dependency in (const, registrar, runtime_data, store, websocket):
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
 
-    name = f"{PACKAGE}.account_services"
+    name = f"{PACKAGE}.ha.services.account_services"
     spec = importlib.util.spec_from_file_location(name, MODULE)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -155,3 +157,18 @@ def test_manual_password_is_never_echoed_and_account_listing_is_redacted(
     assert "manual-secret" not in repr(listed)
     assert notifications == []
     assert events == []
+
+
+def test_service_cannot_overwrite_a_case_equivalent_login(monkeypatch):
+    module = _load_account_services(monkeypatch, [], [])
+
+    async def refresh(_hass):
+        pass
+
+    handlers = module.build_account_service_handlers(refresh)
+    hass = types.SimpleNamespace(accounts=[{"username": "Straße Nord", "enabled": True}], data={})
+    call = types.SimpleNamespace(hass=hass, data={"username": "STRASSE NORD"})
+    with pytest.raises(ValueError, match="already exists"):
+        asyncio.run(handlers["create_account"](call))
+    asyncio.run(handlers["disable_account"](call))
+    assert hass.accounts == [{"username": "Straße Nord", "enabled": False}]

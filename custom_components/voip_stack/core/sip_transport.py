@@ -3,8 +3,45 @@
 from __future__ import annotations
 
 import asyncio
+
+from .task_cleanup import async_wait_for_cleanup
+from .task_runtime import create_deferred_task
+import errno
+import ipaddress
 import ssl
 import logging
+
+SIP_UDP_SAFE_REQUEST_BYTES = 1300
+# IPv4 UDP payload: 65535 bytes minus the IP and UDP headers.
+SIP_UDP_MAX_REQUEST_BYTES = 65507
+
+
+class SipTcpConnectTimeout(TimeoutError):
+    """A resolved plain TCP destination timed out before SIP could be sent."""
+
+
+def udp_fallback_allowed_before_send(error: BaseException) -> bool:
+    """Classify setup failures only; callers must still guard delivery state."""
+    return isinstance(error, SipTcpConnectTimeout) or (
+        isinstance(error, OSError)
+        and error.errno in {errno.ECONNREFUSED, errno.ECONNRESET, errno.ENOPROTOOPT}
+    )
+
+
+async def open_sip_tcp_connection(host: str, port: int, *, deadline: float):
+    """Bound plain TCP setup with its existing deadline, excluding DNS guesses."""
+    try:
+        ipaddress.ip_address(host)
+        resolved = True
+    except ValueError:
+        resolved = False
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await asyncio.open_connection(host, port)
+    except TimeoutError as err:
+        if not resolved:
+            raise
+        raise SipTcpConnectTimeout(errno.ETIMEDOUT, "SIP TCP connection setup timed out") from err
 
 
 async def default_tls_context() -> ssl.SSLContext:
@@ -32,16 +69,26 @@ def bind_flow_usage(routes, parent_key, usage_key):
 class SipResponseMailbox:
     """Bounded responses for one transaction, registered before its first send."""
 
-    def __init__(self, matches):
+    def __init__(self, matches, *, flow=None):
         self.matches = matches
+        self.flow = flow
         self.dialog_scoped = True
         self.queue = asyncio.Queue(maxsize=8)
 
     async def receive(self, timeout):
         try:
-            return await asyncio.wait_for(self.queue.get(), timeout)
+            item = await asyncio.wait_for(self.queue.get(), timeout)
         except TimeoutError:
             return None
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def fail(self, error):
+        """Wake only a transaction owned by the failed transport flow."""
+        if self.queue.full():
+            self.queue.get_nowait()
+        self.queue.put_nowait(error)
 
     def deliver(self, item):
         if self.queue.full():
@@ -70,7 +117,7 @@ class SipMessageDispatcher:
 
     def start(self):
         if self.reader is None:
-            self.reader = asyncio.create_task(self._run(), name="voip-sip-dispatcher")
+            self.reader = create_deferred_task(self._run(), name="voip-sip-dispatcher")
 
     def register(self, matches):
         if self.closed:
@@ -106,7 +153,7 @@ class SipMessageDispatcher:
                 elif len(self.requests) >= (32 if self.is_control(message, addr) else 24):
                     self.reject_request(message, addr)
                 else:
-                    task = asyncio.create_task(self.on_request(message, addr), name="voip-sip-dispatch-request")
+                    task = create_deferred_task(self.on_request(message, addr), name="voip-sip-dispatch-request")
                     self.requests.add(task)
                     task.add_done_callback(self._done)
         except asyncio.CancelledError:
@@ -125,8 +172,10 @@ class SipMessageDispatcher:
                       if task is not None and task is not current)
         for task in tasks:
             task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        for mailbox in self.mailboxes:
-            mailbox.deliver(None)
-        self.mailboxes.clear()
+        try:
+            if tasks:
+                await async_wait_for_cleanup(asyncio.gather(*tasks, return_exceptions=True))
+        finally:
+            for mailbox in self.mailboxes:
+                mailbox.deliver(None)
+            self.mailboxes.clear()

@@ -1,0 +1,434 @@
+"""HA form and persisted input normalization for a native trunk subentry."""
+
+from collections.abc import Mapping
+from typing import Any
+import voluptuous as vol
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from .config_validation import entry_route_mappings as _entry_route_mappings
+from ...core.codec_policy import (
+    AUDIO_CODECS, DEFAULT_AUDIO_CODECS, VIDEO_CODECS, normalize_codecs,
+)
+from ...core.sip_invite_size import (
+    TRUNK_ALLOW_LARGE_INVITE_TCP,
+    TRUNK_PATH_MTU,
+    normalized_invite_size_config,
+)
+from ...drivers.sip.trunk_identity import trusted_networks
+from .const import (
+    CONF_AUTOMATION_ROUTING_ENABLED,
+    CONF_PHONEBOOK_CONTACTS,
+    CONF_TRUNK_REGISTER,
+    CONF_TRUNK_ALLOWED_IPS,
+    CONF_TRUNK_AUTH_USERNAME,
+    CONF_TRUNK_DOMAIN,
+    CONF_TRUNK_ENABLED,
+    CONF_TRUNK_EXPIRES,
+    CONF_TRUNK_INBOUND_DEFAULT_TARGET,
+    CONF_TRUNK_OUTBOUND_PROXY,
+    CONF_TRUNK_PASSWORD,
+    CONF_TRUNK_PORT,
+    CONF_TRUNK_SERVER,
+    CONF_TRUNK_TRANSPORT,
+    CONF_TRUNK_USERNAME,
+    DOMAIN,
+    VOIP_STACK_SIP_PORT,
+)
+from .form_fields import SectionedSchema, _group_route_values, _port_selector, flatten_form_sections
+
+TRUNK_FORM_SECTIONS = {
+    "connection": {CONF_TRUNK_TRANSPORT, CONF_TRUNK_PORT, CONF_TRUNK_DOMAIN,
+                   CONF_TRUNK_AUTH_USERNAME, CONF_TRUNK_EXPIRES, CONF_TRUNK_OUTBOUND_PROXY},
+    "incoming": {"trunk_did_source", "trunk_did_header", "trunk_did_fixed",
+                 "trunk_did_fallbacks", "trunk_did_prefix_rules", "trunk_inbound_account",
+                 CONF_TRUNK_ALLOWED_IPS, CONF_AUTOMATION_ROUTING_ENABLED},
+    "identity": {"trunk_caller_id_policy", "trunk_caller_id", "trunk_caller_name"},
+    "media": {"trunk_media_nat", "trunk_outbound_media_address", "trunk_audio_codecs", "trunk_video_codecs"},
+    "advanced": {"trunk_options_interval", TRUNK_ALLOW_LARGE_INVITE_TCP, TRUNK_PATH_MTU},
+}
+
+
+def _trunk_codec_values(existing):
+    """Keep storage order in the editor; runtime negotiation owns its own rank."""
+    return {key: list(normalize_codecs(existing.get(key) if existing.get(key) is not None else default, supported,
+                    allow_empty=key == "trunk_video_codecs"))
+            for key, supported, default in (("trunk_audio_codecs", AUDIO_CODECS, DEFAULT_AUDIO_CODECS),
+                                           ("trunk_video_codecs", VIDEO_CODECS, VIDEO_CODECS))}
+
+
+def _trunk_target_choices(hass, entry, existing):
+    """Return available trunk destinations and the configured default."""
+    from ..runtime.entry import runtime_data, preferred_browser_phone
+    from ...pbx.plan.trunk_policy import inbound_trunk_destination
+
+    runtime = runtime_data(hass)
+    names = set()
+    if runtime is not None:
+        names.update(endpoint.name for endpoint in runtime.endpoints.endpoints)
+    for item in _entry_route_mappings(entry, entry.data if entry is not None else existing):
+        name = str(item.get("name") or item.get("id") or "").strip()
+        if name:
+            names.add(name)
+        names.update(_group_route_values(item.get("ring_group"), item.get("conference_group")))
+    selected = inbound_trunk_destination(existing, default="")
+    if (CONF_TRUNK_INBOUND_DEFAULT_TARGET not in existing
+            and existing.get("trunk_inbound_unknown_target") != "reject"):
+        preferred = preferred_browser_phone(hass) if runtime is not None else None
+        selected = preferred.name if preferred is not None else ""
+    elif selected.casefold() == "ha" and selected not in names:
+        from ..runtime.local_identity import home_phone_name
+
+        initial_name = home_phone_name(hass)
+        if initial_name in names:
+            selected = initial_name
+    return sorted(names, key=str.casefold), selected
+
+
+def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
+    """Return entry data with trunk explicitly disabled."""
+    from ...drivers.sip.outbound_identity import normalized_outbound_identity_config
+    from ...pbx.plan.trunk_policy import inbound_trunk_destination
+
+    def legacy_value(key: str, default: Any) -> Any:
+        """Replace empty values written by older flows with a safe default."""
+        value = existing.get(key)
+        return default if value in (None, "") else value
+
+    from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
+    data.update(
+        {
+            TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)),
+            **normalized_invite_size_config(existing),
+            **normalized_outbound_identity_config(existing),
+            "trunk_inbound_account": existing.get("trunk_inbound_account", ""),
+            "trunk_outbound_media_address": existing.get("trunk_outbound_media_address", ""),
+            "trunk_media_nat": existing.get("trunk_media_nat") or (
+                "manual" if existing.get("trunk_outbound_media_address") else "auto"
+            ),
+            CONF_TRUNK_ENABLED: False,
+            CONF_TRUNK_REGISTER: legacy_value(CONF_TRUNK_REGISTER, True),
+            CONF_TRUNK_ALLOWED_IPS: legacy_value(CONF_TRUNK_ALLOWED_IPS, []),
+            CONF_TRUNK_TRANSPORT: legacy_value(CONF_TRUNK_TRANSPORT, "udp"),
+            CONF_TRUNK_SERVER: legacy_value(CONF_TRUNK_SERVER, ""),
+            CONF_TRUNK_PORT: int(legacy_value(CONF_TRUNK_PORT, VOIP_STACK_SIP_PORT)),
+            CONF_TRUNK_DOMAIN: legacy_value(CONF_TRUNK_DOMAIN, ""),
+            CONF_TRUNK_USERNAME: legacy_value(CONF_TRUNK_USERNAME, ""),
+            CONF_TRUNK_AUTH_USERNAME: legacy_value(CONF_TRUNK_AUTH_USERNAME, ""),
+            CONF_TRUNK_PASSWORD: legacy_value(CONF_TRUNK_PASSWORD, ""),
+            CONF_TRUNK_EXPIRES: int(legacy_value(CONF_TRUNK_EXPIRES, 300)),
+            CONF_TRUNK_OUTBOUND_PROXY: legacy_value(CONF_TRUNK_OUTBOUND_PROXY, ""),
+            CONF_TRUNK_INBOUND_DEFAULT_TARGET: inbound_trunk_destination(existing),
+            CONF_AUTOMATION_ROUTING_ENABLED: legacy_value(
+                CONF_AUTOMATION_ROUTING_ENABLED, False
+            ),
+            "sip_accounts": legacy_value("sip_accounts", []),
+            CONF_PHONEBOOK_CONTACTS: legacy_value(CONF_PHONEBOOK_CONTACTS, []),
+        }
+    )
+    for key, value in _trunk_codec_values(existing).items():
+        if existing.get(key) is not None:
+            data[key] = value
+        else:
+            data.pop(key, None)
+    return data
+
+
+class TrunkFormMixin:
+    """Registered/static forms for native trunk entries."""
+
+    def _stored_trunk_password(self, existing):
+        """Legacy entry editors retain their existing opaque credential."""
+        return str(existing.get(CONF_TRUNK_PASSWORD) or "")
+
+    async def async_step_trunk_mode(self, user_input=None):
+        _entry, existing = self._current_entry_data()
+        if user_input is not None:
+            self._trunk_register = bool(user_input[CONF_TRUNK_REGISTER])
+            return await self.async_step_trunk()
+        return self.async_show_form(
+            step_id="trunk_mode",
+            last_step=False,
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_TRUNK_REGISTER,
+                        default=existing.get(CONF_TRUNK_REGISTER, True),
+                    ): BooleanSelector(),
+                }
+            ),
+        )
+
+    async def async_step_trunk(self, user_input=None):
+        from .inbound_identity_form import did_form_fields, validate_did_form
+        from .trunk_identity_form import trunk_identity_fields, validate_trunk_identity_form
+
+        _current_entry, existing = self._current_entry_data()
+        stored_password = self._stored_trunk_password(existing)
+        codecs = _trunk_codec_values(existing)
+        target_choices, target_default = _trunk_target_choices(self.hass, _current_entry, existing)
+        from .trunk_destination_selector import trunk_destination_projection, trunk_destination_value
+        if (CONF_TRUNK_INBOUND_DEFAULT_TARGET not in existing
+                and existing.get("trunk_inbound_unknown_target") != "reject"):
+            from ..runtime.entry import preferred_browser_phone, runtime_data
+            preferred = preferred_browser_phone(self.hass) if runtime_data(self.hass) is not None else None
+            if preferred is not None:
+                target_default = preferred.username or preferred.extension or preferred.name
+        target_choices, target_references = trunk_destination_projection(
+            self.hass, _current_entry, target_choices, target_default)
+        register = getattr(
+            self, "_trunk_register", existing.get(CONF_TRUNK_REGISTER, True)
+        )
+        defaults = {
+            CONF_TRUNK_TRANSPORT: existing.get(CONF_TRUNK_TRANSPORT, "udp"),
+            CONF_TRUNK_SERVER: existing.get(CONF_TRUNK_SERVER, ""),
+            CONF_TRUNK_PORT: existing.get(CONF_TRUNK_PORT, VOIP_STACK_SIP_PORT),
+            CONF_TRUNK_DOMAIN: existing.get(CONF_TRUNK_DOMAIN, ""),
+            CONF_TRUNK_USERNAME: existing.get(CONF_TRUNK_USERNAME, ""),
+            CONF_TRUNK_AUTH_USERNAME: existing.get(CONF_TRUNK_AUTH_USERNAME, ""),
+            CONF_TRUNK_PASSWORD: "",
+            CONF_TRUNK_EXPIRES: existing.get(CONF_TRUNK_EXPIRES, 300),
+            CONF_TRUNK_OUTBOUND_PROXY: existing.get(CONF_TRUNK_OUTBOUND_PROXY, ""),
+            CONF_TRUNK_INBOUND_DEFAULT_TARGET: target_default,
+            CONF_AUTOMATION_ROUTING_ENABLED: existing.get(
+                CONF_AUTOMATION_ROUTING_ENABLED, False
+            ),
+        }
+        from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
+        schema = vol.Schema(
+            {
+                vol.Required(TRUNK_OPTIONS_INTERVAL, default=existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)):
+                    NumberSelector(NumberSelectorConfig(min=TRUNK_OPTIONS_FIELD.minimum,
+                        max=TRUNK_OPTIONS_FIELD.maximum, step=1, mode="box", unit_of_measurement="s")),
+                vol.Required(TRUNK_ALLOW_LARGE_INVITE_TCP, default=existing.get(TRUNK_ALLOW_LARGE_INVITE_TCP, False)):
+                    BooleanSelector(),
+                vol.Required(TRUNK_PATH_MTU, default=existing.get(TRUNK_PATH_MTU, 0)):
+                    NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box", unit_of_measurement="B")),
+                **did_form_fields(existing),
+                vol.Optional("trunk_media_nat", default=existing.get("trunk_media_nat") or (
+                    "manual" if existing.get("trunk_outbound_media_address") else "auto"
+                )): SelectSelector(SelectSelectorConfig(
+                    options=["auto", "direct", "manual"], translation_key="trunk_media_nat",
+                )),
+                vol.Optional(
+                    "trunk_outbound_media_address",
+                    default=existing.get("trunk_outbound_media_address", ""),
+                ): TextSelector(),
+                vol.Required("trunk_audio_codecs", default=codecs["trunk_audio_codecs"]):
+                    SelectSelector(SelectSelectorConfig(options=list(AUDIO_CODECS), multiple=True,
+                        translation_key="trunk_audio_codecs")),
+                vol.Required("trunk_video_codecs", default=codecs["trunk_video_codecs"]):
+                    SelectSelector(SelectSelectorConfig(options=list(VIDEO_CODECS), multiple=True,
+                        translation_key="trunk_video_codecs")),
+                vol.Required(
+                    CONF_TRUNK_TRANSPORT, default=defaults[CONF_TRUNK_TRANSPORT]
+                ): SelectSelector(
+                    SelectSelectorConfig(options=["udp", "tcp", "tls"] if register else ["udp", "tcp"])
+                ),
+                vol.Required(
+                    CONF_TRUNK_SERVER, default=defaults[CONF_TRUNK_SERVER]
+                ): TextSelector(),
+                vol.Required(
+                    CONF_TRUNK_PORT, default=defaults[CONF_TRUNK_PORT]
+                ): _port_selector(),
+                vol.Optional(
+                    CONF_TRUNK_DOMAIN, default=defaults[CONF_TRUNK_DOMAIN]
+                ): TextSelector(),
+                vol.Required(
+                    CONF_TRUNK_USERNAME, default=defaults[CONF_TRUNK_USERNAME]
+                ): TextSelector(),
+                vol.Optional(
+                    CONF_TRUNK_AUTH_USERNAME, default=defaults[CONF_TRUNK_AUTH_USERNAME]
+                ): TextSelector(),
+                (vol.Optional if stored_password else vol.Required)(
+                    CONF_TRUNK_PASSWORD, default=defaults[CONF_TRUNK_PASSWORD]
+                ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+                vol.Required(
+                    CONF_TRUNK_EXPIRES, default=defaults[CONF_TRUNK_EXPIRES]
+                ): NumberSelector(
+                    NumberSelectorConfig(min=60, max=3600, step=30, mode="box")
+                ),
+                vol.Optional(
+                    CONF_TRUNK_OUTBOUND_PROXY,
+                    default=defaults[CONF_TRUNK_OUTBOUND_PROXY],
+                ): TextSelector(),
+                vol.Optional(
+                    CONF_TRUNK_INBOUND_DEFAULT_TARGET,
+                    **({"default": target_default} if target_default else {}),
+                ): SelectSelector(SelectSelectorConfig(
+                    options=target_choices, custom_value=True, mode="dropdown",
+                )),
+                vol.Required(
+                    CONF_AUTOMATION_ROUTING_ENABLED,
+                    default=defaults[CONF_AUTOMATION_ROUTING_ENABLED],
+                ): BooleanSelector(),
+            }
+        )
+        if not register:
+            fields = {
+                key: value
+                for key, value in schema.schema.items()
+                if key.schema not in {
+                    CONF_TRUNK_USERNAME, CONF_TRUNK_PASSWORD, CONF_TRUNK_EXPIRES
+                }
+            }
+            fields[vol.Optional(CONF_TRUNK_USERNAME, default=defaults[CONF_TRUNK_USERNAME])] = TextSelector()
+            fields[vol.Optional(CONF_TRUNK_PASSWORD, default=defaults[CONF_TRUNK_PASSWORD])] = TextSelector(
+                TextSelectorConfig(type=TextSelectorType.PASSWORD)
+            )
+            fields[vol.Optional(CONF_TRUNK_ALLOWED_IPS, default=existing.get(CONF_TRUNK_ALLOWED_IPS, []))] = TextSelector(
+                TextSelectorConfig(multiple=True)
+            )
+            schema = vol.Schema(fields)
+        schema = schema.extend(trunk_identity_fields(_current_entry, existing))
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            user_input = dict(user_input)
+            if any(name in user_input for name in TRUNK_FORM_SECTIONS):
+                try:
+                    user_input = flatten_form_sections(user_input, TRUNK_FORM_SECTIONS)
+                except ValueError as error:
+                    errors[str(error)] = "trunk_section_invalid"
+                    user_input = {key: value for key, value in user_input.items()
+                                  if key not in TRUNK_FORM_SECTIONS}
+            for key, default in defaults.items():
+                user_input.setdefault(key, default)
+            try:
+                user_input[TRUNK_OPTIONS_INTERVAL] = TRUNK_OPTIONS_FIELD.validate(
+                    user_input.get(TRUNK_OPTIONS_INTERVAL,
+                        existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)))
+            except (ValueError, TypeError, AttributeError):
+                errors[TRUNK_OPTIONS_INTERVAL] = "advanced_policy_invalid"
+            try:
+                invite_size_values = {
+                    key: user_input.get(key, existing.get(key, default))
+                    for key, default in ((TRUNK_ALLOW_LARGE_INVITE_TCP, False), (TRUNK_PATH_MTU, 0))
+                }
+                mtu = invite_size_values[TRUNK_PATH_MTU]
+                if isinstance(mtu, float) and mtu.is_integer():
+                    invite_size_values[TRUNK_PATH_MTU] = int(mtu)
+                user_input.update(normalized_invite_size_config(invite_size_values))
+            except (ValueError, TypeError, AttributeError):
+                errors[TRUNK_PATH_MTU] = "advanced_policy_invalid"
+            try:
+                user_input[CONF_TRUNK_INBOUND_DEFAULT_TARGET] = trunk_destination_value(
+                    user_input.get(CONF_TRUNK_INBOUND_DEFAULT_TARGET, target_default),
+                    target_references)
+            except ValueError:
+                errors[CONF_TRUNK_INBOUND_DEFAULT_TARGET] = "trunk_destination_invalid"
+            errors.update(validate_did_form(user_input, existing))
+            errors.update(validate_trunk_identity_form(
+                user_input, existing, _current_entry, trunk_id=getattr(self, "_identity", ""),
+            ))
+            user_input[CONF_TRUNK_REGISTER] = register
+            user_input.setdefault(CONF_TRUNK_EXPIRES, defaults[CONF_TRUNK_EXPIRES])
+            if not register and not user_input.get("trunk_inbound_account"):
+                try:
+                    user_input[CONF_TRUNK_ALLOWED_IPS] = [
+                        str(network)
+                        for network in trusted_networks(user_input.get(CONF_TRUNK_ALLOWED_IPS))
+                    ]
+                except ValueError:
+                    errors[CONF_TRUNK_ALLOWED_IPS] = "trunk_allowed_ips_invalid"
+            elif register:
+                user_input[CONF_TRUNK_ALLOWED_IPS] = []
+            else:
+                # A peer bound to a SIP account proves Digest on every incoming
+                # call. Source IP ranges are not a second admission path.
+                user_input[CONF_TRUNK_ALLOWED_IPS] = []
+            for k in (CONF_TRUNK_PORT, CONF_TRUNK_EXPIRES):
+                user_input[k] = int(user_input[k])
+            for k in (
+                CONF_TRUNK_SERVER,
+                CONF_TRUNK_DOMAIN,
+                CONF_TRUNK_USERNAME,
+                CONF_TRUNK_AUTH_USERNAME,
+                CONF_TRUNK_OUTBOUND_PROXY,
+                CONF_TRUNK_INBOUND_DEFAULT_TARGET,
+            ):
+                user_input[k] = (user_input.get(k) or "").strip()
+            # SIP digest credentials are opaque. Leading/trailing whitespace is
+            # uncommon but valid and must survive a reconfigure unchanged.
+            user_input[CONF_TRUNK_PASSWORD] = str(
+                user_input.get(CONF_TRUNK_PASSWORD) or stored_password
+            )
+            if not user_input[CONF_TRUNK_SERVER]:
+                errors["base"] = "trunk_server_required"
+            elif register and not user_input[CONF_TRUNK_USERNAME]:
+                errors["base"] = "trunk_username_required"
+            elif register and not user_input[CONF_TRUNK_PASSWORD]:
+                errors["base"] = "trunk_password_required"
+            from ipaddress import IPv4Address
+            media_address = str(user_input.get(
+                "trunk_outbound_media_address",
+                existing.get("trunk_outbound_media_address", ""),
+            ) or "").strip()
+            if media_address:
+                try:
+                    address = IPv4Address(media_address)
+                    if address.is_unspecified or address.is_multicast or address.is_loopback:
+                        raise ValueError("not a unicast media address")
+                    media_address = str(address)
+                except ValueError:
+                    errors["trunk_outbound_media_address"] = "trunk_media_address_invalid"
+            user_input["trunk_outbound_media_address"] = media_address
+            media_mode = str(user_input.get("trunk_media_nat") or existing.get("trunk_media_nat") or (
+                "manual" if media_address else "auto"
+            ))
+            if media_mode not in {"auto", "direct", "manual"}:
+                errors["trunk_media_nat"] = "trunk_media_nat_invalid"
+            elif media_mode == "manual" and not media_address:
+                errors["trunk_outbound_media_address"] = "trunk_media_address_invalid"
+            user_input["trunk_media_nat"] = media_mode
+            for key, supported, default in (("trunk_audio_codecs", AUDIO_CODECS, DEFAULT_AUDIO_CODECS),
+                                             ("trunk_video_codecs", VIDEO_CODECS, VIDEO_CODECS)):
+                try:
+                    selected = list(normalize_codecs(
+                        user_input.get(key, existing.get(key, default)), supported,
+                        allow_empty=key == "trunk_video_codecs"))
+                    if existing.get(key) is None and selected == list(default):
+                        # Closing an untouched form must not create an explicit
+                        # filter where the saved trunk kept automatic selection.
+                        user_input.pop(key, None)
+                    else:
+                        user_input[key] = selected
+                except ValueError:
+                    errors[key] = "trunk_codecs_invalid"
+                user_input.pop(key + "_inherit", None)
+            if not errors:
+                data = dict(self._base_input or {})
+                data[CONF_TRUNK_ENABLED] = True
+                data.setdefault("sip_accounts", existing.get("sip_accounts", []))
+                data.setdefault(
+                    CONF_PHONEBOOK_CONTACTS, existing.get(CONF_PHONEBOOK_CONTACTS, [])
+                )
+                data.update(user_input)
+                current_entry, _existing = self._current_entry_data()
+                if current_entry is None:
+                    await self.async_set_unique_id(DOMAIN)
+                    self._abort_if_unique_id_configured()
+                return await self._async_store_trunk(data)
+        display_errors = dict(errors)
+        for field, error in errors.items():
+            for name, fields in TRUNK_FORM_SECTIONS.items():
+                if field in fields:
+                    display_errors.setdefault(name, error)
+        if errors and user_input is not None:
+            # Keep editable suggestions while never sending a stored credential back.
+            schema = self.add_suggested_values_to_schema(schema, {
+                key: value for key, value in user_input.items() if key != CONF_TRUNK_PASSWORD
+            })
+        return self.async_show_form(step_id="trunk", data_schema=SectionedSchema(
+            schema, TRUNK_FORM_SECTIONS, errors=display_errors, error_key="trunk_section_invalid"),
+            errors=display_errors)
+
+
+    async def _async_store_trunk(self, data):
+        return self._store_entry(data)

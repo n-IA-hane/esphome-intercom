@@ -18,8 +18,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-import ha_softphone_matrix  # noqa: E402
-from ha_softphone_matrix import BareSip  # noqa: E402
+import browser_phone_matrix  # noqa: E402
+from browser_phone_matrix import BareSip  # noqa: E402
 from live_voip_qualification import (  # noqa: E402
     DEFAULT_AUTH_FILE,
     DEFAULT_ESPS,
@@ -49,7 +49,7 @@ async def wait_media(
     deadline = time.monotonic() + timeout
     last: dict[str, Any] = {}
     while time.monotonic() < deadline:
-        last = await ws.softphone_state()
+        last = await ws.account_state()
         relays = dict(last.get("rtp_relays") or {})
         for call_id, relay in relays.items():
             audio_ok = all(
@@ -81,7 +81,7 @@ async def wait_quiescent(ws: HaWs, esp: EspApi, timeout: float = 15) -> dict[str
     deadline = time.monotonic() + timeout
     last: dict[str, Any] = {}
     while time.monotonic() < deadline:
-        last = await ws.softphone_state()
+        last = await ws.account_state()
         resources = dict((last.get("media_debug") or {}).get("runtime_resources") or {})
         if (
             norm(esp.values.get("voip_state")) == "idle"
@@ -96,7 +96,7 @@ async def wait_quiescent(ws: HaWs, esp: EspApi, timeout: float = 15) -> dict[str
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     os.environ["TEST_CAPTURE_DIR"] = str(args.out_dir)
-    ha_softphone_matrix.TEST_CAPTURE_DIR = args.out_dir
+    browser_phone_matrix.TEST_CAPTURE_DIR = args.out_dir
     token = qualification_token(args)
     spec = replace(DEFAULT_ESPS["p4"], host=args.p4_host)
     peer: BareSip | None = None
@@ -215,7 +215,8 @@ def main() -> int:
     parser.add_argument(
         "--wildix-config",
         type=Path,
-        default=Path("/home/codex/.baresip-wildix-426-video"),
+        required=True,
+        help="private bareSIP video caller profile",
     )
     parser.add_argument("--audio-hold", type=float, default=17)
     parser.add_argument("--audio-only", action="store_true")

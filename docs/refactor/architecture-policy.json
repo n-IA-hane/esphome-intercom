@@ -1,0 +1,3237 @@
+{
+  "ha_flat_entry_points": [
+    "__init__.py",
+    "binary_sensor.py",
+    "button.py",
+    "condition.py",
+    "config_flow.py",
+    "diagnostics.py",
+    "event.py",
+    "llm.py",
+    "logbook.py",
+    "repairs.py",
+    "select.py",
+    "sensor.py",
+    "switch.py",
+    "system_health.py",
+    "text.py",
+    "trigger.py"
+  ],
+  "allowed_layers": {
+    "apps": [
+      "apps",
+      "pbx",
+      "core"
+    ],
+    "core": [
+      "core"
+    ],
+    "drivers": [
+      "drivers",
+      "pbx",
+      "core"
+    ],
+    "ha": [
+      "ha",
+      "apps",
+      "drivers",
+      "pbx",
+      "core"
+    ],
+    "pbx": [
+      "pbx",
+      "core"
+    ],
+    "unassigned": []
+  },
+  "authoritative_attributes": [
+    "phase",
+    "_phase",
+    "state",
+    "_state",
+    "owner",
+    "_control",
+    "control",
+    "termination_intent",
+    "_termination_intent",
+    "terminal_reason",
+    "_participants",
+    "_routing_origin",
+    "_routing_permissions",
+    "_controllers",
+    "_media_owners",
+    "endpoint_claims",
+    "answer_committed",
+    "driver"
+  ],
+  "authoritative_metadata_keys": [
+    "endpoint_id",
+    "source_endpoint_id",
+    "dest_endpoint_id",
+    "target_endpoint_id",
+    "ring_endpoint_ids",
+    "source_call_id",
+    "bridge_dest_call_id",
+    "ingress",
+    "origin",
+    "inbound_trunk_id",
+    "policy_endpoint_ids",
+    "registration_only_caller",
+    "controller_user_id",
+    "controller_user_ids",
+    "ha_context",
+    "local_bridge",
+    "media_client_id",
+    "source_media_client_id",
+    "route_ringing_timeout",
+    "application_ringing_owned",
+    "phone_policy_ringing_target",
+    "phone_failure_routes",
+    "outbound_trunk_id",
+    "state",
+    "phase",
+    "owner",
+    "control",
+    "terminal_reason",
+    "termination_intent",
+    "generation",
+    "event_only",
+    "browser_early_media_tag",
+    "automation_resume_ha"
+  ],
+  "fail_on_review": true,
+  "modules": {
+    "__init__.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "VoIP Stack integration for Home Assistant.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "__init__.py"
+    },
+    "account_dialing.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Compose account transports using the existing PBX fork and call owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/account_dialing.py"
+    },
+    "account_runtime.py": {
+      "component": "pbx.account",
+      "layer": "pbx",
+      "responsibility": "Account availability derived from valid SIP contacts and live documents.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/account/account_runtime.py"
+    },
+    "account_services.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "HA service handlers for standard SIP endpoint accounts.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/account_services.py"
+    },
+    "announcement_media.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Resolve HA media and stream decoded PCM into the existing call media owner.",
+      "target": "ha/media/announcement_media.py"
+    },
+    "application_composition.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Home Assistant composition of the PBX's registered applications.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/application_composition.py"
+    },
+    "application_installation.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "One prepare/commit/retire transaction for PCM call applications.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/application_installation.py"
+    },
+    "assist_call.py": {
+      "component": "apps.assist",
+      "layer": "apps",
+      "responsibility": "Expose Assist's existing call/media owner to the forwarding dispatcher.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/assist/assist_call.py"
+    },
+    "assist_call_tools.py": {
+      "component": "apps.assist",
+      "layer": "apps",
+      "responsibility": "Assist tools bound to an existing call generation and trusted HA context.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/assist/assist_call_tools.py"
+    },
+    "assist_endpoint.py": {
+      "component": "apps.assist",
+      "layer": "apps",
+      "responsibility": "Endpoint adapter for inbound calls routed to Home Assistant Assist.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "apps/assist/assist_endpoint.py"
+    },
+    "assist_intents.py": {
+      "component": "ha.assist",
+      "layer": "ha",
+      "responsibility": "Optional Home Assistant Assist intent handlers for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/assist/assist_intents.py"
+    },
+    "assist_runtime.py": {
+      "component": "apps.assist",
+      "layer": "apps",
+      "responsibility": "Assist conversation attached to the shared local SIP audio transport.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/assist/assist_runtime.py"
+    },
+    "attachment_playback.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Application/media-attachment-owned playback producer, repeat, empty-source, drain and exact-resource stop.",
+      "target": "pbx/bridge/attachment_playback.py"
+    },
+    "audio_media_leg.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "One SIP audio leg's RTP, codec, DTMF and RTCP state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/audio_media_leg.py"
+    },
+    "audio_rtcp.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "One call leg's RFC 3550 audio reports and owned RTCP UDP lifetime.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/audio_rtcp.py"
+    },
+    "audio_ws.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Binary browser-audio framing for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/media/audio_ws.py"
+    },
+    "audio_ws_frames.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Audio frame decoding, source tracking and browser capture playout.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/audio_ws_frames.py"
+    },
+    "audio_ws_view.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Browser audio WebSocket for the HA SIP softphone media leg.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/audio_ws_view.py"
+    },
+    "authorization.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Home Assistant authorization boundaries for VoIP control surfaces.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/authorization.py"
+    },
+    "automation_call.py": {
+      "component": "apps.automation",
+      "layer": "apps",
+      "responsibility": "An automation controls one call while the PBX retains signaling and media.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/automation/automation_call.py"
+    },
+    "automation_contact_device.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Native HA device identity for existing Automation contacts, without SIP accounts.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/automation_contact_device.py"
+    },
+    "automation_context.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "An automation execution refers to its triggering call, never the latest call.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/automation_context.py"
+    },
+    "automation_originate.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Originate an application-owned SIP call for a normal HA automation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/automation_originate.py"
+    },
+    "automation_routing.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Pure automation-facing routing primitives.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/automation_routing.py"
+    },
+    "binary_sensor.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Connectivity entities for logical VoIP Stack phone endpoints.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/binary_sensor.py"
+    },
+    "bridge_manager.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "B2BUA bridge lifecycle helpers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/bridge_manager.py"
+    },
+    "bridge_media_updates.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Committed media updates for outbound SIP bridge dialogs.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/bridge_media_updates.py"
+    },
+    "bridge_video_state.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Read-only public state of one accepted and applied video connection.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/bridge_video_state.py"
+    },
+    "browser_answer_media.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Prepare the first browser consumer on the caller's permanent media leg.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/browser_answer_media.py"
+    },
+    "browser_application_handoff.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Prepare an ordinary browser B-leg without retiring application media.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/browser_application_handoff.py"
+    },
+    "browser_application_source.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "A document's native PCM participation when a plan starts an application.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/browser_application_source.py"
+    },
+    "browser_dialog_updates.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Re-offers for a browser connected to an existing outgoing SIP dialog.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/browser_dialog_updates.py"
+    },
+    "browser_document_runtime.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Compose live web contacts with the HA account projection.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/browser_document_runtime.py"
+    },
+    "browser_documents.py": {
+      "component": "pbx.account",
+      "layer": "pbx",
+      "responsibility": "Live account/document contacts, independent of call and media permissions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/account/browser_documents.py"
+    },
+    "browser_gateway_video.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Video controls for the existing browser RTP gateway's composite contract.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/browser_gateway_video.py"
+    },
+    "browser_media_connection.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Prepare browser consumers from permanent participant capabilities.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/browser_media_connection.py"
+    },
+    "browser_media_descriptor.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Resolve one browser's media identity inside a shared call session.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/browser_media_descriptor.py"
+    },
+    "browser_paging.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Receive-only browser paging through the existing call and WebSocket owners.",
+      "target": "ha/media/browser_paging.py"
+    },
+    "browser_phone_data.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Low-level access to the existing entry-owned browser phone presentation data.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/browser_phone_data.py"
+    },
+    "browser_phone_projection.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Project browser phone views from the existing endpoint and call owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/browser_phone_projection.py"
+    },
+    "browser_phone_runtime.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Update existing browser phone views, persist settings and drain owned media.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/browser_phone_runtime.py"
+    },
+    "browser_playback.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Call-owned readiness of the browser receiving a local announcement.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/browser_playback.py"
+    },
+    "browser_replacement.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "RFC 3891 participant admission for an already answered browser destination.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/browser_replacement.py"
+    },
+    "browser_source_control.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Retained browser participant adapter for a SIP-requested handoff.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/bridge/browser_source_control.py"
+    },
+    "browser_transfer.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Adapt a retained browser to the existing forward and session handoff owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/browser_transfer.py"
+    },
+    "browser_transfer_handoff.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Adopt a consultation by connecting its existing legs to the retained browser.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/browser_transfer_handoff.py"
+    },
+    "button.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Administrative physical-phone actions through existing authorized services.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/button.py"
+    },
+    "call_activity.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Typed committed operation facts for projections.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/call/activity.py"
+    },
+    "call_control.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Revocable Call authority; remaining pickup and recording delegates require further split.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/call/control.py"
+    },
+    "call_deadlines.py": {
+      "component": "pbx.execution",
+      "layer": "pbx",
+      "responsibility": "Explicit per-call automation deadlines.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/execution/call_deadlines.py"
+    },
+    "call_dtmf_input.py": {
+      "component": "pbx.input",
+      "layer": "pbx",
+      "responsibility": "Single application-bound keypad acquisition with explicit collection policy and revocable lifetime.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/input/dtmf.py"
+    },
+    "call_events.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Publish canonical call occurrences through the existing Home Assistant event bus.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/call_events.py"
+    },
+    "call_executor.py": {
+      "component": "pbx.operations",
+      "layer": "pbx",
+      "responsibility": "Revocable operation admission, captured authority and exact committed application receipts.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/operations/executor.py"
+    },
+    "call_facts.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Immutable participant, relationship, permission and document-grant facts; guarded diagnostic metadata view.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/call/facts.py"
+    },
+    "call_forwarder.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Admit a forward against the current PBX owners, then hand the session one task.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/call_forwarder.py"
+    },
+    "call_ivr.py": {
+      "component": "pbx.input",
+      "layer": "pbx",
+      "responsibility": "Interruptible prompts and keypad input on an existing call media channel.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/input/call_ivr.py"
+    },
+    "call_pickup.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Directed pickup joins an identified phone to an existing ringing call.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/call_pickup.py"
+    },
+    "call_presentation.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Read the authoritative participants and media owners for HA presentation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/call_presentation.py"
+    },
+    "call_projection.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "HA delivery of committed Call facts, with view capture installed before the event sink.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "ha/call_projection.py"
+    },
+    "call_queues.py": {
+      "component": "apps.queue",
+      "layer": "apps",
+      "responsibility": "Queues derived from configured phones, with persistent agent intent.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/queue/call_queues.py"
+    },
+    "call_recording.py": {
+      "component": "apps.recording",
+      "layer": "apps",
+      "responsibility": "Optional recording owned by the existing call, independent of call audio.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/recording/call_recording.py"
+    },
+    "call_registry.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Call fact mutations, endpoint/document grants and exact participation retirement; SIP operations and HA payloads extracted.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/call/registry.py"
+    },
+    "call_replaces.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Authorized RFC 3891 replacement of a session-owned inbound bridge leg.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/call_replaces.py"
+    },
+    "call_scope.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Logical endpoint scope for PBX calls and pending routes.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/bridge/call_scope.py"
+    },
+    "call_state.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Immutable committed Call and Leg snapshots without HA payload construction.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/call/snapshots.py"
+    },
+    "call_transfer.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Established-call transfer through the session-owned SIP dialog.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/call_transfer.py"
+    },
+    "codec_settings.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Read effective SIP codec settings from the existing configuration owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/codec_settings.py"
+    },
+    "condition.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Native conditions for the triggering call and configured phone availability.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/condition.py"
+    },
+    "conference.py": {
+      "component": "apps.conference",
+      "layer": "apps",
+      "responsibility": "HA-anchored SIP conference rooms for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/conference/conference.py"
+    },
+    "conference_ringing.py": {
+      "component": "apps.conference",
+      "layer": "apps",
+      "responsibility": "Outbound member ringing for HA-anchored conferences.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/conference/conference_ringing.py"
+    },
+    "config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Configuration normalization for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/config.py"
+    },
+    "config_entry_runtime.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Live config-entry and canonical phonebook synchronization.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/config_entry_runtime.py"
+    },
+    "config_flow.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Config flow for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/config_flow.py"
+    },
+    "config_validation.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Pure validation helpers shared by the VoIP Stack config flow and tests.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/config_validation.py"
+    },
+    "connection_negotiation.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Negotiate changed contracts on permanent retained SIP legs.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/connection_negotiation.py"
+    },
+    "const.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Constants for VoIP Stack integration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/const.py"
+    },
+    "contact_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native contact records shared by the config flow and phonebook services.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/contact_config.py"
+    },
+    "contact_flow.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Phonebook contacts configured without creating phone devices or entities.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/contact_flow.py"
+    },
+    "core/__init__.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Home Assistant independent SIP, SDP, RTP and codec primitives.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/__init__.py"
+    },
+    "core/audio_capabilities.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "HA media capabilities, independent of peer discovery and offer preferences.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/audio_capabilities.py"
+    },
+    "core/audio_format.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "VoIP PCM format contract shared by transports and browser audio.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/audio_format.py"
+    },
+    "core/audio_pcm.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "PCM frame conversion between negotiated VoIP audio formats.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/audio_pcm.py"
+    },
+    "core/codec_capabilities.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Runtime capability probes for optional HA-side SIP codecs.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/codec_capabilities.py"
+    },
+    "core/codec_policy.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Codec allowlists applied to one SIP leg, without changing RTP mappings.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/codec_policy.py"
+    },
+    "core/comfort_noise.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "RFC 3389 zeroth-order comfort-noise analysis and per-call synthesis.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/comfort_noise.py"
+    },
+    "core/conversation_wave.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Finalize both recorded directions into one WAV with bounded working memory.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/conversation_wave.py"
+    },
+    "core/g711.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "G.711 PCMA/PCMU conversion for SIP trunk interop.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/g711.py"
+    },
+    "core/g722_codec.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Optional HA-side G.722 RTP codec backed by PyAV/FFmpeg.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/g722_codec.py"
+    },
+    "core/g723_codec.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "G.723.1 RTP frames, identified as G723 by RFC 3551.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/g723_codec.py"
+    },
+    "core/g726_codec.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Stateful RFC 3551 G.726: optional SpanDSP TX and PyAV g726le RX.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/g726_codec.py"
+    },
+    "core/imageattr.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Bounded RFC 6236 image preferences, independent of device and codec owners.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/imageattr.py"
+    },
+    "core/mailbox_wave.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Finalize a format-changing recording as one canonical mailbox WAV.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/mailbox_wave.py"
+    },
+    "core/media/__init__.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Media negotiation primitives. Each fact and each decision has one owner here.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/__init__.py"
+    },
+    "core/media/bridge.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Pure bridge planning over the media contracts of two independent SIP legs.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/bridge.py"
+    },
+    "core/media/capability.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Capabilities: what one peer can send and receive, as stated by the peer itself.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/capability.py"
+    },
+    "core/media/codecs.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Codec registry: RTP identity facts and implemented audio codec geometry.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/codecs.py"
+    },
+    "core/media/leg.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Leg negotiation: the single owner of the media contract of one SIP leg.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/leg.py"
+    },
+    "core/media/local_offer.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "One settled outcome for a locally initiated offer on either dialog role.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/local_offer.py"
+    },
+    "core/media/negotiator.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Public media negotiation API, independent of calls, sockets and Home Assistant.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/negotiator.py"
+    },
+    "core/media/offers.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Complete outgoing audio offers from capabilities and the leg policy.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/offers.py"
+    },
+    "core/media/packet_time.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Packet time: the single owner of how long one RTP audio packet is.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/packet_time.py"
+    },
+    "core/media/payload_map.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Payload numbers: the single owner of which RTP payload number means which codec.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media/payload_map.py"
+    },
+    "core/media_address.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Advertised media destinations, separate from the sockets' local bindings.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media_address.py"
+    },
+    "core/media_archive.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Bounded WAV storage shared by mailboxes and call recordings.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media_archive.py"
+    },
+    "core/media_stun.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Bounded, unauthenticated STUN discovery on the actual media UDP sockets.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/media_stun.py"
+    },
+    "core/opus_codec.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Optional RTP Opus codec adapter for HA-side SIP legs.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/opus_codec.py"
+    },
+    "core/rtp.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "RTP v2 packet helpers for PCM audio.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/rtp.py"
+    },
+    "core/rtp_payload.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Stateful RTP audio codecs shared by SIP, browser and mixer media.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/rtp_payload.py"
+    },
+    "core/sdp.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Public SDP contracts, parsers, negotiation and offer/answer composition.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp.py"
+    },
+    "core/sdp_audio.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Audio RTP capabilities and directional codec and packet-time negotiation.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_audio.py"
+    },
+    "core/sdp_audio_facts.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Neutral SDP audio facts, mapping helpers and telephone-event parsing.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_audio_facts.py"
+    },
+    "core/sdp_composer.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Serialize complete SDP offers and answers from negotiated media contracts.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_composer.py"
+    },
+    "core/sdp_document.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Immutable SDP input shared by the audio and media-section interpreters.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_document.py"
+    },
+    "core/sdp_parser.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "SDP media parsing and structural offer/answer validation.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_parser.py"
+    },
+    "core/sdp_types.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Immutable RTP media values shared by SDP negotiation and media consumers.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_types.py"
+    },
+    "core/sdp_video.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "JPEG, H.264 and VP8 contracts and directional video negotiation.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sdp_video.py"
+    },
+    "core/sip.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Strict SIP/2.0 helpers for the VoIP Stack profile.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip.py"
+    },
+    "core/sip_auth.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "SIP digest authentication helpers.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_auth.py"
+    },
+    "core/sip_dialog.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Transport-independent SIP dialog identity helpers.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_dialog.py"
+    },
+    "core/sip_gruu.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "RFC 5627 instance routing tokens, separate from authentication credentials.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_gruu.py"
+    },
+    "core/sip_reliable.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "RFC 3262 response sequencing shared by both original SIP dialog roles.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_reliable.py"
+    },
+    "core/sip_resolution.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "RFC 3263 SIP server discovery with one ordered failover contract.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_resolution.py"
+    },
+    "core/sip_stun.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Stateless RFC 5626 section 8 keep-alives on the SIP UDP transport.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_stun.py"
+    },
+    "core/sip_transaction.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Shared RFC 3261 transaction timers for every SIP transport role.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_transaction.py"
+    },
+    "core/sip_transfer.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "RFC 3515 REFER and RFC 3891 Replaces value objects.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_transfer.py"
+    },
+    "core/sip_transport.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Transport helpers shared by SIP clients and trunks.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/sip_transport.py"
+    },
+    "core/task_cleanup.py": {
+      "component": "core.tasks",
+      "layer": "core",
+      "responsibility": "Cancellation-safe drain of captured task or future; no SIP, Call or HA policy.",
+      "target": "core/task_cleanup.py"
+    },
+    "core/task_runtime.py": {
+      "component": "core.tasks",
+      "layer": "core",
+      "responsibility": "Deferred scheduling preserves loop task factory and lets the owner register context before coroutine execution.",
+      "target": "core/task_runtime.py"
+    },
+    "core/transactions.py": {
+      "component": "core.transactions",
+      "layer": "core",
+      "responsibility": "Synchronous nested rollback journal and after-commit notifications, with no PBX or framework knowledge.",
+      "target": "core/transactions.py"
+    },
+    "core/video_rtcp.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Small RTCP feedback profile used by SIP video.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/video_rtcp.py"
+    },
+    "core/video_rtp.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Bounded RTP video packetization for the HA video phone.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/video_rtp.py"
+    },
+    "counterpart_display.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Choose counterpart labels without changing any routable call identity.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/counterpart_display.py"
+    },
+    "debug_capture.py": {
+      "component": "core.utilities",
+      "layer": "core",
+      "responsibility": "Bounded, path-safe storage helpers for opt-in audio diagnostics.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/utilities/debug_capture.py"
+    },
+    "device_resolver.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Resolve native ESPHome hardware and controls independently of SIP routing.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/device_resolver.py"
+    },
+    "diagnostics.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Privacy-safe diagnostics for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/diagnostics.py"
+    },
+    "dial_attempt.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "The active Dial's offers and its committed participation result.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/dial_attempt.py"
+    },
+    "dial_fork.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "PBX outbound forking with deterministic winner and stale-call rollback.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/dial_fork.py"
+    },
+    "dial_plan.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Pure construction of PBX dial targets and ring policy.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/dial_plan.py"
+    },
+    "dialog_info.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "RFC 4235 full-state documents derived from the existing call registry.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/dialog_info.py"
+    },
+    "directory_runtime.py": {
+      "component": "ha.directory",
+      "layer": "ha",
+      "responsibility": "Canonical phonebook composition shared by routing and public consumers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/directory/directory_runtime.py"
+    },
+    "document_connections.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Prepare document media before a Dial offer may commit its participation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/document_connections.py"
+    },
+    "driver_composition.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Inject protocol drivers at the Home Assistant composition boundary.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/driver_composition.py"
+    },
+    "drivers/__init__.py": {
+      "component": "drivers.namespace",
+      "layer": "drivers",
+      "responsibility": "Driver package marker without operational exports.",
+      "target": "drivers/__init__.py"
+    },
+    "drivers/sip/__init__.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP driver package marker without operational exports.",
+      "target": "drivers/sip/__init__.py"
+    },
+    "drivers/sip/call_projection.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Diagnostic SIP status/dialog observations for presentation.",
+      "target": "drivers/sip/call_projection.py"
+    },
+    "drivers/sip/calls.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP client/dialog attachment and lookup at the Call boundary; remaining legacy bridge/watcher adapters stay visible to the gate.",
+      "target": "drivers/sip/calls.py"
+    },
+    "drivers/sip/outcomes.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP status and explicitly enumerated legacy input translation; return canonical PBX causes and observations.",
+      "target": "drivers/sip/outcomes.py"
+    },
+    "drivers/sip/termination.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Explicit SIP terminal input parsing and immutable wire observations, separate from core intent.",
+      "target": "drivers/sip/termination.py"
+    },
+    "dtmf.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "SIP INFO digit/duration parsing and RFC 4733 encoding/decoding; application collection loops removed.",
+      "review": "Protocol parser remains at its old path until the final coordinated core move; no PBX application policy remains.",
+      "target": "core/dtmf.py"
+    },
+    "dtmf_action.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Native HA keypad commands dispatched to the active call's media owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/dtmf_action.py"
+    },
+    "dtmf_events.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Canonical in-dialog DTMF event projection and bridge wiring.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/dtmf_events.py"
+    },
+    "duration_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Initial duration values used only at configuration and migration boundaries.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/duration_config.py"
+    },
+    "duration_policy.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Read user-owned action durations without inventing runtime defaults.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/duration_policy.py"
+    },
+    "duration_repair.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Inspect and edit only stored duration fields while a migration is blocked.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/duration_repair.py"
+    },
+    "endpoint_admission.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Bind declared phone transports to actual participants and SIP offers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/endpoint_admission.py"
+    },
+    "endpoint_call_routing.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Compose SIP call routing from the existing dialer, feature handlers and active PBX.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/endpoint_call_routing.py"
+    },
+    "endpoint_device.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Native Home Assistant service devices for VoIP Stack phone accounts.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/endpoint_device.py"
+    },
+    "endpoint_dialing.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Endpoint member resolution and outbound SIP leg construction.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/endpoint_dialing.py"
+    },
+    "endpoint_entity_manager.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Dynamic entity manager shared by PhoneEndpoint platforms.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/endpoint_entity_manager.py"
+    },
+    "endpoint_group_calls.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "HA-origin calls to ring groups and conference rooms.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/endpoint_group_calls.py"
+    },
+    "endpoint_lifecycle.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "SIP endpoint lifecycle helpers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/endpoint_lifecycle.py"
+    },
+    "endpoint_registry.py": {
+      "component": "pbx.account",
+      "layer": "pbx",
+      "responsibility": "Authoritative in-memory registry for logical phone endpoints.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/account/endpoint_registry.py"
+    },
+    "endpoint_routing.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Pure routing helpers used by the HA SIP endpoint.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/plan/endpoint_routing.py"
+    },
+    "endpoint_runtime.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Construct, bind and publish the Home Assistant SIP endpoint.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/endpoint_runtime.py"
+    },
+    "endpoint_session.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Canonical Call and permanent Leg identities; owned facts, resources and exact rollback/termination.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/call/session.py"
+    },
+    "endpoint_termination.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Remote SIP endpoint termination with one teardown owner.",
+      "review": "explicit proposed responsibility; current forbidden imports/accesses remain findings",
+      "target": "pbx/call/endpoint_termination.py"
+    },
+    "entity_identity.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Resolve shared entities by their stable Home Assistant registry identity.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/entity_identity.py"
+    },
+    "esphome_actions.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Home Assistant service adapter for physical ESPHome phones.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/esphome_actions.py"
+    },
+    "esphome_native.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Borrow ESPHome's native phone inventory and its exact API connection.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/esphome_native.py"
+    },
+    "esphome_origination.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Native phone commands which leave SIP origination to the phone.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/esphome_origination.py"
+    },
+    "esphome_phone_inventory.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Project native hardware associations from configured SIP accounts and Contacts.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/esphome_phone_inventory.py"
+    },
+    "esphome_provisioning.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Manage ESP phone identities through ESPHome's existing private API owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/esphome_provisioning.py"
+    },
+    "esphome_state_bridge.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Project ESPHome phone state changes onto the public VoIP call bus.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/esphome_state_bridge.py"
+    },
+    "event.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Automation-native call events for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/event.py"
+    },
+    "external_call_access.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Administrator-controlled, config-entry-backed trunk access for each phone.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/external_call_access.py"
+    },
+    "fork_pickup.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Pickup is an admitted offer on the call's existing Dial attempt.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/fork_pickup.py"
+    },
+    "forward_group.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Prepare and settle group candidates through the PBX's existing fork controller.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/forward_group.py"
+    },
+    "forward_operation.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "The session-owned forward attempt and its staged destination and media resources.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/forward_operation.py"
+    },
+    "forward_plan.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Immutable destination facts selected before handing an existing call to its target.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/forward_plan.py"
+    },
+    "frame_audio_port.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Permanent browser PCM transport with the common media attachment contract.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/frame_audio_port.py"
+    },
+    "frontend/__init__.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Frontend registration for VoIP Stack. Auto-serves the Lovelace card.",
+      "review": "HA document module registration",
+      "target": "ha/web/frontend/__init__.py"
+    },
+    "fsm.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "SIP call-state vocabulary shared by HA sessions and bridges.",
+      "review": "Historical baseline owner only; current mixed module removed and consumers migrated to cause/phase/observation/SIP/HA owners.",
+      "target": "pbx/call/fsm.py"
+    },
+    "group_candidates.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Shared candidate preparation for PBX group dialing.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/group_candidates.py"
+    },
+    "group_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native group devices and their ordered canonical membership.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/group_config.py"
+    },
+    "group_flow.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native group editors use one ordered list of canonical destinations.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/group_flow.py"
+    },
+    "groups.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Phonebook group aggregation for HA-anchored SIP routing.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/groups.py"
+    },
+    "ha/__init__.py": {
+      "component": "ha.namespace",
+      "layer": "ha",
+      "responsibility": "HA adapter package marker without operational exports.",
+      "target": "ha/__init__.py"
+    },
+    "ha/call_guards.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Translate neutral Call precondition refusals into HA service errors.",
+      "target": "ha/call_guards.py"
+    },
+    "ha/call_observation.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "HA/ESP phone observation payload serialization with diagnostic protocol fields.",
+      "target": "ha/call_observation.py"
+    },
+    "ha/call_occurrence.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Versioned HA event payload and terminal presentation assembled from typed Call facts.",
+      "target": "ha/call_occurrence.py"
+    },
+    "ha/call_snapshot.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Capture HA media/view fingerprints from integration services for the committed Call snapshot.",
+      "target": "ha/call_snapshot.py"
+    },
+    "ha/registry_snapshot.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Read-only registry diagnostics assembled from Call facts and SIP adapter observations.",
+      "target": "ha/registry_snapshot.py"
+    },
+    "ha/runtime_services.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Integration service catalogue and ordered service shutdown after exact Call registry drain.",
+      "target": "ha/runtime_services.py"
+    },
+    "ha/terminal_inputs.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Translate external HA terminal observations to canonical intent at the HA boundary.",
+      "target": "ha/terminal_inputs.py"
+    },
+    "ha_bindings.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Declared HA clients from saved dashboards, popup opt-ins and migration data.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/ha_bindings.py"
+    },
+    "inbound_answer.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Transactional ownership boundary for final inbound SIP answers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/inbound_answer.py"
+    },
+    "inbound_identity.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Explicit provider-neutral called-party policy for an identified SIP trunk.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/inbound_identity.py"
+    },
+    "inbound_identity_form.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native trunk form fields for explicit called-number extraction.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/inbound_identity_form.py"
+    },
+    "inbound_routing/__init__.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Inbound SIP route handlers.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/__init__.py"
+    },
+    "inbound_routing/application.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP ingress adapter for the transport-independent application Plan.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/application.py"
+    },
+    "inbound_routing/automation.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Adapt inbound SIP and logical origination to the shared PBX route window.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/automation.py"
+    },
+    "inbound_routing/bridge.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Inbound SIP bridge routing and media lifecycle.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/bridge.py"
+    },
+    "inbound_routing/local.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Inbound routing to local Assist, ring group and conference owners.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/local.py"
+    },
+    "inbound_routing/softphone.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Inbound SIP routing to the browser client of a SIP account.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/softphone.py"
+    },
+    "inbound_routing/targets.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Logical target resolution and pre-transport route validation.",
+      "review": "SIP ingress adapter; application orchestration must be removed",
+      "target": "drivers/sip/inbound_routing/targets.py"
+    },
+    "incoming_pickup.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "One incoming pickup transaction for a ringing or reserved conversation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/incoming_pickup.py"
+    },
+    "invite_router.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Inbound SIP INVITE route selection and UAS orchestration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/invite_router.py"
+    },
+    "ldap_codec.py": {
+      "component": "core.utilities",
+      "layer": "core",
+      "responsibility": "Bounded LDAPv3 wire codec using public pyasn1 and ldap3 schema types.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/utilities/ldap_codec.py"
+    },
+    "ldap_server.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Optional read-only LDAP listener over the canonical HA phone directory.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/ldap_server.py"
+    },
+    "leg_driver.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Permanent participant operations, independent of signaling technology.",
+      "review": "explicit proposed responsibility; current forbidden imports/accesses remain findings",
+      "target": "pbx/call/leg_driver.py"
+    },
+    "llm.py": {
+      "component": "ha.assist",
+      "layer": "ha",
+      "responsibility": "Expose the existing satellite call intents to Home Assistant's Assist LLM API.",
+      "review": "Home Assistant discovers async_get_tools on the native llm integration platform.",
+      "target": "llm.py"
+    },
+    "local_application.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Call-owned local media shared by Automation and mailbox applications.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/local_application.py"
+    },
+    "local_call_media.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Shared local SIP audio transport for announcements and Assist.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "drivers/sip/local_call_media.py"
+    },
+    "local_redirect.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Follow a local account's 302 inside its existing owned fork branch.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/local_redirect.py"
+    },
+    "local_softphone_bridge.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "In-process media connection for participants of the canonical PBX session.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/local_softphone_bridge.py"
+    },
+    "local_softphone_runtime.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Home Assistant adapter for browser-to-browser logical phone calls.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/local_softphone_runtime.py"
+    },
+    "local_transfer.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Local audio transfer for a remaining peer which cannot execute REFER.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/local_transfer.py"
+    },
+    "local_video_source.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Internal descriptor adapter for an exactly owned local browser source.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/local_video_source.py"
+    },
+    "logbook.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Human-readable Logbook entries for completed VoIP calls.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/logbook.py"
+    },
+    "lovelace_adapter.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Read saved Lovelace declarations for the persistent HA client index.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/lovelace_adapter.py"
+    },
+    "mailbox.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Private mailbox configuration and the call-owned media archive boundary.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/media/mailbox.py"
+    },
+    "mailbox_actions.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Optional processing of saved messages through native Home Assistant APIs.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/media/mailbox_actions.py"
+    },
+    "mailbox_address.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Mailbox addresses shared by PBX routing and configuration validation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/mailbox_address.py"
+    },
+    "mailbox_api.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Mailbox metadata controls; audio belongs to the normal phone call.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/mailbox_api.py"
+    },
+    "mailbox_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Canonical per-phone voicemail settings and their initialization boundary.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/mailbox_config.py"
+    },
+    "managed_phones.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Private, config-entry-backed ownership of managed ESPHome SIP accounts.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/managed_phones.py"
+    },
+    "media_address.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Resolve remote media once before a SIP contract becomes observable.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/media_address.py"
+    },
+    "media_call_lifetime.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Resolve browser media from the current PBX participant and accepted dialog.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/media_call_lifetime.py"
+    },
+    "media_camera_authorization.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Explicit camera consent for one browser owner of a live call.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/media_camera_authorization.py"
+    },
+    "media_connections.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Prepare and replace media connections without moving signaling legs.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/bridge/media_connections.py"
+    },
+    "media_debug.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Atomic helpers for per-call media diagnostics.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/media_debug.py"
+    },
+    "media_leg.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Media owned by a signaling leg, independently of its current connection.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/media_leg.py"
+    },
+    "media_leg_updates.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Apply an already accepted contract to its permanent SIP media leg.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "drivers/sip/media_leg_updates.py"
+    },
+    "media_offer_answer.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Pure SIP offer/answer policy shared by every media owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/media/media_offer_answer.py"
+    },
+    "media_paths.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Select VoIP storage within Home Assistant's configured media directories.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/media/media_paths.py"
+    },
+    "media_ports.py": {
+      "component": "core.utilities",
+      "layer": "core",
+      "responsibility": "RTP port allocation helpers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/utilities/media_ports.py"
+    },
+    "media_renegotiation.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP in-dialog media renegotiation for active PBX calls.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/media_renegotiation.py"
+    },
+    "media_reservation.py": {
+      "component": "core.utilities",
+      "layer": "core",
+      "responsibility": "Pure ownership helpers for media reservations and reserved sockets.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/utilities/media_reservation.py"
+    },
+    "media_session_updates.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Atomic in-memory updates for active browser media sessions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/media_session_updates.py"
+    },
+    "media_signaling.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Permanent SIP leg dispatch, with route strategy owned by its media token.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/media_signaling.py"
+    },
+    "media_ws_session.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Media-agnostic ownership lifecycle for browser WebSocket sessions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/media_ws_session.py"
+    },
+    "membership.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Atomic membership changes over canonical participants and their drivers.",
+      "review": "explicit proposed responsibility; current forbidden imports/accesses remain findings",
+      "target": "pbx/bridge/membership.py"
+    },
+    "outbound_attempts.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Resources and cancellation-safe cleanup for outbound SIP dial attempts.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/outbound_attempts.py"
+    },
+    "outbound_bridge_commit.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Prepare and adopt outbound bridge media under one call generation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/outbound_bridge_commit.py"
+    },
+    "outbound_dial.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "One outgoing attempt owner, with observable progress and final result.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/outbound_dial.py"
+    },
+    "outbound_identity.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Select one outbound caller independently of credentials, Contact and routing.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/outbound_identity.py"
+    },
+    "outbound_lifecycle.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Lifecycle ownership for outbound Home Assistant SIP calls.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "drivers/sip/outbound_lifecycle.py"
+    },
+    "owned_sip_source.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "A routing capability for an established SIP leg attached to a browser.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/owned_sip_source.py"
+    },
+    "paging.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Compose one paging job with HA target configuration, per-account Dial and its source and output lifetimes.",
+      "target": "ha/paging_services.py"
+    },
+    "paging_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Persistent paging groups projected into the existing phone directory.",
+      "target": "ha/configuration/paging_config.py"
+    },
+    "paging_flow.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Configure one native paging destination and ordered account receivers.",
+      "target": "ha/configuration/paging_flow.py"
+    },
+    "parking.py": {
+      "component": "apps.parking",
+      "layer": "apps",
+      "responsibility": "Parking applications share the normal SIP, media and forwarding owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/parking/parking.py"
+    },
+    "parking_config.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Parking configuration and feature addresses, independent of call state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/parking_config.py"
+    },
+    "parking_lot.py": {
+      "component": "apps.parking",
+      "layer": "apps",
+      "responsibility": "Parking slots are reservations owned by existing call sessions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/parking/parking_lot.py"
+    },
+    "participant_control.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Participant drivers for topology operations.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/participant_control.py"
+    },
+    "participation.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Canonical selection of existing call participants.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/participation.py"
+    },
+    "pbx/__init__.py": {
+      "component": "pbx.namespace",
+      "layer": "pbx",
+      "responsibility": "PBX package marker without operational exports.",
+      "target": "pbx/__init__.py"
+    },
+    "pbx/call/__init__.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Call contract package marker without operational exports.",
+      "target": "pbx/call/__init__.py"
+    },
+    "pbx/call/causes.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Closed cause vocabulary; no SIP code or diagnostic parsing.",
+      "target": "pbx/call/causes.py"
+    },
+    "pbx/call/guards.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Typed Call preconditions and neutral admission errors.",
+      "target": "pbx/call/guards.py"
+    },
+    "pbx/call/observations.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Closed observation vocabulary and pure canonical cause projection, separate from lifecycle phases.",
+      "target": "pbx/call/observations.py"
+    },
+    "pbx/call/phases.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Separate call and participant lifecycle phase vocabularies and participant exit scope.",
+      "target": "pbx/call/phases.py"
+    },
+    "pbx/call/termination.py": {
+      "component": "pbx.call",
+      "layer": "pbx",
+      "responsibility": "Immutable canonical termination intent and captured transport-work protocol; no diagnostic or wire input parser.",
+      "target": "pbx/call/termination.py"
+    },
+    "pbx/plan/errors.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Neutral structured Plan/admission refusal, without HA service exceptions.",
+      "target": "pbx/plan/errors.py"
+    },
+    "pbx/plan/failure_policy.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Account fallback selected only by canonical cause, independent of status/detail strings.",
+      "target": "pbx/plan/failure_policy.py"
+    },
+    "pbx/runtime/__init__.py": {
+      "component": "pbx.runtime",
+      "layer": "pbx",
+      "responsibility": "Runtime contract package marker without operational exports.",
+      "target": "pbx/runtime/__init__.py"
+    },
+    "pbx/runtime/state.py": {
+      "component": "pbx.runtime",
+      "layer": "pbx",
+      "responsibility": "Runtime lifecycle vocabulary independent of call/leg phase and account presence.",
+      "target": "pbx/runtime/state.py"
+    },
+    "pbx_device.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Native HA grouping for PBX projections, with settings owned by the parent.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/pbx_device.py"
+    },
+    "pbx_media_diagnostics.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Read committed media processing for native account diagnostics.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/pbx_media_diagnostics.py"
+    },
+    "pbx_routing.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Transport-independent PBX routing primitives.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/pbx_routing.py"
+    },
+    "pbx_runtime.py": {
+      "component": "pbx.runtime",
+      "layer": "pbx",
+      "responsibility": "Call registration, exact participation indexes and supervised Call shutdown; integration service catalogue removed.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/runtime/registry.py"
+    },
+    "pbx_trace.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Human-readable call decisions in Home Assistant's standard integration log.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/pbx_trace.py"
+    },
+    "pcm_connection.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Duplex PCM bridge backend for any two permanent audio ports.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/pcm_connection.py"
+    },
+    "peer.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Typed peer model for roster/routing decisions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/peer.py"
+    },
+    "peer_media_profile.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Translate contact-specific compatibility into neutral media policy.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/peer_media_profile.py"
+    },
+    "peer_snapshot.py": {
+      "component": "ha.directory",
+      "layer": "ha",
+      "responsibility": "Build the canonical runtime snapshot of SIP-capable peers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/directory/peer_snapshot.py"
+    },
+    "pending_sip_destination.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Retire one unanswered SIP destination while retaining its real caller.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "pbx/bridge/pending_sip_destination.py"
+    },
+    "phone_auth.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Private LDAP authorization over the existing configured SIP account owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/phone_auth.py"
+    },
+    "phone_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Config-subentry persistence for logical VoIP Stack phone endpoints.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/phone_config.py"
+    },
+    "phone_control.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Typed dispatch for public phone control actions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/phone_control.py"
+    },
+    "phone_directory.py": {
+      "component": "ha.directory",
+      "layer": "ha",
+      "responsibility": "One public directory projection of the existing persistent phone owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/directory/phone_directory.py"
+    },
+    "phone_endpoint.py": {
+      "component": "pbx.account",
+      "layer": "pbx",
+      "responsibility": "Pure logical phone endpoint model shared by every VoIP transport.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/account/phone_endpoint.py"
+    },
+    "phone_entity.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Native entity identity and registry linkage shared by phone platforms.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/phone_entity.py"
+    },
+    "phone_monitor.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Passive, endpoint-authorized WebSocket views of the shared phone projection.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/phone_monitor.py"
+    },
+    "phone_policy.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Immutable, persisted phone policies, independent of call execution.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/phone_policy.py"
+    },
+    "phone_policy_runtime.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Session-owned no-answer defaults applied to committed call state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/phone_policy_runtime.py"
+    },
+    "phone_profile.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Resolve common phone keys and render a verified, data-only vendor bundle.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/phone_profile.py"
+    },
+    "phone_profile_catalog.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Opt-in, pinned and hash-verified phone profile assets, absent from HACS.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/phone_profile_catalog.py"
+    },
+    "phone_queue_membership.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Per-phone queue declarations, separate from HA-owned agent availability.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/phone_queue_membership.py"
+    },
+    "phone_services.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Entry-owned standard LDAP directory, independent of host OS services.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/phone_services.py"
+    },
+    "phone_settings.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Home Assistant boundary for persistent phone routing defaults.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/phone_settings.py"
+    },
+    "phone_state.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Read-only phone projections shared by HA actions and state observers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/phone_state.py"
+    },
+    "phonebook_coordinator.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Entry-owned directory refresh and Home Assistant presentation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/phonebook_coordinator.py"
+    },
+    "phonebook_runtime.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Runtime projections for the existing Home Assistant phonebook sensor.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/phonebook_runtime.py"
+    },
+    "phonebook_services.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "HA service handlers for the central VoIP phonebook.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/phonebook_services.py"
+    },
+    "physical_phone.py": {
+      "component": "pbx.account",
+      "layer": "pbx",
+      "responsibility": "Physical SIP inventory and line bindings, independent of logical endpoints.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/account/physical_phone.py"
+    },
+    "physical_phone_apply.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Bounded vendor HTTP application through the phone's existing native form.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/physical_phone_apply.py"
+    },
+    "physical_phone_discovery.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "SIP ua-profile discovery on the existing PBX owner, not a second PBX.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/physical_phone_discovery.py"
+    },
+    "physical_phone_enrollment.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Time-limited PnP bootstrap on the administrator's directly attached phone LAN.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/physical_phone_enrollment.py"
+    },
+    "physical_phone_entity.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Native, event-driven views of the existing physical provisioning owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/physical_phone_entity.py"
+    },
+    "physical_phone_flow.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native physical-phone editor, binding existing logical SIP account owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/physical_phone_flow.py"
+    },
+    "physical_phone_http.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Dedicated provisioning credentials, never HA tokens or public entities.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/physical_phone_http.py"
+    },
+    "physical_phone_provisioning.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Opt-in physical phone reconciliation, without another call lifecycle.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/physical_phone_provisioning.py"
+    },
+    "physical_phone_runtime.py": {
+      "component": "ha.device",
+      "layer": "ha",
+      "responsibility": "Independent discovery and optional provisioning on the existing PBX runtime.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/device/physical_phone_runtime.py"
+    },
+    "physical_phone_services.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Administrative provisioning actions, separate from normal SIP call control.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/physical_phone_services.py"
+    },
+    "physical_phone_validation.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Shared inventory validation, independent of native configuration forms.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/physical_phone_validation.py"
+    },
+    "pickup_destination.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Translate a selected phone surface into the common pickup route request.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/pickup_destination.py"
+    },
+    "pickup_offers.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Prepare pickup signaling adapters; the active Dial owns their lifecycle.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/pickup_offers.py"
+    },
+    "plan.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Admitted PBX plan steps and their single execution boundary.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/plan.py"
+    },
+    "queue_activity.py": {
+      "component": "ha.presentation",
+      "layer": "ha",
+      "responsibility": "Queue activity on HA's native event bus and Recorder, without another store.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/presentation/queue_activity.py"
+    },
+    "queue_agent.py": {
+      "component": "apps.queue",
+      "layer": "apps",
+      "responsibility": "Authenticated self-service queue keys and their existing BLF projection.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/queue/queue_agent.py"
+    },
+    "queue_call.py": {
+      "component": "apps.queue",
+      "layer": "apps",
+      "responsibility": "Queue waiting policy attached to the shared call/media/forward owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/queue/queue_call.py"
+    },
+    "queue_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Initial queue durations used only while creating or migrating configuration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/queue_config.py"
+    },
+    "queue_policy.py": {
+      "component": "apps.queue",
+      "layer": "apps",
+      "responsibility": "Immutable queue policy shared by configuration and queue execution.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/queue/queue_policy.py"
+    },
+    "queue_utils.py": {
+      "component": "core.utilities",
+      "layer": "core",
+      "responsibility": "Small bounded-queue helpers for signaling and realtime media paths.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/utilities/queue_utils.py"
+    },
+    "registrar_storage.py": {
+      "component": "ha.sip",
+      "layer": "ha",
+      "responsibility": "Native HA persistence for still-valid UDP registrar leases.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/sip/registrar_storage.py"
+    },
+    "repairs.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Repair issue lifecycle for actionable VoIP Stack conditions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/repairs.py"
+    },
+    "retained_transfer.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "One forward transaction for a selected retained participant.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/retained_transfer.py"
+    },
+    "ring_group.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Shared ring-group preflight and browser-leg settlement.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/ring_group.py"
+    },
+    "ring_group_fork.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "Dial fork adapters for PBX ring-group calls.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/ring_group_fork.py"
+    },
+    "ring_group_orchestrator.py": {
+      "component": "pbx.dial",
+      "layer": "pbx",
+      "responsibility": "PBX ring-group call orchestration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/dial/ring_group_orchestrator.py"
+    },
+    "ringing_policy.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Resolve configured ringing budgets without owning calls or protocol timers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/ringing_policy.py"
+    },
+    "roster.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Canonical JSON roster and SIP routing decisions.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/roster.py"
+    },
+    "route_abort.py": {
+      "component": "pbx.bridge",
+      "layer": "pbx",
+      "responsibility": "Undocumented; inspect symbols",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/bridge/route_abort.py"
+    },
+    "route_decisions.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Pending inbound SIP route decision handling.",
+      "review": "explicit proposed responsibility; current forbidden imports/accesses remain findings",
+      "target": "ha/automation/route_decisions.py"
+    },
+    "route_precedence.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Deterministic proposals inside one existing initial-route decision window.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/route_precedence.py"
+    },
+    "router.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Deterministic SIP routing contracts for the HA VoIP router.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/router.py"
+    },
+    "routing_automation.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "One automation decision window per stage on the existing call generation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/routing_automation.py"
+    },
+    "routing_facts.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Immutable routing origin and permission subjects, with explicit inheritance.",
+      "review": "Production consumers migrated without an old-path re-export; remaining findings are checked normally.",
+      "target": "pbx/plan/facts.py"
+    },
+    "routing_selection.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Authority for a single destination selection, independent of call origin.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/routing_selection.py"
+    },
+    "rtp_audio_receiver.py": {
+      "component": "core.media",
+      "layer": "core",
+      "responsibility": "Decode negotiated RTP payloads into one stable receive PCM contract.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "core/media/rtp_audio_receiver.py"
+    },
+    "runtime_data.py": {
+      "component": "ha.composition",
+      "layer": "ha",
+      "responsibility": "Typed config-entry runtime for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/composition/runtime_data.py"
+    },
+    "runtime_diagnostics.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Bounded snapshots of call-scoped VoIP runtime resources.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/runtime_diagnostics.py"
+    },
+    "select.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Native controls for each queue/operator pair, owned by QueueManager.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/select.py"
+    },
+    "sensor.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Home Assistant sensor projections for the phonebook and logical phone call state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/sensor.py"
+    },
+    "service_endpoints.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Resolve and authorize phone endpoints selected by Home Assistant services.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/service_endpoints.py"
+    },
+    "service_entity.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Event-driven HA entities attached to existing PBX application subentries.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/service_entity.py"
+    },
+    "service_errors.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Translated Home Assistant service errors.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/service_errors.py"
+    },
+    "services.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Home Assistant service schemas and registration for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/services.py"
+    },
+    "session_cleanup.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Shared SIP runtime cleanup primitives.",
+      "review": "MIXED: split responsibilities before moving; declaration does not waive violations",
+      "target": "drivers/sip/session_cleanup.py"
+    },
+    "sip_account_identity.py": {
+      "component": "ha.directory",
+      "layer": "ha",
+      "responsibility": "Preflight and commit native account references using existing SIP logins.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/directory/sip_account_identity.py"
+    },
+    "sip_application.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Application-level SIP methods owned by the integration runtime.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_application.py"
+    },
+    "sip_bridge.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Shared SIP B2BUA bridge primitives.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_bridge.py"
+    },
+    "sip_capabilities.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Advisory audio discovery owned by authenticated registrar bindings.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_capabilities.py"
+    },
+    "sip_capture.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Bounded, opt-in SIP message capture, exported as Wireshark Upper PDU PCAP.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_capture.py"
+    },
+    "sip_capture_service.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "HA-native SIP capture action and short-lived authenticated download.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/sip_capture_service.py"
+    },
+    "sip_client.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Outbound SIP dialogs, transactions and RTP media negotiation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_client.py"
+    },
+    "sip_client_invite.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SipInviteTransactions: operations on the SIP client's single owned state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_client_invite.py"
+    },
+    "sip_client_offers.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SipLocalOffers: operations on the SIP client's single owned state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_client_offers.py"
+    },
+    "sip_client_requests.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SipDialogRequests: operations on the SIP client's single owned state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_client_requests.py"
+    },
+    "sip_client_types.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Wire contracts and validation for an outbound SIP dialog.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_client_types.py"
+    },
+    "sip_endpoint.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Unified HA SIP endpoint for UDP and TCP signaling.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_endpoint.py"
+    },
+    "sip_feature_sync.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Bounded BroadSoft DND XML, using the existing authenticated event dialog.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_feature_sync.py"
+    },
+    "sip_ingress.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Correlate an internal SIP leg with the call and account that own it.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_ingress.py"
+    },
+    "sip_invite_exchange.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Request bytes and ordered next hops for one outbound initial INVITE.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_invite_exchange.py"
+    },
+    "sip_leg_control.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Retire a SIP participant without terminating its retained conversation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_leg_control.py"
+    },
+    "sip_listener.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP endpoint request handling for UDP and TCP listeners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_listener.py"
+    },
+    "sip_listener_request.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Request classification and wire transaction matching for the SIP listener.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_listener_request.py"
+    },
+    "sip_local_media.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Settle a locally accepted SIP answer on its permanent media owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_local_media.py"
+    },
+    "sip_participation_driver.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Permanent SIP leg driver; UAC/UAS are private signaling details.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_participation_driver.py"
+    },
+    "sip_registrar.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Local SIP registrar for standard SIP endpoints registered to Home Assistant.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_registrar.py"
+    },
+    "sip_registration_policy.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Configured SIP registration admission and static peer qualification policy.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_registration_policy.py"
+    },
+    "sip_rtp_bridge.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Connections between permanent SIP audio legs.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_rtp_bridge.py"
+    },
+    "sip_runtime.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Runtime helpers shared by SIP service and endpoint orchestration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_runtime.py"
+    },
+    "sip_server_dialogs.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SipServerDialogs: operations on the single SIP endpoint state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_server_dialogs.py"
+    },
+    "sip_server_invite.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SipIncomingInvites: operations on the single SIP endpoint state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_server_invite.py"
+    },
+    "sip_server_offers.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SipServerOffers: operations on the single SIP endpoint state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_server_offers.py"
+    },
+    "sip_server_state.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP server wire records, limits and validation helpers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_server_state.py"
+    },
+    "sip_tcp_io.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Governed SIP/TCP writes with explicit backpressure.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_tcp_io.py"
+    },
+    "sip_tcp_server.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Own TCP connections and tasks independently of the SIP request protocol.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_tcp_server.py"
+    },
+    "sip_trunk.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "SIP trunk registration for provider/PBX interop.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_trunk.py"
+    },
+    "sip_udp_io.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Shared bounded UDP ingress protocol for SIP clients and trunks.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_udp_io.py"
+    },
+    "sip_video_relay.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Direct or bounded cross-codec RTP/RTCP relay for HA-owned SIP bridges.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/sip_video_relay.py"
+    },
+    "browser_answer.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Transactional inbound answering for Home Assistant browser phones.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/browser_answer.py"
+    },
+    "browser_commands.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Shared command boundary for Home Assistant phone call services.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/browser_commands.py"
+    },
+    "browser_forward.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Home Assistant service boundary for forwarding one owned SIP call.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/browser_forward.py"
+    },
+    "browser_originate.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Outbound call orchestration for Home Assistant and ESP phone services.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/browser_originate.py"
+    },
+    "browser_termination.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Home Assistant browser-phone termination orchestration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/browser_termination.py"
+    },
+    "browser_video_intent.py": {
+      "component": "ha.services",
+      "layer": "ha",
+      "responsibility": "Apply browser camera intent to the currently owned call generation.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/services/browser_video_intent.py"
+    },
+    "store.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Config-entry backed storage helpers for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/store.py"
+    },
+    "switch.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Switch entities for logical VoIP Stack phone endpoints.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/switch.py"
+    },
+    "system_health.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Privacy-safe System Health data for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/system_health.py"
+    },
+    "text.py": {
+      "component": "ha.entities",
+      "layer": "ha",
+      "responsibility": "Editable settings for Home Assistant logical phone endpoints.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/entities/text.py"
+    },
+    "trigger.py": {
+      "component": "ha.automation",
+      "layer": "ha",
+      "responsibility": "Native Home Assistant call triggers backed by canonical PBX events.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/automation/trigger.py"
+    },
+    "trunk_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native HA records for independently configured SIP trunks.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/trunk_config.py"
+    },
+    "trunk_destination_selector.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Project native VoIP Stack destinations into the existing trunk route field.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/trunk_destination_selector.py"
+    },
+    "trunk_flow.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Named trunks configured and validated through native HA subentry flows.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/trunk_flow.py"
+    },
+    "trunk_identity_form.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "Native trunk caller-policy and authenticated peer settings.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/trunk_identity_form.py"
+    },
+    "trunk_media.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Prepare NAT bindings on the existing trunk call's owned media sockets.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/trunk_media.py"
+    },
+    "trunk_policy.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Trunk availability, inbound source trust and per-phone outbound access.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/trunk_policy.py"
+    },
+    "trunk_routing.py": {
+      "component": "pbx.plan",
+      "layer": "pbx",
+      "responsibility": "Configured inbound trunk destination.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "pbx/plan/trunk_routing.py"
+    },
+    "trunk_runtime.py": {
+      "component": "ha.sip",
+      "layer": "ha",
+      "responsibility": "SIP trunk lifecycle for VoIP Stack.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/sip/trunk_runtime.py"
+    },
+    "trunk_selection.py": {
+      "component": "ha.sip",
+      "layer": "ha",
+      "responsibility": "Resolve HA trunk selectors and call defaults without changing registration.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/sip/trunk_selection.py"
+    },
+    "trunk_signaling.py": {
+      "component": "drivers.sip",
+      "layer": "drivers",
+      "responsibility": "Attach outbound calls to the signaling flow owned by their trunk.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/sip/trunk_signaling.py"
+    },
+    "video_browser_connection.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Attach an existing browser to an accepted video leg without a SIP offer.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_browser_connection.py"
+    },
+    "video_media_leg.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Video contract and receive state owned by the permanent media leg.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_media_leg.py"
+    },
+    "video_receive.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "RTP admission, reordering and access-unit processing below the WS owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_receive.py"
+    },
+    "video_receive_diagnostics.py": {
+      "component": "ha.diagnostics",
+      "layer": "ha",
+      "responsibility": "Project call-scoped receive counters through the existing HA adapters.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/diagnostics/video_receive_diagnostics.py"
+    },
+    "video_receive_generation.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Apply committed SDP generations without acquiring another media owner.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_receive_generation.py"
+    },
+    "video_receive_state.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Detached receive-processing data, without sockets, tasks or call ownership.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_receive_state.py"
+    },
+    "video_rtcp_worker.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "RTCP reports and keyframe feedback borrow the current receive state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_rtcp_worker.py"
+    },
+    "video_rtp_keepalive.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "RFC 6263 video mapping maintenance independent of HA and codec workers.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_rtp_keepalive.py"
+    },
+    "video_transcoder.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Bounded FFmpeg helpers for optional SIP video interoperability.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_transcoder.py"
+    },
+    "video_ws_frames.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Browser video frame admission, codec packetization and RTP output.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_ws_frames.py"
+    },
+    "video_ws_io.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Bounded video datagram I/O below the browser session lifecycle.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/video_ws_io.py"
+    },
+    "video_ws_view.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Browser video WebSocket for the HA SIP softphone.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/video_ws_view.py"
+    },
+    "voicemail.py": {
+      "component": "apps.voicemail",
+      "layer": "apps",
+      "responsibility": "Mailbox deposit uses the existing local application and SIP session owners.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/voicemail/voicemail.py"
+    },
+    "voicemail_config.py": {
+      "component": "ha.configuration",
+      "layer": "ha",
+      "responsibility": "One global IVR voice configuration, independent of phone transport.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/configuration/voicemail_config.py"
+    },
+    "voicemail_menu.py": {
+      "component": "apps.voicemail",
+      "layer": "apps",
+      "responsibility": "The same telephone mailbox menu for SIP account calls from SIP, ESP and browser clients.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "apps/voicemail/voicemail_menu.py"
+    },
+    "voicemail_prompts.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Short IVR phrases spoken by the globally selected Home Assistant TTS.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/media/voicemail_prompts.py"
+    },
+    "web_leg_retirement.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Captured document teardown for a committed membership change.",
+      "review": "explicit proposed responsibility; current forbidden imports/accesses remain findings",
+      "target": "drivers/ws/web_leg_retirement.py"
+    },
+    "web_participation_driver.py": {
+      "component": "drivers.ws",
+      "layer": "drivers",
+      "responsibility": "Permanent HA document leg driver over frame media and HA signaling.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "drivers/ws/web_participation_driver.py"
+    },
+    "websocket_api.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Authenticated WebSocket transport for shared VoIP phone state.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/websocket_api.py"
+    },
+    "websocket_owner.py": {
+      "component": "ha.web",
+      "layer": "ha",
+      "responsibility": "Deterministic ownership handoff for browser media WebSockets.",
+      "review": "explicit proposed owner; inspect boundary findings before moving",
+      "target": "ha/web/websocket_owner.py"
+    }
+  },
+  "notes": [
+    "Assignments are explicit proposed responsibility owners, not a claim that the current mixed file satisfies that owner.",
+    "Only exact symbols can be excepted for a stated boundary; no file-wide or layer-wide operational exemptions.",
+    "Unknown/new files are scanned. Declared package ownership grants no mutation/transport/task exception.",
+    "Review findings remain red until source typing or a precise owned boundary removes ambiguity.",
+    "Transport policy, lifecycle unification and deletion reachability still require behavioral and caller review beyond this AST gate."
+  ],
+  "offer_owner_methods": [
+    "set_pending_route",
+    "take_pending_route",
+    "clear_pending_route"
+  ],
+  "owners": {
+    "call_mutation": {
+      "call_registry.py": [
+        "CallRegistryOperations._discard_dark_session",
+        "CallRegistryOperations.bind_document_controller",
+        "CallRegistryOperations.restore_document_controller",
+        "CallRegistryOperations._retire_leg.retire"
+      ],
+      "endpoint_session.py": [
+        "CallLeg.__setattr__",
+        "CallLeg.__post_init__",
+        "CallLeg.observe",
+        "CallLeg.bind_driver",
+        "CallLeg.close",
+        "CallLeg.close._close",
+        "CallSession.__init__",
+        "CallSession.phase",
+        "CallSession.apply_observation",
+        "CallSession.install_application_control",
+        "CallSession.restore_control",
+        "CallSession.update_participants",
+        "CallSession.relate_calls",
+        "CallSession.set_controllers",
+        "CallSession.bind_media_owner",
+        "CallSession.set_routing",
+        "CallSession.claim_answer",
+        "CallSession.claim_termination",
+        "CallSession.start_termination",
+        "CallSession._run_termination",
+        "SessionHandoff._restore",
+        "CallSession.move_participation_grants_to",
+        "CallSession.set_leg_exit_scope"
+      ],
+      "pbx_runtime.py": [
+        "CallRegistry.observe_leg",
+        "CallRegistry.release_leg",
+        "CallRegistry.create_session",
+        "CallRegistry.ensure_session"
+      ]
+    },
+    "metadata_projection": {
+      "call_facts.py": [
+        "CallMetadata._facts",
+        "CallMetadata.__getitem__",
+        "CallMetadata.__iter__",
+        "CallMetadata.__len__"
+      ]
+    },
+    "observation_boundary": {
+      "call_registry.py": [
+        "CallRegistryOperations._advance_event_context"
+      ],
+      "pbx_runtime.py": [
+        "CallRegistry._commit_prepared_state"
+      ]
+    },
+    "offer_lifecycle": {
+      "call_registry.py": [
+        "CallRegistryOperations.set_pending_route",
+        "CallRegistryOperations.take_pending_route"
+      ],
+      "dial_attempt.py": [
+        "DialAttempt.publish",
+        "DialAttempt.retire",
+        "DialAttempt.close"
+      ]
+    },
+    "task_supervisor": {
+      "core/task_runtime.py": [
+        "create_deferred_task"
+      ],
+      "endpoint_session.py": [
+        "CallLeg.close",
+        "ManagedResource.close",
+        "CallSession.create_task",
+        "CallSession.create_cleanup_task",
+        "CallSession.start_termination"
+      ],
+      "pbx_runtime.py": [
+        "CallRegistry.shutdown"
+      ]
+    },
+    "transport_boundary": {},
+    "wire_result": {}
+  },
+  "packages": {
+    "apps": {
+      "component": "apps.unassigned",
+      "layer": "apps"
+    },
+    "apps/assist": {
+      "component": "apps.assist",
+      "layer": "apps"
+    },
+    "apps/automation": {
+      "component": "apps.automation",
+      "layer": "apps"
+    },
+    "apps/conference": {
+      "component": "apps.conference",
+      "layer": "apps"
+    },
+    "apps/paging": {
+      "component": "apps.paging",
+      "layer": "apps"
+    },
+    "apps/parking": {
+      "component": "apps.parking",
+      "layer": "apps"
+    },
+    "apps/queue": {
+      "component": "apps.queue",
+      "layer": "apps"
+    },
+    "apps/recording": {
+      "component": "apps.recording",
+      "layer": "apps"
+    },
+    "apps/voicemail": {
+      "component": "apps.voicemail",
+      "layer": "apps"
+    },
+    "core": {
+      "component": "core.protocol",
+      "layer": "core"
+    },
+    "drivers/esp": {
+      "component": "drivers.esp",
+      "layer": "drivers"
+    },
+    "drivers/sip": {
+      "component": "drivers.sip",
+      "layer": "drivers"
+    },
+    "drivers/ws": {
+      "component": "drivers.ws",
+      "layer": "drivers"
+    },
+    "ha": {
+      "component": "ha.unassigned",
+      "layer": "ha"
+    },
+    "ha/assist": {
+      "component": "ha.assist",
+      "layer": "ha"
+    },
+    "ha/automation": {
+      "component": "ha.automation",
+      "layer": "ha"
+    },
+    "ha/composition": {
+      "component": "ha.composition",
+      "layer": "ha"
+    },
+    "ha/configuration": {
+      "component": "ha.configuration",
+      "layer": "ha"
+    },
+    "ha/device": {
+      "component": "ha.device",
+      "layer": "ha"
+    },
+    "ha/diagnostics": {
+      "component": "ha.diagnostics",
+      "layer": "ha"
+    },
+    "ha/directory": {
+      "component": "ha.directory",
+      "layer": "ha"
+    },
+    "ha/entities": {
+      "component": "ha.entities",
+      "layer": "ha"
+    },
+    "ha/media": {
+      "component": "ha.media",
+      "layer": "ha"
+    },
+    "ha/presentation": {
+      "component": "ha.presentation",
+      "layer": "ha"
+    },
+    "ha/services": {
+      "component": "ha.services",
+      "layer": "ha"
+    },
+    "ha/sip": {
+      "component": "ha.sip",
+      "layer": "ha"
+    },
+    "ha/web": {
+      "component": "ha.web",
+      "layer": "ha"
+    },
+    "pbx": {
+      "component": "pbx.unassigned",
+      "layer": "pbx"
+    },
+    "pbx/account": {
+      "component": "pbx.account",
+      "layer": "pbx"
+    },
+    "pbx/bridge": {
+      "component": "pbx.bridge",
+      "layer": "pbx"
+    },
+    "pbx/call": {
+      "component": "pbx.call",
+      "layer": "pbx"
+    },
+    "pbx/dial": {
+      "component": "pbx.dial",
+      "layer": "pbx"
+    },
+    "pbx/execution": {
+      "component": "pbx.execution",
+      "layer": "pbx"
+    },
+    "pbx/input": {
+      "component": "pbx.input",
+      "layer": "pbx"
+    },
+    "pbx/operations": {
+      "component": "pbx.operations",
+      "layer": "pbx"
+    },
+    "pbx/plan": {
+      "component": "pbx.plan",
+      "layer": "pbx"
+    },
+    "pbx/runtime": {
+      "component": "pbx.runtime",
+      "layer": "pbx"
+    }
+  },
+  "session_factories": [
+    "get_session",
+    "control_session",
+    "ensure_session",
+    "create_session",
+    "upsert",
+    "transition",
+    "get_leg",
+    "browser_participant",
+    "client_leg_for",
+    "select_participation"
+  ],
+  "transport_attributes": [
+    "dialog",
+    "frame_transport",
+    "browser_participant",
+    "early_dialogs",
+    "sip_client_for",
+    "source_sip_client_for"
+  ],
+  "version": 1
+}

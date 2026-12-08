@@ -1,0 +1,42 @@
+{
+  "name": "browser-phone-answer",
+  "description": "SIP account browser client answer must bind bidirectional audio before SIP 200 OK.",
+  "steps": [
+    {
+      "inject_event": {
+        "type": "sip_invite",
+        "caller": "Virtual S3",
+        "callee": "Casa",
+        "call_id": "sim-virtual-ha"
+      }
+    },
+    {
+      "expect": {
+        "account": {
+          "state": "ringing",
+          "caller": "Virtual S3"
+        }
+      }
+    },
+    {
+      "inject_event": {
+        "type": "browser_audio_ready",
+        "call_id": "sim-virtual-ha"
+      }
+    },
+    {
+      "press_button": "answer"
+    },
+    {
+      "expect": {
+        "account": {
+          "state": "in_call"
+        },
+        "audio": {
+          "tx_ready": true,
+          "rx_ready": true
+        }
+      }
+    }
+  ]
+}

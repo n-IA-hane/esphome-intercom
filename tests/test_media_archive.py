@@ -53,15 +53,17 @@ async def test_recording_keeps_native_quality_and_requires_matching_mailbox(arch
     assert archive._reserved == archive._used == 0
 
 
-async def test_conversation_directions_mix_without_downsampling_or_voicemail_counts(archive, module):
+@pytest.mark.parametrize("channels", [1, 2])
+async def test_conversation_directions_mix_without_downsampling_or_voicemail_counts(archive, module, channels):
     import math
     import numpy as np
     writer = await archive.begin("kitchen", kind="recording")
-    caller = struct.pack("<960h", *(int(4000 * math.sin(2 * math.pi * 500 * i / 48000)) for i in range(960)))
+    caller = struct.pack(f"<{960 * channels}h",
+        *(int(4000 * math.sin(2 * math.pi * 500 * i / 48000)) for i in range(960) for _ in range(channels)))
     callee = struct.pack("<320h", *(int(4000 * math.sin(2 * math.pi * 1000 * i / 16000)) for i in range(320)))
-    assert writer.offer(caller, module.AudioFormat(48000, "s16le", 1, 20), offset=0)
+    assert writer.offer(caller, module.AudioFormat(48000, "s16le", channels, 20), offset=0)
     assert writer.offer(callee, module.AudioFormat(16000, "s16le", 1, 20), channel="callee", offset=0)
-    assert writer.offer(caller, module.AudioFormat(48000, "s16le", 1, 20), offset=1)
+    assert writer.offer(caller, module.AudioFormat(48000, "s16le", channels, 20), offset=1)
     entry = await writer.finish()
     assert len(entry["segments"]) == 1
     assert archive.counts("kitchen") == (0, 0)
@@ -69,12 +71,15 @@ async def test_conversation_directions_mix_without_downsampling_or_voicemail_cou
     path = archive.segment_path(entry["id"], "kitchen")
     with wave.open(str(path), "rb") as wav:
         assert (wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (2, 48000, 48960)
+        assert wav.getnchannels() == channels
         samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
-    spectrum = np.abs(np.fft.rfft(samples[:960].astype(float)))
-    assert spectrum[10] > 1_000_000 and spectrum[20] > 1_000_000
-    assert max(spectrum[35:]) < min(spectrum[10], spectrum[20]) / 10
-    assert not np.any(samples[960:48000])
-    assert samples[48000:].tobytes() == caller
+    frames = samples.reshape(-1, channels)
+    for channel in range(channels):
+        spectrum = np.abs(np.fft.rfft(frames[:960, channel].astype(float)))
+        assert spectrum[10] > 1_000_000 and spectrum[20] > 1_000_000
+        assert max(spectrum[35:]) < min(spectrum[10], spectrum[20]) / 10
+    assert not np.any(frames[960:48000])
+    assert frames[48000:].tobytes() == caller
     assert list(archive.root.glob("*.wav")) == [path]
     assert archive._reserved == 0
 

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.ha.runtime.entry import integration_services as _integration_services
+
+
+from .support.sip_policy import configured_registrar_policy
+
 import time
 
 from homeassistant.core import HomeAssistant
 import pytest
 
-from custom_components.voip_stack.const import EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE
+from custom_components.voip_stack.ha.configuration.const import EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.sip_application import SipApplicationMethods
-from custom_components.voip_stack.sip_registrar import (
+from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.drivers.sip.sip_registrar import (
     SipAccount,
     SipRegistrar,
     SipRegistration,
@@ -91,7 +96,7 @@ def _subscribe(*, target: str = "alice", expires: int = 300):
 async def test_message_uses_authenticated_registration_identity(
     hass: HomeAssistant,
 ) -> None:
-    registrar = SipRegistrar(
+    registrar = SipRegistrar(policy=configured_registrar_policy(),
         enabled=True,
         accounts=[SipAccount("alice", "Alice", "secret")],
         local_ip="127.0.0.1",
@@ -108,7 +113,7 @@ async def test_message_uses_authenticated_registration_identity(
     events = []
     hass.bus.async_listen(EVENT_SIP_MESSAGE, events.append)
 
-    result = await SipApplicationMethods(hass, registrar).handle(
+    result = await compose_sip_application(hass, registrar).handle(
         _request(), ("127.0.0.2", 5060), "UDP"
     )
     await hass.async_block_till_done()
@@ -126,13 +131,13 @@ async def test_message_uses_authenticated_registration_identity(
 async def test_message_rejects_unknown_flow_and_unsupported_body(
     hass: HomeAssistant,
 ) -> None:
-    registrar = SipRegistrar(
+    registrar = SipRegistrar(policy=configured_registrar_policy(),
         enabled=True,
         accounts=[],
         local_ip="127.0.0.1",
         local_sip_port=5060,
     )
-    methods = SipApplicationMethods(hass, registrar)
+    methods = compose_sip_application(hass, registrar)
 
     assert (
         await methods.handle(_request(), ("127.0.0.3", 5060), "UDP")
@@ -160,7 +165,7 @@ async def test_message_rejects_unknown_flow_and_unsupported_body(
 async def test_publish_presence_create_refresh_and_remove(
     hass: HomeAssistant,
 ) -> None:
-    registrar = SipRegistrar(
+    registrar = SipRegistrar(policy=configured_registrar_policy(),
         enabled=True,
         accounts=[SipAccount("alice", "Alice", "secret")],
         local_ip="127.0.0.1",
@@ -176,7 +181,7 @@ async def test_publish_presence_create_refresh_and_remove(
     )
     events = []
     hass.bus.async_listen(EVENT_SIP_PRESENCE, events.append)
-    methods = SipApplicationMethods(hass, registrar)
+    methods = compose_sip_application(hass, registrar)
 
     created = await methods.handle(
         _publish(body=_pidf()), ("127.0.0.2", 5060), "UDP"
@@ -210,7 +215,7 @@ async def test_publish_presence_create_refresh_and_remove(
 async def test_publish_rejects_cross_account_and_stale_entity_tag(
     hass: HomeAssistant,
 ) -> None:
-    registrar = SipRegistrar(
+    registrar = SipRegistrar(policy=configured_registrar_policy(),
         enabled=True,
         accounts=[SipAccount("alice", "Alice", "secret")],
         local_ip="127.0.0.1",
@@ -224,7 +229,7 @@ async def test_publish_rejects_cross_account_and_stale_entity_tag(
         transport="UDP",
         expires_at=time.time() + 300,
     )
-    methods = SipApplicationMethods(hass, registrar)
+    methods = compose_sip_application(hass, registrar)
 
     cross_account = await methods.handle(
         _publish(body=_pidf("bob"), target="bob"),
@@ -245,7 +250,7 @@ async def test_publish_rejects_cross_account_and_stale_entity_tag(
 async def test_presence_subscription_notifies_initial_and_published_state(
     hass: HomeAssistant,
 ) -> None:
-    registrar = SipRegistrar(
+    registrar = SipRegistrar(policy=configured_registrar_policy(),
         enabled=True,
         accounts=[SipAccount("alice", "Alice", "secret")],
         local_ip="127.0.0.1",
@@ -265,7 +270,7 @@ async def test_presence_subscription_notifies_initial_and_published_state(
         notifications.append((request, addr, result))
         return sip.SipMessage(status_code=200, reason="OK")
 
-    methods = SipApplicationMethods(hass, registrar)
+    methods = compose_sip_application(hass, registrar)
     subscribed = await methods.handle(
         _subscribe(),
         ("127.0.0.2", 5060),
@@ -302,7 +307,7 @@ async def test_presence_subscription_notifies_initial_and_published_state(
 async def test_presence_subscription_requires_authenticated_from_identity(
     hass: HomeAssistant,
 ) -> None:
-    registrar = SipRegistrar(
+    registrar = SipRegistrar(policy=configured_registrar_policy(),
         enabled=True,
         accounts=[SipAccount("alice", "Alice", "secret")],
         local_ip="127.0.0.1",
@@ -331,7 +336,7 @@ async def test_presence_subscription_requires_authenticated_from_identity(
         )
     )
 
-    result = await SipApplicationMethods(hass, registrar).handle(
+    result = await compose_sip_application(hass, registrar).handle(
         spoofed,
         ("127.0.0.2", 5060),
         "UDP",
@@ -343,7 +348,7 @@ async def test_presence_subscription_requires_authenticated_from_identity(
 
 async def test_publish_keeps_independent_publications_and_rotates_tags(hass):
     from xml.etree import ElementTree
-    methods = SipApplicationMethods(hass, SipRegistrar(enabled=True, accounts=[], local_ip="127.0.0.1", local_sip_port=5060))
+    methods = compose_sip_application(hass, SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[], local_ip="127.0.0.1", local_sip_port=5060))
     try:
         first = methods._publish(_publish(body=_pidf()), "alice")
         second = methods._publish(_publish(body=_pidf().replace(b"open", b"closed")), "alice")
@@ -364,8 +369,8 @@ async def test_publish_keeps_independent_publications_and_rotates_tags(hass):
 
 async def test_subscription_refresh_retains_route_and_rejects_stale_cseq(hass):
     from dataclasses import replace
-    registrar = SipRegistrar(enabled=True, accounts=[SipAccount("alice", "Alice", "test")], local_ip="127.0.0.1", local_sip_port=5060)
-    methods = SipApplicationMethods(hass, registrar)
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("alice", "Alice", "test")], local_ip="127.0.0.1", local_sip_port=5060)
+    methods = compose_sip_application(hass, registrar)
     async def send(*_args):
         return sip.SipMessage(status_code=200, reason="OK")
     initial = _subscribe()
@@ -389,8 +394,8 @@ async def test_subscription_refresh_retains_route_and_rejects_stale_cseq(hass):
 
 async def test_slow_subscriber_coalesces_updates_and_preserves_terminal(hass):
     import asyncio
-    registrar = SipRegistrar(enabled=True, accounts=[SipAccount("alice", "Alice", "test")], local_ip="127.0.0.1", local_sip_port=5060)
-    methods = SipApplicationMethods(hass, registrar)
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("alice", "Alice", "test")], local_ip="127.0.0.1", local_sip_port=5060)
+    methods = compose_sip_application(hass, registrar)
     entered, release = asyncio.Event(), asyncio.Event()
     sent = []
     async def send(_request, _address, result):
@@ -424,9 +429,9 @@ async def test_slow_subscriber_coalesces_updates_and_preserves_terminal(hass):
 @pytest.mark.parametrize("status, retained", [(None, False), (481, False), (500, True), (200, True)])
 async def test_notify_transaction_outcome_releases_only_failed_subscription(hass, status, retained):
     import asyncio
-    registrar = SipRegistrar(enabled=True, accounts=[SipAccount("alice", "Alice", "test")],
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("alice", "Alice", "test")],
                              local_ip="127.0.0.1", local_sip_port=5060)
-    methods = SipApplicationMethods(hass, registrar)
+    methods = compose_sip_application(hass, registrar)
     entered, release = asyncio.Event(), asyncio.Event()
     sent = []
 
@@ -457,16 +462,16 @@ async def test_notify_transaction_outcome_releases_only_failed_subscription(hass
 
 async def test_subscription_limits_count_retiring_notifiers_until_they_finish(hass):
     import asyncio
-    accounts = [SipAccount(f"watcher{i}", f"Watcher {i}", "test") for i in range(5)]
-    registrar = SipRegistrar(enabled=True, accounts=accounts, local_ip="127.0.0.1", local_sip_port=5060)
-    methods = SipApplicationMethods(hass, registrar)
+    accounts = [SipAccount(f"watcher{i}", f"Watcher {i}", "test") for i in range(17)]
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=accounts, local_ip="127.0.0.1", local_sip_port=5060)
+    methods = compose_sip_application(hass, registrar)
     release, all_started = asyncio.Event(), asyncio.Event()
     senders = 0
 
     async def send(_request, _address, _result):
         nonlocal senders
         senders += 1
-        if senders == 256:
+        if senders == 2048:
             all_started.set()
         await release.wait()
         return sip.SipMessage(status_code=200, reason="OK")
@@ -479,33 +484,33 @@ async def test_subscription_limits_count_retiring_notifiers_until_they_finish(ha
             ("Contact", "<sip:watcher@127.0.0.2:5060>"), ("Event", "presence"), ("Expires", str(expires))))
 
     try:
-        for index in range(256):
-            owner = f"watcher{index // 64}"
+        for index in range(2048):
+            owner = f"watcher{index // 132}"
             result = methods._subscribe(request(index, owner), ("127.0.0.2", 5060), owner, send)
             assert result.status == 200
             result.follow_up_scheduler()
-            if index == 63:
+            if index == 131:
                 denied = methods._subscribe(request("account-overflow", owner), ("127.0.0.2", 5060), owner, send)
                 assert denied.status == 503
         await asyncio.wait_for(all_started.wait(), 2)
-        assert len(methods.subscriptions) == len(methods.notifiers) == 256
-        denied = methods._subscribe(request("global-overflow", "watcher4"), ("127.0.0.2", 5060), "watcher4", send)
+        assert len(methods.subscriptions) == len(methods.notifiers) == 2048
+        denied = methods._subscribe(request("global-overflow", "watcher16"), ("127.0.0.2", 5060), "watcher16", send)
         assert denied.status == 503
         first = next(iter(methods.subscriptions.values()))
         removed = methods._subscribe(request(0, "watcher0", tag=first.to_tag, expires=0, sequence=2),
                                      ("127.0.0.2", 5060), "watcher0", send)
         assert removed.status == 200
         removed.follow_up_scheduler()
-        assert len(methods.subscriptions) == 255 and len(methods.notifiers) == 256
-        denied = methods._subscribe(request("retiring-overflow", "watcher4"), ("127.0.0.2", 5060), "watcher4", send)
+        assert len(methods.subscriptions) == 2047 and len(methods.notifiers) == 2048
+        denied = methods._subscribe(request("retiring-overflow", "watcher16"), ("127.0.0.2", 5060), "watcher16", send)
         assert denied.status == 503
         workers = [item.notify_task for item in methods.notifiers.values()]
         release.set()
         await asyncio.wait_for(asyncio.gather(*workers), 2)
         assert not methods.notifiers
-        accepted = methods._subscribe(request("new", "watcher4"), ("127.0.0.2", 5060), "watcher4", send)
-        assert accepted.status == 200 and len(methods.subscriptions) == 256
-        assert methods.snapshot()["peak_notifiers"] == 256
+        accepted = methods._subscribe(request("new", "watcher16"), ("127.0.0.2", 5060), "watcher16", send)
+        assert accepted.status == 200 and len(methods.subscriptions) == 2048
+        assert methods.snapshot()["peak_notifiers"] == 2048
     finally:
         release.set()
         await methods.stop()
@@ -522,13 +527,13 @@ async def test_registered_instance_gruu_routes_ack_refer_and_bye_to_its_contact(
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core.sip_gruu import GruuTokens
     from custom_components.voip_stack.core.sip_transfer import SipReferTarget
-    from custom_components.voip_stack.sip_client import SipCallClient
-    from custom_components.voip_stack.sip_runtime import configure_local_contact
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+    from custom_components.voip_stack.ha.sip.signaling import configure_local_contact
 
     lab = trunks
     phone = lab.phones[0]
-    manager = lab.calls.component("udp_listener")
-    registrar = lab.calls.component("registrar")
+    manager = _integration_services(lab.hass).get("udp_listener")
+    registrar = _integration_services(lab.hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([SipAccount("bedroom0", "Bedroom", "test-only")])
     registrar._gruu_tokens = GruuTokens()
@@ -590,7 +595,7 @@ async def test_registered_instance_gruu_routes_ack_refer_and_bye_to_its_contact(
         await client.terminate()
         assert ended.is_set()
         await client.close()
-        from custom_components.voip_stack.sip_listener import _ActiveDialog
+        from custom_components.voip_stack.drivers.sip.sip_listener import _ActiveDialog
         endpoint = next(item for item in manager._dialog_endpoints() if item.signaling_transport == "UDP")
         incoming = sip.parse_message(sip.build_request("INVITE", "sip:HA@127.0.0.1", [
             ("From", "<sip:bedroom0@127.0.0.1>;tag=bedroom"), ("To", "<sip:HA@127.0.0.1>"),
@@ -613,8 +618,8 @@ async def test_registered_instance_gruu_routes_ack_refer_and_bye_to_its_contact(
 
 async def test_expired_subscription_emits_terminal_even_on_unrelated_update(hass):
     import asyncio
-    registrar = SipRegistrar(enabled=True, accounts=[SipAccount("alice", "Alice", "test")], local_ip="127.0.0.1", local_sip_port=5060)
-    methods = SipApplicationMethods(hass, registrar)
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("alice", "Alice", "test")], local_ip="127.0.0.1", local_sip_port=5060)
+    methods = compose_sip_application(hass, registrar)
     sent = []
     async def send(_request, _addr, result):
         sent.append(result.follow_up)
@@ -624,7 +629,7 @@ async def test_expired_subscription_emits_terminal_even_on_unrelated_update(hass
         initial.follow_up_scheduler()
         sub = next(iter(methods.subscriptions.values()))
         await sub.notify_task
-        sub.expires_at = time.time() - 1
+        sub.expires_at = asyncio.get_running_loop().time() - 1
         methods._notify_subscribers("unrelated")
         await asyncio.wait_for(sub.notify_task, 1)
         assert len(sent) == 2

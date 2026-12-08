@@ -1,59 +1,28 @@
 from __future__ import annotations
 
+from custom_components.voip_stack.ha.media import relay_codecs
+from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
+
 import asyncio
 from dataclasses import replace
-import importlib.util
 import socket
-import sys
 import types
 import unittest
 from unittest import mock
-from pathlib import Path
 
 import pytest
 
+from custom_components.voip_stack.core import rtp, sdp, video_rtcp, video_rtp
+from custom_components.voip_stack.drivers.sip import sip_video_relay
+from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
-ROOT = Path(__file__).resolve().parents[1]
-PKG_NAME = "custom_components.voip_stack"
-PKG_DIR = ROOT / "custom_components" / "voip_stack"
-CORE_MODULES = {"rtp", "sdp", "video_rtcp"}
+pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
-
-def _load(name: str):
-    if "custom_components" not in sys.modules:
-        package = types.ModuleType("custom_components")
-        package.__path__ = [str(ROOT / "custom_components")]
-        sys.modules["custom_components"] = package
-    if PKG_NAME not in sys.modules:
-        package = types.ModuleType(PKG_NAME)
-        package.__path__ = [str(PKG_DIR)]
-        sys.modules[PKG_NAME] = package
-    is_core = name in CORE_MODULES
-    if is_core and f"{PKG_NAME}.core" not in sys.modules:
-        core_pkg = types.ModuleType(f"{PKG_NAME}.core")
-        core_pkg.__path__ = [str(PKG_DIR / "core")]
-        sys.modules[f"{PKG_NAME}.core"] = core_pkg
-    full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
-    if full_name in sys.modules:
-        return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(full_name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[full_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-rtp = _load("rtp")
-sdp = _load("sdp")
-_load("video_rtcp")
-sip_video_relay = _load("sip_video_relay")
 RtpVideoFormat = sdp.RtpVideoFormat
 video_formats_passthrough_compatible = sdp.video_formats_passthrough_compatible
 SipVideoRtpRelay = sip_video_relay.SipVideoRtpRelay
 VideoRtpPeer = sip_video_relay.VideoRtpPeer
-build_pli = sys.modules[f"{PKG_NAME}.core.video_rtcp"].build_pli
+build_pli = video_rtcp.build_pli
 
 
 class _Transport:
@@ -66,6 +35,21 @@ class _Transport:
 
     def close(self) -> None:
         self.closed = True
+
+    def is_closing(self) -> bool:
+        return self.closed
+
+
+def _attach(relay):
+    """Install packet consumers when a unit test supplies fake transports."""
+    for side in ("left", "right"):
+        relay.media_stream(side).prepare_consumer(relay,
+            lambda data, addr, side=side: relay.handle_rtp(side, data, addr),
+            lambda data, addr, side=side: relay.handle_rtcp(side, data, addr)).commit()
+
+
+async def _close_legs(relay):
+    await asyncio.gather(*(relay.media_stream(side).close() for side in ("left", "right")))
 
 
 def _format(
@@ -80,6 +64,69 @@ def _format(
     )
 
 
+@pytest.mark.parametrize("outcome", ["commit", "rollback"])
+def test_direction_update_keeps_unchanged_worker_and_never_duplicates_a_direction(outcome):
+    async def scenario():
+        left = VideoRtpPeer("127.0.0.1", 41000, 41001, RtpVideoFormat(payload_type=104, encoding="VP8"))
+        right = VideoRtpPeer("127.0.0.1", 42000, 42001, RtpVideoFormat(payload_type=26, encoding="JPEG"))
+        relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+        relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "direction-owner")
+        relay.started, relay._transcode_registered = True, True
+        relay._maintain_nat = mock.Mock()
+        alive = {side: set() for side in ("left", "right")}
+        peak = {side: 0 for side in alive}
+        starts, closes = [], []
+
+        class Worker:
+            ready = True
+            def __init__(self, side):
+                self.side = side
+                alive[side].add(self)
+                peak[side] = max(peak[side], len(alive[side]))
+                starts.append(self)
+            async def async_close(self):
+                if self in alive[self.side]:
+                    alive[self.side].remove(self)
+                    closes.append(self)
+
+        async def build(_loop, candidate_left, candidate_right, *, directions=None, **_kwargs):
+            selected = relay.transcode_directions_for(candidate_left, candidate_right) if directions is None else set(directions)
+            return sip_video_relay._TranscodeGeneration(selected, {side: Worker(side) for side in selected}, {}, {})
+
+        relay._transcode = await build(None, left, right)
+        original_generation = relay._transcode
+        original_left = relay._transcode.transcoders["left"]
+        original_right = relay._transcode.transcoders["right"]
+        held_right = replace(right, video_format=replace(right.video_format, direction="recvonly"))
+        with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
+             mock.patch.object(RelayCodecs, "register", new=mock.AsyncMock()), \
+             mock.patch.object(RelayCodecs, "unregister", new=mock.AsyncMock()):
+            try:
+                relay.stage_peer_reconfiguration("right", held_right)
+                commit, rollback = await relay.async_prepare_peer_generation(left=left, right=held_right)
+                await (commit() if outcome == "commit" else rollback())
+                assert peak == {"left": 1, "right": 1}
+                assert relay._transcode is original_generation
+                assert relay._transcode.transcoders["left"] is original_left
+                if outcome == "rollback":
+                    assert relay._transcode.transcoders["right"] is original_right
+                    assert len(starts) == 2 and not closes
+                    return
+                assert relay._transcode.directions == {"left"}
+                assert closes == [original_right] and len(starts) == 2
+                relay.stage_peer_reconfiguration("right", right)
+                commit, _rollback = await relay.async_prepare_peer_generation(left=left, right=right)
+                await commit()
+                assert relay._transcode is original_generation
+                assert relay._transcode.transcoders["left"] is original_left
+                assert relay._transcode.transcoders["right"] is not original_right
+                assert peak == {"left": 1, "right": 1} and len(starts) == 3
+            finally:
+                await relay.stop()
+        assert all(not workers for workers in alive.values())
+    asyncio.run(scenario())
+
+
 class SipVideoRelayTests(unittest.TestCase):
     def setUp(self) -> None:
         self.left = VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102))
@@ -87,8 +134,8 @@ class SipVideoRelayTests(unittest.TestCase):
         self.relay = SipVideoRtpRelay(
             left=self.left,
             right=self.right,
-            left_port=30000,
-            right_port=30002,
+            left_stream=MediaStream(30000),
+            right_stream=MediaStream(30002),
         )
         self.right_rtp = _Transport()
         self.left_rtp = _Transport()
@@ -100,6 +147,7 @@ class SipVideoRelayTests(unittest.TestCase):
             ("left", True): self.left_rtcp,
             ("right", True): self.right_rtcp,
         }
+        _attach(self.relay)
 
     def test_sdp_direction_controls_remote_media_capabilities(self) -> None:
         expected = {
@@ -266,7 +314,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.assertEqual(len(self.right_rtcp.sent), 1)
         raw, destination = self.right_rtcp.sent[0]
         self.assertEqual(destination, (self.right.rtcp_host, self.right.rtcp_port))
-        feedback = sys.modules[f"{PKG_NAME}.core.video_rtcp"].parse_compound(raw)[-1]
+        feedback = video_rtcp.parse_compound(raw)[-1]
         self.assertEqual((feedback.packet_type, feedback.fmt), (206, 4))
         self.assertTrue(self.relay.arm_keyframe_request("right"))
         self.relay.handle_rtp("right", packet, (self.right.host, self.right.port))
@@ -276,6 +324,25 @@ class SipVideoRelayTests(unittest.TestCase):
         self.relay._transcode.directions = {"right"}  # noqa: SLF001
 
         self.assertFalse(self.relay.arm_keyframe_request("right"))
+
+    def test_owned_transcoder_output_ends_startup_recovery_and_allows_explicit_rearm(self) -> None:
+        self.right.local_video_format = replace(self.right.recv_format,
+            rtcp_feedback=("ccm fir",))
+        self.relay._transcode.directions = {"right"}  # The existing consumer owns decoding.
+        self.right.rx_ssrc = 0x11223344
+        self.assertTrue(self.relay.arm_keyframe_request("right"))
+        with mock.patch.object(sip_video_relay, "monotonic", return_value=10.0):
+            self.relay._send_armed_keyframe_request("right", self.right)
+        self.assertEqual(len(self.right_rtcp.sent), 1)
+        output = rtp.build_packet(rtp.RtpPacket(self.left.send_format.payload_type,
+            1, 90000, 0xAA55, b"\x65\x88\x84", marker=True))
+        self.relay.handle_transcoded_rtp("right", output)
+        self.assertNotIn("right", self.relay._keyframe_requests)
+        with mock.patch.object(sip_video_relay, "monotonic", return_value=11.0):
+            self.relay._send_armed_keyframe_request("right", self.right)
+            self.assertEqual(len(self.right_rtcp.sent), 1)
+            self.assertTrue(self.relay.request_keyframe("right"))
+        self.assertEqual(len(self.right_rtcp.sent), 2)
 
     def test_connection_hold_blocks_only_traffic_toward_held_leg(self) -> None:
         self.left.connection_held = True
@@ -405,7 +472,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.assertIs(self.relay.left, replacement_left)
         self.assertIs(self.relay.right, replacement_right)
         self.assertFalse(self.relay.transcoding)
-        self.assertIsNone(self.relay._transcode_hass)  # noqa: SLF001
+        self.assertIsNone(self.relay._codecs)  # noqa: SLF001
 
     def test_direction_change_preserves_transcoder_but_codec_change_does_not(self) -> None:
         self.relay.started = True
@@ -535,7 +602,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.left.local_video_format = jpeg
         self.right.video_format = h264
         self.right.local_video_format = h264
-        self.relay.configure_transcoding(types.SimpleNamespace(data={}), "cross-codec")
+        self.relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "cross-codec")
 
         class Transcoder:
             def __init__(self) -> None:
@@ -562,8 +629,8 @@ class SipVideoRelayTests(unittest.TestCase):
         self.assertFalse(self.right_rtp.sent)
         self.assertEqual(self.relay.transcoded_input_packets, 2)
 
-    def test_cross_codec_recvonly_provisions_later_send_direction(self) -> None:
-        """An RFC 3264 direction update must not create a second relay lifecycle."""
+    def test_cross_codec_recvonly_retains_later_send_authorization(self) -> None:
+        """Only the active direction converts, retaining the same relay owner."""
 
         vp8 = RtpVideoFormat(
             payload_type=104,
@@ -580,13 +647,14 @@ class SipVideoRelayTests(unittest.TestCase):
         self.right.video_format = jpeg
         self.right.local_video_format = jpeg
 
-        self.relay.configure_transcoding(
-            types.SimpleNamespace(data={}),
-            "direction-update",
-        )
-
+        owner = types.SimpleNamespace(data={})
+        self.relay.configure_transcoding(RelayCodecs(owner), "direction-update")
+        self.assertEqual(self.relay._transcode.directions, {"right"})
+        self.assertIs(self.relay._codecs.hass, owner)
+        next_left = replace(self.left, video_format=replace(vp8, direction="sendrecv"))
+        next_right = replace(self.right, video_format=replace(jpeg, direction="sendrecv"))
         self.assertEqual(
-            self.relay._transcode.directions,  # noqa: SLF001
+            self.relay.transcode_directions_for(next_left, next_right),
             {"left", "right"},
         )
 
@@ -597,7 +665,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.left.local_video_format = jpeg
         self.right.video_format = h264
         self.right.local_video_format = h264
-        self.relay.configure_transcoding(types.SimpleNamespace(data={}), "cross-codec")
+        self.relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "cross-codec")
 
         class Transcoder:
             def __init__(self) -> None:
@@ -646,7 +714,7 @@ class SipVideoRelayTests(unittest.TestCase):
         self.left.local_video_format = jpeg
         self.right.video_format = h264
         self.right.local_video_format = h264
-        self.relay.configure_transcoding(types.SimpleNamespace(data={}), "cross-codec")
+        self.relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "cross-codec")
         output = rtp.build_packet(rtp.RtpPacket(105, 1, 9000, 0x5566, b"encoded"))
 
         self.relay.handle_transcoded_rtp("left", output)
@@ -688,231 +756,619 @@ class SipVideoRelayTests(unittest.TestCase):
 
 class SipVideoRelayLifecycleTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
-    def _relay(released: list[tuple[int, int]]) -> SipVideoRtpRelay:
+    def _relay(*, left_stream=None, right_stream=None):
         return SipVideoRtpRelay(
             left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
             right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_port=30000,
-            right_port=30002,
-            on_release=released.append,
-        )
+            left_stream=left_stream if left_stream is not None else MediaStream(30000),
+            right_stream=right_stream if right_stream is not None else MediaStream(30002))
 
-    async def test_failed_endpoint_creation_closes_internally_allocated_socket(
-        self,
-    ) -> None:
-        sockets: list[socket.socket] = []
-
-        def allocate(_port: int) -> socket.socket:
-            item = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sockets.append(item)
-            return item
-
-        released: list[tuple[int, int]] = []
-        relay = SipVideoRtpRelay(
-            left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
-            right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_port=30000,
-            right_port=30002,
-            on_release=released.append,
-        )
-        loop = asyncio.get_running_loop()
-        with (
-            mock.patch.object(relay, "_socket", side_effect=allocate),
-            mock.patch.object(
-                loop,
-                "create_datagram_endpoint",
-                new=mock.AsyncMock(side_effect=OSError("bind failed")),
-            ),
-        ):
-            with self.assertRaisesRegex(OSError, "bind failed"):
-                await relay.start()
-
-        self.assertEqual(len(sockets), 1)
-        self.assertEqual(sockets[0].fileno(), -1)
-        self.assertEqual(released, [(30000, 30002)])
-
-    async def test_failed_endpoint_creation_closes_all_prebound_sockets(self) -> None:
+    async def test_failed_endpoint_creation_preserves_the_other_leg(self):
         sockets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(4)]
-        released: list[tuple[int, int]] = []
-        relay = SipVideoRtpRelay(
-            left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
-            right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_port=30000,
-            right_port=30002,
-            left_socket=sockets[0],
-            right_socket=sockets[1],
-            left_rtcp_socket=sockets[2],
-            right_rtcp_socket=sockets[3],
-            on_release=released.append,
-        )
+        # Supply sockets when their permanent owners are created, rather than
+        # replacing those owners' descriptors behind the binding guard.
+        relay = self._relay(
+            left_stream=MediaStream(30000, rtp_socket=sockets[0], rtcp_socket=sockets[1]),
+            right_stream=MediaStream(30002, rtp_socket=sockets[2], rtcp_socket=sockets[3]))
         loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=mock.AsyncMock(side_effect=OSError("bind failed")),
-        ):
+        create = mock.AsyncMock(side_effect=OSError("bind failed"))
+        with mock.patch.object(loop, "create_datagram_endpoint", new=create):
             with self.assertRaisesRegex(OSError, "bind failed"):
                 await relay.start()
-
+        create.assert_awaited_once()
+        self.assertIs(create.await_args.kwargs["sock"], sockets[0])
+        self.assertTrue(all(item.fileno() == -1 for item in sockets[:2]))
+        self.assertTrue(all(item.fileno() >= 0 for item in sockets[2:]))
+        self.assertIsNone(relay.media_stream("right").attachment)
+        await _close_legs(relay)
         self.assertTrue(all(item.fileno() == -1 for item in sockets))
-        self.assertEqual(released, [(30000, 30002)])
 
     @pytest.mark.fault
-    async def test_stop_racing_start_cannot_resurrect_transports(self) -> None:
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        transports: list[_Transport] = []
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
-
+    async def test_stop_racing_start_preserves_the_stream_for_the_next_consumer(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        transports = []
+        relay = self._relay()
         async def create_endpoint(*_args, **_kwargs):
+            entered.set()
+            await release.wait()
             transport = _Transport()
             transports.append(transport)
-            entered.set()
-            try:
-                await release_endpoint.wait()
-            except asyncio.CancelledError:
-                # Model an endpoint factory whose internal completion wins the
-                # cancellation race and still returns an acquired transport.
-                await release_endpoint.wait()
             return transport, object()
-
         loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            start_task = asyncio.create_task(relay.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            stop_task = asyncio.create_task(relay.stop())
-            await asyncio.sleep(0)
-            self.assertFalse(stop_task.done())
-            release_endpoint.set()
-            await asyncio.wait_for(stop_task, timeout=1)
-            with self.assertRaises(asyncio.CancelledError):
-                await start_task
-
-        self.assertFalse(relay.started)
-        self.assertFalse(relay._transports)  # noqa: SLF001
-        self.assertTrue(all(item.closed for item in transports))
-        self.assertEqual(released, [(30000, 30002)])
-
-    @pytest.mark.fault
-    async def test_cancelled_stop_waiters_cannot_interrupt_owned_cleanup(self) -> None:
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        transports: list[_Transport] = []
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
-
-        async def create_endpoint(*_args, **_kwargs):
-            transport = _Transport()
-            transports.append(transport)
-            entered.set()
-            try:
-                await release_endpoint.wait()
-            except asyncio.CancelledError:
-                # Model a system endpoint operation that finishes acquiring
-                # its transport after cancellation has already raced it.
-                await release_endpoint.wait()
-            return transport, object()
-
-        loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            start_task = asyncio.create_task(relay.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            first_stop = asyncio.create_task(relay.stop())
-            second_stop = asyncio.create_task(relay.stop())
-            await asyncio.sleep(0)
-            first_stop.cancel()
-            second_stop.cancel()
-            first_stop.cancel()
-            second_stop.cancel()
-            release_endpoint.set()
-            for waiter in (first_stop, second_stop):
-                with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(waiter, timeout=1)
-            with self.assertRaises(asyncio.CancelledError):
-                await start_task
+        with mock.patch.object(loop, "create_datagram_endpoint", new=create_endpoint):
+            start = asyncio.create_task(relay.start())
+            await asyncio.wait_for(entered.wait(), 1)
+            stopping = asyncio.create_task(relay.stop())
+            release.set()
+            await asyncio.wait_for(stopping, 1)
+            await asyncio.gather(start, return_exceptions=True)
+            await relay.media_stream("left").start()
             self.assertFalse(relay.started)
-            self.assertFalse(relay._transports)  # noqa: SLF001
-            self.assertTrue(all(item.closed for item in transports))
-            self.assertEqual(released, [(30000, 30002)])
-            # A later idempotent waiter observes the same completed cleanup.
-            await asyncio.wait_for(relay.stop(), timeout=1)
-
-        self.assertFalse(relay.started)
-        self.assertFalse(relay._transports)  # noqa: SLF001
+            self.assertIsNone(relay.media_stream("left").attachment)
+            self.assertTrue(all(not item.closed for item in transports))
+            await _close_legs(relay)
         self.assertTrue(all(item.closed for item in transports))
-        self.assertEqual(released, [(30000, 30002)])
 
     @pytest.mark.fault
-    async def test_concurrent_start_uses_one_endpoint_sequence(self) -> None:
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        calls = 0
-        transports: list[_Transport] = []
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
+    async def test_cancelled_stop_waiters_cannot_interrupt_consumer_cleanup(self):
+        relay = self._relay()
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = relay._stop_transcoding
+        async def stop_worker():
+            entered.set()
+            await release.wait()
+            await original()
+        relay._stop_transcoding = stop_worker
+        first = asyncio.create_task(relay.stop())
+        await entered.wait()
+        second = asyncio.create_task(relay.stop())
+        first.cancel()
+        second.cancel()
+        release.set()
+        await asyncio.gather(first, second, return_exceptions=True)
+        await relay.stop()
+        self.assertFalse(relay.started)
+        self.assertFalse(relay.media_stream("left").closed)
+        await _close_legs(relay)
 
+    async def test_concurrent_start_uses_one_endpoint_sequence(self):
+        relay = self._relay()
+        transports = []
         async def create_endpoint(*_args, **_kwargs):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                entered.set()
-                await release_endpoint.wait()
             transport = _Transport()
             transports.append(transport)
+            await asyncio.sleep(0)
             return transport, object()
-
-        loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            first = asyncio.create_task(relay.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            second = asyncio.create_task(relay.start())
-            release_endpoint.set()
-            await asyncio.gather(first, second)
+        with mock.patch.object(asyncio.get_running_loop(), "create_datagram_endpoint", new=create_endpoint):
+            await asyncio.gather(relay.start(), relay.start())
+            self.assertEqual(len(transports), 4)
             await relay.stop()
+            self.assertTrue(all(not item.closed for item in transports))
+            await _close_legs(relay)
+            self.assertTrue(all(item.closed for item in transports))
 
-        self.assertEqual(calls, 4)
-        self.assertTrue(all(item.closed for item in transports))
-        self.assertEqual(released, [(30000, 30002)])
+    async def test_prepare_leaves_previous_consumers_until_common_commit(self):
+        relay = self._relay()
+        previous = [relay.media_stream(side).prepare_consumer(object(), lambda *_args: None).commit()
+                    for side in ("left", "right")]
+        async def create_endpoint(*_args, **_kwargs):
+            return _Transport(), object()
+        with mock.patch.object(asyncio.get_running_loop(), "create_datagram_endpoint", new=create_endpoint):
+            await relay.prepare()
+            self.assertTrue(all(item.current for item in previous))
+            relay.commit()
+            self.assertTrue(all(not item.current for item in previous))
+            await relay.stop()
+            await _close_legs(relay)
 
-    @pytest.mark.fault
-    async def test_start_is_rejected_once_stop_has_claimed_lifecycle(self) -> None:
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
-        stop_entered = asyncio.Event()
-        finish_stop = asyncio.Event()
-        original_stop = relay._stop  # noqa: SLF001 - deterministic lifecycle race.
-
-        async def delayed_stop() -> None:
-            stop_entered.set()
-            await finish_stop.wait()
-            await original_stop()
-
-        relay._stop = delayed_stop  # type: ignore[method-assign]
-        stopping = asyncio.create_task(relay.stop())
-        await asyncio.wait_for(stop_entered.wait(), timeout=1)
-        try:
-            with self.assertRaisesRegex(RuntimeError, "already been stopped"):
-                await relay.start()
-        finally:
-            finish_stop.set()
-            await asyncio.wait_for(stopping, timeout=1)
-
-        self.assertFalse(relay.started)
-        self.assertEqual(released, [(30000, 30002)])
+    async def test_start_rejected_after_stop(self):
+        relay = self._relay()
+        await relay.stop()
+        with self.assertRaisesRegex(RuntimeError, "already been stopped"):
+            await relay.start()
+        await _close_legs(relay)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("failure", ["prepare_stale", "commit_stale", "cancel_rollback"])
+def test_direction_addition_fences_owner_and_joins_new_worker_cleanup(failure):
+    async def scenario():
+        left = VideoRtpPeer("127.0.0.1", 41000, 41001,
+            RtpVideoFormat(payload_type=104, encoding="VP8", direction="recvonly"))
+        right = VideoRtpPeer("127.0.0.1", 42000, 42001,
+            RtpVideoFormat(payload_type=26, encoding="JPEG"))
+        relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+        relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "direction-fence")
+        relay.started, relay._transcode_registered = True, True
+        relay._maintain_nat = mock.Mock()
+        alive = {side: set() for side in ("left", "right")}
+        entered, release = asyncio.Event(), asyncio.Event()
+        newer_left = replace(left, port=41002)
+
+        class Worker:
+            ready = True
+            def __init__(self, side):
+                self.side = side
+                alive[side].add(self)
+                assert len(alive[side]) == 1
+            async def async_close(self):
+                if failure == "cancel_rollback" and self.side == "left":
+                    entered.set()
+                    await release.wait()
+                alive[self.side].discard(self)
+
+        original = sip_video_relay._TranscodeGeneration({"right"}, {"right": Worker("right")}, {}, {})
+        relay._transcode = original
+        retained = original.transcoders["right"]
+
+        async def build(_loop, _left, _right, *, directions, **_kwargs):
+            result = sip_video_relay._TranscodeGeneration(set(directions),
+                {side: Worker(side) for side in directions}, {}, {})
+            if failure == "prepare_stale":
+                relay.reconfigure_peer("left", newer_left)
+            return result
+
+        async def no_slot(*_args):
+            pass
+
+        active_left = replace(left, video_format=replace(left.video_format, direction="sendrecv"))
+        with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
+             mock.patch.object(RelayCodecs, "unregister", side_effect=no_slot):
+            try:
+                relay.stage_peer_reconfiguration("left", active_left)
+                relay.stage_peer_reconfiguration("right", right)
+                if failure == "prepare_stale":
+                    with pytest.raises(RuntimeError, match="changed"):
+                        await relay.async_prepare_peer_generation(left=active_left, right=right)
+                else:
+                    commit, rollback = await relay.async_prepare_peer_generation(left=active_left, right=right)
+                    if failure == "commit_stale":
+                        committing = asyncio.create_task(commit())
+                        asyncio.get_running_loop().call_soon(relay.reconfigure_peer, "left", newer_left)
+                        with pytest.raises(RuntimeError, match="changed"):
+                            await committing
+                    else:
+                        rolling_back = asyncio.create_task(rollback())
+                        await entered.wait()
+                        rolling_back.cancel()
+                        release.set()
+                        with pytest.raises(asyncio.CancelledError):
+                            await rolling_back
+                assert relay._transcode is original
+                assert original.transcoders == {"right": retained}
+                assert alive == {"left": set(), "right": {retained}}
+                assert not relay._staged_peers
+                assert relay.left is (left if failure == "cancel_rollback" else newer_left)
+            finally:
+                release.set()
+                await relay.stop()
+        assert not alive["left"] and not alive["right"]
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("outcome", ["commit", "rollback", "cancel_rollback", "concurrent_peer_update", "peer_update_before_commit", "new_failure", "restore_failure", "unsupported"])
+def test_changed_video_contract_stops_old_before_start_and_restores_exclusively(outcome):
+    async def scenario():
+        left = VideoRtpPeer("127.0.0.1", 41000, 41001, RtpVideoFormat(payload_type=104, encoding="VP8"))
+        right = VideoRtpPeer("127.0.0.1", 42000, 42001, RtpVideoFormat(payload_type=26, encoding="JPEG"))
+        # Only this peer's receiver constraint changes; its sent RTP contract
+        # remains the independently negotiated local_video_format.
+        right.local_video_format = right.video_format
+        relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+        relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "exclusive-codec-owner")
+        relay.started, relay._transcode_registered = True, True
+        relay._maintain_nat = mock.Mock()
+        alive = {side: set() for side in ("left", "right")}
+        peak = {side: 0 for side in alive}
+        events = []
+        close_entered, allow_close = asyncio.Event(), asyncio.Event()
+
+        class Worker:
+            ready = True
+            def __init__(self, side, target):
+                self.side, self.target = side, target
+                alive[side].add(self)
+                peak[side] = max(peak[side], len(alive[side]))
+                events.append(("start", side, self))
+            async def async_close(self):
+                async def close():
+                    if self in alive[self.side]:
+                        if outcome == "cancel_rollback" and self.target.max_framerate == 7:
+                            close_entered.set()
+                            await allow_close.wait()
+                        alive[self.side].remove(self)
+                        events.append(("stop", self.side, self))
+                # The actual FFmpeg driver also finishes owned cleanup before
+                # propagating cancellation to the generation caller.
+                await sip_video_relay.async_wait_for_cleanup(asyncio.create_task(close()))
+
+        async def build(_loop, new_left, new_right, *, suffix="", directions=None):
+            if outcome in {"new_failure", "restore_failure"} and suffix == "-reoffer":
+                raise RuntimeError("injected new encoder failure")
+            if outcome == "restore_failure" and suffix == "-restore":
+                raise RuntimeError("injected previous encoder failure")
+            selected = relay.transcode_directions_for(new_left, new_right) if directions is None else set(directions)
+            return sip_video_relay._TranscodeGeneration(selected, {
+                side: Worker(side, (new_right if side == "left" else new_left).send_format)
+                for side in selected}, {}, {})
+
+        relay._transcode = await build(None, left, right)
+        original = relay._transcode
+        old_left, old_right = original.transcoders["left"], original.transcoders["right"]
+        changed = replace(right, video_format=replace(right.video_format, max_framerate=7))
+        if outcome == "unsupported":
+            changed = replace(right, video_format=replace(right.video_format, encoding="H265"))
+        with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
+             mock.patch.object(RelayCodecs, "register", new=mock.AsyncMock()), \
+             mock.patch.object(RelayCodecs, "unregister", new=mock.AsyncMock()):
+            try:
+                relay.stage_peer_reconfiguration("right", changed)
+                if outcome == "unsupported":
+                    with pytest.raises(ValueError, match="unsupported"):
+                        await relay.async_prepare_peer_generation(left=left, right=changed)
+                    assert all(kind == "start" for kind, _side, _worker in events)
+                elif outcome == "restore_failure":
+                    with pytest.raises(sip_video_relay.VideoTranscodeRestoreError):
+                        await relay.async_prepare_peer_generation(left=left, right=changed)
+                    assert not alive["left"] and alive["right"] == {old_right}
+                elif outcome == "new_failure":
+                    with pytest.raises(RuntimeError, match="injected new encoder failure"):
+                        await relay.async_prepare_peer_generation(left=left, right=changed)
+                    assert relay._transcode.transcoders["left"].target == right.send_format
+                else:
+                    commit, rollback = await relay.async_prepare_peer_generation(left=left, right=changed)
+                    if outcome == "concurrent_peer_update":
+                        # The existing UAS path commits an independent source
+                        # RTP tuple through this same public peer primitive.
+                        newer_left = replace(left, port=41002)
+                        relay.reconfigure_peer("left", newer_left)
+                    if outcome == "peer_update_before_commit":
+                        newer_left = replace(left, port=41002)
+                        committing = asyncio.create_task(commit())
+                        asyncio.get_running_loop().call_soon(relay.reconfigure_peer, "left", newer_left)
+                        with pytest.raises(RuntimeError, match="changed"):
+                            await committing
+                    elif outcome == "cancel_rollback":
+                        cancelling = asyncio.create_task(rollback())
+                        await close_entered.wait()
+                        cancelling.cancel()
+                        allow_close.set()
+                        with pytest.raises(asyncio.CancelledError):
+                            await cancelling
+                    else:
+                        await (commit() if outcome == "commit" else rollback())
+                    expected = changed if outcome == "commit" else right
+                    assert relay.right is expected
+                    assert relay._transcode.transcoders["left"].target == expected.send_format
+                    if outcome in {"concurrent_peer_update", "peer_update_before_commit"}:
+                        assert relay.left is newer_left
+                assert peak == {"left": 1, "right": 1}
+                assert relay._transcode is original and relay._transcode.transcoders["right"] is old_right
+                if outcome not in {"unsupported", "restore_failure"}:
+                    replacement = next(worker for kind, side, worker in events
+                        if kind == "start" and side == "left" and worker is not old_left)
+                    assert events.index(("stop", "left", old_left)) < events.index(("start", "left", replacement))
+            finally:
+                await relay.stop()
+        assert all(not workers for workers in alive.values())
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("phase", ["preparing", "ready", "cancel"])
+async def test_owner_joins_provisional_generation(phase):
+    from custom_components.voip_stack.drivers.ws.runtime import BrowserMediaRuntime
+
+    runtime = types.SimpleNamespace(media=BrowserMediaRuntime())
+    hass = types.SimpleNamespace()
+    left = sip_video_relay.VideoRtpPeer("127.0.0.1", 41000, 41001,
+        RtpVideoFormat(payload_type=104, encoding="VP8"))
+    right = sip_video_relay.VideoRtpPeer("127.0.0.1", 42000, 42001,
+        RtpVideoFormat(payload_type=104, encoding="VP8"))
+    changed = sip_video_relay.VideoRtpPeer("127.0.0.1", 42000, 42001,
+        RtpVideoFormat(payload_type=26, encoding="JPEG"))
+    _released = []
+    relay = sip_video_relay.SipVideoRtpRelay(left=left, right=right,
+        left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+    relay.configure_transcoding(RelayCodecs(hass), "owned-preparation")
+    relay.started = True
+    relay._maintain_nat = mock.Mock()
+    entered, build_release = asyncio.Event(), asyncio.Event()
+    close_entered, close_release = asyncio.Event(), asyncio.Event()
+    alive, workers = set(), []
+
+    class Worker:
+        ready = True
+        def __init__(self):
+            self.close_calls = 0
+            alive.add(self)
+            workers.append(self)
+        async def async_close(self):
+            self.close_calls += 1
+            close_entered.set()
+            if phase == "cancel":
+                await close_release.wait()
+            alive.discard(self)
+
+    async def build(_loop, _left, _right, *, directions, **_kwargs):
+        generation = sip_video_relay._TranscodeGeneration(set(directions),
+            {side: Worker() for side in directions}, {}, {})
+        entered.set()
+        try:
+            if phase != "ready":
+                await build_release.wait()
+            return generation
+        except BaseException:
+            # The real builder owns partial resources until it returns them.
+            await relay._close_transcode_generation(generation)
+            raise
+
+    preparation = stopping = None
+    rollback = None
+    with mock.patch.object(relay_codecs, "require_runtime_data", return_value=runtime), \
+         mock.patch.object(relay, "_build_transcode_generation", side_effect=build):
+        try:
+            relay.stage_peer_reconfiguration("left", left)
+            relay.stage_peer_reconfiguration("right", changed)
+            preparation = asyncio.create_task(relay.async_prepare_peer_generation(left=left, right=changed))
+            await asyncio.wait_for(entered.wait(), 1)
+            assert len(alive) == 2 and len(runtime.media.transcoders) == 1
+            if phase == "ready":
+                _commit, rollback = await preparation
+            if phase == "cancel":
+                preparation.cancel()
+                await asyncio.wait_for(close_entered.wait(), 1)
+            runtime.media.shutdown.set()
+            stopping = asyncio.create_task(runtime.media.close_transcoders())
+            if phase == "cancel":
+                for _ in range(12):
+                    await asyncio.sleep(0)
+                assert not stopping.done() and runtime.media.transcoders
+                preparation.cancel()
+                stopping.cancel()
+                await asyncio.sleep(0)
+                assert alive
+                close_release.set()
+                build_release.set()
+                results = await asyncio.gather(preparation, stopping, return_exceptions=True)
+                assert all(isinstance(result, asyncio.CancelledError) for result in results)
+            else:
+                await asyncio.wait_for(stopping, 1)
+            assert not alive and not runtime.media.transcoders
+            assert all(task.done() for task in getattr(relay, "_preparation_tasks", ()))
+            if rollback is not None:
+                await rollback()
+            assert all(worker.close_calls == 1 for worker in workers)
+            assert not relay.media_stream("left").closed and not relay.media_stream("right").closed
+        finally:
+            build_release.set()
+            close_release.set()
+            if preparation is not None:
+                result = (await asyncio.gather(preparation, return_exceptions=True))[0]
+                if isinstance(result, tuple):
+                    await result[1]()
+            if stopping is not None:
+                await asyncio.gather(stopping, return_exceptions=True)
+            await relay.stop()
+    assert not alive
+
+
+
+def _jpeg_wire_fragment(sequence, timestamp, *, size=(800, 800), offset=0, marker=True, length=32):
+    # RFC2435 fixed header, implicit Q50 tables; no production parser is copied.
+    payload = (b"\x00" + int(offset).to_bytes(3, "big")
+               + bytes((0, 50, (size[0] + 7) // 8, (size[1] + 7) // 8))
+               + b"\x11" * length)
+    return rtp.build_packet(rtp.RtpPacket(26, sequence, timestamp, 0x11223344, payload, marker))
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel", "bye", "reoffer", "overflow", "coalesce"])
+async def test_runtime_jpeg_geometry_preparation_is_owned(outcome):
+    bounded = RtpVideoFormat(payload_type=26, encoding="JPEG",
+        image_attributes=sdp.parse_imageattr("26 recv [x=[8:8:320],y=[8:8:240]]")[1])
+    # The two RTP directions are independent: retain right H264->VP8 while
+    # left JPEG->JPEG is activated only by the admitted oversized header.
+    left = VideoRtpPeer("127.0.0.1", 41000, 41001,
+                       RtpVideoFormat(payload_type=104, encoding="VP8"),
+                       local_video_format=RtpVideoFormat(payload_type=26, encoding="JPEG"))
+    right = VideoRtpPeer("127.0.0.1", 42000, 42001, bounded,
+                        local_video_format=_format(105))
+    if outcome == "coalesce":
+        left.video_format = bounded
+        right.local_video_format = RtpVideoFormat(payload_type=26, encoding="JPEG")
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+    relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "runtime-jpeg-owner")
+    relay.started, relay._transcode_registered = True, True
+    relay._maintain_nat = mock.Mock()
+    left_output, right_output = _Transport(), _Transport()
+    relay._transports = {("left", False): left_output, ("right", False): right_output}
+    _attach(relay)
+    entered, release = asyncio.Event(), asyncio.Event()
+    workers, builds, alive = [], [], set()
+
+    class Worker:
+        ready = True
+        def __init__(self, side):
+            self.side, self.close_calls, self.received = side, 0, []
+            workers.append(self)
+            alive.add(self)
+        def send_rtp(self, raw):
+            self.received.append(raw)
+        async def async_close(self):
+            self.close_calls += 1
+            alive.discard(self)
+
+    retained = Worker("right") if outcome != "coalesce" else None
+    retained_transport = _Transport() if retained is not None else None
+    relay._transcode = sip_video_relay._TranscodeGeneration(
+        {"right"} if retained is not None else set(),
+        {"right": retained} if retained is not None else {},
+        {("right", False): retained_transport} if retained is not None else {}, {})
+    original_identity = (relay.left, relay.right, relay.left_port, relay.right_port)
+
+    async def build(_loop, _left, _right, *, directions=None, **_kwargs):
+        selected = (relay.transcode_directions_for(_left, _right)
+                    if directions is None else set(directions))
+        builds.append(selected)
+        generation = sip_video_relay._TranscodeGeneration(
+            selected, {side: Worker(side) for side in selected},
+            {(side, False): _Transport() for side in selected}, {})
+        entered.set()
+        try:
+            await release.wait()
+            if outcome == "failure":
+                raise RuntimeError("owned converter startup failed")
+            return generation
+        except BaseException:
+            # A builder retains partial resources until its actual return.
+            await relay._close_transcode_generation(generation)
+            raise
+
+    with mock.patch.object(relay, "_build_transcode_generation", side_effect=build), \
+         mock.patch.object(RelayCodecs, "register", new=mock.AsyncMock()), \
+         mock.patch.object(RelayCodecs, "unregister", new=mock.AsyncMock()):
+        try:
+            # Spoofed hosts and unnegotiated PTs cannot allocate a converter.
+            bad = _jpeg_wire_fragment(1, 9000, marker=outcome != "overflow",
+                                      size=(400, 704) if outcome == "coalesce" else (800, 800))
+            relay.handle_rtp("left", bad, ("198.51.100.77", left.port))
+            relay.handle_rtp("left", bytes((bad[0], 27)) + bad[2:], (left.host, left.port))
+            assert not builds and relay._jpeg_geometry_task is None
+            relay.handle_rtp("left", bad, (left.host, left.port))
+            await asyncio.wait_for(entered.wait(), 1)
+            task = relay._jpeg_geometry_task
+            assert task is not None and task in relay._preparation_tasks
+            assert not relay.processing_known_from("left")
+            assert not right_output.sent
+            if retained is not None:
+                assert relay._transcode.transcoders["right"] is retained and retained.close_calls == 0
+            if outcome == "coalesce":
+                relay.handle_rtp("left", _jpeg_wire_fragment(2, 18000), (left.host, left.port))
+                opposite = [
+                    _jpeg_wire_fragment(1, 9000, size=(320, 240)),
+                    _jpeg_wire_fragment(2, 18000, size=(240, 240)),
+                ]
+                for raw in opposite:
+                    relay.handle_rtp("right", raw, (right.host, right.port))
+                assert left_output.sent == [(raw, (left.host, left.port)) for raw in opposite]
+                assert relay._jpeg_geometry_task is task
+                assert builds == [{"left"}]
+            if outcome == "cancel":
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                assert not relay.transcodes_from("left") and not relay.processing_known_from("left")
+                assert not right_output.sent
+            elif outcome == "bye":
+                await relay.stop()
+            elif outcome == "reoffer":
+                changed = replace(right, video_format=replace(bounded,
+                    image_attributes=sdp.parse_imageattr("26 recv [x=[8:8:800],y=[8:8:800]]")[1]))
+                relay.stage_peer_reconfiguration("right", changed)
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+                assert all(worker.close_calls == 1 for worker in workers if worker.side == "left")
+                commit, _rollback = await relay.async_prepare_peer_generation(left=left, right=changed)
+                await commit()
+                assert relay.right is changed and not relay.transcodes_from("left")
+            else:
+                if outcome == "overflow":
+                    for index in range(2, sip_video_relay._TRANSCODE_STARTUP_MAX_PACKETS + 4):
+                        relay.handle_rtp("left", _jpeg_wire_fragment(index, 9000,
+                            offset=(index - 1) * 32, marker=False), (left.host, left.port))
+                    assert relay._transcode_startup_bytes["left"] <= sip_video_relay._TRANSCODE_STARTUP_MAX_BYTES
+                    assert len(relay._transcode_startup_rtp["left"]) <= sip_video_relay._TRANSCODE_STARTUP_MAX_PACKETS
+                    assert relay.transcode_startup_dropped > 0
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+                if outcome == "failure":
+                    assert not relay.transcodes_from("left") and not relay.processing_known_from("left")
+                    assert not right_output.sent
+                else:
+                    assert relay.transcodes_from("left")
+                    if outcome != "overflow":
+                        assert relay.processing_known_from("left")
+                    added = relay._transcode.transcoders["left"]
+                    if outcome == "coalesce":
+                        assert builds == [{"left"}]
+                        assert len([worker for worker in workers if worker.side == "left"]) == 1
+                        assert added.close_calls == 0
+                    if outcome == "overflow":
+                        assert not added.received
+                        relay.handle_rtp("left", _jpeg_wire_fragment(100, 9000, offset=999),
+                                         (left.host, left.port))
+                        assert not added.received
+                        fresh = _jpeg_wire_fragment(101, 18000)
+                        relay.handle_rtp("left", fresh, (left.host, left.port))
+                        assert added.received == [fresh]
+                        assert relay.processing_known_from("left")
+                    else:
+                        old_transport = relay._transcode.transports[("left", False)]
+                        stale = sip_video_relay._TranscodedOutputProtocol(relay, "left")
+                        stale.connection_made(old_transport)
+                        relay.handle_rtp("left", _jpeg_wire_fragment(3, 27000, size=(320, 240)),
+                                         (left.host, left.port))
+                        shrinking = relay._jpeg_geometry_task
+                        assert shrinking is not None
+                        await asyncio.gather(shrinking, return_exceptions=True)
+                        assert not relay.transcodes_from("left") and added.close_calls == 1
+                        count = len(right_output.sent)
+                        stale.datagram_received(_jpeg_wire_fragment(4, 27000, size=(240, 240)),
+                                                ("127.0.0.1", 9))
+                        assert len(right_output.sent) == count
+            if outcome != "bye":
+                assert relay.started
+                if retained is not None:
+                    assert relay._transcode.transcoders["right"] is retained
+                    assert relay._transcode.transports[("right", False)] is retained_transport
+                    assert retained.close_calls == 0 and not retained_transport.closed
+                else:
+                    assert not relay.transcodes_from("right")
+                assert (relay.left, relay.left_port, relay.right_port) == (
+                    original_identity[0], original_identity[2], original_identity[3])
+        finally:
+            release.set()
+            await relay.stop()
+    assert not alive and all(worker.close_calls == 1 for worker in workers)
+    assert not relay._preparation_tasks and relay._jpeg_geometry_task is None
+    assert not relay._provisional_transcodes
+
+
+
+async def test_compatible_jpeg_fragments_remain_raw_when_reordered():
+    import io
+    from PIL import Image
+
+    jpeg = RtpVideoFormat(payload_type=26, encoding="JPEG")
+    bounded = replace(jpeg,
+        image_attributes=sdp.parse_imageattr("26 recv [x=[8:8:320],y=[8:8:240]]")[1])
+    left = VideoRtpPeer("127.0.0.1", 41000, 41001, jpeg)
+    right = VideoRtpPeer("127.0.0.1", 42000, 42001, bounded)
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+    relay.configure_transcoding(RelayCodecs(types.SimpleNamespace(data={})), "jpeg-compatible-reordering")
+    relay.started = True
+    relay._maintain_nat = mock.Mock()
+    output = _Transport()
+    relay._transports = {("right", False): output}
+    _attach(relay)
+    output_image = io.BytesIO()
+    Image.new("RGB", (320, 240), "red").save(output_image, "JPEG", quality=50, optimize=False)
+    current = video_rtp.packetize_jpeg(output_image.getvalue(), payload_type=26,
+        sequence=100, timestamp=18000, ssrc=0x11223344, max_payload=200)
+    old = video_rtp.packetize_jpeg(output_image.getvalue(), payload_type=26,
+        sequence=100 - len(current), timestamp=9000, ssrc=0x11223344, max_payload=200)
+    assert len(current) >= 2
+    packets = [rtp.build_packet(packet)
+               for packet in [current[1], current[0], *current[2:], *old]]
+    with mock.patch.object(relay, "_build_transcode_generation", new=mock.AsyncMock()) as build:
+        try:
+            for raw in packets:
+                relay.handle_rtp("left", raw, (left.host, left.port))
+            assert output.sent == [(raw, (right.host, right.port)) for raw in packets]
+            assert relay.forwarded == len(packets) and relay.dropped == 0
+            assert not relay.transcoding and relay._jpeg_geometry_task is None
+            assert not relay._transcode_startup_rtp["left"]
+            build.assert_not_awaited()
+        finally:
+            await relay.stop()

@@ -3,16 +3,48 @@
 This matrix is mandatory before claiming the VoIP refactor complete. A test
 passes only when protocol logs, backend state, card rendering and device state
 agree. Counters alone are not proof of audible bidirectional audio.
+Use the [test-suite guide](../tests/README.md) for executable suites and proof
+levels, and [testing/debug procedures](TESTING_AND_DEBUG.md) for evidence
+collection. This page lists scenarios, not a second execution procedure.
+
+## Candidate coverage
+
+The coordinated component revisions are recorded in
+[`qualification/sources.json`](../qualification/sources.json). Each feature
+needs an identified candidate, negative acceptance cases and measured evidence.
+Existing stable audio profiles, P4 video and PBX APIs remain baseline contracts.
+Source coverage alone does not establish implementation or runtime acceptance.
+
+HIL results cannot infer media or redial from an exit code and idle states.
+The measured ESP-to-HA contract requires a run-bound receipt, call-scoped RTP
+capture/report pairs, a twenty-second initial transport window, a distinct
+redial dialog and cleanup snapshots. Session times must fit the wrapper's
+observed local monotonic interval. The final verifier independently derives
+claims from the hashed inputs; a manually supplied claim file is insufficient.
+These transport observations do not establish decoded audio or acoustic quality.
+Other HIL scenarios fail closed until their measured validators are implemented.
+
+Use the existing systemd-owned HA lab through
+`scripts/with_ha_lab_candidate.sh -- command ...` with `HA_LAB_ROOT` pointing to
+the existing isolated lab checkout. `HA_LAB_SERVICE` can select a
+different existing service. The helper restores the original component link,
+package and service state after success, failure or interruption. Independent
+peer configurations must name a currently verified local address and the
+intended lab registrar; an old private address is not evidence of a product
+regression. Do not change household phone registration to isolate this lab.
 
 ## Global gates
 
 - No ESP firmware compile or OTA before local implementation and host checks.
 - `voip-pcm/1` profile documented and kept in sync with code.
-- ESP audio remains RTP PCM L16/L24. Optional P4 video is compile-gated to one
-  encoded codec, JPEG or H.264, and is absent from audio-only firmware.
-- ESP endpoints use no Digest auth, send no `WWW-Authenticate`, and require no
-  `Authorization` or `REGISTER`. HA may authenticate its optional trunk and
-  local registrar accounts; neither mechanism gates all inbound INVITEs.
+- ESP audio follows the compiled PCM L16/L24 or explicitly selected Opus
+  profile. FULL/P4 PCM and S3 VoIP-only Opus remain distinct choices. Video is
+  compile-gated: P4 selects JPEG or H.264; S3 LCD RX uses its JPEG profile;
+  audio-only firmware excludes video.
+- Standalone NoReg ESP profiles need no account. Optional registered lines use
+  Digest and a valid binding; qualify their authentication separately from
+  direct-call admission. HA trunk and registrar authentication do not make
+  registration a universal inbound INVITE allowlist.
 - SIP signaling available on UDP and TCP; RTP audio remains UDP in the current
   phone profile.
 - `Via` and `Contact` include correct transport and host:port.
@@ -20,11 +52,14 @@ agree. Counters alone are not proof of audible bidirectional audio.
   retain the account address of record. Qualify this against both a strict
   FRITZBox registrar and the configured provider/PBX.
 - SDP never emits `a=fmtp:<pt> ptime=N`; only `a=ptime` and `a=maxptime`.
-- Default payload limit rejects `48000:s16le:1:20`.
+- The default 1200-byte send limit rejects TX `48000:s16le:1:20`; the separate
+  bounded receiver accepts RX 48 kHz/20 ms within its advertised envelope.
 - Native 48 kHz mono signed-16 PCM profiles use 10 ms frames, 960 payload
   bytes, and remain below the default 1200-byte RTP payload budget.
-- JSON roster entries are data-driven; direct ESP and softphone entries include
-  explicit SIP transport or route through HA without user-authored `kind`.
+- Directory entries are data-driven. Compatible managed ESPs refresh LDAP,
+  the sole dynamic ESP directory provider. Direct ESP and browser client
+  entries include explicit SIP transport or route through HA without
+  user-authored `kind`.
 - ESP endpoint declarations never include a separate `sip` protocol column.
   SIP is implicit; the only transport choice is SIP/TCP or SIP/UDP signaling.
 - The phonebook is an outbound dial plan, not an inbound caller allowlist.
@@ -37,7 +72,8 @@ agree. Counters alone are not proof of audible bidirectional audio.
 
 Run after implementation is complete:
 
-- `./.venv/bin/python -m pytest -q`
+- `./scripts/test_suite.sh software-full` and applicable HA/browser suites from
+  [the suite guide](../tests/README.md).
 - `./.venv/bin/python tools/voip_dev_check.py`
 - `./.venv/bin/python tests/support/qualification_matrix.py --validate --summary`
 - `./scripts/run_virtual_device_tests.sh --all`
@@ -72,12 +108,12 @@ Required simulator scenarios:
 - `esp-busy-while-ringing-via-ha`
 - `esp-busy-while-in-call-direct`
 - `esp-busy-while-in-call-via-ha`
-- `ha-softphone-card-contract`
+- `browser-phone-card-contract`
 - `esp-mirror-card-contract`
 - `phonebook-json-shared`
 - `softphone-codec-only-488`
 - `sip-auth-unsupported`
-- `ha-softphone-remote-cancel`
+- `browser-phone-remote-cancel`
 - `terminal-no-late-green`
 
 ## HA service matrix
@@ -105,16 +141,16 @@ state.
   response and terminal reason.
 - `voip_stack.hangup`: handles pending INVITE, active client, relay and
   server dialog idempotently.
-- `voip_stack.add_contact`: updates central JSON and pushes to
-  online ESPs.
-- `voip_stack.remove_contact`: removes one manual contact by
-  name and pushes the updated JSON.
-- `voip_stack.set_contacts`: rejects invalid JSON roster and
-  pushes valid JSON.
-- `voip_stack.clear_contacts`: clears manual contacts and pushes updated
-  JSON.
-- `voip_stack.push_phonebook`: logs every pushed/skipped ESP.
-- `voip_stack.set_dnd`: updates the HA softphone DND store, emits event,
+- `voip_stack.add_contact` / `remove_contact`: update central contacts and
+  directory generation; remove only the selected manual contact.
+- `voip_stack.set_contacts`: rejects invalid input and replaces manual central
+  contacts without erasing discovered or managed identities.
+- `voip_stack.clear_contacts`: clears manual central contacts.
+- Managed LDAP: observe delivered account/configuration, an actual successful
+  query generation and atomic Native commit, with manual contacts preserved.
+- `voip_stack.push_phonebook`: observe the central directory rebuild and any
+  resulting managed LDAP generation refresh; no JSON rows are sent to ESPs.
+- `voip_stack.set_dnd`: updates the SIP account DND store, emits event,
   and causes inbound calls to receive `486 Busy Here` with DND reason.
 - `voip_stack.forward`: source leg, destination leg, busy destination and
   self-forward rejection all publish terminal/forward events.
@@ -122,10 +158,10 @@ state.
   rejects missing/stale requests deterministically.
 - `voip_stack.export_phonebook`: returns the current canonical roster only in
   the administrator's service response, without mutating or broadcasting it.
-- `voip_stack.set_ha_softphone_settings`: updates extension and group settings,
+- `voip_stack.set_account_settings`: updates extension and group settings,
   refreshes the roster and leaves unrelated settings intact.
-- `voip_stack.purge_devices`: rejects every request and never removes a Device
-  owned by ESPHome.
+- The retired `voip_stack.purge_devices` action is absent; VoIP Stack never
+  removes a Device Registry entry owned by ESPHome.
 - `voip_stack.create_account`, `remove_account`, `rotate_account_password`,
   `enable_account`, `disable_account`, and `list_accounts`:
   validate credential lifecycle, one-time secret handling, registrar refresh
@@ -138,14 +174,14 @@ device in the qualification environment and record unavailable devices as not
 run, never as passed or failed. Collect HA logs, ESP logs and sampled entity
 snapshots.
 
-- HA softphone card calls WS3 over SIP TCP.
-- HA softphone card calls Spotpear over SIP TCP.
-- HA softphone card calls WS3 over SIP UDP if contact transport is UDP.
-- HA softphone card cancels before answer; ESP returns idle, no green/spin.
-- HA softphone card hangs up while in_call; ESP receives BYE and goes idle.
+- SIP account card calls WS3 over SIP TCP.
+- SIP account card calls Spotpear over SIP TCP.
+- SIP account card calls WS3 over SIP UDP if contact transport is UDP.
+- SIP account card cancels before answer; ESP returns idle, no green/spin.
+- SIP account card hangs up while in_call; ESP receives BYE and goes idle.
 - ESP answers HA call; RTP packet counters increase both directions and audible
   browser-to-ESP audio is immediate.
-- ESP declines HA call; HA softphone/card show declined reason.
+- ESP declines HA call; SIP account/card show declined reason.
 - ESP DND rejects HA call; HA card/log show DND.
 - ESP auto-answer accepts HA call and card goes in_call.
 - WS3 calls HA; HA card rings, Answer works, audio is immediately
@@ -162,19 +198,28 @@ snapshots.
 - Spotpear calls WS3 direct UDP SIP.
 - WS3 calls Spotpear through HA bridge.
 - Spotpear calls WS3 through HA bridge.
-- Second caller hits HA while HA softphone is ringing: second caller gets busy.
-- Second caller hits HA while HA softphone is in_call: second caller gets
+- Second caller hits HA while SIP account is ringing: second caller gets busy.
+- Second caller hits HA while SIP account is in_call: second caller gets
   busy.
 - Second caller hits ESP while ESP is ringing: second caller gets busy.
 - Second caller hits ESP while ESP is in_call: second caller gets busy.
-- Codec-only softphone INVITE without L16/L24 receives `488`.
-- SIP softphone/proxy 401/407 challenge terminates with unsupported-auth reason.
+- An offer with no format compatible with the selected firmware receives `488`;
+  keep PCM-only and explicit Opus-profile cases separate.
+- A NoReg call or account without usable credentials receives a 401/407
+  challenge and terminates with the unsupported-auth reason.
+- A configured registered line completes its Digest challenge and places a
+  real call on that account; direct-call policy remains independently applied.
 - Unknown, unregistered SIP peer calls HA by name and extension; routing is not
   rejected merely because the source is absent from the phonebook.
-- Unknown, unregistered SIP peer calls WS3 and Spotpear directly with compatible
-  SDP; each endpoint rings or returns only its normal busy/DND response.
-- Established ESP calls receive a hold/codec re-INVITE: the ESP sends `488`,
-  the original RTP/dialog stays usable, and a later BYE cleans up.
+- With direct calls enabled, an unknown, unregistered SIP peer calls WS3 and
+  Spotpear with compatible SDP; each endpoint rings or returns its normal
+  busy/DND response. Test a disabled direct-call policy separately.
+- Established ESP calls reject incompatible audio-contract re-INVITEs with
+  `488`, retain usable RTP/dialog state and clean up on later BYE.
+- Compatible ESP video add/remove and direction changes commit through the
+  existing owner. Active endpoint retarget and incompatible codec/PT changes
+  reject; test the separately allowed inactive retarget. Follow the
+  [compatibility table](ARCHITECTURE.md#in-dialog-media-compatibility).
 - Established HA-owned calls receive compatible UPDATE and re-INVITE offers:
   hold/resume, direction, RTP endpoint and supported audio-format changes
   commit once; rejected or retransmitted offers do not duplicate the commit.
@@ -182,11 +227,13 @@ snapshots.
   ACK, reaches a real registered SIP peer through the normal route, survives
   source and destination hangup, and returns all call resources to baseline.
 - HA video hold/resume retains the directional H.264/VP8/JPEG contract and
-  camera authorization. Adding/removing video or changing its codec receives
-  `488` without damaging the current call.
+  camera authorization. Direct browser dialogs cover compatible add/remove;
+  bridge additions require a matching destination re-INVITE and usable direct
+  or transcoded relay. Incompatible established codec changes, rejected peer
+  offers and stale transactions preserve the current usable call.
 - HA/Baresip legs negotiate Opus at 48 kHz where offered and supported; a
-  separate L16 48 kHz case verifies high-rate PCM without implying that ESP
-  endpoints support compressed codecs.
+  separate L16 48 kHz case verifies high-rate PCM. Qualify an explicit S3 Opus
+  profile separately; do not infer its support from a PCM FULL/P4 case.
 - A FRITZBox-style PCMA call that advertises 16 ms but sends 10 ms RTP packets
   is reframed without decode drops and produces complete Assist input frames.
 - A caller with display name `Front Desk` remains exactly `Front Desk` on the
@@ -201,10 +248,15 @@ snapshots.
 - H.264-to-JPEG and JPEG-to-H.264 HA bridge fallback passes both media
   directions. Already compatible directions remain direct and hangup leaves no
   FFmpeg process, socket, owner or call resource.
-- An audio-only WS3 offer never starts a video session or inherits video from a
-  parallel P4/card call.
-- Direct P4-to-WS3 and WS3-to-P4 calls remain audio-only, bypass HA media and
-  cleanly return both endpoints to idle.
+- An audio-only Waveshare S3 Audio Board offer (`ws3` in the live runner)
+  never starts video or inherits video from a parallel P4/card call.
+- Direct P4-to-WS3 Audio and WS3 Audio-to-P4 calls remain audio-only, bypass HA
+  media and cleanly return both endpoints to idle.
+- A separate P4-to/from-S3 LCD JPEG case uses the receiver's compiled envelope
+  (320x240/2 FPS defaults), actual negotiated direction and independently
+  decoded remote pixels. Keep camera-only S3 TX separate. Package inclusion
+  alone qualifies neither a physical LCD nor every Spotpear board; S3 JPEG RX
+  does not imply H.264 RX.
 
 ## Real HA qualification runners
 
@@ -212,7 +264,7 @@ snapshots.
   ring/conference, DND, self-busy and external cancellation paths.
 - `tools/ring_group_live_matrix.py`: ESP/browser winners, individual decline,
   caller cancellation and bidirectional browser video.
-- `tools/ha_softphone_matrix.py`: remote hangup, reload while ringing, manual
+- `tools/browser_phone_matrix.py`: remote hangup, reload while ringing, manual
   and automatic answer, decline, forward/resume, multiple browsers, registered
   SIP and automation fallback.
 - `tools/inbound_routing_qualification.py`: trunk default routing, native
@@ -243,12 +295,12 @@ classify the missing digit as a PBX failure.
 
 Use Playwright/Chromium screenshots plus HA events/logs.
 
-- `/lovelace/default_view`: HA softphone card shows roster contacts, excludes
+- `/lovelace/default_view`: SIP account card shows roster contacts, excludes
   HA self and never says `No endpoint` when `sensor.voip_phonebook` has
   callable contacts.
-- HA softphone card ringing after ESP INVITE: Answer and Decline buttons are
-  clickable and perform HA softphone actions.
-- HA softphone card after remote BYE/CANCEL: returns idle from backend event,
+- SIP account card ringing after ESP INVITE: Answer and Decline buttons are
+  clickable and perform SIP account actions.
+- SIP account card after remote BYE/CANCEL: returns idle from backend event,
   not from local optimistic state.
 - `/lovelace/default_view` or the configured VoIP dashboard: ESP mirror card
   mirrors WS3 only.

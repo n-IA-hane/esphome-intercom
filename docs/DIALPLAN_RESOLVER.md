@@ -5,7 +5,7 @@ This document is the practical routing contract for VoIP Stack. Home Assistant o
 groups or public numbers against that same roster.
 
 The Lovelace card does not route calls. ESP devices do not own a separate
-central dial plan. The card calls the HA softphone service with the selected
+central dial plan. The card uses `voip_stack.call` from its selected SIP account with the chosen
 target; ESP devices call targets from their synced phonebook; registered SIP
 endpoints send normal SIP INVITEs to HA. Home Assistant resolves the target.
 
@@ -13,23 +13,23 @@ endpoints send normal SIP INVITEs to HA. Home Assistant resolves the target.
 
 The central roster is rebuilt from these sources:
 
-- Online ESPHome `voip_stack` endpoint sensors, plus optional sibling group
-  entities on the same ESPHome device.
-- Home Assistant logical phones, including the phone created during setup.
-- Manual contacts created with `voip_stack.add_contact` or
-  `voip_stack.set_contacts`.
-- Local SIP endpoint accounts that are currently registered to HA.
-- Dynamic ring group and conference group entries derived from endpoint
-  declarations.
+- Native SIP account subentries, including accounts associated with ESPHome hardware or HA clients.
+- Current registrar Contact bindings and standard SIP/SDP capability evidence.
+- Manual contacts created with `voip_stack.add_contact` or `voip_stack.set_contacts`.
+- Callable Assist and Automation destinations from their configured owners.
+- Native ring and queue groups with one ordered `members` list, plus configured conference destinations.
 
-ESP endpoint state is intentionally short: it carries identity, SIP/RTP ports,
-audio formats, transport and extension. ESP group membership is read from
-dedicated sibling entities, typically `text.*_voip_ring_groups`,
-`text.*_voip_conference_groups` and `switch.*_voip_conference_ring`.
+ESPHome DeviceInfo and native entities identify hardware, API controls and camera
+previews. They do not supply SIP routes, extensions or media capabilities. An
+API connection does not make an unregistered SIP account reachable. Routing reads
+the canonical directory; it never parses `sensor.voip_phonebook`.
 
-If a source disappears, its dynamic roster entry disappears too. A registered
-SIP endpoint is callable only while it has an active registration. A dynamic
-group exists only while at least one endpoint/manual contact declares it.
+In **2026.12.0-dev**, losing connectivity or a REGISTER binding does not
+remove a saved phone identity. Routing still checks availability, DND and the
+phone's policy. Removing the configured phone removes that identity. A dynamic
+group exists while a configured endpoint or manual contact declares it. See
+[the directory contract](PHONEBOOK_PROTOCOL.md#standard-ldap-directory) for the
+preview scope and the distinction between a record and a reachable phone.
 
 ## Target classes
 
@@ -57,7 +57,7 @@ The resolver returns one of these route actions:
 - `direct`: the caller can call the target URI directly.
 - `forward`: HA originates a SIP call to the resolved target and manages state.
 - `bridge`: HA anchors signaling/media between source and destination.
-- `answer_ha`: the target is the HA softphone.
+- `answer_ha`: the target is the SIP account.
 - `group`: the target is a ring group or conference group.
 - `trunk`: the target is routed through the configured SIP trunk.
 - `reject`: no valid route exists or the target is disabled.
@@ -83,7 +83,7 @@ Example: `WS3` calls `Garage`.
   the central route.
 - If `Garage` does not exist, HA rejects with route not found.
 
-## HA softphone origin
+## Browser client origin
 
 When Home Assistant or the card calls:
 
@@ -91,7 +91,8 @@ When Home Assistant or the card calls:
 - An extension resolves to the entry that owns that extension.
 - A registered SIP endpoint resolves to its current registration Contact.
 - A group name runs the group controller.
-- A public number uses the trunk when the trunk is enabled and registered.
+- A public number uses the selected available trunk. Registered and static
+  trunks have different readiness rules.
 - A missing non-numeric name is rejected.
 
 `voip_stack.forward` uses the same central dial plan. If the destination is a
@@ -108,7 +109,7 @@ Linphone, baresip, ATAs and desk phones can all be accounts.
 When a registered endpoint calls HA:
 
 - If the target is in the central roster, HA routes it immediately.
-- If the target is the HA softphone name or extension, HA rings.
+- If the target is the SIP account name or extension, HA rings.
 - If the target is another registered endpoint, HA forwards/bridges to that
   endpoint's current Contact.
 - If the target is a ring group or conference group, HA runs the group logic.
@@ -127,14 +128,18 @@ Rules:
 
 - Internal `extension` wins over trunk.
 - Contact `number` can route through the trunk.
-- Raw public numbers can route through the trunk when the trunk is registered.
-- Missing trunk registration means `trunk_unavailable`.
+- Raw public numbers can route through the selected trunk when it is available.
+- A registered trunk needs a usable registration. A static trunk does not
+  REGISTER. If its optional OPTIONS check is enabled, availability requires a
+  successful check; with that check disabled, its configured route is ready.
+  An unavailable selected line means `trunk_unavailable`.
 - Unresolved text names are not sent to the trunk.
 
 ## Groups
 
-Ring groups and conference groups are roster entries. They are declared by
-endpoints or manual contacts; HA materializes them dynamically.
+Ring groups and conference groups have native HA configuration and ordered
+members. Their group records populate the callable roster; phone memberships
+select these existing groups instead of creating them.
 
 Ring group:
 
@@ -149,7 +154,7 @@ Conference group:
 - Caller joins the room immediately.
 - Other endpoints can join later by calling the same group name.
 - Members with conference ringing enabled are invited when the room starts.
-- HA can be a member through its softphone settings.
+- HA can be a member through its account settings.
 - The room stops when the last participant leaves.
 
 ## Canonical examples
@@ -165,8 +170,8 @@ Conference group:
 
 - `MobileOffice` by name: HA forwards to its active Contact.
 - `210`: HA resolves to `MobileOffice`.
-- If it unregisters: it disappears from the dynamic roster and is no longer
-  callable.
+- If it unregisters: its SIP Contact is no longer callable. In the preview,
+  its saved directory identity remains and its unavailable policy can apply.
 
 `Daniele` is a manual contact with `number: 418`:
 

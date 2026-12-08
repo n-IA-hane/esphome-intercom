@@ -2,24 +2,23 @@
 voip_stack:
   buffers_in_psram: true
   audio:
-    tx:
-      codec: opus
-      sample_rate: 16000
-      pcm_format: s16le
-      channels: 1
-      frame_ms: 20
-    rx:
-      codec: opus
-      sample_rate: 48000
-      pcm_format: s16le
-      channels: 1
-      frame_ms: 20
+    codecs:
+      - codec: opus
+        tx:
+          - sample_rate: 16000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 20
+        rx:
+          - sample_rate: 48000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 20
   microphone: mic_main
   speaker: voip_speaker_input
   dc_offset_removal: false
-  delete_contact_missing_from:
-    updates_number: 1
-  use_ha_as_first_contact: true
+  initial_contact: ${ voip_initial_contact | default('') }
+  calling_timeout: ${ voip_calling_timeout | default('120s') }
 select:
 - platform: template
   name: AEC Mode
@@ -46,10 +45,22 @@ select:
           args:
           - x.c_str()
       - esp_audio_stack.stop: null
-      - esp_aec.set_mode:
-          id: aec_processor
-          mode: !lambda |-
-            return x;
+      - wait_until:
+          condition:
+            esp_audio_stack.is_idle: {}
+          timeout: 2s
+      - if:
+          condition:
+            esp_audio_stack.is_idle: {}
+          then:
+          - esp_aec.set_mode:
+              id: aec_processor
+              mode: !lambda |-
+                return x;
+          else:
+          - logger.log:
+              level: WARN
+              format: 'Cannot switch AEC mode: audio shutdown has not completed; keeping the current mode'
       - esp_audio_stack.start: null
   - lambda: id(aec_mode_select).publish_state(id(aec_processor).get_mode_name());
 external_components:

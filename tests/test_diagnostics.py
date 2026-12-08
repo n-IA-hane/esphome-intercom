@@ -11,6 +11,10 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 import sys
 
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.core.media.ports import RtpPortPool
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "voip_stack"
@@ -25,7 +29,7 @@ def _media(*, active: bool = False):
         ),
         owners_for=lambda _channel: {},
         identity_locks={},
-        transcoder=None,
+        transcoders={},
     )
 
 
@@ -111,14 +115,15 @@ class _Registry:
         )
 
 
-class _CallRegistry:
-    def snapshot(self):
-        return {
-            "resource_counts": {"sessions": 1, "legs": 2},
-            "call_ids": ["private-call-id"],
-            "pending_call_ids": ["private-pending-id"],
-            "media_call_ids": ["private-media-id"],
-        }
+def _calls():
+    registry = CallRegistry()
+    registry.activate()
+    call = registry.create_session("private-call-id")
+    registry.add_leg(call.call_id, "private-pending-id", kind=LegKind.SIP, role="caller", state="ringing")
+    registry.add_leg(call.call_id, "private-media-id", kind=LegKind.SIP, role="callee", state="ringing")
+    registry.set_pending_invite(call.call_id, object())
+    registry.attach_media("private-media-id", {})
+    return registry
 
 
 class _SipEndpoint:
@@ -215,13 +220,15 @@ def _entry():
 def test_config_entry_diagnostics_are_bounded_and_private(monkeypatch) -> None:
     diagnostics = _load_module(monkeypatch)
     endpoint = _endpoint()
+    pool = RtpPortPool()
+    reservation = pool.admit((40000, 40002))
     runtime = SimpleNamespace(
         endpoints=_Registry([endpoint]),
-        calls=_CallRegistry(),
+        calls=_calls(),
         endpoint=_SipEndpoint(),
         trunk=_Trunk(),
         sip=SimpleNamespace(named_task_count=lambda name: 0),
-        rtp_port_pool={"used": {40000, 40002}},
+        rtp_port_pool=pool,
         media=_media(active=True),
     )
     hass = SimpleNamespace(
@@ -282,6 +289,7 @@ def test_config_entry_diagnostics_are_bounded_and_private(monkeypatch) -> None:
     assert result["runtime"]["resources"]["resource_counts"]["sessions"] == 1
     assert "call_ids" not in result["runtime"]["resources"]
     assert "allocated_rtp_ports" not in result["runtime"]["resources"]
+    reservation.release()
 
 
 def test_config_entry_keeps_the_public_integration_domain(monkeypatch) -> None:
@@ -303,11 +311,11 @@ def test_device_diagnostics_expose_behavior_not_identity(monkeypatch) -> None:
         data={"voip_stack": {}},
         runtime=SimpleNamespace(
             endpoints=_Registry([endpoint]),
-            calls=_CallRegistry(),
+            calls=_calls(),
             endpoint=None,
             trunk=None,
             sip=None,
-            rtp_port_pool={},
+            rtp_port_pool=RtpPortPool(),
             media=_media(),
         ),
     )
@@ -353,7 +361,7 @@ def test_device_diagnostics_are_safe_when_device_is_not_an_endpoint(monkeypatch)
             endpoint=None,
             trunk=None,
             sip=None,
-            rtp_port_pool={},
+            rtp_port_pool=RtpPortPool(),
             media=_media(),
         ),
     )
@@ -368,3 +376,18 @@ def test_device_diagnostics_are_safe_when_device_is_not_an_endpoint(monkeypatch)
 
     assert result["phone"] == {"found": False}
     assert result["resources"]["call_scoped_quiescent"] is True
+
+
+def test_pending_identity_repair_references_are_not_exported(monkeypatch):
+    diagnostics = _load_module(monkeypatch)
+    entry = _entry()
+    raw = entry.as_dict()
+    raw['data']['legacy_phone_references'] = {'private-old-login': 'private-new-login'}
+    raw['subentries'][0]['data']['ha_bindings'] = [
+        {'source': 'migration', 'reference': 'legacy_ha_phone:private-old-login'}]
+    raw['subentries'][0]['data']['_migration_previous_username'] = 'private-old-login'
+    redacted = diagnostics.async_redact_data(raw, diagnostics.TO_REDACT)
+    encoded = json.dumps(redacted)
+    assert 'private-old-login' not in encoded
+    assert 'private-new-login' not in encoded
+    assert redacted['domain'] == 'voip_stack'

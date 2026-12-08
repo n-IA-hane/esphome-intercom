@@ -23,7 +23,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tests.voip_phase1_support import sip_client, sdp, sip_transfer  # noqa: E402
-from tools.ha_softphone_matrix import BareSip  # noqa: E402
+from tools.browser_phone_matrix import BareSip  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(

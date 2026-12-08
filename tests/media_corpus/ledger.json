@@ -1,0 +1,725 @@
+[
+ {
+  "step": "esp-box-opus-answers-66dbd3341b#0",
+  "entry_point": "answer to a local offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-answers-a582568311#0",
+  "entry_point": "answer to a local offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-answers-all-20-101#0",
+  "entry_point": "answer to a local offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-answers-l16-48000-1-10-101#0",
+  "entry_point": "answer to a local offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-answers-opus-48000-2-20-101#0",
+  "entry_point": "answer to a local offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-answers-pcma-20-101#0",
+  "entry_point": "answer to a local offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-offers-0ccc351533#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-offers-0ccc351533#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-box-opus-offers-0ccc351533#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-box-opus-offers-2bb3817d1a#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-offers-2bb3817d1a#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-box-opus-offers-2bb3817d1a#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-box-opus-offers-in-from-box#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "esp-box-opus-offers-in-from-box#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-box-opus-offers-in-from-box#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-151c78c1ef#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-151c78c1ef#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-4f412611e4#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-4f412611e4#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-in-from-p4#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-in-from-p4#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-video-in-from-p4#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 8000,
+  "intended": 48000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "esp-p4-offers-video-in-from-p4#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 120,
+  "intended": 126,
+  "cc": "CC-4"
+ },
+ {
+  "step": "phone-pcma-dtmf-two-clocks#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.clock",
+  "prior": 48000,
+  "intended": 8000,
+  "cc": "CC-4"
+ },
+ {
+  "step": "phone-pcma-dtmf-two-clocks#0",
+  "entry_point": "inbound initial offer",
+  "field": "dtmf.payload",
+  "prior": 101,
+  "intended": 102,
+  "cc": "CC-4"
+ },
+ {
+  "step": "softphone-baresip-offers-l16-32000-1-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "outcome",
+  "prior": "reject",
+  "intended": "accept",
+  "cc": "CC-1"
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-2-10-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 4,
+  "intended": 5,
+  "cc": "CC-11"
+ },
+ {
+  "step": "softphone-baresip-offers-opus-48000-2-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "softphone-baresip-offers-opus-48000-2-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "softphone-baresip-offers-opus-48000-2-60-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "softphone-opus-receiver-limits#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer must not contain 'maxplaybackrate=16000'",
+  "prior": "written",
+  "intended": "absent",
+  "cc": "CC-5"
+ },
+ {
+  "step": "softphone-opus-receiver-limits#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer must not contain 'sprop-maxcapturerate=16000'",
+  "prior": "written",
+  "intended": "absent",
+  "cc": "CC-5"
+ },
+ {
+  "step": "softphone-opus-receiver-limits#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer must not contain 'minptime=10'",
+  "prior": "written",
+  "intended": "absent",
+  "cc": "CC-5"
+ },
+ {
+  "step": "softphone-opus-receiver-limits#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "CC-2"
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-g722-16000-1-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-l16-16000-1-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-l16-44100-1-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-l16-8000-1-60-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-60-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-pcmu-30-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-offers-video-inactive-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "trunk-fritzbox-g711-16khz-issue-94#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556"
+ },
+ {
+  "step": "softphone-baresip-answers-call-from-esp-p4#0",
+  "entry_point": "answer to a local offer",
+  "field": "send.codec",
+  "prior": "L16/16000/1",
+  "intended": "L16/16000/1",
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": "L16/48000/1"
+ },
+ {
+  "step": "softphone-baresip-answers-call-from-esp-p4#0",
+  "entry_point": "answer to a local offer",
+  "field": "send.ptime",
+  "prior": 20,
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 10
+ },
+ {
+  "step": "softphone-baresip-answers-call-from-esp-p4#0",
+  "entry_point": "answer to a local offer",
+  "field": "send.payload",
+  "prior": 103,
+  "intended": 103,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 101
+ },
+ {
+  "step": "softphone-baresip-answers-video-call-from-esp-p4#0",
+  "entry_point": "answer to a local offer",
+  "field": "send.codec",
+  "prior": "L16/16000/1",
+  "intended": "L16/16000/1",
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": "L16/48000/1"
+ },
+ {
+  "step": "softphone-baresip-answers-video-call-from-esp-p4#0",
+  "entry_point": "answer to a local offer",
+  "field": "send.ptime",
+  "prior": 20,
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 10
+ },
+ {
+  "step": "softphone-baresip-answers-video-call-from-esp-p4#0",
+  "entry_point": "answer to a local offer",
+  "field": "send.payload",
+  "prior": 103,
+  "intended": 103,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original answer",
+  "reason": "The answer lists PT103 L16/16000 first and requests20ms. Preserve that receiver preference instead of the former local48k/10ms override.",
+  "previous_intended": 101
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.payloads",
+  "prior": [
+   0,
+   101
+  ],
+  "intended": [
+   0,
+   8,
+   101
+  ],
+  "cc": "RFC3264_ACCEPTED_G711_ALIASES",
+  "reason": "Preserve the offered PCMU-first order for equal-rank G.711, retaining accepted PCMA and DTMF. The former forced PCMA preference is retired; frozen primary PCMU bytes remain unchanged."
+ },
+ {
+  "step": "trunk-fritzbox-g711-16khz-issue-94#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.payloads",
+  "prior": [
+   9,
+   101
+  ],
+  "intended": [
+   9,
+   8,
+   0,
+   101
+  ],
+  "cc": "RFC3264_ACCEPTED_G711_ALIASES"
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "RFC3264_RECEIVER_PREFERENCE",
+  "source_policy": "Peer receive preference in the original offer",
+  "reason": "The original offer first lists PT0 PCMU/8000 and ptime20. This change governs transmission only; the local16k receive preference remains independent."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "The first offered PCMU is a receiver preference, not a mandatory codec. Current automatic common quality chooses Opus in both directions. The prose local16k preference does not establish a typed local_profile. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.codec",
+  "prior": "L16/48000/1",
+  "intended": "OPUS/48000/2",
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-all-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.payload",
+  "prior": 100,
+  "intended": 104,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "Same multi-format/common-quality decision as the101 case; Opus is offered and decodable. Same current and137."
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-2-10-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "recv.ptime",
+  "prior": 20,
+  "intended": 5,
+  "cc": "RECEIVER_PACKET_PREFERENCE",
+  "source_policy": "Automatic common negotiation and actual HA adapter packet preferences",
+  "reason": "RX5ms is960bytes and fits the1000byte preference budget;20ms is3840bytes. The receive envelope remains64ms, and longer valid packets are not forbidden. Same current and137."
+ },
+ {
+  "step": "door-station-hikvision-pcmu-issue-165#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-g722-16000-1-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-20-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-20-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcma-60-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-pcmu-30-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-video-inactive-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "trunk-fritzbox-g711-16khz-issue-94#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.maxptime",
+  "prior": 1000,
+  "intended": null,
+  "cc": "SDP_RECEIVE_ENVELOPE",
+  "reason": "Omit the arbitrary1000ms SDP limit; decoder capacity remains bounded by the actual receive envelope."
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-1-10-101#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556",
+  "reason": "Local audio_rtcp=False declares zero receiver and sender RTCP bandwidth. The exact two-line insertion is unchanged from137."
+ },
+ {
+  "step": "softphone-baresip-offers-l16-48000-1-10-430#0",
+  "entry_point": "inbound initial offer",
+  "field": "answer.rtcp_bandwidth",
+  "prior": null,
+  "intended": {
+   "RS": 0,
+   "RR": 0
+  },
+  "cc": "RFC3556",
+  "reason": "Local audio_rtcp=False declares zero receiver and sender RTCP bandwidth. The exact two-line insertion is unchanged from137."
+ },
+ {
+  "step": "softphone-opus-receiver-limits#0",
+  "entry_point": "inbound initial offer",
+  "field": "send.ptime",
+  "prior": 10,
+  "intended": 20,
+  "cc": "AUTOMATIC_COMMON",
+  "source_policy": "RFC7587 default Opus packet duration without a wire ptime",
+  "reason": "No a=ptime is offered. Use20ms, independently verified by the real960-sample Opus packet regression at48kHz; receive packet preference stays independent."
+ }
+]

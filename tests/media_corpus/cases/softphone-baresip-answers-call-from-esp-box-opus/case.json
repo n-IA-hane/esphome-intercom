@@ -1,0 +1,48 @@
+{
+  "id": "softphone-baresip-answers-call-from-esp-box-opus",
+  "title": "Softphone answers an offer bridged from an Opus ESP phone with every codec it supports",
+  "source": {
+    "kind": "capture",
+    "origin": "home installation, integration a246f847, baresip 4.6.0 log, 2026-11-21",
+    "redaction": "addresses mapped to RFC 5737 ranges; account name replaced"
+  },
+  "peer": {
+    "kind": "softphone",
+    "user_agent": "baresip v4.6.0 (x86_64/Linux)",
+    "profile": ""
+  },
+  "steps": [
+    {
+      "op": "apply_answer",
+      "local_offer": "01_local_offer.sdp",
+      "sdp": "02_answer.sdp",
+      "policy": "phone"
+    }
+  ],
+  "expect": [
+    {
+      "outcome": "accept",
+      "recv": {
+        "codec": "OPUS/48000/2",
+        "payload": 98
+      }
+    }
+  ],
+  "rules": [
+    "S5",
+    "S6",
+    "P3",
+    "V3"
+  ],
+  "local_policy_decision": {
+    "source": "media_corpus_support.POLICIES.phone",
+    "capabilities": "HA_AUDIO_CAPABILITIES",
+    "reason": "The supplied local receive preference is 16 kHz mono; G722 decodes to that geometry. Opus and all other accepted aliases remain available."
+  },
+  "normative_decision": {
+    "contract": "Automatic common quality",
+    "reason": "The answer lists Opus and G722, and no typed directional contract selects G722 RX. Automatic common selection chooses Opus. Same current and137 output; all admitted receive mappings remain accepted.",
+    "source": "Automatic common negotiation and actual HA adapter packet preferences",
+    "historical_sdp_unchanged": true
+  }
+}

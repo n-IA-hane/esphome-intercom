@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+)
+
 import asyncio
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -12,8 +17,14 @@ from homeassistant import loader
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
+from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.config_flow import VoipStackConfigFlow
+from pytest_homeassistant.common import MockConfigEntry
+
+from .support.ha_frontend import prepare_frontend_dependency
+from .test_managed_phones_ha import phone_lab as phone_lab, managed as managed
 
 
 DOMAIN = "voip_stack"
@@ -23,6 +34,7 @@ INTEGRATION_DEPENDENCIES = {
     "lovelace",
     "network",
 }
+
 pytestmark = pytest.mark.ha
 
 
@@ -38,7 +50,7 @@ async def test_final_entry_removal_forgets_runtime_but_preserves_global_views(ha
         "entry-id": {"legacy": True},
     }
     hass.data[DOMAIN] = bucket
-    entry = SimpleNamespace(entry_id="entry-id", data={}, subentries={})
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="entry-id", data={})
     await async_remove_entry(hass, entry)
     assert "manual_roster_entries" not in bucket
     assert "entry-id" not in bucket
@@ -49,8 +61,8 @@ async def test_final_entry_removal_forgets_runtime_but_preserves_global_views(ha
 async def test_phonebook_duplicate_name_notification(hass, caplog):
     from homeassistant.components import persistent_notification as notifications
     from homeassistant.core import callback
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.sensor import VoipPhonebookSensor
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
 
     updates = []
 
@@ -61,38 +73,56 @@ async def test_phonebook_duplicate_name_notification(hass, caplog):
     unsubscribe = notifications.async_register_callback(hass, updated)
     phone = RosterEntry("browser-a", "Casa", extension="100",
                         metadata={"endpoint_kind": "browser"})
-    assist = RosterEntry("assist-a", "CASA", extension="777",
-                         metadata={"virtual_endpoint": "assist_pipeline"})
-    sensor = VoipPhonebookSensor(hass)
+    assist = RosterEntry("desk-b", "CASA", extension="777",
+                         metadata={"endpoint_kind": "sip_account"})
+    owner = PhonebookCoordinator(hass, None)
     try:
-        sensor._report_name_conflicts([phone, assist])
+        owner._report_name_conflicts([phone, assist])
         await hass.async_block_till_done()
         assert len(updates) == 1
         notification = updates[0][1]["voip_stack_duplicate_phonebook_names"]
-        assert "browser phone, extension 100" in notification["message"]
-        assert "Assist pipeline, extension 777" in notification["message"]
-        assert "must be unique" in notification["message"]
-        assert "Duplicate VoIP phonebook names" in caplog.text
+        assert "browser phone, username browser-a, extension 100" in notification["message"]
+        assert "phone/contact, username desk-b, extension 777" in notification["message"]
+        assert "may share a display name" in notification["message"]
+        assert "must be unique" not in notification["message"]
+        assert "Ambiguous VoIP dial names" in caplog.text
+        assert all(record.levelname != "ERROR" for record in caplog.records)
 
-        sensor._report_name_conflicts([assist, phone])
+        owner._report_name_conflicts([assist, phone])
         await hass.async_block_till_done()
         assert len(updates) == 1
-        assert caplog.text.count("Duplicate VoIP phonebook names") == 1
+        assert caplog.text.count("Ambiguous VoIP dial names") == 1
 
         # Reloading after a rename must also clear the previous notification.
-        renamed = RosterEntry("assist-a", "Assistant", extension="777")
-        VoipPhonebookSensor(hass)._report_name_conflicts([phone, renamed])
+        renamed = RosterEntry("desk-b", "Assistant", extension="777")
+        PhonebookCoordinator(hass, None)._report_name_conflicts([phone, renamed])
         await hass.async_block_till_done()
         assert updates[-1][0] is notifications.UpdateType.REMOVED
     finally:
         unsubscribe()
 
 
+async def test_shared_label_does_not_warn_when_public_group_name_resolves(hass):
+    from unittest.mock import patch
+    from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, find_entry
+
+    phone = RosterEntry("desk_1", "Studio", extension="101", account_username="desk_1",
+                        metadata={"endpoint_kind": "sip_account"})
+    group = RosterEntry("ring:studio", "Studio", extension="600",
+                        metadata={"group_type": "ring"})
+    assert find_entry([phone, group], "Studio") == group
+    assert find_entry([phone, group], "desk_1") == phone
+    with patch("custom_components.voip_stack.ha.composition.phonebook.persistent_notification.async_create") as notify:
+        PhonebookCoordinator(hass, None)._report_name_conflicts([phone, group])
+    notify.assert_not_called()
+
+
 async def test_phonebook_unique_names_do_not_notify(hass):
     from homeassistant.components import persistent_notification as notifications
     from homeassistant.core import callback
-    from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack.sensor import VoipPhonebookSensor
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
 
     updates = []
 
@@ -102,7 +132,7 @@ async def test_phonebook_unique_names_do_not_notify(hass):
 
     unsubscribe = notifications.async_register_callback(hass, updated)
     try:
-        VoipPhonebookSensor(hass)._report_name_conflicts([
+        PhonebookCoordinator(hass, None)._report_name_conflicts([
             RosterEntry("a", "Home", metadata={"ring_group": "All rooms"}),
             RosterEntry("b", "Kitchen", metadata={"ring_group": "All rooms"}),
             RosterEntry("c", "Home", enabled=False),
@@ -115,9 +145,69 @@ async def test_phonebook_unique_names_do_not_notify(hass):
 
 def _prepare_integration_dependencies(hass: HomeAssistant) -> None:
     """Provide dependency surfaces without starting unrelated HA services."""
+    # These service tests model completed dependency setup, locally. The real
+    # frontend-before-VoIP lifecycle is exercised by test_popup_frontend_ha.
     hass.config.components.update(INTEGRATION_DEPENDENCIES)
+    prepare_frontend_dependency(hass)
     hass.http = MagicMock()
     hass.http.async_register_static_paths = AsyncMock()
+
+
+@asynccontextmanager
+async def _native_contact_events(hass, entry):
+    """Load the actual event platform for the configured contact owner only."""
+    from homeassistant.config_entries import ConfigEntryState
+    from pytest_homeassistant.common import mock_component
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+
+    for dependency in (DOMAIN, "assist_pipeline", "ffmpeg", "frontend", "http", "lovelace", "media_source", "network", "web_rtc"):
+        if dependency not in hass.config.components:
+            mock_component(hass, dependency)
+    endpoints = EndpointRegistry()
+    entry.runtime_data = VoipStackRuntime(entry_transport_config(entry), {}, {},
+        endpoints, PhoneAdapterRegistry(hass, endpoints))
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    await hass.config_entries.async_forward_entry_setups(entry, ["event"])
+    await hass.async_block_till_done()
+    try:
+        yield entry.runtime_data
+    finally:
+        assert await hass.config_entries.async_unload_platforms(entry, ["event"])
+
+
+def _assert_native_contact_owner(hass, entry, contact_id):
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.configuration.contact_devices import (
+        AUTOMATION_CONTACT_MODEL, automation_contact_device_identifier,
+        automation_contact_event_unique_id, automation_contact_id_for_entity,
+    )
+    identifier = automation_contact_device_identifier(entry.entry_id, contact_id)
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, identifier), entry.entry_id)
+    assert device is not None and device.identifiers == {(DOMAIN, identifier)}
+    assert device.model == AUTOMATION_CONTACT_MODEL and device.entry_type is dr.DeviceEntryType.SERVICE
+    assert device.config_entry_id == entry.entry_id
+    contact = next(row for row in entry.subentries.values() if row.subentry_type == "contact" and row.data["id"] == contact_id)
+    assert device.config_subentry_id == contact.subentry_id
+    entities = er.async_get(hass)
+    entity_id = entities.async_get_entity_id("event", DOMAIN,
+        automation_contact_event_unique_id(entry.entry_id, contact_id))
+    entity = entities.async_get(entity_id)
+    assert entity is not None and entity.device_id == device.id
+    assert entity.config_entry_id == entry.entry_id and entity.config_subentry_id == contact.subentry_id
+    assert automation_contact_id_for_entity(hass, entity_id, entry.entry_id) == contact_id
+    assert hass.states.get(entity_id) is not None
+    assert {row.unique_id for row in er.async_entries_for_config_entry(entities, entry.entry_id)} == {
+        "voip_stack_call_event", automation_contact_event_unique_id(entry.entry_id, contact_id)}
+    assert not any(row.subentry_type == "phone" for row in entry.subentries.values())
+    assert not entry.runtime_data.endpoints.endpoints
+    owned = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert {row.model for row in owned} == {"VoIP Stack PBX", AUTOMATION_CONTACT_MODEL}
+    assert {frozenset(row.identifiers) for row in owned} == {
+        frozenset({(DOMAIN, entry.entry_id)}), frozenset({(DOMAIN, identifier)})}
+    return device, entity
 
 
 @pytest.fixture(autouse=True)
@@ -142,7 +232,7 @@ async def test_physical_phone_call_response_uses_the_selected_esp_endpoint(
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    from custom_components import voip_stack
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
 
     service_response = {
         "schema_version": 2,
@@ -189,7 +279,7 @@ async def test_default_browser_call_response_does_not_require_an_open_card(
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    from custom_components import voip_stack
+    from custom_components.voip_stack.ha.services import service_handlers as voip_stack
 
     action_result = MagicMock()
     action_result.as_service_response.return_value = {
@@ -211,120 +301,146 @@ async def test_default_browser_call_response_does_not_require_an_open_card(
     originate.assert_awaited_once()
 
 
+@pytest.mark.parametrize("admitted", [True, False], ids=["current-participant", "metadata-only"])
 async def test_transfer_service_returns_the_refer_subscription_result(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
+    admitted: bool,
 ) -> None:
     _prepare_integration_dependencies(hass)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    from custom_components import voip_stack
-    from custom_components.voip_stack import call_transfer
-    from custom_components.voip_stack.sip_client import SipTransferResult
-
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack import endpoint_termination
-    from custom_components.voip_stack.endpoint_session import TerminationInitiator
-
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    registry.upsert("active-call", state="in_call", owner="bridge", endpoint_id="phone-endpoint")
-    phones = SimpleNamespace(resolve_source=AsyncMock(
-        return_value=SimpleNamespace(endpoint_id="phone-endpoint")))
-    terminate = AsyncMock()
-    monkeypatch.setattr(endpoint_termination, "EndpointTerminationHandler",
-                        lambda _hass: SimpleNamespace(terminate_reason=terminate))
-    monkeypatch.setattr(
-        voip_stack,
-        "_runtime_data",
-        lambda _hass: SimpleNamespace(phones=phones),
+    from custom_components.voip_stack.ha.services import transfer as call_transfer
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import (
+        EndpointAvailability,
+        EndpointKind,
+        PhoneEndpoint,
     )
-    transfer = AsyncMock(
-        return_value=SipTransferResult(True, 200, "completed")
-    )
-    monkeypatch.setattr(
-        voip_stack, "_call_registry",
-        lambda _hass: registry,
-    )
-    monkeypatch.setattr(call_transfer, "async_transfer_call", transfer)
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.pbx.transfer import TransferOutcome
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
 
-    response = await hass.services.async_call(
-        DOMAIN,
-        "transfer",
-        {
-            "device_id": "phone-device",
-            "call_id": "active-call",
-            "destination": "427",
-        },
-        blocking=True,
-        return_response=True,
-    )
-
-    assert response == {
-        "schema_version": 1,
-        "success": True,
-        "call_id": "active-call",
-        "destination": "427",
-        "replaces_call_id": "",
-        "status": 200,
-        "state": "completed",
-    }
-    phones.resolve_source.assert_awaited_once()
-    transfer.assert_awaited_once()
-    terminate.assert_awaited_once_with("active-call", "forwarded", TerminationInitiator.ROUTING)
-    await registry.terminate_call_wait("active-call", reason="test_complete")
-
-
-async def test_default_phone_call_state_keeps_its_historical_entity_id(
-    hass: HomeAssistant,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from homeassistant.helpers import entity_registry as er
-
-    from custom_components.voip_stack.sensor import (
-        LEGACY_DEFAULT_CALL_STATE_UNIQUE_ID,
-        _migrate_default_call_state_entity,
-    )
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+    from custom_components.voip_stack.ha.sip import endpoint_termination
 
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(
+        endpoint_id="phone-endpoint",
+        name="Office phone",
+        kind=EndpointKind.SIP_ACCOUNT,
+        username="phone-endpoint",
+        device_id="phone-device",
+        availability=EndpointAvailability.AVAILABLE,
+    ))
+    phones = PhoneAdapterRegistry(hass, endpoints)
+    resolve_source = AsyncMock(wraps=phones.resolve_source)
+    monkeypatch.setattr(phones, "resolve_source", resolve_source)
+    registry = CallRegistry()
+    registry.activate()
+    registry.bind_endpoint_registry(endpoints)
+    runtime = VoipStackRuntime({}, {}, {}, endpoints, phones, sip=registry)
+    entry.runtime_data = runtime
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    assert compose_call_runtime(hass, runtime) is registry
+    assert call_registry(hass) is registry
+    session = registry.upsert(
+        "active-call", state="in_call", owner="bridge", endpoint_id="phone-endpoint"
+    )
+    if admitted:
+        registry.claim_endpoint(session.call_id, "phone-endpoint", role="source")
+        registry.observe_leg(session.call_id, "native-source", kind=LegKind.SIP, role="caller",
+            endpoint_id="phone-endpoint", state="in_call")
+    terminate = AsyncMock()
+    monkeypatch.setattr(endpoint_termination, "EndpointTerminationHandler",
+                        lambda _hass: SimpleNamespace(terminate_reason=terminate))
+    transfer = AsyncMock(
+        return_value=TransferOutcome(True, TerminalReason.FORWARDED)
+    )
+    monkeypatch.setattr(call_transfer, "async_transfer_call", transfer)
+
+    try:
+        if not admitted:
+            with pytest.raises(ServiceValidationError, match="selected phone does not own"):
+                await hass.services.async_call(DOMAIN, "transfer", {
+                    "device_id": "phone-device", "call_id": "active-call", "destination": "427",
+                }, blocking=True, return_response=True)
+            transfer.assert_not_awaited()
+            terminate.assert_not_awaited()
+            assert registry.get_session(session.call_id) is session and session.live
+            return
+        response = await hass.services.async_call(
+            DOMAIN,
+            "transfer",
+            {
+                "device_id": "phone-device",
+                "call_id": "active-call",
+                "destination": "427",
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+        assert response == {
+            "schema_version": 1,
+            "success": True,
+            "call_id": "active-call",
+            "destination": "427",
+            "replaces_call_id": "",
+            "status": 200,
+            "state": "transferred",
+        }
+        resolve_source.assert_awaited_once()
+        transfer.assert_awaited_once_with(
+            runtime,
+            call_transfer.CallTransferRequest(
+                call_id="active-call", destination="427", endpoint_id="phone-endpoint"
+            ),
+            hass=hass,
+        )
+        assert registry.get_session("active-call") is session
+        terminate.assert_not_awaited()
+    finally:
+        await registry.shutdown()
+        endpoints.close()
+
+
+async def test_default_phone_call_state_keeps_its_historical_entity_id(hass):
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+    entry = MockConfigEntry(domain=DOMAIN, version=7, minor_version=3, data={})
+    entry.add_to_hass(hass)
+    sub = ConfigSubentry(subentry_type='phone', title='Casa', unique_id='phone:default',
+        data={'kind':'sip_account','name':'Casa','username':'Casa','password':'fixture-historical-secret',
+              'ha_bindings':[{'source':'migration','reference':'legacy_ha_phone:default'}]})
+    hass.config_entries.async_add_subentry(entry, sub)
     registry = er.async_get(hass)
-    old = registry.async_get_or_create(
-        "sensor",
-        DOMAIN,
-        LEGACY_DEFAULT_CALL_STATE_UNIQUE_ID,
-        suggested_object_id="voip_stack_call_state",
-        config_entry=entry,
-    )
-    duplicate = registry.async_get_or_create(
-        "sensor",
-        DOMAIN,
-        "phone_endpoint_default_call_state",
-        suggested_object_id="casa_stato_chiamata",
-        config_entry=entry,
-    )
-    monkeypatch.setattr(
-        "custom_components.voip_stack.sensor.endpoint_config_subentry_id",
-        lambda *_args: None,
-    )
-
-    _migrate_default_call_state_entity(
-        hass,
-        entry,
-        SimpleNamespace(endpoint_id="default", device_id=""),
-    )
-
+    old = registry.async_get_or_create('sensor', DOMAIN, LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID,
+        suggested_object_id='voip_stack_call_state', config_entry=entry)
+    registry.async_update_entity(old.entity_id, name='Chosen call state')
+    duplicate = registry.async_get_or_create('sensor', DOMAIN, 'phone_endpoint_Casa_call_state', config_entry=entry)
+    from custom_components.voip_stack.ha.configuration.account_records import PhoneIdentityConflict
+    with pytest.raises(PhoneIdentityConflict):
+        await async_migrate_account_identities(hass, entry)
+    assert registry.async_get(old.entity_id).unique_id == LEGACY_INITIAL_ACCOUNT_STATE_UNIQUE_ID
+    assert registry.async_get(duplicate.entity_id).id == duplicate.id
+    registry.async_remove(duplicate.entity_id)
+    await async_migrate_account_identities(hass, entry)
     migrated = registry.async_get(old.entity_id)
-    assert migrated is not None
-    assert migrated.unique_id == "phone_endpoint_default_call_state"
-    assert migrated.entity_id == old.entity_id
-    assert registry.async_get(duplicate.entity_id) is None
+    assert migrated.id == old.id and migrated.entity_id == old.entity_id
+    assert migrated.unique_id == 'phone_endpoint_Casa_call_state'
+    assert migrated.name == 'Chosen call state'
 
 
 async def test_initial_phone_becomes_preferred_when_multiple_phones_exist() -> None:
-    from custom_components.voip_stack import _preferred_phone_device_id
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.ha.composition.integration import _preferred_phone_device_id
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
     registry = EndpointRegistry()
     registry.register(
@@ -367,14 +483,14 @@ async def test_purge_devices_is_disabled_before_resolving_or_removing_devices(
 async def test_entry_runtime_exposes_configuration_without_global_mirrors(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.config import (
+    from custom_components.voip_stack.ha.configuration.config import (
         assist_config,
         debug_mode,
         media_capture_enabled,
         transport_config,
         trunk_config,
     )
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     runtime = VoipStackRuntime(
         transport_config={"sip_port": 5099, "rtp_port": 45000},
@@ -407,12 +523,9 @@ async def test_entry_runtime_exposes_configuration_without_global_mirrors(
 async def test_entry_runtime_owns_call_projection_and_detached_tasks(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.endpoint_lifecycle import (
-        call_registry,
-        cancel_runtime_tasks,
-        create_runtime_task,
-    )
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.runtime.tasks import cancel_runtime_tasks, create_runtime_task
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts as call_registry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     runtime = VoipStackRuntime(
         transport_config={},
@@ -425,7 +538,9 @@ async def test_entry_runtime_owns_call_projection_and_detached_tasks(
     entry.add_to_hass(hass)
     entry.runtime_data = runtime
 
-    registry = call_registry(hass)
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    registry = compose_call_runtime(hass, runtime)
+    assert call_registry(hass) is registry
     task = create_runtime_task(hass, asyncio.sleep(60))
 
     assert runtime.sip is registry
@@ -439,172 +554,106 @@ async def test_entry_runtime_owns_call_projection_and_detached_tasks(
     assert runtime.tasks == set()
 
 
-@pytest.mark.parametrize("advertised_host", ["192.0.2.10", "198.51.100.20", None])
-async def test_phonebook_pushes_only_changed_content_and_rehydrates_one_device(
-    hass: HomeAssistant,
-    monkeypatch: pytest.MonkeyPatch,
-    advertised_host: str | None,
-) -> None:
-    from homeassistant.const import EVENT_SERVICE_REGISTERED
-
-    from custom_components.voip_stack.config_entry_runtime import (
-        register_phonebook_service_event_sync,
-    )
-    from custom_components.voip_stack.phonebook_runtime import (
-        push_roster_json_to_esps,
-    )
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-
-    runtime = VoipStackRuntime(
-        transport_config={},
-        assist_config={},
-        trunk_config={},
-        endpoints=MagicMock(),
-        phones=MagicMock(),
-        phonebook_sensor=SimpleNamespace(
-            async_update=AsyncMock(),
-            extra_state_attributes={"roster_json": '{"contacts":["Casa"]}'},
-        ),
-    )
-    entry = MockConfigEntry(domain=DOMAIN, data={})
-    entry.add_to_hass(hass)
-    entry.runtime_data = runtime
-
-    from custom_components.voip_stack import phonebook_runtime
-
-    monkeypatch.setattr(
-        phonebook_runtime,
-        "_get_voip_devices",
-        AsyncMock(
-            return_value=[
-                {"host": advertised_host, "name": "P4", "route_id": "p4"},
-                {"host": "192.0.2.11", "name": "S3", "route_id": "s3"},
-            ]
-        ),
-    )
-
-    deliveries: list[tuple[str, str]] = []
-
-    async def _record_delivery(call) -> None:
-        deliveries.append((call.service, call.data["roster_json"]))
-
-    hass.services.async_register("esphome", "p4_set_roster_json", _record_delivery)
-    hass.services.async_register("esphome", "s3_set_roster_json", _record_delivery)
-
-    first = '{"contacts":["Casa"]}'
-    await asyncio.gather(
-        push_roster_json_to_esps(hass, first),
-        push_roster_json_to_esps(hass, first),
-    )
-    assert deliveries == [
-        ("p4_set_roster_json", first),
-        ("s3_set_roster_json", first),
-    ]
-
-    changed = '{"contacts":["Casa","Test"]}'
-    await push_roster_json_to_esps(hass, changed)
-    assert deliveries[-2:] == [
-        ("p4_set_roster_json", changed),
-        ("s3_set_roster_json", changed),
-    ]
-
-    runtime.phonebook_sensor.extra_state_attributes["roster_json"] = changed
-    register_phonebook_service_event_sync(hass)
-    runtime.phonebook_delivered_roster.pop("p4_set_roster_json")
-    hass.bus.async_fire(
-        EVENT_SERVICE_REGISTERED,
-        {"domain": "esphome", "service": "p4_set_roster_json"},
-    )
-    await hass.async_block_till_done()
-
-    assert deliveries.count(("p4_set_roster_json", changed)) == 2
-    assert deliveries.count(("s3_set_roster_json", changed)) == 1
+@pytest.mark.parametrize('advertised_host', ['192.0.2.10', '198.51.100.20', None])
+async def test_phonebook_pushes_only_changed_content_and_rehydrates_one_device(managed, monkeypatch, advertised_host):
+    from aioesphomeapi import DeviceInfo
+    from homeassistant.components.esphome.entry_data import RuntimeEntryData
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.device import esphome_provisioning
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
+    from .test_phone_services_ha import directory_actions
+    lab = managed
+    lab.runtime.transport_config['advertise_host'] = advertised_host or ''
+    monkeypatch.setattr(esphome_provisioning.network, 'async_get_source_ip', AsyncMock(return_value='127.0.0.1'))
+    directory_actions(lab.native.runtime_data)
+    other = MockConfigEntry(domain='esphome', data={'host':'127.0.0.3','device_name':'second_node'})
+    other.add_to_hass(lab.hass)
+    device = dr.async_get(lab.hass).async_get_or_create(config_entry_id=other.entry_id,
+        identifiers={('esphome','84c7bb000002')}, connections={(dr.CONNECTION_NETWORK_MAC,'84:c7:bb:00:00:02')}, name='Second phone')
+    sent = []
+    async def execute(service, data):
+        sent.append((service.name, dict(data)))
+    other.runtime_data = RuntimeEntryData(entry_id=other.entry_id, title=other.title,
+        client=SimpleNamespace(is_connected=True, execute_service=execute), store=MagicMock(),
+        device_info=DeviceInfo(name='second_node',friendly_name='Second phone',mac_address='84:C7:BB:00:00:02'),
+        services=dict(lab.native.runtime_data.services), available=True)
+    other.runtime_data.first_connect_done.set()
+    state = er.async_get(lab.hass).async_get_or_create('sensor','esphome','84c7bb000002-voip_state',config_entry=other,device_id=device.id)
+    lab.hass.states.async_set(state.entity_id,'idle')
+    # Complete enrollment before testing delivery of an unchanged directory.
+    await lab.controller.async_sync()
+    coordinator = entry_phonebook(lab.hass,lab.runtime)
+    store_manual_roster_entries(lab.hass,[RosterEntry('Casa',name='Casa',number='410')])
+    lab.controller.configure_directory_service({'enabled':True,'ldap_port':1389,'base_dn':'ou=phonebook,dc=voip','tls':False},epoch='fixture-directory')
+    lab.controller.start()
+    try:
+        await coordinator.async_start()
+        await lab.hass.async_block_till_done(wait_background_tasks=True)
+        counts = [sum(name=='refresh_ldap_directory' for name,_ in calls) for calls in (lab.sent,sent)]
+        assert all(value>=1 for value in counts)
+        first = coordinator.roster_json
+        await coordinator.async_refresh(deliver=True)
+        await lab.hass.async_block_till_done(wait_background_tasks=True)
+        assert [sum(name=='refresh_ldap_directory' for name,_ in calls) for calls in (lab.sent,sent)] == counts
+        store_manual_roster_entries(lab.hass,[RosterEntry('Casa',name='Casa',number='410'),RosterEntry('Test',name='Test',number='411')])
+        await coordinator.async_refresh(deliver=True)
+        await lab.hass.async_block_till_done(wait_background_tasks=True)
+        assert coordinator.roster_json!=first
+        changed = [sum(name=='refresh_ldap_directory' for name,_ in calls) for calls in (lab.sent,sent)]
+        assert changed==[value+1 for value in counts]
+        replay=[]
+        async def restored(service,data): replay.append((service.name,dict(data)))
+        lab.native.runtime_data.client=SimpleNamespace(is_connected=True,execute_service=restored)
+        lab.controller.schedule()
+        await lab.hass.async_block_till_done(wait_background_tasks=True)
+        assert sum(name=='refresh_ldap_directory' for name,_ in replay)==1
+        assert sum(name=='refresh_ldap_directory' for name,_ in sent)==changed[1]
+        assert not any('roster_json' in values for calls in (lab.sent,sent,replay) for _name,values in calls)
+    finally:
+        await coordinator.async_close()
 
 
-async def test_phonebook_hides_offline_peer_but_keeps_reconnect_metadata(
-    hass: HomeAssistant,
-) -> None:
-    from custom_components.voip_stack.peer import Peer
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
-    from custom_components.voip_stack.sensor import VoipPhonebookSensor
-
-    runtime = VoipStackRuntime(
-        transport_config={},
-        assist_config={},
-        trunk_config={},
-        endpoints=MagicMock(),
-        phones=MagicMock(),
-    )
-    entry = MockConfigEntry(domain=DOMAIN, data={})
-    entry.add_to_hass(hass)
-    entry.runtime_data = runtime
-
-    endpoint_entity = "text_sensor.s3_voip_endpoint"
-    extension_entity = "text.s3_voip_extension"
-    groups_entity = "text.s3_voip_ring_groups"
-    conference_entity = "text.s3_voip_conference_groups"
-    conference_ring_entity = "switch.s3_voip_conference_ring"
-    entities = {
-        "voip_endpoint": endpoint_entity,
-        "voip_extension": extension_entity,
-        "voip_ring_groups": groups_entity,
-        "voip_conference_groups": conference_entity,
-        "voip_conference_ring": conference_ring_entity,
-    }
-    for entity_id, value in (
-        (endpoint_entity, "S3|192.0.2.11|5060|40000|full_duplex"),
-        (extension_entity, "669"),
-        (groups_entity, "home"),
-        (conference_entity, "all"),
-        (conference_ring_entity, "on"),
-    ):
-        hass.states.async_set(entity_id, value)
-
-    sensor = VoipPhonebookSensor(hass)
-    sensor._tracked_entities = set(entities.values())
-    original = Peer(
-        name="S3",
-        host="192.0.2.11",
-        endpoint_id="esphome:s3",
-        endpoint_kind="esphome",
-        extension="669",
-        ring_group="home",
-        conference_group="all",
-        conference_ring=True,
-        device={"device_id": "s3", "route_id": "s3", "entities": entities},
-    )
-
-    assert sensor._stable_phonebook_peers([original]) == [original]
-    sensor._rehydrate_services.clear()
-    runtime.phonebook_delivered_roster["s3_set_roster_json"] = "current"
-
-    for entity_id in entities.values():
-        hass.states.async_set(entity_id, "unavailable")
-    assert sensor._stable_phonebook_peers([]) == []
-    assert "s3_set_roster_json" not in runtime.phonebook_delivered_roster
-
-    hass.states.async_set(endpoint_entity, "S3|192.0.2.11|5060|40000|full_duplex")
-    restoring = Peer(
-        name="S3",
-        host="192.0.2.11",
-        endpoint_id="esphome:s3",
-        endpoint_kind="esphome",
-        device={"device_id": "s3", "route_id": "s3", "entities": entities},
-    )
-    assert sensor._stable_phonebook_peers([restoring]) == [original]
-    assert sensor._rehydrate_services == {"s3_set_roster_json"}
-
-    sensor._tracked_entities.clear()
-    assert sensor._stable_phonebook_peers([]) == []
+async def test_phonebook_hides_offline_peer_but_keeps_reconnect_metadata(managed):
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.group_updates import set_phone_memberships
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+    from .test_managed_phones_ha import phone_record, bind_account
+    lab=managed
+    await lab.controller.async_sync()
+    phone=phone_record(lab)
+    update_phone_subentry(lab.hass,lab.entry,phone.username,{'extension':'669','conference_group':'all','conference_ring':True})
+    set_phone_memberships(lab.hass,lab.entry,phone.username,'ring_group',['home'])
+    await bind_account(lab,phone_record(lab))
+    original,=await async_build_peer_snapshot(lab.hass)
+    lab.native.runtime_data.available=False
+    lab.native.runtime_data.client.is_connected=False
+    await lab.controller.async_sync()
+    current,=await async_build_peer_snapshot(lab.hass)
+    assert current.endpoint_id==original.endpoint_id and current.extension=='669'
+    for contact in lab.registrar.registered_contacts(phone.username):
+        lab.registrar.remove_contact(contact.flow_key)
+    assert await async_build_peer_snapshot(lab.hass)==[]
+    lab.native.runtime_data.available=True
+    lab.native.runtime_data.client.is_connected=True
+    await lab.controller.async_sync()
+    assert await async_build_peer_snapshot(lab.hass)==[]
+    restored=phone_record(lab)
+    assert restored.password==phone.password and restored.extension=='669'
+    assert restored.ring_group=='home' and restored.conference_group=='all' and restored.conference_ring
+    await bind_account(lab,restored)
+    peer,=await async_build_peer_snapshot(lab.hass)
+    assert peer.endpoint_id==original.endpoint_id and peer.extension=='669'
 
 
 async def test_stale_esphome_state_event_uses_entry_generation(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack import esphome_state_bridge
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.presentation import esphome_state_bridge
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     runtime = VoipStackRuntime(
         transport_config={},
@@ -638,9 +687,9 @@ async def test_renamed_esphome_state_entity_keeps_its_stable_role(
 ) -> None:
     from homeassistant.helpers import entity_registry as er
 
-    from custom_components.voip_stack import esphome_state_bridge
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.presentation import esphome_state_bridge
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     runtime = VoipStackRuntime(
         transport_config={},
@@ -672,9 +721,9 @@ async def test_renamed_esphome_state_entity_keeps_its_stable_role(
 async def test_device_resolver_is_cached_on_entry_runtime(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.device_resolver import get_resolver
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.directory.device_resolver import get_resolver
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     runtime = VoipStackRuntime(
         transport_config={},
@@ -693,18 +742,20 @@ async def test_device_resolver_is_cached_on_entry_runtime(
 
 async def test_system_health_and_media_capture_repair_are_privacy_safe(
     hass: HomeAssistant,
+    request,
 ) -> None:
     from homeassistant.helpers import issue_registry as ir
 
-    from custom_components.voip_stack.phone_endpoint import (
+    from custom_components.voip_stack.pbx.account.phone_endpoint import (
         EndpointAvailability,
         EndpointKind,
+        PhoneEndpoint,
     )
-    from custom_components.voip_stack.repairs import (
+    from custom_components.voip_stack.ha.diagnostics.configuration_issues import (
         MEDIA_CAPTURE_ISSUE_ID,
         async_sync_runtime_issues,
     )
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
     from custom_components.voip_stack.system_health import system_health_info
 
     runtime = VoipStackRuntime(
@@ -713,8 +764,8 @@ async def test_system_health_and_media_capture_repair_are_privacy_safe(
         trunk_config={},
         endpoints=SimpleNamespace(
             endpoints=(
-                SimpleNamespace(
-                    kind=EndpointKind.ESPHOME, sip_uri_user="esp-health", name="ESP health", extension="",
+                PhoneEndpoint(
+                    endpoint_id="esphome:health", kind=EndpointKind.ESPHOME, username="esp-health", name="ESP health", extension="",
                     availability=EndpointAvailability.AVAILABLE,
                 ),
             )
@@ -724,7 +775,8 @@ async def test_system_health_and_media_capture_repair_are_privacy_safe(
     )
     runtime.sip = MagicMock()
     runtime.sip.active_count.return_value = 2
-    runtime.rtp_port_pool = {"used": {40000}}
+    reservation = runtime.rtp_port_pool.admit((40000,))
+    request.addfinalizer(reservation.release)
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
     entry.runtime_data = runtime
@@ -748,21 +800,31 @@ async def test_system_health_and_media_capture_repair_are_privacy_safe(
 
 
 async def test_esphome_call_control_repair_tracks_missing_actions(
-    hass: HomeAssistant,
+    phone_lab,
 ) -> None:
     from homeassistant.helpers import issue_registry as ir
 
-    from custom_components.voip_stack.repairs import (
+    from custom_components.voip_stack.ha.diagnostics.provisioning_issues import (
         ESPHOME_ACTION_ISSUE_PREFIX,
         async_sync_esphome_action_issue,
     )
+    from .test_managed_phones_ha import native_services
+
+    lab = phone_lab
+    hass = lab.hass
+    lab.native.runtime_data.services = {}
 
     device = {
-        "device_id": "p4-device",
+        "device_id": lab.device.id,
         "name": "P4",
         "route_id": "p4",
     }
-    issue_id = f"{ESPHOME_ACTION_ISSUE_PREFIX}p4-device"
+    issue_id = f"{ESPHOME_ACTION_ISSUE_PREFIX}{lab.device.id}"
+
+    lab.native.runtime_data.first_connect_done.clear()
+    async_sync_esphome_action_issue(hass, device)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    lab.native.runtime_data.first_connect_done.set()
 
     async_sync_esphome_action_issue(hass, device)
     issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
@@ -770,15 +832,11 @@ async def test_esphome_call_control_repair_tracks_missing_actions(
     assert issue is not None
     assert issue.translation_placeholders == {
         "phone": "P4",
-        "actions": "start_call, answer_call, decline_call, hangup_call",
+        "actions": "start_call_on_line, answer_call, decline_call, hangup_call",
+        "configuration_url": "https://github.com/n-IA-hane/esphome-intercom/blob/dev/yamls/README.md",
     }
 
-    async def handle_action(_call) -> None:
-        return None
-
-    for action in ("start_call", "answer_call", "decline_call", "hangup_call"):
-        hass.services.async_register("esphome", f"p4_{action}", handle_action)
-
+    lab.native.runtime_data.services = native_services()
     async_sync_esphome_action_issue(hass, device)
 
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
@@ -788,19 +846,21 @@ async def test_deleting_the_last_browser_phone_does_not_restore_a_default(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.voip_stack.config_entry_runtime import (
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import (
         async_config_entry_updated,
         entry_phone_signature,
         entry_runtime_signature,
     )
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
 
-    entry = MockConfigEntry(domain=DOMAIN, data={}, version=4)
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=4)
     entry.add_to_hass(hass)
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     entry.runtime_data = VoipStackRuntime(
-        transport_config={},
+        transport_config=entry_transport_config(entry),
         assist_config={},
         trunk_config={},
         endpoints=EndpointRegistry(),
@@ -818,27 +878,29 @@ async def test_deleting_the_last_browser_phone_does_not_restore_a_default(
     reload_entry.assert_not_awaited()
 
 
-async def test_new_entry_bootstraps_one_normal_named_browser_phone(
+async def test_new_entry_bootstraps_one_normal_named_account(
     hass: HomeAssistant,
 ) -> None:
-    from custom_components.voip_stack.phone_config import (
-        CONF_PHONE_ENDPOINT_ID,
+    from custom_components.voip_stack.ha.configuration.phone_config import (
+        phone_endpoint_id,
         CONF_PHONE_KIND,
         CONF_PHONE_NAME,
-        async_bootstrap_browser_phone,
+        async_bootstrap_initial_account,
     )
 
     entry = MockConfigEntry(domain=DOMAIN, data={}, version=5)
     entry.add_to_hass(hass)
-    hass.config.location_name = "Casa"
+    hass.config.location_name = "Casa al Mare"
 
-    created = async_bootstrap_browser_phone(hass, entry)
+    created = async_bootstrap_initial_account(hass, entry)
 
     assert created is not None
-    assert created.data[CONF_PHONE_ENDPOINT_ID].startswith("browser:")
-    assert created.data[CONF_PHONE_KIND] == "browser"
-    assert created.data[CONF_PHONE_NAME] == "Casa"
-    assert async_bootstrap_browser_phone(hass, entry) is None
+    assert phone_endpoint_id(created) == "Casa al Mare"
+    assert created.data[CONF_PHONE_KIND] == "sip_account"
+    assert created.data["username"] == "Casa al Mare" and created.data["password"]
+    assert not created.data.get("ha_bindings")
+    assert created.data[CONF_PHONE_NAME] == "Casa al Mare"
+    assert async_bootstrap_initial_account(hass, entry) is None
     assert len(entry.subentries) == 1
 
 
@@ -846,79 +908,101 @@ async def test_v4_migration_marks_existing_phone_bootstrap_as_complete(
     hass: HomeAssistant,
 ) -> None:
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.const import CONF_INITIAL_PHONE_CREATED
+    from custom_components.voip_stack.ha.configuration.const import CONF_INITIAL_PHONE_CREATED
 
     entry = MockConfigEntry(domain=DOMAIN, data={}, version=4)
     entry.add_to_hass(hass)
 
     assert await async_migrate_entry(hass, entry)
 
-    assert entry.version == 6
+    assert entry.version == 7 and entry.minor_version == VoipStackConfigFlow.MINOR_VERSION
     assert entry.data[CONF_INITIAL_PHONE_CREATED] is True
     assert not entry.subentries
 
 
 async def test_contact_migration_preserves_routes_without_phone_entities(hass):
     from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.contact_config import contact_dicts, replace_contacts
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
     from homeassistant.helpers import device_registry, entity_registry
 
     records = [
-        {"id": "Prova", "name": "Prova", "extension": "", "ha_bridge": True,
+        {"id": "Sample contact", "name": "Sample contact", "extension": "", "ha_bridge": True,
          "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}},
         {"id": "external", "name": "External", "number": "+12025550123", "metadata": {"custom": "retained"}},
     ]
     entry = MockConfigEntry(domain=DOMAIN, data={"phonebook_contacts": records}, version=5)
     entry.add_to_hass(hass)
-    devices = len(device_registry.async_get(hass).devices)
-    entities = len(entity_registry.async_get(hass).entities)
     assert await async_migrate_entry(hass, entry)
     assert contact_dicts(entry) == records
     assert "phonebook_contacts" not in entry.data
     identities = tuple(entry.subentries)
-    replace_contacts(hass, entry, records)
-    assert tuple(entry.subentries) == identities
-    assert len(device_registry.async_get(hass).devices) == devices
-    assert len(entity_registry.async_get(hass).entities) == entities
-    replace_contacts(hass, entry, [])
-    assert contact_dicts(entry) == []
-    assert not entry.subentries
+    async with _native_contact_events(hass, entry):
+        device, event = _assert_native_contact_owner(hass, entry, "Sample contact")
+        replace_contacts(hass, entry, records)
+        await hass.async_block_till_done()
+        assert tuple(entry.subentries) == identities
+        same_device, same_event = _assert_native_contact_owner(hass, entry, "Sample contact")
+        assert same_device.id == device.id and same_event.entity_id == event.entity_id
+        replace_contacts(hass, entry, [])
+        await hass.async_block_till_done()
+        assert contact_dicts(entry) == []
+        assert not entry.subentries
+        assert device_registry.async_get(hass).async_get(device.id) is None
+        assert entity_registry.async_get(hass).async_get(event.entity_id) is None
 
 
-async def test_native_add_contact_flow_creates_only_a_contact(hass, monkeypatch):
-    from custom_components.voip_stack import phonebook_services
-    from custom_components.voip_stack.contact_config import contact_dicts
-    from homeassistant.helpers import device_registry, entity_registry
+async def test_native_add_contact_flow_creates_only_a_contact(hass):
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
 
     _prepare_integration_dependencies(hass)
-    monkeypatch.setattr(phonebook_services, "_runtime_route_mappings", lambda _: [])
-    entry = MockConfigEntry(domain=DOMAIN, data={}, version=6)
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=6)
     entry.add_to_hass(hass)
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "contact"), context={"source": "user"},
     )
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"type": "automation"})
     assert result["step_id"] == "contact"
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Prova", "extension": "", "timeout": 30})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Sample contact", "extension": "", "timeout": 30})
     assert result["type"] == "create_entry"
     contacts = contact_dicts(entry)
     assert len(contacts) == 1
-    assert contacts[0]["name"] == "Prova"
+    assert contacts[0]["name"] == "Sample contact"
     assert contacts[0]["metadata"]["virtual_endpoint"] == "automation"
     assert not contacts[0]["extension"]
-    assert not device_registry.async_get(hass).devices
-    assert not entity_registry.async_get(hass).entities
+    async with _native_contact_events(hass, entry):
+        _assert_native_contact_owner(hass, entry, contacts[0]["id"])
 
 
-async def test_native_cookbook_triggers_and_conditions_validate(hass):
+async def test_native_cookbook_triggers_and_conditions_validate(hass, tmp_path):
     import re
-    import yaml
     from homeassistant.helpers import config_validation as cv
     from homeassistant.helpers.trigger import async_validate_trigger_config
     from homeassistant.helpers.condition import async_validate_condition_config
+    from homeassistant.util.yaml import Secrets, load_yaml
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
 
     _prepare_integration_dependencies(hass)
-    text = (Path(__file__).parents[1] / "docs/AUTOMATION_DIALPLAN.md").read_text()
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}))
+    entry.add_to_hass(hass)
+    replace_contacts(hass, entry, [{"id": "welcome", "name": "Welcome",
+        "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}])
+
+    def load_examples():
+        text = (Path(__file__).parents[1] / "docs/AUTOMATION_DIALPLAN.md").read_text()
+        # File-managed examples resolve secrets through HA's configuration loader.
+        (tmp_path / "secrets.yaml").write_text('voip_gate_pin: "0042"\n')
+        secrets = Secrets(tmp_path)
+        examples = []
+        for index, block in enumerate(re.findall(r"```yaml\n(.*?)```", text, re.S)):
+            path = tmp_path / f"cookbook-{index}.yaml"
+            path.write_text(block)
+            examples.append(load_yaml(path, secrets))
+        return examples
+
+    examples = await hass.async_add_executor_job(load_examples)
     counts = {"triggers": 0, "conditions": 0}
 
     async def validate(value):
@@ -935,8 +1019,11 @@ async def test_native_cookbook_triggers_and_conditions_validate(hass):
             for child in value:
                 await validate(child)
 
-    for block in re.findall(r"```yaml\n(.*?)```", text, re.S):
-        await validate(yaml.safe_load(block))
+    async with _native_contact_events(hass, entry):
+        _device, event = _assert_native_contact_owner(hass, entry, "welcome")
+        assert event.entity_id == "event.welcome_call"
+        for example in examples:
+            await validate(example)
     assert counts["triggers"] >= 15
     assert counts["conditions"] >= 3
 
@@ -955,7 +1042,7 @@ async def test_assist_llm_discovers_and_executes_existing_voip_intents(
     assert await async_setup_component(hass, "llm", {})
     await hass.async_block_till_done()
 
-    from custom_components.voip_stack import assist_intents
+    from custom_components.voip_stack.ha.assist import assist_intents
     from custom_components.voip_stack.llm import async_get_tools
 
     context = llm_helper.LLMContext(
@@ -1010,8 +1097,8 @@ async def test_sip_capture_admin_action_download_and_clear(
 ):
     """HA's signed download works without tools inside the host/container."""
     from homeassistant.core import Context
-    from custom_components.voip_stack.sip_capture_service import async_register_sip_capture
-    from custom_components.voip_stack.sip_capture import capture_io
+    from custom_components.voip_stack.ha.composition.sip_capture import async_register_sip_capture
+    from custom_components.voip_stack.drivers.sip.sip_capture import capture_io
 
     assert await async_setup_component(hass, "http", {})
     await async_register_sip_capture(hass)
@@ -1050,7 +1137,7 @@ async def test_sip_capture_admin_action_download_and_clear(
 async def test_sip_capture_rejects_non_admin_control(hass, hass_client_no_auth, hass_read_only_user):
     from homeassistant.core import Context
     from homeassistant.exceptions import Unauthorized
-    from custom_components.voip_stack.sip_capture_service import async_register_sip_capture
+    from custom_components.voip_stack.ha.composition.sip_capture import async_register_sip_capture
 
     assert await async_setup_component(hass, "http", {})
     await async_register_sip_capture(hass)
@@ -1065,42 +1152,43 @@ async def test_sip_capture_rejects_non_admin_control(hass, hass_client_no_auth, 
 
 
 @pytest.mark.parametrize('extension', ['1000000003', '001000000003', '1' * 255])
-async def test_long_extension_can_be_published_as_ha_text(hass, extension):
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.text import PhoneEndpointSettingText, _SETTINGS
+async def test_long_extension_remains_in_account_state(phone_lab, extension):
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services as _async_register_services
+    from .test_account_settings_transactions_ha import account
 
-    endpoint = PhoneEndpoint(endpoint_id='long-extension', name='Test phone',
-                             kind=EndpointKind.BROWSER, extension=extension)
-    registry = EndpointRegistry()
-    registry.register(endpoint)
-    setting = next(item for item in _SETTINGS if item.key == 'extension')
-    entity = PhoneEndpointSettingText(hass, endpoint, registry, setting=setting)
-    import logging
-    from datetime import timedelta
-    from homeassistant.helpers.entity_platform import EntityPlatform
-    entry = MockConfigEntry(domain=DOMAIN, data={})
-    entry.add_to_hass(hass)
-    component = EntityPlatform(hass=hass, logger=logging.getLogger(__name__),
-                               domain='text', platform_name=DOMAIN, platform=None,
-                               scan_interval=timedelta(seconds=30), entity_namespace=None)
-    component.config_entry = entry
-    entity.entity_id = 'text.test_phone_extension'
-    await component.async_add_entities([entity])
-    assert hass.states.get(entity.entity_id).state == extension
-    updated = registry.update(endpoint.endpoint_id, extension='1000000004')
-    entity.apply_endpoint(updated)
-    assert hass.states.get(entity.entity_id).state == '1000000004'
+    lab = phone_lab
+    row = await account(lab, "long-extension", "long-extension", extension)
+    device = async_ensure_endpoint_device(lab.hass, lab.entry,
+        lab.runtime.endpoints.require("long-extension"), lab.runtime.endpoints)
+    await _async_register_services(lab.hass)
+    state = await lab.hass.services.async_call(DOMAIN, "get_phone_state", {"device_id": device.id},
+        blocking=True, return_response=True)
+    assert state["extension"] == extension
+    await lab.hass.services.async_call(DOMAIN, "set_account_settings",
+        {"device_id": device.id, "extension": "1000000004"}, blocking=True)
+    assert row.data["extension"] == "1000000004"
+    state = await lab.hass.services.async_call(DOMAIN, "get_phone_state", {"device_id": device.id},
+        blocking=True, return_response=True)
+    assert state["extension"] == "1000000004"
 
 
 async def test_retired_native_phones_migrate_without_removing_supported_phones(hass):
+    from copy import deepcopy
     from homeassistant.config_entries import ConfigSubentry
     from homeassistant.helpers import entity_registry as er
     from custom_components.voip_stack import async_migrate_entry
+    from custom_components.voip_stack.ha.configuration.duration_config import initial_service_timeouts
+    from custom_components.voip_stack.drivers.sip.sip_registration_policy import (
+        registrar_policy_defaults, AUDIO_RTCP_INTERVAL_FIELD, LOCAL_REDIRECT_HOPS_FIELD,
+    )
 
     entry = MockConfigEntry(
         domain=DOMAIN, version=6, minor_version=1,
-        data={"companion_enabled": True, "sip_port": 5060},
+        data={"companion_enabled": True, "sip_port": 5060,
+              "default_ringing_timeout": 37, "max_dialog_subscription_expires": 90,
+              "registrar_contact_limit": 23, "service_timeouts": {"automation_timeout": 47},
+              "parking": {"timeout": 321}},
     )
     entry.add_to_hass(hass)
     kinds = ("browser", "sip_account", "companion")
@@ -1124,20 +1212,30 @@ async def test_retired_native_phones_migrate_without_removing_supported_phones(h
     )
 
     assert await async_migrate_entry(hass, entry)
-    assert entry.version == 6 and entry.minor_version == 4
-    assert dict(entry.data) == {"sip_port": 5060}
+    assert entry.version == 7 and entry.minor_version == VoipStackConfigFlow.MINOR_VERSION
+    assert dict(entry.data) == {
+        'sip_port': 5060, 'sip_registrar_enabled': True,
+        'default_ringing_timeout': 37, 'max_dialog_subscription_expires': 90,
+        **registrar_policy_defaults(), 'registrar_contact_limit': 23,
+        'audio_rtcp_min_interval': AUDIO_RTCP_INTERVAL_FIELD.default,
+        'local_redirect_max_hops': LOCAL_REDIRECT_HOPS_FIELD.default,
+        'service_timeouts': initial_service_timeouts({'automation_timeout': 47}),
+        'parking': {'timeout': 321, 'return_destination': ''},
+    }
     assert set(entry.subentries) == {children[k].subentry_id for k in ("browser", "sip_account")}
     assert registry.async_get_entity_id("sensor", DOMAIN, "companion") is None
     assert registry.async_get(tracker.entity_id) is tracker
     assert hass.config_entries.async_get_entry(mobile.entry_id) is mobile
+    migrated = deepcopy(entry.as_dict())
     assert await async_migrate_entry(hass, entry)
+    assert entry.as_dict() == migrated
     assert len(entry.subentries) == 2
 
 
 async def test_duplicate_extension_repair_names_conflicts_and_clears(hass):
     from homeassistant.helpers import issue_registry as ir
-    from custom_components.voip_stack.repairs import async_sync_extension_issues
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.ha.diagnostics.configuration_issues import async_sync_extension_issues
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     esp = RosterEntry(id="spotpear", name="Spotpear", extension="1000", metadata={"endpoint_id": "esphome:ball"})
     assist = RosterEntry(id="assist", name="Assist", extension="1000", metadata={"virtual_endpoint": "assist_pipeline"})
@@ -1156,14 +1254,70 @@ async def test_duplicate_extension_repair_names_conflicts_and_clears(hass):
 
 async def test_flow_namespace_includes_discovered_esphome_extensions(hass):
     from custom_components.voip_stack.config_flow import _entry_route_mappings
-    from custom_components.voip_stack.config_validation import route_namespace_conflicts
-    from custom_components.voip_stack.phone_endpoint import EndpointKind
+    from custom_components.voip_stack.ha.configuration.config_validation import route_namespace_conflicts
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
     entry.runtime_data = SimpleNamespace(endpoints=SimpleNamespace(endpoints=(
-        SimpleNamespace(kind=EndpointKind.ESPHOME, sip_uri_user="ball", name="Spotpear", extension="1000"),
+        PhoneEndpoint(endpoint_id="esphome:ball", kind=EndpointKind.ESPHOME, username="ball", name="Spotpear", extension="1000"),
     )))
     mappings = _entry_route_mappings(entry, {}, include_assist=False)
     assert route_namespace_conflicts(candidate_routes=("1000",), existing=mappings)
     assert not route_namespace_conflicts(candidate_routes=("1001",), existing=mappings)
+
+
+async def test_identity_repair_uses_native_subentry_ownership_when_available(hass):
+    from inspect import signature
+    from homeassistant.config_entries import ConfigSubentry
+    from homeassistant.helpers import issue_registry as ir
+    from custom_components.voip_stack.ha.configuration.account_records import PhoneIdentityConflict
+    from custom_components.voip_stack.ha.configuration.account_issues import async_sync_phone_identity_issue
+
+    entry = MockConfigEntry(domain=DOMAIN, data={})
+    entry.add_to_hass(hass)
+    child = ConfigSubentry(subentry_type="phone", title="Desk", unique_id="phone:canonical", data={})
+    hass.config_entries.async_add_subentry(entry, child)
+    error = PhoneIdentityConflict("Desk", "canonical", "conflict", subentry_id=child.subentry_id)
+    async_sync_phone_identity_issue(hass, entry, error)
+    issues = ir.async_get(hass)
+    key = (DOMAIN, "phone_identity_conflict_" + entry.entry_id)
+    assert issues.issues[key].config_entry_id == entry.entry_id
+    native_subentry = "config_subentry_id" in signature(ir.async_create_issue).parameters
+    assert getattr(issues.issues[key], "config_subentry_id", None) == (child.subentry_id if native_subentry else None)
+    hass.config_entries.async_remove_subentry(entry, child.subentry_id)
+    await hass.async_block_till_done()
+    if native_subentry:
+        assert key not in issues.issues
+    else:
+        assert key in issues.issues  # Stable11.1 keeps the existing entry owner.
+    async_sync_phone_identity_issue(hass, entry)
+
+
+@pytest.mark.parametrize(('selection', 'result', 'expected'), [
+    ({'digits': '1'}, {'status': 'received', 'digits': '1'}, True),
+    ({'digits': '1'}, {'status': 'timeout', 'digits': '1'}, False),
+    ({'status': 'completed', 'digits': '1'}, {'status': 'received', 'digits': '1'}, True),
+    ({'status': 'completed', 'digits': '1'}, {'status': 'timeout', 'digits': '1'}, True),
+    ({'status': 'completed', 'digits': '1'}, {'status': 'timeout', 'digits': '111'}, False),
+    ({'status': 'completed', 'digits': '0042'}, {'status': 'timeout', 'digits': '0042'}, True),
+    ({'status': 'completed', 'digits': '0042'}, {'status': 'received', 'digits': '42'}, False),
+    ({'status': 'completed', 'digits': ''}, {'status': 'timeout', 'digits': ''}, True),
+    ({'status': 'completed'}, {'status': 'cancelled', 'digits': '1'}, False),
+    ({'status': 'completed'}, None, False),
+])
+async def test_keypad_completion_condition_keeps_existing_result_contract(hass, selection, result, expected):
+    from homeassistant.helpers.condition import ConditionConfig
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.condition import DtmfResultCondition
+    from custom_components.voip_stack.pbx.call.session import CallToken
+
+    validated = await DtmfResultCondition.async_validate_config(hass, {'options': selection})
+    checker = DtmfResultCondition(hass, ConditionConfig(options=validated['options']))
+    execution = CallExecution(CallToken('condition-contract', 1), {}, dtmf_result=result)
+    binding = current_execution.set(execution)
+    try:
+        assert checker._async_check() is expected
+        assert execution.dtmf_result == result
+    finally:
+        current_execution.reset(binding)

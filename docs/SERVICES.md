@@ -1,8 +1,12 @@
 # Home Assistant services
 
-The `voip_stack.*` services are the public control surface for the HA
-softphone, central phonebook, local SIP endpoint accounts and automation
-fallback routing.
+For the 2026.12 additions, see [group and queue actions](GROUPS_AND_QUEUES.md#actions)
+and [paging announcements](PAGING.md). Group declarations, operator login and
+announcement jobs are separate operations; changing one does not unregister a
+phone or change its global autoanswer preference.
+
+The `voip_stack.*` services are the public control surface for SIP accounts,
+browser clients, the central phonebook and automation fallback routing.
 
 The card uses these services too. The card does not implement private routing
 logic.
@@ -18,6 +22,62 @@ Use [phone defaults](PHONE_ROUTING.md) for a persistent rule such as a ringing
 timeout. Use a [call automation](AUTOMATION_DIALPLAN.md) when the result depends
 on time, presence or keypad input. The reference below explains exact fields,
 call context and failure behavior for more complex sequences.
+
+Call-handling actions place **Specific call** at the bottom, closed by default.
+Use it only for manual testing or to control a different call. Native VoIP
+triggers already select their call, so leave that section empty. A phone that
+starts a call or receives a persistent setting remains a normal visible target.
+The action's own optional controls use separate sections, such as **Options**,
+**Speech options** or **Time limits**. Grouping does not nest the saved YAML:
+existing field names stay flat. Generation and dial-attempt guards remain
+accepted in YAML, but are not shown in the visual editor.
+
+## Group membership, operators and paging
+
+| Action | Required fields | Behavior |
+| --- | --- | --- |
+| `voip_stack.set_phone_memberships` | `phone`, `field`, `value` | Set `ring_group`, `queues`, `paging_groups` or `conference_group` on the selected phone. `value` accepts existing group names/IDs as CSV text or a list; empty removes memberships. Create new groups with the integration's group editor first. |
+| `voip_stack.set_phone_queues` | `phone`, `queues` | Queue-specific form of the same membership operation. Select existing queues; create a new queue with **Add group** first. |
+| `voip_stack.set_queue_agent_state` | `queue`, `phone`, `state` | Use `available`, `paused` or `logged_out` without changing membership; optional `reason` records the pause reason until the next state change. |
+| `voip_stack.get_queue_state` | `queue` | Return policy, waiting count and member availability; optional `phone` filters the members. |
+| `voip_stack.get_queue_activity` | `queue` | Read Recorder events with optional `since`, `until`, `limit` and `cursor`. |
+| `voip_stack.get_queue_metrics` | `queue` | Read admission-cohort metrics with optional `since` and `until`. |
+| `voip_stack.configure_queue` | `queue` | Update `enabled`, `max_waiting`, `max_wait`, `ring_timeout`, `no_agent_wait`, `retry_delay`, `wrap_up`, `fallback`, `hold_media`, `strategy`, `agent_order`, `auto_pause_after`, `fallback_full`, `fallback_timeout`, `fallback_no_agents`, `fallback_disabled` or `fallback_removed`. |
+| `voip_stack.announce` | `targets` and either TTS or media | Supply `message` with `tts_entity_id`, or `media`. Optional `language`, `options`, `answer_timeout`, `timeout` and `wait` control delivery. |
+| `voip_stack.stop_announcement` | `announcement_id` | Stop only that announcement; repeating the request is safe. |
+
+Phone selectors accept a VoIP endpoint identity, device ID or unambiguous name.
+Queue selectors accept a stable group ID, name or extension. Policy and full
+queue inspection require administrative access; phone operations respect its
+existing control permissions. HA stores membership changes even while an ESP
+phone is offline; firmware controls are not required to confirm them.
+
+`strategy` accepts `ring_all` (default), `round_robin`, `longest_idle` or
+`ordered`. `agent_order` lists stable phone identities in preferred ringing
+order; other members follow, without changing membership. `auto_pause_after`
+is disabled at `0`. A positive value pauses the operator in this queue after
+that many consecutive offers that actually rang and timed out. Busy, offline,
+DND, cancellations and losing legs do not count; answering or setting the
+operator available clears the counter. Automatic pause records `reason: no_answer`.
+
+The specific exit destinations `fallback_full`, `fallback_timeout`,
+`fallback_no_agents`, `fallback_disabled` and `fallback_removed` inherit the
+common `fallback` when empty. They distinguish a full queue, maximum wait,
+no available operators, a disabled queue and a removed queue.
+
+Both history actions require administrative access and use Home Assistant
+Recorder. `since` and `until` accept ISO timestamps with timezones. The default
+window is the last 24 hours, with a maximum of 31 days. Activity defaults to
+`limit: 100` (maximum 1000); pass its returned `next_cursor` as `cursor` with
+the same queue and window to read the next page. Metrics count admissions in
+`[since, until)` and evaluate their outcomes as of `until`, separating pending,
+answered, abandoned, timed-out, transferred and rejected calls. Recorder
+retention and event exclusions apply; without Recorder, history is unavailable
+while calls continue to work.
+
+See [group devices and queues](GROUPS_AND_QUEUES.md) for limits, operator states
+and BLF keys. See [paging](PAGING.md) for announcement results and the requirements
+for unattended speakerphone or browser playback.
 
 ## Phone state and pickup
 
@@ -45,8 +105,11 @@ the same backend state used for SIP dialog notifications and the card.
 
 Choose **Recovering phone**, then either **Ringing phone** or **Parking slot**.
 The recovering phone must be available. For a SIP or ESPHome phone, the PBX calls
-that phone and connects the caller when it answers. A browser softphone needs
-its active audio connection. **Wait for answer** is 1 to 120 seconds, default 30.
+that phone and connects the caller when it answers. A browser client needs
+its active audio connection. **Wait for answer** is optional, from 0 to 3600
+seconds. Omit it to inherit the recovering account's limit or the stored PBX
+limit; `0` explicitly allows unlimited ringing. Ordinary and parked callbacks
+use the existing forward owner, so pickup adds no second timeout.
 
 The fields are `device_id`, either `target_device_id` or `slot`, and optional
 `answer_timeout`. Advanced `call_id`, `expected_generation` and `leg_id` identify
@@ -66,7 +129,7 @@ be recovered using an old call token. For parking setup and slot dialing, see
 ### `voip_stack.set_external_call_access`
 
 Choose a **Phone** and switch **Allow external calls** on or off. The phone
-can be a browser softphone, a configured SIP account, or a discovered ESPHome
+can be a browser client, a configured SIP account, or a discovered ESPHome
 phone. Every phone is allowed initially. Both `device_id` and `allowed` are
 required, so the action never silently applies a restriction to another phone.
 
@@ -93,7 +156,7 @@ that phone and your network accordingly if you need a security boundary.
 
 See the [editor walkthrough](AUTOMATION_DIALPLAN.md#control-external-calls-per-phone).
 
-## Softphone services
+## Account and call services
 
 A native VoIP trigger supplies the current call to call-handling actions,
 including across waits and synchronous scripts. You do not enter its ID.
@@ -105,7 +168,7 @@ For phone settings and phone-originated calls, omitted phone selectors use the
 configured preferred phone or the sole compatible phone. Automation media and
 Hang up instead require their execution's call or an explicit phone/call selection.
 Ambiguous requests fail explicitly.
-Advanced explicit-call fields remain available for legacy automations.
+Explicit-call fields remain available for legacy YAML automations.
 
 ### `voip_stack.call`
 
@@ -113,7 +176,8 @@ Originate a call from Home Assistant.
 
 For a backend announcement, set `source_automation` to an enabled Automation
 contact's name or extension instead of selecting `device_id`. Set
-`answer_timeout` (default 30 seconds). After the destination answers and media
+`answer_timeout` only for an explicit initial-attempt override (0-3600 seconds;
+omitted inherits account/PBX policy, zero is unlimited). After the destination answers and media
 is ready, the next `tts_say`, `play_media` or `hangup` automatically selects this
 execution's outgoing call. No `response_variable` or call identifiers are needed
 for a single-call sequence. Advanced workflows may still capture the response
@@ -127,11 +191,57 @@ for lifecycle, supported destinations and failure behavior.
 extension, group name, public number, `user@host` or `sip:user@host`.
 The central phonebook resolves that value; no destination Device ID is needed.
 
+With an explicitly selected SIP account and no browser media session, the PBX
+first calls that account's registered Contacts with an ordinary SIP INVITE.
+It adds no automatic or manual answer request; the phone decides whether to
+ring or answer according to its own policy. Only after one Contact answers
+does it call `destination`, retaining that exact
+answered SIP leg. The destination uses the normal phonebook, forwarding and
+outgoing-line permissions of the selected account. A Contact user or GRUU does
+not replace the account's logical calling identity.
+
+Select **Calling phone** in the action editor. For example, after replacing the
+example device ID with the selected SIP account's device ID:
+
+```yaml
+- action: voip_stack.call
+  data:
+    device_id: "0123456789abcdef0123456789abcdef"
+    destination: Reception
+    send_video: false
+    receive_video: false
+  response_variable: started
+```
+
+The response's `call.state: calling` means that the first phone is being called;
+it does not assert that the destination answered. Observe **Call connected** for
+the completed connection. A declined or unanswered first phone prevents the
+destination attempt. Hanging up closes the same call and its pending offers.
+An unavailable account, missing registration or self-destination is rejected
+without manufacturing a new SIP peer.
+
+For a managed ESPHome phone with the native `start_call_on_line` action, HA
+sends the dial command over the existing ESPHome API. The ESP sends its own
+SIP INVITE on its HA line; HA does not first ring that ESP as a callback.
+An HA-only account uses its live browser client. A command from a card or
+Dashboard identifies that browser's media session and keeps that browser path,
+even when the account also has registered SIP clients. Without such a browser
+selection or native ESP command, an explicitly selected registered account uses
+the SIP callback described above. SIP registration alone does not provide a
+remote command to press the phone's Answer button.
+
 Optional:
 
-- `send_video`: offer the selected browser phone's camera when SIP video is
+- `send_video`: offer the selected phone's camera when SIP video is
   enabled. Receiving video does not require this flag.
+- `receive_video`: request remote video independently of the local camera.
+  For a SIP callback, both directions are included in the first phone offer;
+  set both video fields to `false` for an audio-only call.
 - `ha_bridge`: force HA to anchor the route when that is valid.
+- `trunk_id`: select a named outgoing line. Per-call selection wins over the
+  phone preference, then the global default. An unavailable selected line fails
+  instead of silently using another provider. Choose the line through the
+  device picker; see [line selection](SIP_TRUNK.md#choose-an-outgoing-line).
 
 `voip_stack.call` supports Home Assistant's optional action response. When a
 caller requests a response, it receives the authoritative logical-phone
@@ -149,6 +259,27 @@ ringing SIP leg before starting the replacement.
 If `call_id` is omitted, HA infers it only when exactly one call is forwardable
 for the selected logical phone. Use `voip_stack.call` to originate a new call.
 
+Within a native call automation, `use_collected_digits: true` selects the
+complete result of the last `wait_for_dtmf` on that call. Leave `destination`
+empty. Collection may finish with an end key, the digit limit or a pause;
+non-empty input completed by `inter_digit_timeout` remains a valid selection.
+By default, this selection may resolve to a local destination, but cannot
+directly select an outgoing trunk, including a saved numeric alias or SIP URI
+that resolves to a configured trunk server, domain or proxy.
+
+Set `allow_external_numbers: true` on the same action only when that menu
+intentionally lets callers dial external numbers or provider service codes.
+This option requires `use_collected_digits: true` and does not override the
+source phone's outgoing-call restrictions. Admission checks run before a
+denied selection replaces the current destination or cancels a ringing fork.
+
+The restriction applies to the destination selected from collected input.
+Explicit destinations, including templates, keep their existing behavior.
+A selected local phone's configured forwarding and a local queue's configured
+fallback retain their owner-defined policies. DTMF sent during an established
+call, including a call through an outgoing trunk to an external IVR, is
+unaffected; `send_dtmf` does not require `allow_external_numbers`.
+
 Important rule: forwarding to a registered SIP endpoint keeps that endpoint's
 current registration Contact as the destination. It must not rewrite to
 `sip:<target>@<ha-ip>`.
@@ -163,8 +294,21 @@ These choices also apply while an Automation contact's outgoing announcement
 is waiting for an answer. `resume` starts a fresh SIP attempt to the previous
 destination using its previous trunk; the automation keeps its original call
 reference. `trunk_id` can select another configured line for the forwarded
-destination. The original `answer_timeout` remains the total answer deadline
-and is not restarted by forwarding.
+destination. Each forward resolves its destination's ringing policy, or the
+explicit `ringing_timeout` supplied on that action. The original call action's
+`answer_timeout` is not an additional timer spanning every replacement.
+
+The failure policy covers routing preflight as well as a destination that rings
+and fails. Once an operation has accepted a valid, authorized source call,
+an unknown destination, unavailable line or routing loop produces a failed
+transfer result and applies `resume`, `terminate` or `busy` to that source.
+Invalid action arguments, stale call guards, non-forwardable sources and denied
+permissions remain action errors and do not terminate a valid existing call.
+
+Forwarding can replace a pending SIP destination after a 183 with audio. The
+caller keeps its negotiated media contract and port ownership during the move;
+the retired destination cannot change the replacement through late responses.
+If `resume` needs the retired destination again, a new SIP transaction is used.
 
 See [Automation Dial Plan](AUTOMATION_DIALPLAN.md) for complete examples.
 
@@ -201,13 +345,13 @@ the call is established.
 ### `voip_stack.answer`
 
 Answer the pending call on the selected phone. The Device picker supports
-integration-owned HA phones and compatible ESPHome mirror phones.
+integration-owned SIP accounts and compatible ESPHome mirror phones.
 
 If `call_id` is omitted and exactly one call is pending, that call is answered.
 Set `send_video: true` to send that browser phone's camera when SIP video is
 enabled and the negotiated call permits it.
 
-For conference calls, `call_id: conference:<room>` joins the HA softphone to
+For conference calls, `call_id: conference:<room>` joins the SIP account to
 the room.
 
 ### `voip_stack.decline`
@@ -228,32 +372,70 @@ Fields:
 Hang up the selected phone's active call or a specific `call_id`.
 
 It stops SIP client legs, relay/media reservations, pending invites and HA
-softphone media where applicable.
+browser client media where applicable.
+
+### `voip_stack.send_dtmf`
+
+Send up to 32 keypad digits (`0-9`, `A-D`, `*` and `#`) on the established call.
+A normal phone call selects `device_id`. An Automation contact's call uses its
+native trigger context or the outgoing call already bound to the same HA
+execution, just like TTS and Hang up; it does not need a phone selector.
+
+```yaml
+sequence:
+  - action: voip_stack.call
+    data:
+      source_automation: Gate-Control
+      destination: Doorphone
+  - action: voip_stack.send_dtmf
+    data:
+      digits: "1234#"
+  - action: voip_stack.hangup
+```
+
+The call action returns after final acceptance and local media preparation.
+DTMF uses the existing negotiated RFC 4733 payload/clock, or SIP INFO when
+telephone-event is unavailable. `duration_ms` defaults to 160 (40-5000 allowed)
+and `gap_ms` to 100 (50-2000 allowed). Teardown cancels an active sequence before
+releasing media. An explicit Automation `call_id` also needs its
+`expected_generation`; native triggers and a single outgoing call supply these
+automatically. Separate Developer Tools executions do not share that context.
 
 ### `voip_stack.set_dnd`
 
-Enable or disable DND on the selected HA softphone.
+Enable or disable DND on the selected SIP account.
 
 When DND is enabled, calls targeting HA return `486 Busy Here` with terminal
 reason `dnd`.
 
 ### `voip_stack.set_auto_answer`
 
-Enable or disable Auto Answer on the selected logical HA phone. The value is
+Enable or disable Auto Answer on the selected SIP account. The value is
 persisted in that phone's config subentry and exposed by its native **Auto
 answer** switch. Every card bound to the phone sees the same setting; clearing
 one browser's cache does not reset it. A browser still needs persistent
-microphone permission before it can answer automatically. The receiving card
-must also remain loaded in a running browser/app view. If opening its dashboard
-view loads the card, that can be the moment it answers the waiting call.
+microphone permission before it can answer automatically. Audio requires an
+active receiving frontend. An enabled popup association can keep the account
+callable while that frontend is closed; a native HA notification can open it,
+and Answer prepares its microphone/audio before connecting the waiting call.
+No dashboard needs to be open before the call. Account callability alone does
+not supply audio. See [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
 ### `voip_stack.set_send_video`
 
-Enable or disable default camera transmission on the selected logical HA
-phone. The value is persisted in that phone's config subentry and exposed by
-its native **Send video** switch. Every card bound to the phone sees the same
-setting. Camera permission remains local to whichever browser wins media
-ownership for the call.
+Start or stop the camera of the HA card or popup that owns the selected
+established call, subject to camera permission and the negotiated media.
+Only that client changes; other clients sharing the account retain their
+choices. Incoming video appears automatically when the peer sends it.
+Physical phones, including ESPHome phones, use their own camera controls.
+
+This action requires an admitted HA client on an active call. An idle account
+or a call without that client raises a validation error; no account camera
+default is saved. When the account has several calls, select the intended
+`call_id` under **Specific call**. In saved YAML, `expected_generation` guards
+against a replacement call and `media_client_id` identifies the owning card or
+popup together with its `call_id`. An authenticated user can change a live
+camera only on a call they control.
 
 ### `voip_stack.set_phone_settings`
 
@@ -262,9 +444,15 @@ phone. Select the Phone in the HA action editor; it supplies `device_id`.
 
 - `forward_to`: always forward future calls to this contact, extension or SIP URI.
 - `busy_to`: forward when busy or Do not disturb is enabled.
-- `unavailable_to`: forward when offline, including a browser with no attached card.
-- `ringing_timeout`: seconds before the no-answer action; zero disables the limit.
-- `no_answer_action`: `hangup`, `forward` or `voicemail`, required when enabling a new timeout.
+- `unavailable_to`: forward when the endpoint is unavailable or the SIP attempt
+  reports temporary unavailability. An enabled popup association keeps an
+  account callable when its app or dashboard is closed. Without one, a SIP
+  registration or live HA document is needed. An offered but unanswered call
+  follows the no-answer rule while the notification opens its frontend.
+- `ringing_timeout`: seconds before the no-answer action; zero is unlimited,
+  YAML `null` restores PBX inheritance, and omission leaves the value unchanged.
+- `no_answer_action`: independent `none`, `hangup`, `forward` or `voicemail`;
+  `none` clears the fallback and expiration ends with `no_answer`.
 - `no_answer_to`: destination required for `forward`; for `voicemail`, an enabled phone mailbox, defaulting to this phone when empty.
 
 Omitted fields retain their current values. An empty string clears that rule.
@@ -273,13 +461,14 @@ does not break the rule. Self-forwarding and unconditional cycles are rejected.
 These settings do not move a call already in progress. Explicit automation
 routing decisions take precedence; external-call restrictions still apply.
 
-Ringing has no application timeout unless configured. A `call_unanswered`
-trigger without `for` follows this phone's timeout. With an explicit `for`, the
+An unset account duration inherits the PBX value from Reconfigure, initially
+filled with 120 seconds. Explicit zero means unlimited. A `call_unanswered`
+trigger without `for` follows this resolved timeout. With an explicit `for`, the
 automation retains its own duration. At the phone deadline, matching automations
 have the existing 1.5-second routing decision window before the configured
 fallback is committed. A notification alone leaves the fallback in effect;
 answering or handing the call to another owner supersedes it. SIP transaction
-timeouts and an outgoing action's answer deadline remain separate.
+timeouts remain separate from this application policy.
 
 The shared roster marks policy-controlled destinations for HA routing. Calls
 made directly to a physical phone's IP bypass Home Assistant and its policies.
@@ -289,32 +478,46 @@ does not silently fall back to another phone or operator.
 For an outgoing Automation announcement, a configured no-answer contact can
 redirect the attempt to another supported SIP or ESPHome phone. The `call`
 action still returns the same application call reference, so the following
-`tts_say` and `hangup` need no changes. Its `answer_timeout` covers all attempts
-together. Synthesis starts only after the selected phone answers; a failed
-replacement ends the action and releases both attempts. This development path
-does not yet resume a cancelled destination or support a mailbox replacement.
+`tts_say` and `hangup` need no changes. Each new destination resolves its ringing
+budget through the same policy. Synthesis starts only after the selected phone answers; a failed
+replacement ends the action and releases both attempts. An explicit forward
+with `on_failure: resume` can start a fresh attempt to the previous destination,
+with that destination's resolved budget. A no-answer policy cannot replace this
+still-ringing announcement destination with a mailbox; handing an answered
+Automation call to voicemail is a separate action.
 
-### `voip_stack.set_ha_softphone_settings`
+### `voip_stack.set_account_settings`
 
-Publish HA softphone identity and group membership.
+This administrator action persists preferences for the selected account. Update existing automations to use this action name.
+
+Update the configured SIP account's HA client preferences and group membership.
+The action retains its existing service name for automation compatibility.
 
 Fields:
 
 - `extension`: internal extension published in the central roster.
 - `ring_group`: comma-separated ring group memberships.
+- `queues`: existing queue memberships, as CSV or a list.
 - `conference_group`: comma-separated conference group memberships.
 - `conference_ring`: whether HA rings when another participant starts one of
   its conference groups.
 - `auto_answer`: persistent Auto Answer preference.
-- `send_video`: persistent default camera-transmission preference.
 
-Changing these settings updates HA's virtual endpoint sensor. The phonebook
-sensor observes that change, rebuilds the central roster and pushes updates to
-online ESP devices. The same values are editable directly from each browser
-phone Device through native Extension, Ring groups, Conference groups and Ring
-for conference calls entities, plus Auto answer and Send video switches. The
-Device entities, this action and the card all use the same persisted phone
-configuration.
+The account action editor no longer offers `send_video`. Existing YAML still
+accepts it with the optional call and document selectors, but it changes only
+the admitted HA client on an established call. It never saves an account camera
+default. Without a valid active client, the action raises a validation error
+before saving any other fields. Use `set_send_video` for new camera actions.
+
+Changing these settings updates the persisted account configuration. The
+entry-owned directory and its coordinator rebuild and deliver the contact
+projection; no sensor is required for internal delivery. The phonebook sensor
+shows that projection for diagnostics. The same values are editable from the
+account editor and the card's account options. The account's DND and Auto answer
+switches remain available. These controls and this action use
+the same persisted account configuration; separate administrative Text entities
+and the conference-ringing switch are retired. For saved automations that used
+those entity IDs, see [the migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
 
 ## Phonebook services
 
@@ -364,19 +567,18 @@ response. The roster is never broadcast on the Home Assistant event bus.
 
 ### `voip_stack.push_phonebook`
 
-Push the current central JSON phonebook to online ESP devices.
-
-The normal path is automatic: phonebook changes trigger a rebuild and push.
-Home Assistant also refreshes and pushes again when an ESPHome
-`*_set_roster_json` service is registered, so rebooting ESPs receive the roster
-after their action surface is ready. Use this service for diagnostics or manual
-recovery.
+Request a central directory rebuild. Changed directory generations schedule
+managed account/directory synchronization; each compatible ESP retrieves its
+contacts through LDAP. This compatibility HA service does not send JSON rows
+to firmware. Normal synchronization follows directory changes and the device
+API inventory. Use the phone's `refresh_ldap_directory` native action when a
+new LDAP query is needed with otherwise unchanged configuration.
 
 ### `voip_stack.purge_devices`
 
-This legacy action is disabled. VoIP Stack does not own ESPHome Device
-Registry entries and therefore never removes them. Home Assistant returns a
-translated error for every invocation.
+This retired action is not registered. Remove calls to it from old automations.
+VoIP Stack does not own ESPHome Device Registry entries and never removes them;
+manage the hardware through its owning ESPHome integration.
 
 ## Local SIP endpoint account services
 
@@ -540,8 +742,8 @@ actions:
 ```
 
 The event carries one key at a time plus both call IDs, caller, callee,
-`source`, `source_leg`, diagnostic `side`, and the transport (`rtp_event` or
-`sip_info`). It is available only for calls that pass through VoIP Stack in
+`source`, `source_leg`, diagnostic `side`, and the transport (`rtp_event`,
+`sip_info`, or `browser` for the document's keypad). It is available only for calls that pass through VoIP Stack in
 HA; direct peer-to-peer ESP calls remain invisible to HA.
 
 See the complete
@@ -607,13 +809,13 @@ that execution ends its call. A successful forward hands the call to the new
 destination instead. Observational automations, such as notifications, do not
 end calls merely because their action sequence finished.
 
-An unanswered Home Assistant phone call can also be taken over by its native
+An unanswered SIP account call can also be taken over by its native
 `call_unanswered` automation. For an incoming SIP caller or a browser calling
-another HA phone, `tts_say` answers the original caller and releases the ringing
+another SIP account, `tts_say` answers the original caller and releases the ringing
 phone. Subsequent actions use that same call. A notification alone leaves the
 phone ringing and does not acquire control. The caller can still hang up.
 
-For example, this branch supports the following rule for an HA phone named
+For example, this branch supports the following rule for a SIP account named
 `Kitchen`. The explicit duration works even without a timeout configured on
 the phone:
 
@@ -662,6 +864,60 @@ configured forwarding interval and leave the contact fallback empty. The
 provider must implement that forwarding; HA cannot guarantee its policy.
 See [the no-answer recipe](AUTOMATION_DIALPLAN.md#leave-an-incoming-call-unanswered).
 
+### `voip_stack.send_dtmf`
+
+Send keypad digits on the current Automation contact's call, or on a selected
+phone's established call. The action reuses the negotiated RTP event sender or
+the actual SIP INFO dialog, with the existing media transport and cleanup owner.
+It does not generate in-band tones when neither sender is available.
+
+Required `digits` accepts 1 to 32 characters from `0-9`, `A-D`, `*` and `#`.
+Lowercase `a-d` is accepted and normalized. Optional `duration_ms` defaults to
+`160` and accepts `40` to `5000`; `gap_ms` defaults to `100` and accepts `50` to
+`2000`.
+
+In a native VoIP call trigger, omit `device_id` to use the same call context as
+`tts_say` and `wait_for_dtmf`. The Automation contact answers an incoming call
+if needed. After `voip_stack.call` with `source_automation`, the same execution
+also selects its outgoing call and generation automatically:
+
+```yaml
+- action: voip_stack.call
+  data:
+    source_automation: Door controller
+    destination: Front door
+    answer_timeout: 30
+  response_variable: door_call
+- action: voip_stack.send_dtmf
+  data:
+    digits: "1234#"
+    duration_ms: 160
+    gap_ms: 100
+  response_variable: keypad_result
+- action: voip_stack.hangup
+```
+
+When the execution owns multiple calls, select one with `call_id` and
+`expected_generation`, using the returned `door_call.call_id` and
+`door_call.generation`. An explicit Automation call ID requires its generation.
+The call context stays with that execution. Sending digits, speech, playback
+and waits share the application's operation lock.
+
+For a normal established phone call, provide its SIP account `device_id`.
+Use `call_id` when the phone has multiple calls, `expected_generation` to guard
+a stored call reference, and `line_id` to select a physical phone's SIP line.
+The existing browser or PBX relay sends the digits with the phone's native
+control permission. Automation calls retain the authorization and controller
+ownership required by other Automation actions; this action does not take over
+an unrelated Assist or mailbox application.
+
+The optional response contains `call_id`, `generation`, normalized `digits`
+and the count `sent`. Completion means the sender finished the sequence; it
+does not establish that a remote IVR accepted the command. An unauthorized
+phone, ambiguous call, changed generation, inactive sender or failed SIP INFO
+raises an action error. Ending the call cancels the sequence before the next
+digit.
+
 ### `voip_stack.wait_for_dtmf`
 
 Wait for keypad input from the caller of an automation contact. The call is
@@ -669,12 +925,28 @@ answered if needed. `timeout` is the time to wait for input after answering,
 in seconds (default 10, range 0.1-300). A timeout returns a result and lets the
 next HA action run; it is not a SIP failure or a ringing timeout.
 
-Advanced options are `max_digits` (default 1, range 1-32) and `terminator`
-(default `#`, or `*`, or an empty string to disable it). The terminator ends
-input and is not included in the result. Use the native condition
-`voip_stack.is_dtmf_result` to check `status: received` with optional `digits`,
-or `status: timeout`, without templates. An optional HA response variable
-receives `{status: received|timeout, digits: "..."}` for advanced scripts.
+By default, the caller enters a complete sequence and pauses for three seconds.
+No end key is required. `1` followed by a pause produces `"1"`; `111` followed
+by a pause produces `"111"`, rather than selecting on its first digit.
+
+**Options** contains **Maximum digits** (`max_digits`, default 32, range 1-32),
+**Pause between digits** (`inter_digit_timeout`, default 3 seconds, range 0.1-300),
+and **Optional end key** (`terminator`, empty by default). The pause is a timer;
+the end key is a caller-selected `#` or `*`. Set `max_digits: 1` for
+an immediate single-key choice. An explicitly configured `#` or `*` ends input
+and is excluded from the result. Existing explicit values keep their meaning.
+
+Use the native **Caller keypad input matches** condition
+(`voip_stack.is_dtmf_result`) with **Input collection completed**
+(`status: completed`) and the expected digits to choose a branch without a
+template or response variable. A pause still returns the existing
+`status: timeout` with the complete collected string; reaching the digit limit
+or pressing an explicitly selected end key returns `status: received`.
+An optional HA response variable retains `{status: received|timeout, digits: "..."}`.
+
+The pause restarts after each accepted digit. The total `timeout` still follows
+the saved PBX wait policy unless overridden and includes the first-digit wait;
+incoming digits never extend that deadline.
 
 The wait belongs to the current call and accepts only its caller's digits.
 Ending the call cancels the wait. Digits entered before this action starts
@@ -707,7 +979,9 @@ picker (`device_id` in YAML). `enabled` defaults to false for a new mailbox;
 turning it on does not enable call forwarding. Omitted fields retain their
 current values, and renaming the phone preserves the mailbox identity.
 
-`max_seconds` limits each message, from 1 to 3600 seconds (default 180).
+`max_seconds` limits each message, from 1 to 3600 seconds (initially 180), or
+accepts explicit `0` for no message-duration deadline. Hangup, storage quota
+and write-failure handling still apply; this does not change mailbox input waits.
 `greeting_media` uses Home Assistant's Media picker and must identify a
 `media-source://` item. `clear_greeting: true` removes that selection. A missing
 or unavailable greeting falls back to the recording tone. Messages are stored
@@ -717,8 +991,10 @@ deletion. An empty recording creates no message.
 `pin` accepts 4 to 10 digits, or an empty value to disable access from another
 mailbox. Only a salted PIN hash is persisted. The shared menu voice and language
 are configured once in the integration's native reconfiguration flow, not in
-each mailbox. Enabling the global voicemail feature requires an available TTS
-entity and a supported prompt language. Current prompt translations cover
+each mailbox. An available TTS entity and supported prompt language are needed
+for spoken mailbox access and navigation. Depositing a message with the recording
+tone or recorded greeting does not require TTS, and there is no global voicemail
+enable switch. Current prompt translations cover
 English, Italian, German and Portuguese, filtered against the selected engine's
 supported languages.
 
@@ -732,11 +1008,11 @@ starts message selection and # terminates the number. Any key interrupts the
 prompt without losing that key. Message numbers remain fixed for the call.
 
 SIP phones can subscribe to `message-summary` for their account. The PBX sends
-RFC 3842 MWI notifications containing new/old counts. The HA softphone's state
+RFC 3842 MWI notifications containing new/old counts. The SIP account state
 reflects the same mailbox counts. Removing a phone permanently removes its
 mailbox; temporary disconnection or registration expiry does not.
 
-The HA softphone card shows **Voicemail** when the phone has messages. Open it
+The SIP account card shows **Voicemail** when the phone has messages. Open it
 to see the caller and reception date. Selecting a row calls `*97` from that
 phone and sends the message-selection digits over the ordinary call. **Delete**
 uses the same call and the menu's delete command, waits for confirmation, then
@@ -799,13 +1075,14 @@ optional action response contains `slot`, `call_id` and `generation`.
 The selected phone must own the call. Parking is available by default; configure
 its numbers and resolve any reported dial-plan conflicts. Retrieve the caller through the normal call action or SIP dialer
 using the slot number. See [Call parking](CALL_PARKING.md) for configuration,
-examples and the current development verification boundary.
+examples and the documented verification scope.
 
 
 ## Conversation recording
 
 `voip_stack.start_recording` records the selected phone's established call,
-with an optional `max_seconds` limit (1 through 3600). `voip_stack.stop_recording`
+with an optional `max_seconds` limit (1 through 3600), or explicit
+`0` for no recording-duration deadline. `voip_stack.stop_recording`
 finishes that recording without hanging up. Both accept `device_id`, optional
 `call_id` and `expected_generation`; native call triggers supply call identity.
 `voip_stack.get_recording` takes `device_id` and `recording_id` and returns the
@@ -813,5 +1090,71 @@ saved file's `file_path` and `media_source_id`, without copying it. The normal
 HA event `voip_stack.recording_finished` identifies completed or partial files.
 See [Record a conversation](CALL_RECORDING.md) for examples and media scope.
 
+Omitting `max_seconds` inherits the configured PBX recording duration, initially
+3600 seconds. Changing that configuration applies to new recordings.
+
 `voip_stack.delete_recording` accepts the same `device_id` and `recording_id`
 and removes the recording together with its metadata.
+
+## Physical phone provisioning
+
+These actions require administrative access and enabled phone provisioning.
+Select a configured physical phone with `device_id` or `phone_id`, except when
+refreshing the catalog.
+
+- `voip_stack.provision_phone` queues configuration preparation, waiting until
+  the bound lines are idle. It does not reboot or reset the phone.
+- `voip_stack.get_phone_provisioning_state` returns desired and downloaded
+  revisions. Optional `include_url` defaults to `false`; `true` also returns
+  the private `provisioning_url`, which contains a device credential.
+- `voip_stack.refresh_phone_profiles` takes no fields and refreshes the catalog
+  index. Existing phones keep their pinned profile revision.
+- `voip_stack.rotate_phone_provisioning_token` invalidates the phone's previous
+  download URL and queues preparation with a new credential. Retrieve and
+  configure the replacement URL before the next download.
+
+`downloaded` means HA served a file; it does not prove the phone applied its
+settings. See [physical phone provisioning](PHONE_PROVISIONING.md) for setup,
+manual URL configuration and state meanings.
+
+## Saved card associations
+
+`voip_stack.reload_card_associations` takes no fields and requires administrative
+access. It reloads saved dashboard declarations, including YAML dashboards, and
+updates which accounts those cards select. A saved card declaration does not
+provide closed-app reception. A valid SIP registration, live associated HA page
+or independently enabled popup receiving association keeps an account callable;
+loading a saved card does not manufacture a live browser contact. It does not reload the PBX or interrupt calls. Storage dashboard
+edits already trigger reconciliation through HA events; this action provides an
+explicit reload after changing a YAML file. See
+[accounts and clients](ACCOUNTS_AND_CLIENTS.md).
+
+
+### External-call access in the account editor
+
+Open the SIP account's configuration, expand **Outgoing caller ID** and change
+**Can call external numbers**. It uses the same saved permission as
+`voip_stack.set_external_call_access`. The former **External calls** switch is
+retired; the action and its `device_id`/`allowed` payload remain available for
+automations. The restriction follows the account identity across renames and
+applies to new outgoing trunk legs. Existing, incoming and internal calls
+continue. Administrators and internal automations can change the permission;
+ordinary phone control does not grant permission to restore external access.
+
+See [Account media processing](MEDIA_PROCESSING.md) for the native diagnostic
+sensor and optional ESPHome presentation.
+
+### Shared ringing configuration
+
+`route`, `select_inbound_destination` and `forward` accept optional
+`ringing_timeout`: omitted inherits the destination account/group and PBX value,
+zero is unlimited, and a positive value is the selected attempt's limit. Queue
+maximum wait remains an enclosing caller-wait budget. Parking return values
+override account/PBX ringing values, including zero for unlimited.
+See [ringing policy and migration](RINGING_POLICY.md).
+
+Queue `max_wait` separately accepts `0` for no total caller-wait deadline.
+Parking residence also accepts `0`; configure it under **Reconfigure > Call
+parking**. Existing positive values and finite form prefills remain unchanged.
+These settings leave queue no-agent exits, retry timing, storage quotas and
+other bounded operations intact.

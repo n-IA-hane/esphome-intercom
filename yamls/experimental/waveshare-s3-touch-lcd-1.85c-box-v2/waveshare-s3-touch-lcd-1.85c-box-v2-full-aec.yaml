@@ -1,6 +1,6 @@
 # Waveshare ESP32-S3-Touch-LCD-1.85C-BOX V2, legacy AEC entrypoint.
 # The unified full.yaml entrypoint exposes the same processor/mix/transport choices.
-# V1 has different audio hardware. This profile requires ESPHome 2026.10.0+.
+# V1 has different audio hardware. This profile requires ESPHome 2026.11.0+.
 #
 # This firmware is composed from shared ESPHome packages. Inspect the merged YAML:
 #   esphome config --no-defaults device.yaml > device-expanded.yaml
@@ -24,9 +24,20 @@
 # Support: https://github.com/sponsors/n-IA-hane
 
 substitutions:
+  # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
+  voip_calling_timeout: 120s
+  ext_components_source: "github://n-IA-hane/esphome-intercom@main"
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@main"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@main"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@main"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@main"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@main"
+  gmf_ai_audio_source: ""
   name: waveshare-s3-touch-lcd-185c-v2
   friendly_name: Waveshare S3 Touch LCD 1.85C V2
   firmware_features: [voice, wake_word, voip, music, sendspin, timers, display, diagnostics]
+  # firmware_timer_stop_word: true  # Experimental. Say "Stop" to silence a ringing timer.
+  # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
   audio_processor: aec
   mic_mix: passthrough
   mic_id: mic_main
@@ -35,3 +46,25 @@ substitutions:
 
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v2-aec.yaml@main
+
+# Optional SIP codec in addition to the package's PCM defaults.
+# Uncomment the outer keys and the codec you need. Codec modules are compiled
+# only when declared. See docs/ESP_AUDIO_CODECS.md for rates and packet times.
+# voip_stack:
+#   audio:
+#     codecs:
+#       - codec: g722
+#         tx:
+#           - {sample_rate: 16000, frame_ms: 20}
+#           - {sample_rate: 16000, frame_ms: 10}
+#         rx:
+#           - {sample_rate: 16000, frame_ms: 20}
+#           - {sample_rate: 16000, frame_ms: 10}
+#
+#       # Opus qualification is pending; the current validator rejects FULL/P4.
+#       # Keep this example commented until this exact profile is qualified.
+#       - codec: opus
+#         tx:
+#           - {sample_rate: 16000, frame_ms: 20}
+#         rx:
+#           - {sample_rate: 48000, frame_ms: 20}

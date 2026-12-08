@@ -3,227 +3,543 @@
 
 from __future__ import annotations
 
-import importlib.util
+import asyncio
 import socket
-import sys
-import types
 import unittest
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 
-ROOT = Path(__file__).resolve().parents[1]
-PKG_NAME = "custom_components.voip_stack"
-PKG_DIR = ROOT / "custom_components" / "voip_stack"
+from custom_components.voip_stack.core.media import ports as media_ports
+from custom_components.voip_stack.core.media import sockets as media_sockets
+from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
+from custom_components.voip_stack.drivers.sip.delayed_offer import (
+    reserve_delayed_offer_ports,
+    take_delayed_offer_ports,
+)
+from custom_components.voip_stack.core.utilities.media_reservation import (
+    release_media_reservation,
+    release_video_media_reservation,
+)
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 
 
-def _install_ha_fakes() -> None:
-    ha = sys.modules.get("homeassistant")
-    if ha is not None and not hasattr(ha, "__path__"):
-        ha.__path__ = []
-    if "homeassistant.core" not in sys.modules:
-        ha = types.ModuleType("homeassistant")
-        ha.__path__ = []
-        core = types.ModuleType("homeassistant.core")
-        config_entries = types.ModuleType("homeassistant.config_entries")
-        core.HomeAssistant = type("HomeAssistant", (), {})
-        config_entries.ConfigEntry = type("ConfigEntry", (), {})
-        config_entries.ConfigSubentry = type("ConfigSubentry", (), {})
-        sys.modules["homeassistant"] = ha
-        sys.modules["homeassistant.core"] = core
-        sys.modules["homeassistant.config_entries"] = config_entries
-    elif "homeassistant.config_entries" not in sys.modules:
-        config_entries = types.ModuleType("homeassistant.config_entries")
-        config_entries.ConfigEntry = type("ConfigEntry", (), {})
-        config_entries.ConfigSubentry = type("ConfigSubentry", (), {})
-        sys.modules["homeassistant.config_entries"] = config_entries
+class AllocationFixture:
+    """Compose the actual pool and permanent stream table without a host."""
 
-
-def _load_module(name: str):
-    _install_ha_fakes()
-    if "custom_components" not in sys.modules:
-        root_pkg = types.ModuleType("custom_components")
-        root_pkg.__path__ = [str(ROOT / "custom_components")]
-        sys.modules["custom_components"] = root_pkg
-    if PKG_NAME not in sys.modules:
-        pkg = types.ModuleType(PKG_NAME)
-        pkg.__path__ = [str(PKG_DIR)]
-        sys.modules[PKG_NAME] = pkg
-    full_name = f"{PKG_NAME}.{name}"
-    if full_name in sys.modules:
-        return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {full_name}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[full_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-media_ports = _load_module("media_ports")
-media_ports.require_runtime_data = lambda hass: hass.runtime
-
-
-class FakeHass:
     def __init__(self) -> None:
-        self.data = {
-            "voip_stack": {
-                "transport_config": {
-                    "sip_port": 5060,
-                    "rtp_port": 40000,
-                    "advertise_host": "",
-                }
-            }
-        }
-        self.call_artifacts = types.SimpleNamespace(delayed_offer_ports=None)
-        self.runtime = types.SimpleNamespace(
-            next_rtp_port=0,
-            rtp_port_pool={},
-            sip=types.SimpleNamespace(
-                artifacts_for=lambda _call_id: self.call_artifacts
-            ),
-        )
+        self.streams = PermanentMediaStreams()
+        self.pool = self.streams.pool
+        self.bounds = media_ports.RtpPortRange(40002, 40402)
 
 
 class MediaPortPoolTest(unittest.TestCase):
-    def test_adopt_bound_source_reserves_only_source_and_spare(self):
-        hass = FakeHass()
-        with patch.object(media_ports, "rtp_port_available", return_value=True):
-            owner = media_ports.RtpPortReservation.adopt_bound_source(hass, 39000)
-            self.assertEqual(owner.ports[0], 39000)
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set(owner.ports))
-            other = media_ports.RtpPortReservation.allocate(hass)
+    async def _assert_datagram_tos(self, sender, payload, expected_tos):
+        """Observe the actual IP header after asyncio adopts the bound FD."""
+        source_port = sender.getsockname()[1]
+        source_fd = sender.fileno()
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            asyncio.DatagramProtocol,
+            sock=sender,
+        )
+        try:
+            adopted = transport.get_extra_info("socket")
+            self.assertEqual(adopted.fileno(), source_fd)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+                receiver.setsockopt(socket.IPPROTO_IP, socket.IP_RECVTOS, 1)
+                receiver.bind(("127.0.0.1", 0))
+                receiver.settimeout(1)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    with self.assertRaises(OSError):
+                        probe.bind(("0.0.0.0", source_port))
+                transport.sendto(payload, receiver.getsockname())
+                packet, ancillary, _, source = await asyncio.to_thread(
+                    receiver.recvmsg,
+                    2048,
+                    256,
+                )
+                tos = [
+                    value[0]
+                    for level, kind, value in ancillary
+                    if level == socket.IPPROTO_IP and kind == socket.IP_TOS
+                ]
+                self.assertEqual(packet, payload)
+                self.assertEqual(source[1], source_port)
+                self.assertEqual(tos, [expected_tos])
+                self.assertEqual(
+                    adopted.getsockopt(socket.IPPROTO_IP, socket.IP_TOS),
+                    expected_tos,
+                )
+        finally:
+            transport.close()
+            await asyncio.sleep(0)
+        self.assertEqual(sender.fileno(), -1)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("0.0.0.0", source_port))
+
+    def test_prebound_browser_audio_keeps_ef_on_wire_after_socket_adoption(self):
+        payload = bytes.fromhex("80600001000000a000000001") + b"\x00" * 320
+        asyncio.run(
+            self._assert_datagram_tos(
+                media_sockets.bind_sip_rtp_socket(0),
+                payload,
+                0xB8,
+            )
+        )
+
+    def test_prebound_bridge_audio_keeps_ef_on_wire_after_socket_adoption(self):
+        payload = bytes.fromhex("80600001000000a000000001") + b"\x00" * 320
+        asyncio.run(
+            self._assert_datagram_tos(
+                media_sockets.bind_sip_audio_socket(0),
+                payload,
+                0xB8,
+            )
+        )
+
+    def test_prebound_qos_failure_closes_socket_before_port_is_advertised(self):
+        sock = Mock()
+        sock.setsockopt.side_effect = [None, OSError("TOS unavailable")]
+        with patch.object(media_ports.socket, "socket", return_value=sock):
+            with self.assertRaisesRegex(OSError, "TOS unavailable"):
+                media_sockets.bind_sip_rtp_socket(40000, ip_tos=0x88)
+        sock.bind.assert_not_called()
+        sock.close.assert_called_once_with()
+
+    def test_prebound_video_rtp_and_rtcp_keep_af41_on_wire_after_socket_adoption(self):
+        for _ in range(32):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            if port >= 65535:
+                continue
+            try:
+                sockets = media_sockets.bind_sip_video_sockets(port)
+                break
+            except OSError:
+                continue
+        else:
+            self.fail("Could not reserve adjacent RTP/RTCP ports")
+        try:
+            for sender, payload in zip(
+                sockets,
+                (
+                    bytes.fromhex("801a00010000000100000001") + b"\x00" * 8,
+                    bytes.fromhex("80c9000100000001"),
+                ),
+                strict=True,
+            ):
+                with self.subTest(port=sender.getsockname()[1]):
+                    asyncio.run(self._assert_datagram_tos(sender, payload, 0x88))
+        finally:
+            for sender in sockets:
+                sender.close()
+
+    def test_video_leg_rtp_and_rtcp_keep_the_same_af41_on_wire(self):
+        for payload in (
+            bytes.fromhex("801a00010000000100000001") + b"\x00" * 8,
+            bytes.fromhex("80c9000100000001"),
+        ):
+            with self.subTest(rtcp=payload[1] == 201):
+                asyncio.run(
+                    self._assert_datagram_tos(
+                        media_sockets.bind_sip_rtp_socket(0, ip_tos=0x88),
+                        payload,
+                        0x88,
+                    )
+                )
+
+    @staticmethod
+    def _audio_reservation():
+        lab = AllocationFixture()
+        probes = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
+        try:
+            for probe in probes:
+                probe.bind(("0.0.0.0", 0))
+            ports = tuple(probe.getsockname()[1] for probe in probes)
+        finally:
+            for probe in probes:
+                probe.close()
+        return lab, lab.pool.admit(ports)
+
+    def test_audio_prebind_retains_socket_identity_budget_and_exclusive_release(self):
+        lab, owner = self._audio_reservation()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as default:
+            receive_budget = default.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+        try:
+            owner.bind_audio_sockets()
+            sockets = owner._audio_sockets
+            owner.bind_audio_sockets()
+            self.assertIs(owner._audio_sockets, sockets)
+            paired_ports = tuple(
+                value for port in owner.ports for value in (port, port + 1)
+            )
+            for sock, port in zip(sockets, paired_ports, strict=True):
+                self.assertFalse(sock.getblocking())
+                self.assertEqual(
+                    sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF), receive_budget
+                )
+                self.assertEqual(
+                    sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR), 1
+                )
+                self.assertEqual(
+                    sock.getsockopt(socket.IPPROTO_IP, socket.IP_TOS), 0xB8
+                )
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    with self.assertRaises(OSError):
+                        probe.bind(("0.0.0.0", port))
             owner.release()
             owner.release()
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set(other.ports))
-            other.release()
-            self.assertFalse(hass.runtime.rtp_port_pool["used"])
+            self.assertTrue(all(sock.fileno() < 0 for sock in sockets))
+            self.assertFalse(lab.pool.snapshot().used_ports)
+            for port in owner.ports:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                    probe.bind(("0.0.0.0", port))
+        finally:
+            owner.release()
 
-    def test_adopt_bound_source_rejects_owned_source_without_mutation(self):
-        hass = FakeHass()
-        hass.runtime.rtp_port_pool = {"used": {39000, 39002}}
-        with self.assertRaises(RuntimeError):
-            media_ports.RtpPortReservation.adopt_bound_source(hass, 39000)
-        self.assertEqual(hass.runtime.rtp_port_pool["used"], {39000, 39002})
+    def test_audio_prebind_failure_closes_first_socket_and_releases_pair(self):
+        lab, owner = self._audio_reservation()
+        opened = []
+        binder = media_sockets.bind_sip_audio_socket
 
-    def test_merge_keeps_live_ports_and_does_not_release_their_new_neighbors(self):
-        hass = FakeHass()
-        hass.runtime.rtp_port_pool = {"used": {40000, 40002, 40004, 40006}}
-        owner = media_ports.RtpPortReservation.merge(hass, ((40000, 40002), (40004, 40006)), (40000, 40006))
-        self.assertEqual(hass.runtime.rtp_port_pool["used"], {40000, 40006})
-        hass.runtime.rtp_port_pool["used"].update({40002, 40004})
+        def bind(port, **kwargs):
+            sock = binder(port, **kwargs)
+            opened.append(sock)
+            return sock
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as occupied:
+            occupied.bind(("0.0.0.0", owner.ports[1]))
+            with patch.object(media_sockets, "bind_sip_audio_socket", bind):
+                with self.assertRaises(OSError):
+                    owner.bind_audio_sockets()
+            self.assertEqual(len(opened), 2)
+            self.assertTrue(all(sock.fileno() < 0 for sock in opened))
+            self.assertTrue(owner.released)
+            self.assertFalse(lab.pool.snapshot().used_ports)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.bind(("0.0.0.0", owner.ports[0]))
+
+    def test_releasing_unpublished_inventory_preserves_an_independent_lease(self):
+        lab, owner = self._audio_reservation()
+        owner.bind_audio_sockets()
+        sockets = owner._audio_sockets
+        ports = owner.ports
+        claims = [lab.pool.retain(port) for port in ports]
         owner.release()
+        self.assertTrue(all(sock.fileno() < 0 for sock in sockets))
+        self.assertEqual(lab.pool.snapshot().used_ports, set(ports))
         owner.release()
-        self.assertEqual(hass.runtime.rtp_port_pool["used"], {40002, 40004})
+        self.assertEqual(lab.pool.snapshot().used_ports, set(ports))
+        for claim in claims:
+            claim.release()
+        self.assertFalse(lab.pool.snapshot().used_ports)
 
-    def test_invalid_merge_does_not_change_reservations(self):
-        hass = FakeHass()
-        hass.runtime.rtp_port_pool = {"used": {40000, 40002}}
+    def test_released_generation_drops_queued_packets_before_same_port_redial(self):
+        lab, first = self._audio_reservation()
+        second = None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+            try:
+                first.bind_audio_sockets()
+                peer.sendto(b"old-generation", ("127.0.0.1", first.ports[0]))
+                self.assertEqual(
+                    first._audio_sockets[0].recv(4096, socket.MSG_PEEK),
+                    b"old-generation",
+                )
+                old_sockets = first._audio_sockets
+                first.release()
+                first.release()
+                self.assertTrue(all(sock.fileno() < 0 for sock in old_sockets))
+                second = lab.pool.admit(first.ports)
+                second.bind_audio_sockets()
+                with self.assertRaises(BlockingIOError):
+                    second._audio_sockets[0].recv(4096)
+                peer.sendto(b"current-generation", ("127.0.0.1", second.ports[0]))
+                self.assertEqual(
+                    second._audio_sockets[0].recv(4096), b"current-generation"
+                )
+                with self.assertRaises(BlockingIOError):
+                    second._audio_sockets[0].recv(4096)
+            finally:
+                first.release()
+                if second is not None:
+                    second.release()
+                self.assertFalse(lab.pool.snapshot().used_ports)
+
+    def test_partial_audio_handoff_preserves_spare_and_exact_first_datagram(self):
+        lab, owner = self._audio_reservation()
+        taken = None
+        try:
+            owner.bind_audio_sockets(ports=(owner.ports[0],))
+            source = owner.audio_socket(owner.ports[0])
+            source_fd = source.fileno()
+            owner.bind_audio_sockets()
+            self.assertIs(owner.audio_socket(owner.ports[0]), source)
+            self.assertEqual(source.fileno(), source_fd)
+            spare = owner.audio_socket(owner.ports[1])
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+                peer.sendto(b"first-owned-datagram", ("127.0.0.1", owner.ports[0]))
+            taken = owner.take_audio_socket(owner.ports[0])
+            self.assertIs(taken, source)
+            self.assertEqual(taken.recv(4096), b"first-owned-datagram")
+            with self.assertRaises(BlockingIOError):
+                taken.recv(4096)
+            self.assertIs(owner.audio_socket(owner.ports[1]), spare)
+            owner.release()
+            self.assertLess(spare.fileno(), 0)
+            self.assertEqual(taken.fileno(), source_fd)
+        finally:
+            if taken is not None:
+                taken.close()
+            owner.release()
+            self.assertFalse(lab.pool.snapshot().used_ports)
+
+    def test_initial_promotion_keeps_exact_fd_packet_and_pool(self):
+        lab, reservation = self._audio_reservation()
+        streams = []
+        try:
+            reservation.bind_audio_sockets()
+            sockets = reservation._audio_sockets
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+                peer.sendto(b"before-connect", ("127.0.0.1", reservation.ports[0]))
+            streams = [
+                lab.streams.acquire(port, reservation=reservation)
+                for port in reservation.ports
+            ]
+            reservation.release()
+            self.assertTrue(all(sock.fileno() >= 0 for sock in sockets))
+            self.assertEqual(lab.pool.snapshot().used_ports, set(reservation.ports))
+            self.assertIs(streams[0].rtp_socket, sockets[0])
+            self.assertEqual(streams[0].rtp_socket.recv(4096), b"before-connect")
+            self.assertIs(lab.streams.acquire(streams[0].local_port), streams[0])
+            for stream in streams:
+                stream.discard_unstarted()
+                stream.discard_unstarted()
+            self.assertTrue(all(sock.fileno() < 0 for sock in sockets))
+            self.assertFalse(lab.pool.snapshot().used_ports)
+        finally:
+            reservation.release()
+            for stream in streams:
+                stream.discard_unstarted()
+
+    def test_published_leg_retains_only_its_pair_and_releases_unused_spare(self):
+        lab, reservation = self._audio_reservation()
+        stream = None
+        try:
+            reservation.bind_audio_sockets()
+            source, spare = reservation.ports
+            unused = reservation.audio_socket(spare)
+            stream = lab.streams.acquire(source, reservation=reservation)
+            reservation.release()
+            self.assertEqual(lab.pool.snapshot().used_ports, {source})
+            self.assertGreaterEqual(stream.rtp_socket.fileno(), 0)
+            self.assertLess(unused.fileno(), 0)
+        finally:
+            reservation.release()
+            if stream is not None:
+                stream.discard_unstarted()
+
+    def test_promoted_rtcp_pair_keeps_exact_fds_and_queued_packet(self):
+        lab, staged = self._audio_reservation()
+        stream = None
+        try:
+            staged.bind_audio_sockets()
+            keep = staged.ports[1]
+            data, control = staged.audio_socket(keep), staged.audio_socket(keep + 1)
+            fds = data.fileno(), control.fileno()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+                peer.sendto(b"queued-control", ("127.0.0.1", keep + 1))
+            stream = lab.streams.acquire(
+                keep, reservation=staged, rtp_socket=data, rtcp_socket=control
+            )
+            staged.release()
+            self.assertEqual((data.fileno(), control.fileno()), fds)
+            self.assertIs(stream.rtp_socket, data)
+            self.assertIs(stream.rtcp_socket, control)
+            self.assertEqual(control.recv(4096), b"queued-control")
+            self.assertEqual(lab.pool.snapshot().used_ports, {keep})
+        finally:
+            if stream is not None:
+                stream.discard_unstarted()
+            staged.release()
+            self.assertFalse(lab.pool.snapshot().used_ports)
+
+    def test_invalid_initial_allocation_keeps_all_existing_ownership(self):
+        lab, staged = self._audio_reservation()
+        try:
+            staged.bind_audio_sockets()
+            sockets = staged._audio_sockets
+            used = set(lab.pool.snapshot().used_ports)
+            with self.assertRaises(RuntimeError):
+                lab.streams.acquire(39000, reservation=staged)
+            self.assertFalse(staged.released)
+            self.assertEqual(lab.pool.snapshot().used_ports, used)
+            self.assertIs(staged._audio_sockets, sockets)
+            self.assertTrue(all(sock.fileno() >= 0 for sock in sockets))
+        finally:
+            staged.release()
+
+    def test_existing_leg_rejects_replacement_socket_without_mutation(self):
+        lab, staged = self._audio_reservation()
+        stream = None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as replacement:
+            replacement.bind(("127.0.0.1", 0))
+            try:
+                staged.bind_audio_sockets()
+                stream = lab.streams.acquire(staged.ports[0], reservation=staged)
+                original = stream.rtp_socket
+                with self.assertRaises(RuntimeError):
+                    lab.streams.acquire(stream.local_port, rtp_socket=replacement)
+                self.assertIs(stream.rtp_socket, original)
+                self.assertGreaterEqual(original.fileno(), 0)
+                self.assertGreaterEqual(replacement.fileno(), 0)
+            finally:
+                staged.release()
+                if stream is not None:
+                    stream.discard_unstarted()
+
+    def test_retired_initial_inventory_cannot_release_live_legs_or_new_neighbors(self):
+        lab = AllocationFixture()
+        first = lab.pool.admit((40000, 40002))
+        second = lab.pool.admit((40004, 40006))
+        streams = [
+            lab.streams.acquire(port, reservation=reservation)
+            for reservation, port in ((first, 40000), (second, 40006))
+        ]
+        try:
+            first.release()
+            second.release()
+            self.assertEqual(lab.pool.snapshot().used_ports, {40000, 40006})
+            neighbor = lab.pool.admit((40002, 40004))
+            for stream in streams:
+                stream.discard_unstarted()
+            first.release()
+            second.release()
+            self.assertEqual(lab.pool.snapshot().used_ports, {40002, 40004})
+            neighbor.release()
+            self.assertFalse(lab.pool.snapshot().used_ports)
+        finally:
+            for stream in streams:
+                stream.discard_unstarted()
+            first.release()
+            second.release()
+
+    def test_released_inventory_cannot_create_new_leg(self):
+        lab = AllocationFixture()
+        owner = lab.pool.admit((40000, 40002))
+        owner.release()
         with self.assertRaises(RuntimeError):
-            media_ports.RtpPortReservation.merge(hass, ((40000, 40002), (40004, 40006)), (40000, 40006))
-        self.assertEqual(hass.runtime.rtp_port_pool["used"], {40000, 40002})
+            lab.streams.acquire(40000, reservation=owner)
+        self.assertFalse(lab.pool.snapshot().used_ports)
 
-    def test_single_allocator_uses_base_when_available(self) -> None:
-        hass = FakeHass()
+    def test_single_media_allocation_reserves_from_the_shared_relay_pool(self) -> None:
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            self.assertEqual(media_ports.allocate_sip_rtp_port(hass), 40000)
-            self.assertEqual(hass.runtime.next_rtp_port, 40002)
+            reservation = lab.pool.reserve(lab.bounds, count=1)
+            self.assertEqual(reservation.ports, (40002,))
+            self.assertEqual(lab.pool.snapshot().used_ports, {40002})
+            self.assertEqual(lab.pool.snapshot().next_port, 40004)
+            reservation.release()
+            self.assertFalse(lab.pool.snapshot().used_ports)
 
     def test_single_allocator_raises_when_no_port_is_available(self) -> None:
-        hass = FakeHass()
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=False):
             with self.assertRaises(RuntimeError):
-                media_ports.allocate_sip_rtp_port(hass)
+                lab.pool.reserve(lab.bounds, count=1)
 
     def test_pair_allocator_wraps_and_reuses_released_ports(self) -> None:
-        hass = FakeHass()
-        with patch.object(media_ports, "RTP_RELAY_POOL_WIDTH", 4), patch.object(media_ports, "rtp_port_available", return_value=True):
-            self.assertEqual(media_ports.allocate_sip_rtp_port_pair(hass), (40002, 40004))
+        lab = AllocationFixture()
+        bounds = media_ports.RtpPortRange(40002, 40006)
+        with patch.object(media_ports, "rtp_port_available", return_value=True):
+            first = lab.pool.reserve(bounds)
+            self.assertEqual(first.ports, (40002, 40004))
             with self.assertRaises(RuntimeError):
-                media_ports.allocate_sip_rtp_port_pair(hass)
-            media_ports.release_sip_rtp_port_pair(hass, (40002, 40004))
-            self.assertEqual(media_ports.allocate_sip_rtp_port_pair(hass), (40002, 40004))
+                lab.pool.reserve(bounds)
+            first.release()
+            replacement = lab.pool.reserve(bounds)
+            self.assertEqual(replacement.ports, (40002, 40004))
+            replacement.release()
 
     def test_pair_allocator_skips_in_use_and_unavailable_ports(self) -> None:
-        hass = FakeHass()
+        lab = AllocationFixture()
 
         def available(port: int) -> bool:
             return int(port) not in {40002, 40004}
 
         with patch.object(media_ports, "rtp_port_available", side_effect=available):
-            self.assertEqual(media_ports.allocate_sip_rtp_port_pair(hass), (40006, 40008))
+            reservation = lab.pool.reserve(lab.bounds)
+            self.assertEqual(reservation.ports, (40006, 40008))
+            reservation.release()
 
     def test_pair_release_is_idempotent(self) -> None:
-        hass = FakeHass()
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            ports = media_ports.allocate_sip_rtp_port_pair(hass)
-            media_ports.release_sip_rtp_port_pair(hass, ports)
-            media_ports.release_sip_rtp_port_pair(hass, ports)
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set())
-
-    def test_reservation_release_and_detach_ownership(self) -> None:
-        hass = FakeHass()
-        with patch.object(media_ports, "rtp_port_available", return_value=True):
-            reservation = media_ports.RtpPortReservation.allocate(hass)
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set(reservation.ports))
+            reservation = lab.pool.reserve(lab.bounds)
             reservation.release()
             reservation.release()
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set())
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
-            detached = media_ports.RtpPortReservation.allocate(hass)
-            ports = detached.detach()
-            detached.release()
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set(ports))
-            media_ports.release_sip_rtp_port_pair(hass, ports)
+    def test_initial_inventory_release_does_not_release_promoted_leg(self):
+        lab = AllocationFixture()
+        with patch.object(media_ports, "rtp_port_available", return_value=True):
+            reservation = lab.pool.reserve(lab.bounds)
+            self.assertEqual(lab.pool.snapshot().used_ports, set(reservation.ports))
+            leg = lab.streams.acquire(reservation.ports[0], reservation=reservation)
+            reservation.release()
+            reservation.release()
+            self.assertEqual(lab.pool.snapshot().used_ports, {leg.local_port})
+            reservation.release()
+            self.assertEqual(lab.pool.snapshot().used_ports, {leg.local_port})
+            leg.discard_unstarted()
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
     def test_delayed_offer_reservation_transfers_once(self) -> None:
-        hass = FakeHass()
+        lab = AllocationFixture()
+        registry = CallRegistry(allow_dark_sessions=True)
+        session = registry.upsert("call-1", state="ringing", owner="router")
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            reservation = media_ports.reserve_delayed_offer_ports(
-                hass, hass.runtime.sip, "call-1"
+            reservation = reserve_delayed_offer_ports(
+                lab.pool, lab.bounds, registry, session.call_id
             )
-            self.assertIs(hass.call_artifacts.delayed_offer_ports, reservation)
+            self.assertIs(session.artifacts.delayed_offer_ports, reservation)
             self.assertIs(
-                media_ports.take_delayed_offer_ports(hass.runtime.sip, "call-1"),
+                take_delayed_offer_ports(registry, session.call_id),
                 reservation,
             )
-            self.assertIsNone(
-                media_ports.take_delayed_offer_ports(hass.runtime.sip, "call-1")
-            )
+            self.assertIsNone(take_delayed_offer_ports(registry, session.call_id))
             reservation.release()
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set())
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
     def test_release_media_reservation_releases_runtime_metadata(self) -> None:
-        hass = FakeHass()
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            reservation = media_ports.RtpPortReservation.allocate(hass)
+            reservation = lab.pool.reserve(lab.bounds)
             item = {"rtp_reservation": reservation}
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set(reservation.ports))
-            media_ports.release_media_reservation(item)
-            media_ports.release_media_reservation(item)
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set())
+            self.assertEqual(lab.pool.snapshot().used_ports, set(reservation.ports))
+            release_media_reservation(item)
+            release_media_reservation(item)
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
-    def test_release_media_reservation_releases_separate_video_reservation(self) -> None:
-        hass = FakeHass()
+    def test_release_media_reservation_releases_separate_video_reservation(
+        self,
+    ) -> None:
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            audio = media_ports.RtpPortReservation.allocate(hass)
-            video = media_ports.RtpPortReservation.allocate(hass)
+            audio = lab.pool.reserve(lab.bounds)
+            video = lab.pool.reserve(lab.bounds)
             item = {
                 "rtp_reservation": audio,
                 "video_rtp_reservation": video,
             }
-            media_ports.release_media_reservation(item)
-            media_ports.release_media_reservation(item)
-            self.assertEqual(
-                hass.runtime.rtp_port_pool["used"], set()
-            )
+            release_media_reservation(item)
+            release_media_reservation(item)
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
     def test_release_video_media_preserves_audio_bridge_ownership(self) -> None:
-        hass = FakeHass()
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            audio = media_ports.RtpPortReservation.allocate(hass)
-            video = media_ports.RtpPortReservation.allocate(hass)
+            audio = lab.pool.reserve(lab.bounds)
+            video = lab.pool.reserve(lab.bounds)
             rtp_socket = Mock()
             rtcp_socket = Mock()
             item = {
@@ -233,41 +549,43 @@ class MediaPortPoolTest(unittest.TestCase):
                 "video_rtcp_socket": rtcp_socket,
             }
 
-            media_ports.release_video_media_reservation(item)
-            media_ports.release_video_media_reservation(item)
+            release_video_media_reservation(item)
+            release_video_media_reservation(item)
 
             rtp_socket.close.assert_called_once_with()
             rtcp_socket.close.assert_called_once_with()
             self.assertEqual(
-                hass.runtime.rtp_port_pool["used"],
+                lab.pool.snapshot().used_ports,
                 set(audio.ports),
             )
             self.assertIn("rtp_reservation", item)
             self.assertNotIn("video_rtp_reservation", item)
-            media_ports.release_media_reservation(item)
-            self.assertEqual(
-                hass.runtime.rtp_port_pool["used"], set()
-            )
+            release_media_reservation(item)
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
-    def test_bound_video_socket_is_nonblocking_and_closed_with_reservation(self) -> None:
-        hass = FakeHass()
+    def test_bound_video_socket_is_nonblocking_and_closed_with_reservation(
+        self,
+    ) -> None:
+        lab = AllocationFixture()
         with patch.object(media_ports, "rtp_port_available", return_value=True):
-            reservation = media_ports.RtpPortReservation.allocate(hass)
-            sock = media_ports.bind_sip_rtp_socket(0)
+            reservation = lab.pool.reserve(lab.bounds)
+            sock = media_sockets.bind_sip_rtp_socket(0)
             self.assertFalse(sock.getblocking())
-            self.assertGreaterEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF), 1024 * 1024)
-            rtcp_sock = media_ports.bind_sip_rtp_socket(0)
+            self.assertGreaterEqual(
+                sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF), 1024 * 1024
+            )
+            rtcp_sock = media_sockets.bind_sip_rtp_socket(0)
             item = {
                 "rtp_reservation": reservation,
                 "video_rtp_socket": sock,
                 "video_rtcp_socket": rtcp_sock,
             }
-            media_ports.release_media_reservation(item)
+            release_media_reservation(item)
             self.assertEqual(sock.fileno(), -1)
             self.assertEqual(rtcp_sock.fileno(), -1)
             self.assertNotIn("video_rtp_socket", item)
             self.assertNotIn("video_rtcp_socket", item)
-            self.assertEqual(hass.runtime.rtp_port_pool["used"], set())
+            self.assertEqual(lab.pool.snapshot().used_ports, set())
 
     def test_bind_video_sockets_reserves_adjacent_rtp_and_rtcp_ports(self) -> None:
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -281,7 +599,7 @@ class MediaPortPoolTest(unittest.TestCase):
 
         rtp_socket = rtcp_socket = None
         try:
-            rtp_socket, rtcp_socket = media_ports.bind_sip_video_sockets(base)
+            rtp_socket, rtcp_socket = media_sockets.bind_sip_video_sockets(base)
             self.assertEqual(rtp_socket.getsockname()[1], base)
             self.assertEqual(rtcp_socket.getsockname()[1], base + 1)
             self.assertFalse(rtp_socket.getblocking())
@@ -298,12 +616,12 @@ class MediaPortPoolTest(unittest.TestCase):
         first = Mock()
         second = Mock()
         with patch.object(
-            media_ports,
+            media_sockets,
             "bind_sip_rtp_socket",
             side_effect=[first, OSError("RTCP busy")],
         ):
             with self.assertRaisesRegex(OSError, "RTCP busy"):
-                media_ports.bind_sip_video_sockets(40000)
+                media_sockets.bind_sip_video_sockets(40000)
         first.close.assert_called_once_with()
         second.close.assert_not_called()
 
@@ -312,17 +630,21 @@ class MediaPortPoolTest(unittest.TestCase):
         second = Mock(ports=(40006, 40008))
         rtp_socket = Mock()
         rtcp_socket = Mock()
-        with patch.object(
-            media_ports.RtpPortReservation,
-            "allocate",
-            side_effect=[first, second],
-        ), patch.object(
-            media_ports,
-            "bind_sip_video_sockets",
-            side_effect=[OSError("RTCP busy"), (rtp_socket, rtcp_socket)],
-        ) as bind:
-            reservation, bound_rtp, bound_rtcp = media_ports.reserve_sip_video_media(
-                FakeHass(), attempts=2
+        lab = AllocationFixture()
+        with (
+            patch.object(
+                lab.pool,
+                "reserve",
+                side_effect=[first, second],
+            ),
+            patch.object(
+                media_sockets,
+                "bind_sip_video_sockets",
+                side_effect=[OSError("RTCP busy"), (rtp_socket, rtcp_socket)],
+            ) as bind,
+        ):
+            reservation, bound_rtp, bound_rtcp = lab.pool.reserve_video(
+                lab.bounds, attempts=2
             )
 
         first.release.assert_called_once_with()
@@ -332,36 +654,35 @@ class MediaPortPoolTest(unittest.TestCase):
         self.assertIs(bound_rtcp, rtcp_socket)
         self.assertEqual([item.args[0] for item in bind.call_args_list], [40004, 40008])
 
-    def test_video_relay_reservation_retries_and_closes_partial_pair(self) -> None:
-        first = Mock(ports=(40002, 40004))
-        second = Mock(ports=(40006, 40008))
-        first_rtp = Mock()
-        first_rtcp = Mock()
-        final_sockets = tuple(Mock() for _ in range(4))
-        with patch.object(
-            media_ports.RtpPortReservation,
-            "allocate",
-            side_effect=[first, second],
-        ), patch.object(
-            media_ports,
-            "bind_sip_video_sockets",
-            side_effect=[
-                (first_rtp, first_rtcp),
-                OSError("second relay RTCP busy"),
-                final_sockets[:2],
-                final_sockets[2:],
-            ],
-        ):
-            reservation, sockets = media_ports.reserve_sip_video_relay_media(
-                FakeHass(), attempts=2
-            )
-
-        first.release.assert_called_once_with()
-        first_rtp.close.assert_called_once_with()
-        first_rtcp.close.assert_called_once_with()
-        second.release.assert_not_called()
-        self.assertIs(reservation, second)
-        self.assertEqual(sockets, final_sockets)
+    def test_failed_new_video_leg_allocation_keeps_existing_leg_pair(self):
+        lab, inventory = self._audio_reservation()
+        inventory.bind_audio_sockets(ports=(inventory.ports[0],))
+        live = lab.streams.acquire(inventory.ports[0], reservation=inventory)
+        inventory.release()
+        fds = live.rtp_socket.fileno(), live.rtcp_socket.fileno()
+        failed, retry = Mock(ports=(40002, 40004)), Mock(ports=(40006, 40008))
+        rtp_socket, rtcp_socket = Mock(), Mock()
+        try:
+            with (
+                patch.object(lab.pool, "reserve", side_effect=[failed, retry]),
+                patch.object(
+                    media_sockets,
+                    "bind_sip_video_sockets",
+                    side_effect=[OSError("new RTCP busy"), (rtp_socket, rtcp_socket)],
+                ),
+            ):
+                reservation, data, control = lab.pool.reserve_video(
+                    lab.bounds, attempts=2
+                )
+            self.assertIs(reservation, retry)
+            self.assertIs(data, rtp_socket)
+            self.assertIs(control, rtcp_socket)
+            failed.release.assert_called_once_with()
+            retry.release.assert_not_called()
+            self.assertEqual((live.rtp_socket.fileno(), live.rtcp_socket.fileno()), fds)
+            self.assertEqual(lab.pool.snapshot().used_ports, {live.local_port})
+        finally:
+            live.discard_unstarted()
 
 
 if __name__ == "__main__":

@@ -2,8 +2,9 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-LAB_ROOT=${HA_VOIP_LAB_ROOT:-/home/codex/ha-voip-lab}
-LAB_HOST=${HA_VOIP_LAB_HOST:-192.168.1.48}
+LAB_ROOT=${HA_VOIP_LAB_ROOT:-${HA_LAB_ROOT:?Set HA_VOIP_LAB_ROOT or HA_LAB_ROOT}}
+export HA_LAB_ROOT="$LAB_ROOT"
+LAB_HOST=${HA_VOIP_LAB_HOST:?HA_VOIP_LAB_HOST must select the existing lab host}
 CAPTURE_DIR=${SIP_REGRESSION_CAPTURE_DIR:-$ROOT/test_captures/lab-regression-gate}
 STORAGE_STATE=${PLAYWRIGHT_STORAGE_STATE:-$LAB_ROOT/playwright-storage.json}
 CREDENTIALS=${HA_PLAYWRIGHT_REFRESH_CREDENTIALS:-$LAB_ROOT/.credentials}
@@ -45,11 +46,12 @@ kill -0 "$SINK_PID"
 
 PLAYWRIGHT_STORAGE_STATE="$STORAGE_STATE" \
 HA_PLAYWRIGHT_REFRESH_CREDENTIALS="$CREDENTIALS" \
+LOCAL_BARESIP_CONFIG="$LAB_ROOT/baresip-source" \
 LOCAL_SIP_TARGET="sip:Casa@$LAB_HOST:15060;transport=tcp" \
 BROWSER_INBOUND_MODE=registered \
 FORWARD_SUCCESS_TARGET=video_sink \
 FORWARD_SUCCESS_CALLEE=video_sink \
-  .venv/bin/python tools/ha_softphone_matrix.py \
+  .venv/bin/python tools/browser_phone_matrix.py \
     --out "$CAPTURE_DIR/browser-matrix.json" \
     --only trunk_live_ringing_remote_hangup \
     --only refresh_during_ringing \

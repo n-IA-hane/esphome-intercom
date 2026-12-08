@@ -355,7 +355,7 @@ std::string VoipSimulator::snapshot_json_() const {
   out << "\"caller\":" << endpoint_json(this->state_.caller) << ",";
   out << "\"callee\":" << endpoint_json(this->state_.callee) << ",";
   out << "\"second\":" << endpoint_json(this->state_.second) << ",";
-  out << "\"softphone\":" << endpoint_json(this->state_.softphone) << ",";
+  out << "\"account\":" << endpoint_json(this->state_.account) << ",";
   out << "\"bridge\":{\"state\":" << q(this->state_.bridge_state)
       << ",\"left\":" << q(this->state_.bridge_left)
       << ",\"right\":" << q(this->state_.bridge_right) << "},";
@@ -437,14 +437,14 @@ void VoipSimulator::press_button_(const std::string &button) {
     this->state_.esp.state = "calling";
     this->state_.backend_browser_audio = false;
   } else if (button == "answer") {
-    if (this->state_.softphone.state == "ringing") {
+    if (this->state_.account.state == "ringing") {
       if (!this->state_.audio_tx_ready) {
-        this->state_.softphone.state = "ringing";
+        this->state_.account.state = "ringing";
         this->state_.sip_last_status = 0;
         this->state_.browser_tx_ready_latency_ms = -1;
         this->state_.ha_answer_pending = true;
       } else {
-        this->state_.softphone.state = "in_call";
+        this->state_.account.state = "in_call";
         this->state_.audio_rx_ready = true;
         this->state_.audio_owner = "voip";
         this->state_.sip_last_status = 200;
@@ -490,8 +490,8 @@ void VoipSimulator::inject_event_(const std::string &params) {
     if (codecs.find("L16") == std::string::npos && codecs.find("L24") == std::string::npos) {
       this->state_.sip_last_status = 488;
       this->state_.sip_decline_reason = "media_incompatible";
-      this->state_.softphone.state = "idle";
-      this->state_.softphone.last_reason = "media_incompatible";
+      this->state_.account.state = "idle";
+      this->state_.account.last_reason = "media_incompatible";
       this->state_.led_effect.clear();
     } else {
       this->sip_invite_(find_json_string(params, "caller"), find_json_string(params, "callee"),
@@ -503,15 +503,15 @@ void VoipSimulator::inject_event_(const std::string &params) {
     this->state_.sip_auth_reason = status == 407 ? "proxy_auth_required_unsupported" : "auth_required_unsupported";
     this->state_.caller.state = "idle";
     this->state_.caller.last_reason = this->state_.sip_auth_reason;
-    this->state_.softphone.state = "idle";
-    this->state_.softphone.last_reason = this->state_.sip_auth_reason;
+    this->state_.account.state = "idle";
+    this->state_.account.last_reason = this->state_.sip_auth_reason;
   } else if (type == "browser_audio_ready") {
     this->state_.audio_tx_ready = true;
     this->state_.audio_rx_ready = true;
     this->state_.audio_tx_frames++;
     this->state_.browser_tx_ready_latency_ms = 0;
-    if (this->state_.ha_answer_pending && this->state_.softphone.state == "ringing") {
-      this->state_.softphone.state = "in_call";
+    if (this->state_.ha_answer_pending && this->state_.account.state == "ringing") {
+      this->state_.account.state = "in_call";
       this->state_.audio_owner = "voip";
       this->state_.sip_last_status = 200;
       this->state_.ha_answer_pending = false;
@@ -523,8 +523,8 @@ void VoipSimulator::inject_event_(const std::string &params) {
     this->state_.audio_rx_ready = true;
     this->state_.audio_tx_frames++;
     this->state_.browser_tx_ready_latency_ms = delay;
-    if (this->state_.ha_answer_pending && this->state_.softphone.state == "ringing") {
-      this->state_.softphone.state = "in_call";
+    if (this->state_.ha_answer_pending && this->state_.account.state == "ringing") {
+      this->state_.account.state = "in_call";
       this->state_.audio_owner = "voip";
       this->state_.sip_last_status = 200;
       this->state_.ha_answer_pending = false;
@@ -605,23 +605,23 @@ void VoipSimulator::inject_event_(const std::string &params) {
     this->state_.afe_last_latency_us = latency_us;
     this->state_.afe_max_latency_us = std::max(this->state_.afe_max_latency_us, latency_us);
   } else if (type == "esp_bye" || type == "remote_bye") {
-    this->state_.softphone.state = "idle";
-    this->state_.softphone.last_reason = "remote_hangup";
+    this->state_.account.state = "idle";
+    this->state_.account.last_reason = "remote_hangup";
     this->state_.card_rendered_state = "idle";
   } else if (type == "remote_cancel") {
-    this->state_.softphone.state = "idle";
-    this->state_.softphone.last_reason = "cancelled";
+    this->state_.account.state = "idle";
+    this->state_.account.last_reason = "cancelled";
     this->state_.card_rendered_state = "idle";
   } else if (type == "ha_bye" || type == "ha_cancel" || type == "late_media_after_terminal") {
     this->state_.esp.state = "idle";
     this->state_.voip_state = "idle";
     this->state_.led_effect.clear();
-  } else if (type == "ha_softphone_decline") {
+  } else if (type == "browser_phone_decline") {
     const std::string reason = find_json_string(params, "reason", "declined");
     this->state_.esp.state = "idle";
     this->state_.esp.last_reason = reason;
-    this->state_.softphone.state = "idle";
-    this->state_.softphone.last_reason = reason;
+    this->state_.account.state = "idle";
+    this->state_.account.last_reason = reason;
   } else if (type == "callee_decline") {
     const std::string reason = find_json_string(params, "reason", "declined");
     this->state_.caller.state = "idle";
@@ -677,7 +677,7 @@ void VoipSimulator::ha_call_(const std::string &target, const std::string &calle
 
 void VoipSimulator::esp_call_(const std::string &source, const std::string &destination, const std::string &route) {
   if (destination == "Casa") {
-    if (this->state_.softphone.state == "ringing" || this->state_.softphone.state == "in_call") {
+    if (this->state_.account.state == "ringing" || this->state_.account.state == "in_call") {
       this->state_.second.state = "idle";
       this->state_.second.last_reason = "busy";
       this->state_.sip_last_status = 486;
@@ -685,11 +685,11 @@ void VoipSimulator::esp_call_(const std::string &source, const std::string &dest
     }
     this->state_.esp.state = "calling";
     this->state_.esp.destination = "Casa";
-    this->state_.softphone.state = "ringing";
-    this->state_.softphone.caller = source;
-    this->state_.card_mode = "ha_softphone";
+    this->state_.account.state = "ringing";
+    this->state_.account.caller = source;
+    this->state_.card_mode = "sip_account";
     this->state_.card_rendered_state = "ringing";
-    this->state_.card_source = "ha_softphone_snapshot";
+    this->state_.card_source = "account_snapshot";
     return;
   }
   if (destination == "Virtual S3" && (this->state_.esp.state == "ringing" || this->state_.esp.state == "in_call")) {
@@ -710,11 +710,11 @@ void VoipSimulator::esp_call_(const std::string &source, const std::string &dest
 
 void VoipSimulator::sip_invite_(const std::string &caller, const std::string &callee, const std::string &call_id) {
   if (callee == "Casa") {
-    this->state_.softphone.state = "ringing";
-    this->state_.softphone.caller = caller;
-    this->state_.card_mode = "ha_softphone";
+    this->state_.account.state = "ringing";
+    this->state_.account.caller = caller;
+    this->state_.card_mode = "sip_account";
     this->state_.card_rendered_state = "ringing";
-    this->state_.card_source = "ha_softphone_snapshot";
+    this->state_.card_source = "account_snapshot";
   } else {
     this->state_.voip_state = "ringing";
     this->state_.voip_caller = caller;

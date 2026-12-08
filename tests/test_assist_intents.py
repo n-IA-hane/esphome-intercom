@@ -12,7 +12,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "assist_intents.py"
+COMPONENT = ROOT / "custom_components" / "voip_stack"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/assist/assist_intents.py"
 PACKAGE = "voip_stack_assist_intents_test"
 
 
@@ -53,7 +54,7 @@ class _Intent:
 
 def _load_assist_intents(monkeypatch):
     package = types.ModuleType(PACKAGE)
-    package.__path__ = [str(MODULE.parent)]
+    package.__path__ = [str(COMPONENT)]
     monkeypatch.setitem(sys.modules, PACKAGE, package)
 
     homeassistant = types.ModuleType("homeassistant")
@@ -85,15 +86,15 @@ def _load_assist_intents(monkeypatch):
     ):
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
 
-    const = types.ModuleType(f"{PACKAGE}.const")
+    const = types.ModuleType(f"{PACKAGE}.ha.configuration.const")
     const.DOMAIN = "voip_stack"
     monkeypatch.setitem(sys.modules, const.__name__, const)
 
-    runtime = types.ModuleType(f"{PACKAGE}.runtime_data")
+    runtime = types.ModuleType(f"{PACKAGE}.ha.runtime.entry")
     runtime.registration_data = lambda hass: hass.registration
     monkeypatch.setitem(sys.modules, runtime.__name__, runtime)
 
-    name = f"{PACKAGE}.assist_intents"
+    name = f"{PACKAGE}.ha.assist.assist_intents"
     spec = importlib.util.spec_from_file_location(name, MODULE)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -165,7 +166,7 @@ def test_calling_ha_peer_uses_the_originating_esphome_action_and_context(
     async def resolve(_hass, _target):
         return module.ContactResolution(canonical="Home Assistant", source="phonebook")
 
-    runtime = types.ModuleType(f"{PACKAGE}.phonebook_runtime")
+    runtime = types.ModuleType(f"{PACKAGE}.ha.presentation.phonebook_runtime")
     runtime.available_esphome_services = lambda _hass: {"kitchen_start_call"}
     monkeypatch.setitem(sys.modules, runtime.__name__, runtime)
     monkeypatch.setattr(module, "_origin_device", find_origin)

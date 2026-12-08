@@ -1,0 +1,25 @@
+"""Translate queue membership into SIP dialog-event resources and states."""
+
+def queue_agent_resource(address):
+    queue_id, endpoint_id, control = address
+    return f"queue-agent:{queue_id}:{control}:{endpoint_id}"
+
+
+def queue_agent_snapshot(manager, address):
+    from .dialog_info import DialogState
+    queue_id, endpoint_id, control = address
+    queue = manager.resolve(queue_id) if manager is not None else None
+    if queue is None or endpoint_id not in queue.members:
+        return None
+    state = manager.agent_states[queue_id][endpoint_id]
+    active = state == "logged_out" if control == "login" else state == "paused"
+    return (DialogState(queue_agent_resource(address), "confirmed", "recipient"),) if active else ()
+
+
+def parse_queue_agent_resource(value):
+    if not str(value).startswith("queue-agent:"):
+        return None
+    parts = str(value).split(":", 3)
+    if len(parts) != 4 or parts[2] not in {"login", "pause"}:
+        return None
+    return parts[1], parts[3], parts[2]

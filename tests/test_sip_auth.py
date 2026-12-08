@@ -84,6 +84,30 @@ def test_auth_int_and_session_algorithm_hash_the_entity() -> None:
     assert params["response"] == expected
 
 
+@pytest.mark.parametrize(("method", "status"), [("REGISTER", 401), ("INVITE", 407)])
+def test_legacy_provider_challenge_is_distinct_from_the_registrars_auth_challenge(method, status):
+    uri = "sip:pbx.example.test" if method == "REGISTER" else "sip:desk@pbx.example.test"
+    challenge = 'Digest realm="pbx", nonce="test-nonce", algorithm=MD5'
+    challenge_name = "WWW-Authenticate" if status == 401 else "Proxy-Authenticate"
+    response = SimpleNamespace(
+        status_code=status, header_values=lambda key: [challenge] if key == challenge_name else []
+    )
+    name, _, value = DigestChallengeTracker().authorize(
+        response, username="alice", password="fixture-only", method=method, uri=uri
+    )
+    assert name == ("Authorization" if status == 401 else "Proxy-Authorization")
+    fields = parse_digest_challenge(value)
+    assert {"qop", "cnonce", "nc"}.isdisjoint(fields)
+    ha1 = _hash("alice:pbx:fixture-only", "md5")
+    ha2 = _hash(f"{method}:{uri}", "md5")
+    assert fields["response"] == _hash(f"{ha1}:test-nonce:{ha2}", "md5")
+    with pytest.raises(ValueError):
+        sip_auth.verify_digest_authorization(
+            authorization_header=value, username="alice", password="fixture-only", method=method,
+            uri=uri, realm="pbx", nonce="test-nonce", offered_qops=frozenset({"auth"}),
+        )
+
+
 def test_unknown_digest_algorithm_fails_explicitly() -> None:
     with pytest.raises(ValueError, match="unsupported SIP digest algorithm"):
         build_digest_authorization(

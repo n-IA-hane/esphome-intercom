@@ -1,4 +1,7 @@
 """Real HA media resolution, FFmpeg decoding and SIP/RTP announcement delivery."""
+
+from tests.terminal_test_inputs import legacy_intent_for
+
 import asyncio
 from contextlib import aclosing
 import io
@@ -15,10 +18,10 @@ from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers import config_validation as cv
 from homeassistant.setup import async_setup_component
 
-from custom_components.voip_stack.announcement_media import async_audio_stream
+from custom_components.voip_stack.ha.media.announcement_media import async_audio_stream
 from custom_components.voip_stack.core import rtp
 
-from .test_automation_originate_ha import lab as lab, dial, sequence
+from .test_automation_originate_ha import lab as lab, dial, sequence, assert_call_resources_released
 from .test_automation_call import application as application, service
 
 pytestmark = pytest.mark.ha
@@ -84,7 +87,7 @@ async def test_file_after_answer_then_bye_and_redial(lab, media_file, delayed, i
         assert bytes(received) == expected
         assert phone.bye_at - last >= .18
         assert not lab.calls.sessions
-        assert not lab.runtime.softphones
+        assert_call_resources_released(lab)
         assert all(not ep.active_call_id for ep in lab.runtime.endpoints.endpoints)
 
 
@@ -161,6 +164,8 @@ async def test_interrupted_playback_reaps_decoder_and_call(lab, media_file, tmp_
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
     context = Context()
     result = await dial(lab, context)
+    session = lab.calls.get_session(result["call_id"], generation=result["generation"])
+    assert session is not None
     task = asyncio.create_task(lab.hass.services.async_call('voip_stack', 'play_media', {
         'call_id':result['call_id'], 'expected_generation':result['generation'],
         'timeout': 1 if ending == 'timeout' else 10,
@@ -176,6 +181,7 @@ async def test_interrupted_playback_reaps_decoder_and_call(lab, media_file, tmp_
     if ending == 'cancel':
         task.cancel()
     await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),3)
+    await asyncio.wait_for(session.terminated.wait(), 3)
     await lab.hass.async_block_till_done()
     assert processes and all(p.returncode is not None for p in processes)
     assert not lab.calls.sessions
@@ -204,7 +210,7 @@ async def test_incoming_automation_uses_same_file_path(application, media_file):
                 received.extend(converted)
         assert received == media_file[1]
     finally:
-        await registry.terminate_call_wait(app.session.call_id, reason='test_done')
+        await registry.terminate_call_wait(app.session.call_id, intent=legacy_intent_for(registry.terminate_call_wait, 'test_done'))
     assert released
 
 

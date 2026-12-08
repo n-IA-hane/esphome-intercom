@@ -1,6 +1,6 @@
 {
   "name": "esp-to-ha-busy-while-in_call",
-  "description": "Second ESP calling HA while HA softphone is in_call receives Busy.",
+  "description": "Second ESP calling HA while SIP account browser client is in_call receives Busy.",
   "steps": [
     {
       "inject_event": {
@@ -20,7 +20,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "in_call"
         }
       }
@@ -38,7 +38,7 @@
           "state": "idle",
           "last_reason": "busy"
         },
-        "softphone": {
+        "account": {
           "state": "in_call"
         }
       }

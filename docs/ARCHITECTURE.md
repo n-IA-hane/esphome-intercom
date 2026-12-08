@@ -1,8 +1,8 @@
 # SIP architecture
 
-This document describes the active VoIP architecture. It intentionally does not
-describe the retired proprietary intercom protocol except by omission: SIP,
-SDP and RTP are the functional primitives.
+VoIP Stack uses SIP for signaling, SDP for media negotiation and RTP for audio
+and video. This document describes the owners of those operations and their
+integration with Home Assistant, ESPHome and browser clients.
 
 ![VoIP Stack SIP topology](images/sip-topology.png)
 
@@ -11,27 +11,38 @@ SDP and RTP are the functional primitives.
 Every ESP running `voip_stack` is a SIP user agent:
 
 - it can originate and receive SIP calls;
-- it does not register to a PBX;
-- it does not require SIP authentication;
-- it accepts compatible PCM SDP and rejects incompatible media with SIP status;
+- it can operate standalone with direct/manual peers, or use optional
+  registered accounts and lines, including an HA-managed account;
+- configured accounts support SIP Digest authentication; a standalone NoReg
+  profile does not require an account;
+- it accepts its configured PCM or Opus contract and rejects incompatible media
+  with SIP status;
 - it can run full-duplex, mic-only or speaker-only; signaling-only endpoints
   are rejected because every VoIP endpoint must expose real audio media.
 
-Inbound reachability is deliberately independent of roster membership. The
-phonebook is a dial plan, not a caller allowlist: a reachable compatible SIP
-peer can call an ESP even when it is unknown to HA and has no registration.
+The phonebook supplies dialing destinations. ESP caller admission belongs to
+the registration policy: incoming calls use a recognized configured account,
+or an explicitly enabled direct-call path. Direct calls are disabled by default.
+Ordinary automatic answering is restricted to recognized account traffic;
+paging retains its separate configured permissions. See
+[registered ESP accounts](ESP_REGISTRATION.md).
 
 Home Assistant is more than a card backend:
 
-- HA is its own SIP softphone endpoint;
-- HA is the central phonebook/dial-plan publisher;
-- HA is a SIP router/B2BUA for logical names, numbers, bridge requests and
-  transport boundaries;
-- HA supports independently configured provider/PBX trunks, registered or static;
-- HA can optionally act as a local registrar for standard SIP endpoints such as
-  Zoiper, Linphone, baresip or pjsua;
-- HA can optionally expose one native Assist pipeline as a local phonebook
-  destination.
+- a SIP account owns one identity, extension, routing policy, mailbox and group
+  memberships; registered phones and HA browser clients can share it;
+- the registrar authenticates SIP clients, while a browser document uses its
+  signed-in HA user's permissions and contributes its own receiving presence;
+- one PBX `CallSession` owns the conversation, permanent participants, media
+  resources, generation and terminal cleanup across all participating clients;
+- the common dial plan resolves names, numbers and SIP addresses, with the SIP
+  router/B2BUA and independent registered or static trunks at its boundaries;
+- native group records own ring, queue and conference membership; paging and
+  queue applications use the same account identities and call participants;
+- one entry-owned directory feeds HA views and LDAP, while standard SIP BLF,
+  presence and MWI project the corresponding phone and mailbox state;
+- Assist, Automation contacts, voicemail and other telephone applications attach
+  to the existing call through its media and control contracts.
 
 The default install needs no user dialplan. Direct ESP calls happen when the
 phonebook has complete direct SIP endpoint data. Logical names, numeric targets
@@ -45,13 +56,13 @@ ESP voip_stack
   SIP UA + SDP offer/answer + RTP PCM + local phonebook + SipPhoneState
 
 Home Assistant voip_stack
-  HA softphone + SIP UDP/TCP endpoint + router/B2BUA + RTP relay/resampler
-  + central phonebook + optional local registrar + optional trunk client
+  SIP accounts + SIP UDP/TCP endpoint + router/B2BUA + RTP relay/resampler
+  + shared browser document/media adapters + directory + registrar/trunks
   + optional native Assist pipeline media consumer
 
 Lovelace card
   ESP mirror mode: ESPHome entities and ESP buttons
-  HA softphone mode: HA softphone snapshot, commands and browser audio socket
+  sip_account mode: selected SIP account, shared document runtime and browser media
 ```
 
 Component ownership:
@@ -60,9 +71,8 @@ Component ownership:
   the public ESP call state.
 - `esp_audio_stack`, native ESPHome microphone/speaker components, `esp_aec`
   and `esp_afe` own physical audio capture/playback and processing.
-- `voip_stack` owns HA-side SIP dialogs, route decisions, trunk
-  registration, local SIP endpoint registrations, HA softphone media sessions
-  and the optional Assist call adapter.
+- the HA integration owns SIP dialogs, route decisions, trunk and client
+  registrations, browser media attachments and the optional Assist call adapter.
 - Cards never own the call FSM. They render state pushed by the owner and send
   user commands back to that owner.
 
@@ -74,14 +84,23 @@ media owner without depending on Home Assistant Device Registry APIs. It is
 reported in runtime snapshots for diagnostics and correlation, but it is not a
 second user-selectable identity and is never stored by new card configuration.
 
+The compact card uses `mode: sip_account` for a browser client of a SIP account. It does not create another account,
+perform SIP REGISTER or move media away from an already answering handset.
+
 ### HA runtime ownership model
 
 The SIP dispatcher resolves each call through one dial plan. The PBX session
 core owns its participants, media resources and termination.
 
-- `SipEndpointRuntime` owns endpoint-wide components such as listeners,
+See [conversation identity and participant ownership](CALL_IDENTITY_AND_OWNERSHIP.md)
+for the account/card contract, immutable public call IDs, consultation absorption,
+permanent media transports and atomic publication boundaries.
+The [routing and terminal cause contract](ROUTING_CONTEXT_AND_CAUSE_OWNERSHIP.md)
+describes which choices survive a transfer.
+
+- `RuntimeServices` owns endpoint-wide components such as listeners,
   registrar, trunk and conference manager.
-- `EndpointCallSession` is the authoritative owner of one logical call,
+- `CallSession` is the authoritative owner of one logical call,
   including its generation, legs, tasks, media reservations and cleanup
   barrier.
 - `CallLeg` represents one SIP, browser, ESP, trunk or Assist participant.
@@ -90,7 +109,7 @@ core owns its participants, media resources and termination.
 - `AnswerTransaction` implements prepare, final response and commit with
   rollback of ports, sockets and optional video resources.
 - `ActiveMediaCall` resolves the one generation-current browser media session
-  from `SipEndpointRuntime`. Audio and video WebSocket views
+  from `CallRegistry`. Audio and video WebSocket views
   subscribe to the same call-lifetime primitive instead of maintaining
   independent interpretations of when a call has ended.
 - audio and video renegotiation commit the complete media contract before they
@@ -105,6 +124,39 @@ core owns its participants, media resources and termination.
   The intentional `connecting -> ringing` fallback remains valid, while a late
   provisional event cannot regress an established dialog back to `calling` or
   `ringing`.
+
+### Implementation boundaries
+
+| Operation | Implementation | State and resource owner |
+| --- | --- | --- |
+| SDP interpretation | `core/sdp_document.py`, `core/sdp_parser.py` | An immutable input document retains the raw text and ordered media lines. |
+| Audio and video negotiation | `core/media/leg.py`, `core/media/negotiator.py`, `core/sdp_video.py` | One engine returns media contracts; the SIP dialog commits the selected contract. Neutral audio facts live below the engine in `core/sdp_audio_facts.py`. |
+| SDP serialization | `core/sdp_composer.py` | Offers and answers use the negotiated contracts and the existing payload order. |
+| Initial outgoing INVITE | `drivers/sip/sip_client.py`, `drivers/sip/sip_invite_exchange.py` | `SipCallClient` owns the socket, transaction and dialog. `InviteExchange` contains temporary request and next-hop data. |
+| Outgoing application attempt | `drivers/sip/outbound_dial.py` | One `OutboundDial` exposes first progress and one final `DialOutcome`. Browser origination and inbound bridges can publish immediately, then join the same result asynchronously; fork candidates use the same driver through `async_dial_outbound_leg`. Policy resolves the budget; the driver enforces its absolute deadline and cancellation. Media commit requires an already accepted destination. |
+| Forwarding | `ha/composition/routing/call_forwarder.py`, `pbx/dial/forward_plan.py`, `ha/composition/routing/forward_operation.py`, `ha/composition/routing/forward_group.py` | The existing call session owns one forward task, staged media, rollback and cleanup. |
+| Call events | `ha/presentation/call_events.py`, `ha/configuration/const.py` | Call owners publish through the native HA event bus with the existing call context. |
+| Directory delivery | `ha/composition/phonebook.py`, `ha/directory/directory_runtime.py`, `ha/device/ldap_server.py` | The coordinator refreshes the entry-owned directory and sensor projection; LDAP serves the shared contacts to clients. |
+| Saved dashboard associations | `ha/web/ha_bindings.py`, `ha/web/lovelace_adapter.py` | `HaCardBindings` owns the persistent client index. The adapter reads saved Lovelace exports, including hidden views and disconnected browsers. |
+| ESPHome account provisioning | `ha/device/esphome_provisioning.py`, `ha/device/esphome_native.py` | The provisioner checks its revision and borrows the MAC-verified native connection and action inventory. Ordinary user commands use public HA services. |
+| Browser audio | `voip-stack-engine.js`, `voip-stack-audio-session.js` | The shared document runtime owns its client audio session and socket; `BrowserAudioSession` owns the audio graph, tracks and worklets. The PBX owns the call. |
+| Browser video | `voip-stack-video.js`, `voip-stack-video-sender.js`, `voip-stack-video-receiver.js` | One parent owns the socket and common generation. Sender and receiver own camera/encoder and decoder/presentation resources respectively. |
+| Browser video on HA | `ha/web/video_ws_view.py`, `drivers/ws/video_ws_io.py`, `drivers/ws/video_rtp_keepalive.py`, `ha/web/media_ws_session.py` | The existing media session owns resources. Bounded datagram admission, partial acquisition rollback, RTP keepalives and worker shutdown have separate implementation boundaries. |
+| Queue configuration | `apps/queue/policy.py`, `apps/queue/coordinator.py`, `ha/configuration/group_config.py`, `ha/composition/queue/queue_application.py` | Configuration and runtime share one immutable policy parser; waiting, reservation, offer and conversation ownership remain distinct. |
+
+`core.sdp` is the public import entry point for SDP. Its exports refer to the
+same functions and immutable types implemented in the leaf modules. The parser,
+audio negotiator and video negotiator have no dependency on that entry point.
+Compound audio negotiation decodes one `SdpDocument` and shares it between
+consumers, preserving the different treatment of rejected media and advisory
+OPTIONS capabilities.
+
+Resource cleanup follows the same owner as acquisition. Moving a preparation
+step into a helper does not create another socket reader, call task, generation
+counter or media registry. The software checks compare the original public
+behavior, wire/media results and cleanup against the same scenarios; device
+qualification additionally checks real-time scheduling, memory and physical
+audio/display behavior.
 
 ### Committed state and read-only consumers
 
@@ -161,8 +213,8 @@ Termination is generation-guarded, idempotent and cancellation-safe. The
 session enters `terminating` synchronously, then waits for a shielded cleanup
 barrier so late dial winners, media callbacks or duplicate BYE/CANCEL observers
 cannot resurrect the call. A transport callback may claim that terminal state
-before handing off a transport adapter, but only `EndpointCallSession` starts
-and owns the cleanup barrier. `SipEndpointRuntime` records the bounded
+before handing off a transport adapter, but only `CallSession` starts
+and owns the cleanup barrier. `CallRegistry` records the bounded
 tombstone needed to absorb delayed SIP observations and never starts a second
 teardown.
 
@@ -172,7 +224,7 @@ authoritative endpoint snapshot instead of making the frontend infer a new
 Call-ID or state. Integration-specific WebSocket subscriptions remain where
 they carry live call/media presence rather than one-shot commands.
 
-`endpoint_runtime.py` assembles the canonical dispatcher from the routing and
+`ha/composition/endpoint_runtime.py` assembles the canonical dispatcher from the routing and
 session primitives. New routing policy must enter that dispatcher and must not
 create a parallel lifecycle or dial plan.
 
@@ -188,21 +240,35 @@ All call control is SIP:
 - busy/DND: `486 Busy Here`
 - declined: `603 Decline`
 - incompatible media: `488 Not Acceptable Here`
-- auth challenges unsupported by ESP: `auth_required_unsupported`
-- optional HA trunk registration: `REGISTER` with digest auth toward the
-  provider/PBX only
+- auth challenge without usable account credentials: `auth_required_unsupported`
+- optional ESP account or HA trunk registration: `REGISTER` with Digest auth
 
-ESP devices do not implement provider/PBX registration. HA trunk registration
-and HA local SIP registration are separate features that live only in
-`voip_stack`.
+ESP account registration, HA's local registrar and HA's provider/PBX trunks
+have separate owners and configuration. An ESP account may register with HA or
+another supported registrar; that does not require every ESP to register.
 
 For outbound INVITE failures, HA sends the required ACK for non-2xx final
 responses before surfacing the terminal reason. This keeps failed calls SIP
 compliant rather than relying on retry side effects.
 
-ESP endpoints do not renegotiate established media. They reject a hold or
-media-changing in-dialog re-INVITE with `488 Not Acceptable Here` without
-replacing or tearing down the original dialog.
+### In-dialog media compatibility
+
+An update is evaluated against the current dialog and media owner. Support for
+one change does not imply support for every re-INVITE or UPDATE.
+
+| Requested change | ESP Native | HA-owned dialog |
+| --- | --- | --- |
+| Audio format, packet time or direction/hold contract change | Rejected with `488`; retain the established media. | Accepted only when the live leg and required converter support the complete offer. |
+| Compatible video direction change | Supported through the existing video owner. | Supported within the current compatible video contract. |
+| Video add/remove | Supported when compatible with the compiled video capability and existing media owner. | Direct browser dialogs support compatible add/remove; a bridge addition also requires the destination's matching offer/answer and a usable relay. |
+| Established video codec/format change | Codec/PT or fixed-format changes are rejected while video remains negotiated. | An incompatible established codec contract is rejected. |
+| Video RTP endpoint change while active | Rejected. | May be accepted when the codec contract and live relay remain compatible. |
+| Video RTP endpoint change while inactive | Only the bounded inactive retarget case supported by the existing owner is accepted. | Subject to the same live contract and relay validation. |
+| Delayed offer without SDP | The in-dialog re-INVITE handler requires SDP and rejects an empty/non-SDP body with `415`. | An offerless re-INVITE receives an offer in `200 OK`; a valid answer must arrive in ACK. An offerless UPDATE is a session refresh. |
+
+Rejected updates must preserve the original dialog and usable media; a later
+BYE must still terminate it. These are implementation contracts, not a physical
+qualification of every device or peer.
 
 HA-owned dialogs accept a compatible peer-initiated re-INVITE or UPDATE. The
 new offer may change direction, RTP destination, payload type, packet duration
@@ -226,18 +292,21 @@ of bypassing an intervening proxy.
 SDP offer/answer negotiates RTP. RTP media is always UDP, even when SIP
 signaling uses TCP.
 
-ESP firmware selects PCM or Opus at compile time. FULL and P4 profiles use
+ESP firmware compiles the PCM, G.722 or profile-supported Opus codecs declared
+in its configuration. FULL and P4 profiles use
 linear PCM with network byte order on RTP; maintained ESP32-S3 VoIP-only
 profiles can use Opus. Unsupported media receives `488 Not Acceptable Here`
 or the equivalent terminal reason. See the [ESP media profile](voip_profile.md#sdp-and-rtp).
 
-HA can accept richer media on softphone/trunk legs when it has a bidirectional
+HA can accept richer media on browser client/trunk legs when it has a bidirectional
 converter for the selected codec. Optional codecs are capability-gated and are
 not advertised when the runtime cannot encode and decode them. The goal is
 best-quality-per-leg:
 
-- a browser, phone or trunk leg can negotiate Opus, G.722, G.711 or high-rate
-  PCM as its own capability permits;
+- a SIP phone or trunk leg can negotiate Opus, G.722, G.711 or high-rate PCM
+  as its own capability permits;
+- the HA browser leg uses 48 kHz, 16-bit mono PCM over WebSocket, with 10 ms
+  capture frames and 20 ms playback frames; the PBX converts for the SIP leg;
 - G.722 uses the RFC 3551 8 kHz RTP timestamp clock while decoding to 16 kHz
   mono PCM inside HA;
 - an ESP speaker leg should receive 48 kHz PCM when its speaker path supports
@@ -262,7 +331,7 @@ Inbound provider trunk calls are also two-leg calls. When SDP negotiates RTP
 early media. When the offer has no named-event payload and legacy SIP INFO is
 the available compatibility transport, HA confirms the dialog with `200 OK`
 before collecting digits. It then originates a normal call to the selected HA
-softphone or local phonebook target and bridges RTP with the same relay.
+SIP account or local phonebook target and bridges RTP with the same relay.
 
 An Assist destination is local to the HA SIP endpoint, so it does not create a
 second SIP dialog or listener. VoIP Stack decodes the negotiated incoming RTP,
@@ -270,21 +339,28 @@ feeds continuous 16 kHz mono PCM to HA's selected pipeline, and encodes streamed
 TTS chunks back into the call's negotiated RTP format. The SIP Call-ID and HA
 conversation ID remain stable across repeated listen/reply turns until hangup.
 
+The HA SIP media engine accepts plain RTP audio and compatible plain RTP video.
+An offer containing only SRTP (including DTLS-SRTP) has no usable media here.
+SIP over TLS protects signaling. The media on that SIP leg still uses RTP.
+The HA trunk's optional STUN discovery obtains socket mappings; its SIP media
+does not perform ICE connectivity checks or use TURN. Browser media travels on
+the authenticated WebSocket of the HA document.
+
 Current non-goals are SRTP, DTLS, ICE, STUN, TURN and SIP/TLS on ESP devices.
 The supported ESP trust boundary is a local LAN/VPN plus Home Assistant and
 ESPHome API security. HA SIP legs can use verified TLS and the media runtime
 uses separate RTP/RTCP sockets where the negotiated profile requires them.
 Codec-rich or encrypted signaling legs should terminate on Home Assistant,
 where the bridge can convert and route them to lightweight ESP PCM endpoints.
-Because local SIP/RTP is plaintext and inbound calls are not phonebook-gated,
-deployments needing caller admission must enforce it at a firewall, VLAN, VPN
-or SBC boundary.
+SIP admission authenticates account calls and accepts configured trunk traffic.
+The unencrypted ESP media path still requires the deployment's LAN/VPN access
+boundary.
 
 ### Telephone applications and voicemail
 
 Automation and voicemail use
 `LocalCallApplication` for answer and media setup. The existing
-`EndpointCallSession` owns their tasks, RTP reservation and termination. Changing
+`CallSession` owns their tasks, RTP reservation and termination. Changing
 from an announcement to voicemail transfers that application's control within
 the same call; it does not originate a second call to record the first one.
 
@@ -302,7 +378,7 @@ flowchart TD
     deposit --> archive[One saved WAV in HA Media]
     archive --> event[Voicemail received trigger]
     archive --> counts[Mailbox counts and SIP MWI]
-    phone[SIP phone or HA softphone] --> access[Call *97 and send DTMF]
+    phone[SIP phone or browser client] --> access[Call *97 and send DTMF]
     access --> menu[Shared voicemail menu]
     archive --> menu
     menu --> playback[Playback over the call's negotiated RTP]
@@ -311,8 +387,8 @@ flowchart TD
 
 The card reads message metadata and requests ordinary call and DTMF operations.
 It does not own the mailbox or open a separate recording player. The same
-telephone menu handles message selection and deletion for a SIP handset and an
-HA softphone. Selection numbers are frozen for each menu call so deleting a
+telephone menu handles message selection and deletion for a SIP handset and a
+browser client. Selection numbers are frozen for each menu call so deleting a
 message concurrently cannot redirect another user's selection to a different
 recording.
 
@@ -335,6 +411,7 @@ The public contract is `SipPhoneState`, including:
 - sip_transport
 - sip_status_code
 - terminal_reason
+- terminal_detail
 - selected_tx_format/selected_rx_format
 - RTP packet and byte counters
 - last_sip_event
@@ -352,16 +429,21 @@ The same state vocabulary is used on ESP and HA:
   `media_incompatible`, `transport_unreachable`,
   `auth_required_unsupported`
 
-Terminal reasons are backend-owned and may contain exact SIP/application
-reasons. The frontend must display the supplied reason rather than mapping it
-through a private parallel FSM.
+Terminal reasons are backend-owned members of `fsm.TerminalReason`.
+`TerminationIntent` commits the canonical cause once; `terminal_detail` keeps
+an operation-specific diagnostic, and SIP status/reason fields retain protocol
+evidence. Unknown diagnostic text is `protocol_error`, never an inferred
+transport failure. The existing UI state `transport_unreachable` still covers
+several failure categories; its name must not be used to infer their cause.
+The frontend displays the supplied cause and does not run a parallel FSM.
+See [terminal causes](TERMINAL_CAUSES.md) for the vocabulary and boundaries.
 
-HA runtime call ownership is centralized in `EndpointCallSession`, indexed by
-the single `SipEndpointRuntime`. Pending
-routes, pending INVITEs, pre-answered trunk legs, HA softphone media, SIP
+HA runtime call ownership is centralized in `CallSession`, indexed by
+the single `CallRegistry`. Pending
+routes, pending INVITEs, pre-answered trunk legs, browser client media, SIP
 clients, bridge clients, relays and watcher tasks are generation-bound to the
 same logical session. Service handlers, inbound SIP callbacks, WebSocket media
-and debug snapshots therefore observe one lifecycle. This avoids HA softphone
+and debug snapshots therefore observe one lifecycle. This avoids SIP account
 state being polluted by router-only bridges and makes bridge teardown propagate
 BYE and cleanup through the same call session.
 
@@ -380,32 +462,36 @@ ESP-origin routing:
 
 HA-router routing:
 
-- HA target: ring HA softphone;
+- HA target: ring SIP account;
 - Assist target: answer locally and run the configured native HA pipeline;
 - ESP target: forward/bridge to the ESP SIP endpoint;
 - registered local SIP endpoint: forward to its REGISTER Contact;
-- external/public number: trunk if registered, otherwise reject
+- external/public number: selected trunk if enabled and ready, otherwise reject
   `trunk_unavailable`;
 - disabled entry: reject;
 - unresolved explicit route hint: reject `route_not_found`.
 
-The source caller need not be registered or present in the phonebook. HA still
-applies the Request-URI dial plan, media checks, DND and busy policy. The local
-registrar authenticates account registration and supplies a current Contact;
-it is not a global INVITE allowlist.
+Before allocating a call, HA identifies a configured trunk, a current locally
+owned SIP leg or an account authenticated by SIP Digest. An account caller uses
+its authenticated identity. A registrar-only phone also needs a current
+registered Contact. HA then applies the Request-URI dial plan, media checks,
+DND and busy policy. Registration supplies reachability; the INVITE admission
+step establishes the calling account's identity.
 
-The optional SIP trunk is used only when configured and registered. It never
-registers ESP devices to the provider. ESP devices remain local SIP user agents;
-HA maps provider-side numbers or DTMF extension digits to local SIP targets.
+The optional SIP trunk is used only when enabled and ready. A registered trunk
+requires a current registration; a static trunk requires an active runtime and
+configured trusted networks. HA maps provider-side called numbers to local
+SIP targets. Trunk selection does not register ESP accounts or silently fail
+over to another provider. See [SIP trunks](SIP_TRUNK.md).
 
-Inbound trunk calls use deterministic policy:
+Inbound trunk calls use the existing DID and called-address rules, then the
+configured inbound destination. Applicable routing overrides can select a
+different target through the bounded decision window. Missing or unavailable
+destinations retain their specific rejection and fallback policies; there is
+no implicit digit collector or generated menu.
 
-- no explicit route hint: resolve the configured inbound default target;
-- explicit DTMF/SIP route hint that resolves: bridge to that target;
-- explicit DTMF/SIP route hint that does not resolve: terminate
-  `route_not_found`.
-
-DTMF is a route-hint source for provider/trunk callers only. Internal ESP
+Initial trunk routing uses DID and configured destinations. An Automation
+contact can collect DTMF input and explicitly forward its call. Internal ESP
 routing uses SIP request context and the phonebook; it does not encode ESP
 routing as DTMF.
 
@@ -429,10 +515,17 @@ User-facing contacts are data-driven. Name-only contacts route through HA,
 targets, endpoint contacts expose `address` or `sip_uri`, and local SIP
 accounts are published by the registrar.
 
-ESP phonebook storage is bounded. The runtime accepts up to 64 normalized
-contacts per ESP phonebook and replaces existing names in place. Larger rosters
-must be filtered by HA before push rather than relying on dynamic ESP heap
-growth during call handling.
+Compatible HA-managed ESP firmware uses the LDAP directory: enrollment delivers
+the managed account and directory configuration, then requests refreshes for
+the current directory generation. Native commits a successful query atomically
+while preserving manual contacts. A failed query must not erase the last usable
+snapshot. See the [phonebook contract](PHONEBOOK_PROTOCOL.md#standard-ldap-directory).
+
+LDAP is the sole dynamic ESP directory provider. Manual static contacts remain
+local additions. The HA phonebook sensor and administrator JSON export are
+projections for HA clients and diagnostics; they do not push directory rows to
+firmware. Updating HA alone does not migrate the ESP: rebuild and upload matching
+firmware and update maintained packages together.
 
 ## SIP/TCP backpressure
 
@@ -464,7 +557,13 @@ event entity and never falls back to an unrelated entity using its old name.
 
 Cards do not own call control state.
 
-- The HA softphone card mirrors the HA softphone state pushed by
+Account devices expose their state projection as `account_state` in
+`voip_stack/list_devices`. Custom clients read `voip_stack/account_state`,
+subscribe through `voip_stack/subscribe_account_state`, and receive the public
+`voip_stack.account_state` event. Account identity and the admitted browser
+client's media ownership remain separate facts.
+
+- The SIP account card mirrors the SIP account state pushed by
   `voip_stack`.
 - ESP mirror cards use ESPHome entities and controls from the selected ESP.
 - Frontend buttons issue commands such as call, answer, decline, hangup or
@@ -473,9 +572,9 @@ Cards do not own call control state.
 
 ESP mirror cards are synchronized through ESPHome entities and buttons. Contact
 left/right presses go to the ESP and the selected contact shown by the card is
-the ESP selected contact. HA softphone cards are synchronized through
-`voip_stack` snapshots and events. Browser audio belongs to the HA
-softphone leg and is attached through `/api/voip_stack/ws`.
+the ESP selected contact. SIP account cards are synchronized through
+`voip_stack` snapshots and events. Browser audio belongs to the admitted browser
+leg and is attached through `/api/voip_stack/ws`.
 
 Browser capture runs inside an AudioWorklet. The worklet uses a small reusable
 frame pool and posts fixed negotiated frames to the engine. The engine reuses a
@@ -520,7 +619,7 @@ bounded payload identity history so a previously used payload cannot silently
 become a different codec. Codec switches discard incomplete converted audio
 from the previous format and preserve the destination RTP clock.
 
-This changes HA media handling, not ESP firmware or codec preference lists.
+This changes HA media handling, not ESP firmware or trunk codec allowlists.
 
 
 ## Phone state and call pickup
@@ -589,6 +688,15 @@ one pending state update. A terminal update cannot be replaced by a later state
 change. The application owner limits retained subscriptions and publications to
 256 globally and 64 per account. Each successful PUBLISH produces a new ETag;
 independent publications for the same address remain independent records.
+
+Application follow-ups select the transport for the routed request, including
+an explicit TCP Contact or Route. Oversized UDP requests use the existing TCP
+listener's connection owner under RFC 3261 section 18.1.1, with Via rebuilt for
+TCP and the same subscription dialog, CSeq and authentication state. A UDP
+subscription does not require its larger NOTIFY requests to remain on UDP.
+A confirmed TCP flow failure can reopen the same peer once for a NOTIFY,
+retaining its transaction identity and deadline. A response timeout does not
+trigger that recovery or a UDP downgrade.
 
 Replaces waits for the source and destination dialogs' current media transitions
 before preparing the handoff. The source media lock remains held through commit or rollback;

@@ -1,89 +1,487 @@
-purge_devices:
-  name: Purge stale devices (disabled)
-  description: >-
-    Disabled because VoIP Stack does not own ESPHome devices and must never
-    remove them from Home Assistant's device registry.
+set_phone_memberships:
+  name: Set phone group membership
+  description: Select existing ring groups, queues, conference groups or paging groups for this account. Paging membership requires an
+    administrator.
   fields:
-    device_id:
-      name: Device
-      description: Optional specific VoIP ESPHome device to purge immediately.
-      required: false
+    phone:
+      name: Phone
+      required: true
       selector:
         device:
           filter:
-            - integration: esphome
-    min_unavailable_hours:
-      name: Minimum Hours Unavailable
-      description: >-
-        Only purge devices that have been unavailable for at least this many
-        hours. Default 0 = purge immediately. Use a higher value (e.g. 1) to
-        avoid wiping devices that are only briefly offline (OTA updates,
-        reboots).
-      required: false
-      default: 0
+          - integration: voip_stack
+            model: SIP account
+    field:
+      name: Group type
+      required: true
+      selector:
+        select:
+          options:
+          - label: Ring groups
+            value: ring_group
+          - label: Queues
+            value: queues
+          - label: Conference groups
+            value: conference_group
+          - label: Paging groups
+            value: paging_groups
+    value:
+      name: Groups
+      description: Choose groups of the selected type. Empty removes this account from that group type.
+      required: true
+      selector:
+        device:
+          multiple: true
+          filter:
+          - integration: voip_stack
+            model: Ring group
+          - integration: voip_stack
+            model: Call queue
+          - integration: voip_stack
+            model: Conference group
+          - integration: voip_stack
+            model: Paging group
+set_phone_queues:
+  name: Set phone queues
+  description: Choose queues for this SIP account.
+  fields:
+    phone:
+      name: Phone
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    queues:
+      name: Queues
+      description: Choose queues for this account, or clear the selection to leave all queues.
+      required: true
+      selector:
+        device:
+          multiple: true
+          filter:
+          - integration: voip_stack
+            model: Call queue
+set_queue_agent_state:
+  name: Set queue operator state
+  description: Log a configured member in or out, or pause and resume queue assignments.
+  fields:
+    queue:
+      name: Queue
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: Call queue
+    phone:
+      name: Phone
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    state:
+      name: Operator state
+      required: true
+      selector:
+        select:
+          options:
+          - label: Logged in and available
+            value: available
+          - label: Paused
+            value: paused
+          - label: Logged out
+            value: logged_out
+    reason:
+      name: Pause reason
+      description: Optional operator reason, retained until the next state change.
+      selector:
+        text: null
+get_queue_activity:
+  name: Get queue activity
+  description: Read semantic queue events from Home Assistant Recorder. Administrative access is required.
+  fields:
+    queue:
+      name: Queue
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: Call queue
+    since:
+      name: Since
+      description: ISO timestamp with timezone. Defaults to 24 hours before Until.
+      selector:
+        text: null
+    until:
+      name: Until
+      description: ISO timestamp with timezone. Defaults to the current time. Maximum window is 31 days.
+      selector:
+        text: null
+    limit:
+      name: Event limit
+      default: 100
       selector:
         number:
-          min: 0
-          max: 168
-          step: 0.5
-          unit_of_measurement: h
+          min: 1
+          max: 1000
           mode: box
-
-answer:
-  name: Answer call
-  description: Answer the ringing call on the selected phone. Omit the phone to use the preferred or sole compatible phone.
+    cursor:
+      name: Next page cursor
+      description: Use next_cursor from the previous response, keeping the same queue and window.
+      selector:
+        text: null
+get_queue_metrics:
+  name: Get queue metrics
+  description: Read admission-cohort counts, waits and operator workload from Recorder as of Until. Recorder retention
+    applies. Administrative access is required.
   fields:
-    device_id:
-      name: Phone
-      description: Optional Home Assistant or ESPHome phone device.
-      required: false
+    queue:
+      name: Queue
+      required: true
       selector:
         device:
           filter:
-            - integration: voip_stack
-            - integration: esphome
+          - integration: voip_stack
+            model: Call queue
+    since:
+      name: Since
+      description: ISO timestamp with timezone. Defaults to 24 hours before Until.
+      selector:
+        text: null
+    until:
+      name: Until
+      description: ISO timestamp with timezone. Defaults to the current time. Maximum window is 31 days.
+      selector:
+        text: null
+get_queue_state:
+  name: Get queue state
+  description: Return the queue policy, waiting callers and current member availability.
+  fields:
+    queue:
+      name: Queue
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: Call queue
+    phone:
+      name: Phone
+      description: Optional member filter.
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+configure_queue:
+  name: Configure queue
+  description: Update an existing queue. The same settings are available on its VoIP Stack device.
+  fields:
+    queue:
+      name: Queue
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: Call queue
+    settings:
+      name: Settings
+      description: Enable or disable this destination. Omitted values keep their current setting.
+      collapsed: true
+      fields:
+        enabled:
+          name: Enabled
+          selector:
+            boolean: null
+    ringing:
+      name: Ringing
+      description: Distribution, ringing limits and pauses between attempts.
+      collapsed: true
+      fields:
+        ring_timeout:
+          name: Ring time per attempt
+          description: Seconds per attempt. Zero is unlimited; YAML null inherits the PBX. The queue maximum wait
+            still applies. Omit to keep the current value.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: s
+              mode: box
+        no_agent_wait:
+          name: Wait without operators
+          selector:
+            number:
+              min: 0
+              max: 120
+              unit_of_measurement: s
+              mode: box
+        retry_delay:
+          name: Retry delay
+          selector:
+            number:
+              min: 0.1
+              max: 120
+              unit_of_measurement: s
+              mode: box
+              step: 0.1
+        wrap_up:
+          name: Pause after a conversation
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: s
+              mode: box
+        strategy:
+          name: Distribution strategy
+          selector:
+            select:
+              options:
+              - ring_all
+              - round_robin
+              - longest_idle
+              - ordered
+        auto_pause_after:
+          name: Pause after unanswered rings
+          description: 0 disables automatic pause. Use 3 for three consecutive unanswered ringing attempts. Busy,
+            offline and cancellations do not count.
+          selector:
+            number:
+              min: 0
+              max: 100
+              mode: box
+    capacity:
+      name: Capacity
+      description: Limit the number of waiting callers and their total wait.
+      collapsed: true
+      fields:
+        max_waiting:
+          name: Maximum waiting callers
+          selector:
+            number:
+              min: 1
+              max: 64
+              mode: box
+        max_wait:
+          name: Maximum wait
+          description: Zero is unlimited.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: s
+              mode: box
+    fallbacks:
+      name: Fallback destinations
+      description: Choose where callers go when the queue cannot serve them.
+      collapsed: true
+      fields:
+        fallback:
+          name: Fallback destination
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        fallback_full:
+          name: Fallback for full
+          description: Overrides the common fallback for this condition. Empty inherits the common destination.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        fallback_timeout:
+          name: Fallback for timeout
+          description: Overrides the common fallback for this condition. Empty inherits the common destination.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        fallback_no_agents:
+          name: Fallback for no agents
+          description: Overrides the common fallback for this condition. Empty inherits the common destination.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        fallback_disabled:
+          name: Fallback for disabled
+          description: Overrides the common fallback for this condition. Empty inherits the common destination.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        fallback_removed:
+          name: Fallback for removed
+          description: Overrides the common fallback for this condition. Empty inherits the common destination.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+    hold_audio:
+      name: Hold audio
+      description: Audio played while callers wait. Omit to keep the current selection.
+      collapsed: true
+      fields:
+        hold_media:
+          name: Hold audio
+          selector:
+            media:
+              accept:
+              - audio/*
+          description: Audio played while callers wait. Omit to keep the current selection.
+announce:
+  name: Announce
+  description: Deliver one TTS message or audio file to phones or paging groups. Busy phones are skipped.
+  fields:
+    targets:
+      name: Phones or paging groups
+      description: Endpoint IDs, device IDs, names or paging group IDs.
+      required: true
+      selector:
+        select:
+          options: []
+          custom_value: true
+          multiple: true
+          mode: dropdown
+    tts_entity_id:
+      name: TTS provider
+      selector:
+        entity:
+          domain: tts
+    message:
+      name: Message
+      selector:
+        text:
+          multiline: true
+    media:
+      name: Audio file
+      description: Use instead of a TTS provider and message.
+      selector:
+        media:
+          accept:
+          - audio/*
+    speech:
+      name: Speech options
+      description: Optional language and settings supported by the selected TTS provider.
+      collapsed: true
+      fields:
+        language:
+          name: Language
+          selector:
+            text: null
+        options:
+          name: TTS options
+          selector:
+            object: null
+    timing:
+      name: Time limits
+      description: Optional ringing and completion limits for this action.
+      collapsed: true
+      fields:
+        answer_timeout:
+          name: Answer window
+          description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
+            zero is unlimited. Existing queue wait limits still apply.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              step: 0.1
+              unit_of_measurement: s
+              mode: box
+        timeout:
+          name: Total time limit
+          default: 120
+          selector:
+            number:
+              min: 1
+              max: 600
+              unit_of_measurement: s
+              mode: box
+        wait:
+          name: Wait until finished
+          default: true
+          selector:
+            boolean: null
+stop_announcement:
+  name: Stop announcement
+  description: Stop only the identified announcement and release its recipient calls.
+  fields:
+    announcement_id:
+      name: Announcement ID
+      required: true
+      selector:
+        text: null
+answer:
+  name: Answer call
+  description: Answer the ringing call on the selected phone. Omit the phone to use the preferred or sole compatible
+    phone.
+  fields:
     send_video:
       name: Send video
       description: Send the browser camera when video is enabled for this phone.
       required: false
       default: false
       selector:
-        boolean:
-    advanced:
-      name: Advanced options
-      description: Select a specific concurrent call.
+        boolean: null
+    options:
+      name: Options
+      description: Optional settings for this action.
       collapsed: true
       fields:
-        call_id:
-          name: Call ID
-          description: Select a specific call when more than one call is ringing.
+        accept_video:
+          name: Accept video
+          description: Accept offered video on a browser phone. Turn off to answer with audio only, independently
+            of the local camera preference.
+          required: false
+          default: true
+          selector:
+            boolean: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
           required: false
           selector:
-            text:
-
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+        call_id:
+          name: Call ID
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+          required: false
+          selector:
+            text: null
 decline:
   name: Decline call
-  description: Decline the ringing call on the selected phone. Omit the phone to use the preferred or sole compatible phone.
+  description: Decline the ringing call on the selected phone. Omit the phone to use the preferred or sole compatible
+    phone.
   fields:
-    device_id:
-      name: Phone
-      description: Optional Home Assistant or ESPHome phone device.
-      required: false
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
-            - integration: esphome
-    advanced:
-      name: Advanced options
-      description: Select a specific call or customize its SIP rejection.
+    options:
+      name: Options
+      description: Optional settings for this action.
       collapsed: true
       fields:
-        call_id:
-          name: Call ID
-          required: false
-          selector:
-            text:
         status:
           name: SIP status
           required: false
@@ -99,21 +497,51 @@ decline:
           required: false
           default: Decline
           selector:
-            text:
+            text: null
         decline_reason:
           name: Automation reason
           required: false
           default: declined
           selector:
-            text:
-
+            text: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          required: false
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+        line_id:
+          name: Physical phone line
+          description: Optional configured line slot when selecting a managed physical SIP phone.
+          selector:
+            text: null
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+        media_client_id:
+          name: Browser document
+          description: Browser document identity. When supplied, decline only this document's pending offer.
+          required: false
+          selector:
+            text: null
 call:
   name: Call
-  description: >-
-    Call a destination from a phone, or originate a backend audio call from an
-    Automation contact. With an Automation source, this action waits for the
-    destination to answer. Subsequent actions use this execution's call automatically.
-    A response variable is optional for advanced explicit selection. No browser is needed.
+  description: Call a destination from a phone, or originate a backend audio call from an Automation contact. With
+    an Automation source, this action waits for the destination to answer. Subsequent actions use this execution's
+    call automatically. A response variable is optional for advanced explicit selection. No browser is needed.
   fields:
     device_id:
       name: Calling phone
@@ -122,35 +550,32 @@ call:
       selector:
         device:
           filter:
-            - integration: voip_stack
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     source_automation:
       name: Calling Automation contact
-      description: >-
-        Name or extension of an enabled Automation contact, such as Wakeup-Caller.
-        Use instead of Calling phone for a backend audio call. Requires
-        administrator or automation access; no response variable is needed.
+      description: Name or extension of an enabled Automation contact, such as Wakeup-Caller. Use instead of Calling
+        phone for a backend audio call. Requires administrator or automation access; no response variable is needed.
       selector:
-        text:
+        text: null
     trunk_id:
       name: Outgoing SIP trunk
-      description: Optional line for a Home Assistant phone or backend announcement. Omit to use the phone preference or default trunk. No automatic fallback to another line.
+      description: Optional line for a Home Assistant phone or backend announcement. Omit to use the phone preference
+        or default trunk. No automatic fallback to another line.
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: SIP trunk
+          - integration: voip_stack
+            model: SIP trunk
     answer_timeout:
       name: Wait for answer
-      description: >-
-        Maximum seconds to wait for the called party to answer an Automation-originated
-        call. Ringing and early media do not count as an answer. Failure stops the
-        action and releases the call.
-      default: 30
+      description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
+        zero is unlimited. Existing queue wait limits still apply.
       selector:
         number:
-          min: 1
-          max: 120
+          min: 0
+          max: 3600
+          step: 0.1
           unit_of_measurement: s
           mode: box
     destination:
@@ -158,17 +583,27 @@ call:
       description: Phonebook name, extension, group, number or SIP address.
       required: true
       selector:
-        text:
+        select:
+          options: []
+          custom_value: true
+          mode: dropdown
     send_video:
       name: Send video
       description: Offer the browser camera when video is enabled for this phone.
       required: false
       default: false
       selector:
-        boolean:
-    advanced:
-      name: Advanced options
-      description: Explicit routing controls.
+        boolean: null
+    receive_video:
+      name: Receive video
+      description: Allow receiving video independently of the local camera.
+      required: false
+      default: false
+      selector:
+        boolean: null
+    options:
+      name: Options
+      description: Optional settings for this action.
       collapsed: true
       fields:
         ha_bridge:
@@ -176,26 +611,36 @@ call:
           required: false
           default: false
           selector:
-            boolean:
-
+            boolean: null
 forward:
   name: Forward call
-  description: Forward the current ringing or active call to another destination.
+  description: Forward the current ringing or active call to a selected destination or the extension collected by
+    Wait for keypad input in this automation.
   fields:
-    device_id:
-      name: Phone
-      description: Optional Home Assistant phone that owns the call.
-      required: false
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
     destination:
       name: Destination
-      description: Phonebook name, extension, group, number or SIP address.
-      required: true
+      description: Phonebook name, extension, group, number or SIP address. Leave empty when using collected keypad
+        input.
+      required: false
       selector:
-        text:
+        select:
+          options: []
+          custom_value: true
+          mode: dropdown
+    use_collected_digits:
+      name: Use collected keypad input
+      description: Forward to the complete input from the last Wait for keypad input action on this call. Leave
+        Destination empty. A pause or end key can finish collection; no template or response variable is needed.
+        Only local destinations are allowed unless Allow external numbers is enabled.
+      selector:
+        boolean: {}
+    allow_external_numbers:
+      name: Allow external numbers
+      description: Allow callers to dial external numbers and provider service codes through an outgoing trunk when
+        using collected keypad input. Leave off for extension menus. Existing phone permissions still apply.
+      default: false
+      selector:
+        boolean: {}
     on_failure:
       name: On failure
       description: Resume the original HA ringing call, terminate it, or return busy if the new destination fails.
@@ -204,40 +649,61 @@ forward:
       selector:
         select:
           options:
-            - resume
-            - terminate
-            - busy
+          - resume
+          - terminate
+          - busy
     trunk_id:
       name: Outgoing SIP trunk
-      description: Optional line for an external forwarding destination. Omit to retain the call's trunk choice or phone preference.
+      description: Optional line for an external forwarding destination. Omit to retain the call's trunk choice
+        or phone preference.
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: SIP trunk
-    advanced:
-      name: Advanced options
-      description: Select a specific concurrent call or reject stale automation decisions.
+          - integration: voip_stack
+            model: SIP trunk
+    options:
+      name: Options
+      description: Optional settings for this action.
       collapsed: true
       fields:
+        ringing_timeout:
+          name: Default ringing time
+          description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
+            zero is unlimited. Existing queue wait limits still apply.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              step: 0.1
+              unit_of_measurement: s
+              mode: box
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          required: false
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
         call_id:
           name: Call ID
           required: false
           selector:
-            text:
-        expected_generation:
-          name: Call generation
-          description: Supplied automatically by native VoIP triggers. Only enter it for legacy explicit-call automations.
-          selector:
-            number:
-              min: 0
-              max: 2147483647
-              mode: box
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
         expected_state:
           name: Expected state
           required: false
           selector:
-            text:
+            text: null
         expected_sequence:
           name: Expected sequence
           required: false
@@ -247,7 +713,6 @@ forward:
               min: 0
               step: 1
               mode: box
-
 transfer:
   name: Transfer call
   description: Transfer an established SIP call. A native VoIP trigger selects the call automatically.
@@ -256,46 +721,53 @@ transfer:
       name: Destination
       description: Phonebook name, extension or SIP address for the transfer.
       selector:
-        text:
-    advanced:
-      name: Advanced options
+        select:
+          options: []
+          custom_value: true
+          mode: dropdown
+    options:
+      name: Options
+      description: Optional settings for this action.
       collapsed: true
       fields:
-        device_id:
-          name: Phone
-          description: Optional local phone selector for an explicit call.
-          selector:
-            device:
-              filter:
-                - integration: voip_stack
-        call_id:
-          name: Call ID
-          description: Only needed without a native VoIP call trigger.
-          selector:
-            text:
         replaces_call_id:
           name: Consultation call ID
           description: Use the established consultation call for an attended transfer.
           selector:
-            text:
-
+            text: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+        call_id:
+          name: Call ID
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+          selector:
+            text: null
 set_deadline:
-  name: "Advanced: Set call deadline"
-  description: Arm an explicit calling or ringing deadline. Expiry emits an automation event but never changes routing by itself.
+  name: 'Advanced: Set call deadline'
+  description: Arm an explicit calling or ringing deadline. Expiry emits an automation event but never changes routing
+    by itself.
   fields:
-    call_id:
-      name: Call ID
-      required: true
-      selector:
-        text:
     phase:
       name: Phase
       required: true
       selector:
         select:
           options:
-            - calling
-            - ringing
+          - calling
+          - ringing
     timeout:
       name: Timeout
       description: Seconds before the timeout-requested event is emitted if the call has not changed state.
@@ -307,43 +779,52 @@ set_deadline:
           step: 0.1
           unit_of_measurement: s
           mode: box
-    expected_state:
-      name: Expected state
-      description: Optional stale-automation guard copied from the call event.
-      required: false
-      selector:
-        text:
-    expected_sequence:
-      name: Expected sequence
-      description: Optional stale-automation guard copied from the call event.
-      required: false
-      default: 0
-      selector:
-        number:
-          min: 0
-          step: 1
-          mode: box
-
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+        expected_state:
+          name: Expected state
+          description: Optional stale-automation guard copied from the call event.
+          selector:
+            text: null
+        expected_sequence:
+          name: Expected sequence
+          description: Optional stale-automation guard copied from the call event.
+          default: 0
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
 cancel_deadline:
-  name: "Advanced: Cancel call deadline"
+  name: 'Advanced: Cancel call deadline'
   description: Cancel a previously armed deadline without changing the call.
   fields:
-    call_id:
-      name: Call ID
-      required: true
-      selector:
-        text:
-
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
 route:
-  name: "Advanced: Apply route decision"
+  name: 'Advanced: Apply route decision'
   description: Apply an automation dial-plan decision to a pending inbound SIP route.
   fields:
-    call_id:
-      name: Call ID
-      description: Pending SIP Call-ID from the route_requested Event Entity occurrence.
-      required: true
-      selector:
-        text:
     action:
       name: Action
       required: false
@@ -351,19 +832,30 @@ route:
       selector:
         select:
           options:
-            - answer_ha
-            - decline
-            - busy
-            - forward
-            - bridge
-            - default
-            - cancel
+          - answer_ha
+          - decline
+          - busy
+          - forward
+          - bridge
+          - default
+          - cancel
     destination:
       name: Destination
       description: Contact ID/name, number, user@host, or sip:user@host URI for forward/bridge.
       required: false
       selector:
-        text:
+        select:
+          options: []
+          custom_value: true
+          mode: dropdown
+    trunk_id:
+      name: Outgoing SIP trunk
+      description: Optional configured outgoing line for this destination.
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP trunk
     status:
       name: SIP Status
       description: Optional final SIP status for decline/cancel decisions.
@@ -380,14 +872,36 @@ route:
       description: SIP reason phrase.
       required: false
       selector:
-        text:
+        text: null
     decline_reason:
       name: Decline reason
-      description: Application terminal reason propagated in SIP Reason and X-Voip-Stack-Decline-Reason headers.
+      description: Reason sent with the standard SIP rejection.
       required: false
       selector:
-        text:
-
+        text: null
+    ringing_timeout:
+      name: Default ringing time
+      description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
+        zero is unlimited. Existing queue wait limits still apply.
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 0.1
+          unit_of_measurement: s
+          mode: box
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+          selector:
+            text: null
 select_inbound_destination:
   name: Select inbound call destination
   description: Send a new inbound call to a phone, group, extension or Assist. Normally only Destination is needed.
@@ -397,22 +911,52 @@ select_inbound_destination:
       description: Phonebook name, group, extension, registered phone, Assist extension, SIP URI or routable number.
       required: true
       selector:
-        text:
-    advanced:
-      name: Advanced options
-      description: Select one of several simultaneous route requests or reject stale decisions.
+        select:
+          options: []
+          custom_value: true
+          mode: dropdown
+    options:
+      name: Options
+      description: Optional settings for this action.
+      collapsed: true
+      fields:
+        ringing_timeout:
+          name: Default ringing time
+          description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
+            zero is unlimited. Existing queue wait limits still apply.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              step: 0.1
+              unit_of_measurement: s
+              mode: box
+        trunk_id:
+          name: Outgoing SIP trunk
+          description: Optional configured outgoing line for this destination.
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP trunk
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
         call_id:
           name: Call ID
           required: false
           selector:
-            text:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
         expected_state:
           name: Expected state
           required: false
           selector:
-            text:
+            text: null
         expected_sequence:
           name: Expected sequence
           required: false
@@ -422,39 +966,37 @@ select_inbound_destination:
               min: 0
               step: 1
               mode: box
-
 hangup:
   name: Hang up
   description: End the call on the selected phone. Omit the phone to use the preferred or sole compatible phone.
   fields:
-    device_id:
-      name: Phone
-      description: Optional Home Assistant or ESPHome phone device.
-      required: false
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
-            - integration: esphome
-    advanced:
-      name: Advanced options
-      description: Select a specific concurrent call.
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          required: false
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+        line_id:
+          name: Physical phone line
+          description: Optional configured line slot when selecting a managed physical SIP phone.
+          selector:
+            text: null
         call_id:
           name: Call ID
           required: false
           selector:
-            text:
-        expected_generation:
-          name: Call generation
-          description: Optional advanced selection paired with call_id. A single outgoing Automation call is selected automatically.
-          selector:
-            number:
-              min: 0
-              max: 2147483647
-              mode: box
-
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
 add_contact:
   name: Add Phonebook Contact
   description: Add or replace one manual contact in the central JSON phonebook.
@@ -465,173 +1007,208 @@ add_contact:
       selector:
         select:
           options:
-            - contact
-            - automation
-    fallback_destination:
-      name: Automation fallback
-      description: Optional destination when no automation handles the call before its timeout.
-      selector:
-        text:
-    timeout:
-      name: Automation inactivity timeout
-      default: 30
-      selector:
-        number:
-          min: 1
-          max: 300
-          unit_of_measurement: s
-          mode: box
+          - contact
+          - automation
     name:
       name: Name
       description: Contact name. If ID is omitted, this is also used as the contact ID.
       required: true
       selector:
-        text:
-    id:
-      name: Optional ID
-      description: Optional stable ID. Defaults to Name.
-      required: false
-      selector:
-        text:
-    address:
-      name: Optional Address
-      description: Optional IP or host for a direct local SIP endpoint. Use with SIP Port and Transport when the contact is directly reachable.
-      required: false
-      selector:
-        text:
-    sip_uri:
-      name: Optional SIP URI
-      description: Optional complete SIP URI, for example sip:kitchen@192.168.1.50:5060;transport=udp. When omitted, HA resolves the contact by name, extension, registration or trunk number.
-      required: false
-      selector:
-        text:
-    sip_profile:
-      name: SIP compatibility profile
-      description: Auto keeps peer detection. Select Dahua for a static Dahua door station, without inventing a registration or User-Agent.
-      selector:
-        select:
-          options:
-            - label: Auto
-              value: auto
-            - label: Dahua
-              value: dahua
-    dahua_audio:
-      name: Dahua audio compatibility
-      description: Requires the Dahua profile for an explicit audio choice. PCM adds proprietary PCM/16000 to the offer. Symmetric also transmits with a validated received codec when negotiated for TX. Auto retains User-Agent detection.
-      selector:
-        select:
-          options:
-            - label: Auto by User-Agent
-              value: auto
-            - label: Standard SIP codecs
-              value: standard
-            - label: Standard + Dahua PCM
-              value: pcm
-            - label: Dahua PCM, match received codec
-              value: symmetric
+        text: null
     extension:
       name: Optional Extension
-      description: Optional local/internal dial-plan alias such as 101. Inbound DTMF and internal callers resolve this field before external numbers.
+      description: Optional local/internal dial-plan alias such as 101. Inbound DTMF and internal callers resolve
+        this field before external numbers.
       required: false
       selector:
-        text:
+        text: null
     number:
       name: Optional Number
       description: Optional external/public number used for trunk calls.
       required: false
       selector:
-        text:
-    ha_bridge:
-      name: Optional Bridge Via HA
-      description: Force HA routing even when the contact has a direct SIP endpoint.
-      required: false
-      default: false
-      selector:
-        boolean:
-    transport:
-      name: Optional SIP Transport
-      description: Optional signaling transport for a direct SIP endpoint. RTP remains UDP.
-      required: false
-      selector:
-        select:
-          options:
-            - tcp
-            - tls
-            - udp
-    port:
-      name: Optional SIP Port
-      description: Optional SIP signaling port for address-based contacts. Defaults to 5060.
-      required: false
-      selector:
-        number:
-          min: 1
-          max: 65535
-          step: 1
-          mode: box
-    rtp_port:
-      name: Optional RTP Port
-      description: Optional RTP media port for direct local SIP endpoints. Defaults to 40000 when omitted.
-      required: false
-      selector:
-        number:
-          min: 1
-          max: 65535
-          step: 1
-          mode: box
-    tx_rate:
-      name: Optional TX Rate
-      description: Optional manual TX sample-rate metadata. Use auto when omitted.
-      required: false
-      selector:
-        text:
-    rx_rate:
-      name: Optional RX Rate
-      description: Optional manual RX sample-rate metadata. Use auto when omitted.
-      required: false
-      selector:
-        text:
-    tx_formats:
-      name: Optional TX Formats
-      description: Optional TX RTP PCM format tokens, for example 16000:s16le:1:20.
-      required: false
-      selector:
-        text:
-    rx_formats:
-      name: Optional RX Formats
-      description: Optional RX RTP PCM format tokens, for example 48000:s16le:1:10.
-      required: false
-      selector:
-        text:
-    max_payload_bytes:
-      name: Optional Max RTP Payload Bytes
-      description: Optional RTP PCM payload limit. Default is 1200 when omitted.
-      required: false
-      selector:
-        number:
-          min: 256
-          max: 1400
-          step: 1
-          mode: box
-    conference_group:
-      name: Optional Conference Group
-      description: Adds this contact as a member of one or more VoIP conference groups. Use a comma-separated list for multiple groups.
-      required: false
-      selector:
-        text:
-    conference_ring:
-      name: Ring On Conference Start
-      description: Rings this contact when another participant starts its conference group. The contact can still join manually when this is off.
-      required: false
-      default: false
-      selector:
-        boolean:
-    ring_group:
-      name: Optional Ring Group
-      description: Adds this contact as a member of one or more VoIP ring groups. Use a comma-separated list for multiple groups.
-      required: false
-      selector:
-        text:
-
+        text: null
+    automation:
+      name: Automation
+      description: Fallback and waiting limit for an Automation contact.
+      collapsed: true
+      fields:
+        fallback_destination:
+          name: Automation fallback
+          description: Optional destination when no automation handles the call before its timeout.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        timeout:
+          name: Automation inactivity timeout
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 300
+              unit_of_measurement: s
+              mode: box
+    connection:
+      name: Connection
+      description: Direct SIP address and connection settings. Leave empty for normal directory routing.
+      collapsed: true
+      fields:
+        id:
+          name: Optional ID
+          description: Optional stable ID. Defaults to Name.
+          required: false
+          selector:
+            text: null
+        address:
+          name: Optional Address
+          description: Optional IP or host for a direct local SIP endpoint. Use with SIP Port and Transport when
+            the contact is directly reachable.
+          required: false
+          selector:
+            text: null
+        sip_uri:
+          name: Optional SIP URI
+          description: Optional complete SIP URI, for example sip:kitchen@192.168.1.50:5060;transport=udp. When
+            omitted, HA resolves the contact by name, extension, registration or trunk number.
+          required: false
+          selector:
+            text: null
+        ha_bridge:
+          name: Optional Bridge Via HA
+          description: Force HA routing even when the contact has a direct SIP endpoint.
+          required: false
+          default: false
+          selector:
+            boolean: null
+        transport:
+          name: Optional SIP Transport
+          description: Optional signaling transport for a direct SIP endpoint. RTP remains UDP.
+          required: false
+          selector:
+            select:
+              options:
+              - tcp
+              - tls
+              - udp
+        port:
+          name: Optional SIP Port
+          description: Optional SIP signaling port for address-based contacts. Defaults to 5060.
+          required: false
+          selector:
+            number:
+              min: 1
+              max: 65535
+              step: 1
+              mode: box
+    compatibility:
+      name: Compatibility
+      description: Keep automatic detection unless this phone requires a specific SIP or Dahua audio profile.
+      collapsed: true
+      fields:
+        sip_profile:
+          name: SIP compatibility profile
+          description: Auto keeps peer detection. Select Dahua for a static Dahua door station, without inventing
+            a registration or User-Agent.
+          selector:
+            select:
+              options:
+              - label: Auto
+                value: auto
+              - label: Dahua
+                value: dahua
+        dahua_audio:
+          name: Dahua audio compatibility
+          description: Requires the Dahua profile for an explicit audio choice. PCM adds proprietary PCM/16000 to
+            the offer. Symmetric also transmits with a validated received codec when negotiated for TX. Auto retains
+            User-Agent detection.
+          selector:
+            select:
+              options:
+              - label: Auto by User-Agent
+                value: auto
+              - label: Standard SIP codecs
+                value: standard
+              - label: Standard + Dahua PCM
+                value: pcm
+              - label: Dahua PCM, match received codec
+                value: symmetric
+    membership:
+      name: Group membership
+      description: Choose existing groups and whether this destination rings when a conference starts.
+      collapsed: true
+      fields:
+        conference_group:
+          name: Optional Conference Group
+          description: Adds this contact as a member of one or more VoIP conference groups. Use a comma-separated
+            list for multiple groups.
+          required: false
+          selector:
+            text: null
+        conference_ring:
+          name: Ring On Conference Start
+          description: Rings this contact when another participant starts its conference group. The contact can
+            still join manually when this is off.
+          required: false
+          default: false
+          selector:
+            boolean: null
+        ring_group:
+          name: Ring groups
+          description: Add this destination to existing ring groups. The group editor keeps the ordered member list.
+          required: false
+          selector:
+            text: null
+    media:
+      name: Media
+      description: Manual audio formats and packet limits. Leave empty to negotiate automatically.
+      collapsed: true
+      fields:
+        rtp_port:
+          name: Optional RTP Port
+          description: Optional RTP media port for direct local SIP endpoints. Defaults to 40000 when omitted.
+          required: false
+          selector:
+            number:
+              min: 1
+              max: 65535
+              step: 1
+              mode: box
+        tx_rate:
+          name: Optional TX Rate
+          description: Optional manual TX sample-rate metadata. Use auto when omitted.
+          required: false
+          selector:
+            text: null
+        rx_rate:
+          name: Optional RX Rate
+          description: Optional manual RX sample-rate metadata. Use auto when omitted.
+          required: false
+          selector:
+            text: null
+        tx_formats:
+          name: Optional TX Formats
+          description: Optional TX RTP PCM format tokens, for example 16000:s16le:1:20.
+          required: false
+          selector:
+            text: null
+        rx_formats:
+          name: Optional RX Formats
+          description: Optional RX RTP PCM format tokens, for example 48000:s16le:1:10.
+          required: false
+          selector:
+            text: null
+        max_payload_bytes:
+          name: Optional Max RTP Payload Bytes
+          description: Optional RTP PCM payload limit. Default is 1200 when omitted.
+          required: false
+          selector:
+            number:
+              min: 256
+              max: 1400
+              step: 1
+              mode: box
 remove_contact:
   name: Remove Phonebook Contact
   description: Remove one manual contact from the central JSON phonebook by name.
@@ -640,11 +1217,11 @@ remove_contact:
       name: Name
       required: true
       selector:
-        text:
-
+        text: null
 set_contacts:
   name: Set Phonebook Contacts
-  description: Replace manual contacts with a JSON roster document.
+  description: Replace manual contacts through the administrator JSON import. Explicit ring_group fields update
+    the same native groups.
   fields:
     roster_json:
       name: Roster JSON
@@ -652,31 +1229,22 @@ set_contacts:
       selector:
         text:
           multiline: true
-
 clear_contacts:
   name: Clear Phonebook Contacts
   description: Clear manual contacts from the central JSON phonebook.
-
 export_phonebook:
   name: Export Phonebook
   description: Return the current central JSON phonebook privately to the administrator.
-
 push_phonebook:
-  name: Push Phonebook
-  description: >-
-    Push the current central JSON phonebook to all online ESP endpoints. The
-    normal path is automatic: phonebook changes trigger a push, and HA refreshes
-    again when an ESPHome *_set_roster_json service registers after reboot.
-    Use this for diagnostics or manual recovery.
-
+  name: Refresh phone directory
+  description: Refresh the shared Home Assistant phone directory and request an LDAP refresh on configured physical
+    phones.
 set_external_call_access:
   name: Set external call access
-  description: >-
-    Allow or block new calls through the external trunk for a phone. Applies
-    to calls routed by Home Assistant, including forwarding and transfers.
-    All phones are allowed by default. The setting survives restarts and
-    renaming. Existing calls and incoming or internal calls remain available.
-    Requires an administrator or an automation.
+  description: Allow or block new calls through the external trunk for a phone. Applies to calls routed by Home
+    Assistant, including forwarding and transfers. All phones are allowed by default. The setting survives restarts
+    and renaming. Existing calls and incoming or internal calls remain available. Requires an administrator or an
+    automation.
   fields:
     device_id:
       name: Phone
@@ -685,15 +1253,14 @@ set_external_call_access:
       selector:
         device:
           filter:
-            - integration: voip_stack
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     allowed:
       name: Allow external calls
       description: Turn off to block new external trunk calls from this phone. Turn on to restore access.
       required: true
       selector:
-        boolean:
-
+        boolean: null
 set_dnd:
   name: Set do not disturb
   description: Enable or disable do not disturb on a Home Assistant phone.
@@ -705,13 +1272,13 @@ set_dnd:
       selector:
         device:
           filter:
-            - integration: voip_stack
+          - integration: voip_stack
+            model: SIP account
     dnd:
       name: Do not disturb
       required: true
       selector:
-        boolean:
-
+        boolean: null
 set_auto_answer:
   name: Set auto answer
   description: Enable or disable automatic answering on a Home Assistant phone.
@@ -723,16 +1290,17 @@ set_auto_answer:
       selector:
         device:
           filter:
-            - integration: voip_stack
+          - integration: voip_stack
+            model: SIP account
     auto_answer:
       name: Auto answer
       required: true
       selector:
-        boolean:
-
+        boolean: null
 set_send_video:
   name: Set send video
-  description: Enable or disable camera transmission by default on a Home Assistant phone.
+  description: Start or stop the camera of the HA card or popup that owns an active call. Fails without an active
+    call owner and does not save an account default. Physical phones use their own camera control.
   fields:
     device_id:
       name: Phone
@@ -741,19 +1309,36 @@ set_send_video:
       selector:
         device:
           filter:
-            - integration: voip_stack
+          - integration: voip_stack
+            model: SIP account
     send_video:
       name: Send video
       required: true
       selector:
-        boolean:
-
+        boolean: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+        media_client_id:
+          name: Browser document
+          description: Select the HA card or popup that owns the active call. Requires that call's ID.
+          required: false
+          selector:
+            text: null
 set_phone_settings:
   name: Configure phone routing
-  description: >-
-    Set persistent defaults for future calls to a browser, SIP or ESPHome phone.
-    Omitted fields stay unchanged; an empty destination disables that rule.
-    Explicit call-routing automation commands take precedence.
+  description: Set persistent defaults for future calls to a browser, SIP or ESPHome phone. Omitted fields stay
+    unchanged; an empty destination disables that rule. Explicit call-routing automation commands take precedence.
   fields:
     device_id:
       name: Phone
@@ -761,63 +1346,79 @@ set_phone_settings:
       selector:
         device:
           filter:
-            - integration: voip_stack
-            - integration: esphome
-    forward_to:
-      name: Always forward to
-      description: Phonebook name, extension or SIP address. Leave empty to disable forwarding.
-      selector:
-        text:
+          - integration: voip_stack
+            model: SIP account
     outbound_trunk:
       name: Preferred outgoing SIP trunk
-      description: Select the line used for this phone's external calls. An explicit choice in the call action takes precedence. An empty value clears the preference.
+      description: Select the line used for this phone's external calls. An explicit choice in the call action takes
+        precedence. An empty value clears the preference.
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: SIP trunk
-    busy_to:
-      name: When busy or Do not disturb
-      description: Destination to try when this phone is busy or has Do not disturb enabled.
-      selector:
-        text:
-    unavailable_to:
-      name: When unavailable
-      description: Destination to try when this phone is offline. No rule is added unless configured.
-      selector:
-        text:
-    ringing_timeout:
-      name: Ringing timeout
-      description: Seconds before the no-answer action. Zero disables the limit. Omit to keep the current setting.
-      selector:
-        number:
-          min: 0
-          max: 3600
-          mode: box
-          unit_of_measurement: s
-    no_answer_action:
-      name: When nobody answers
-      description: Required when enabling a new ringing timeout. Choose hangup, forwarding or an enabled voicemail mailbox.
-      selector:
-        select:
-          options:
-            - hangup
-            - forward
-            - voicemail
-    no_answer_to:
-      name: No-answer destination
-      description: Required phonebook destination or SIP URI for forwarding. For voicemail, choose a phone name or extension, or leave empty for this phone's mailbox.
-      selector:
-        text:
-
-set_ha_softphone_settings:
-  name: Configure Home Assistant phone
-  description: >-
-    Set the Home Assistant softphone extension, ring group, conference group
-    ring-on-conference behavior, auto answer and default camera transmission.
-    A manually entered group name is a valid declaration: the HA softphone
-    endpoint publishes it to the central phonebook, which creates or updates
-    the dynamic group like it does for ESP endpoints.
+          - integration: voip_stack
+            model: SIP trunk
+    routing:
+      name: Routing
+      description: Forwarding rules for future calls. Omitted fields stay unchanged.
+      collapsed: true
+      fields:
+        forward_to:
+          name: Always forward to
+          description: Phonebook name, extension or SIP address. Leave empty to disable forwarding.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        busy_to:
+          name: When busy or Do not disturb
+          description: Destination to try when this phone is busy or has Do not disturb enabled.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        unavailable_to:
+          name: When unavailable
+          description: Destination to try when this phone is offline. No rule is added unless configured.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        ringing_timeout:
+          name: Ringing timeout
+          description: Seconds before the no-answer action. Zero is unlimited; YAML null inherits the PBX. Omit
+            to keep the current value.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              mode: box
+              unit_of_measurement: s
+        no_answer_action:
+          name: When nobody answers
+          description: Choose no rule, end the call, forward or voicemail. No rule clears the explicit fallback;
+            the call then ends with no_answer when its time expires.
+          selector:
+            select:
+              options:
+              - none
+              - hangup
+              - forward
+              - voicemail
+        no_answer_to:
+          name: No-answer destination
+          description: Required phonebook destination or SIP URI for forwarding. For voicemail, choose a phone name
+            or extension, or leave empty for this phone's mailbox.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+set_account_settings:
+  name: Configure account settings
+  description: Set saved account preferences. Ring membership updates the same native groups used by the group editor.
   fields:
     device_id:
       name: Phone
@@ -826,44 +1427,60 @@ set_ha_softphone_settings:
       selector:
         device:
           filter:
-            - integration: voip_stack
+          - integration: voip_stack
+            model: SIP account
     extension:
       name: Extension
-      description: Optional extension number published by the Home Assistant softphone endpoint.
+      description: Optional extension number published by this SIP account.
       required: false
       selector:
-        text:
+        text: null
     ring_group:
-      name: Ring Group
-      description: Optional PBX-style ring group membership for the Home Assistant softphone. Use a comma-separated list for multiple groups.
+      name: Ring groups
+      description: Ring groups assigned to this account. The same groups are used by the native group editor.
       required: false
       selector:
-        text:
+        text: null
     conference_group:
       name: Conference Group
-      description: Optional conference room membership for the Home Assistant softphone. Use a comma-separated list for multiple groups.
+      description: Optional conference group membership for this SIP account. Use a comma-separated list
+        for multiple groups.
       required: false
       selector:
-        text:
+        text: null
     conference_ring:
       name: Ring On Conference
-      description: Ring the Home Assistant softphone when another participant starts or joins the selected conference group.
+      description: Ring this SIP account when another participant starts or joins the selected conference
+        group.
       required: false
       selector:
-        boolean:
+        boolean: null
     auto_answer:
       name: Auto answer
-      description: Automatically answer incoming calls on this logical phone when an attached browser has microphone permission.
+      description: Automatically answer incoming calls on this logical phone when an attached browser has microphone
+        permission.
       required: false
       selector:
-        boolean:
-    send_video:
-      name: Send video
-      description: Send an attached browser camera by default when video is negotiated and browser permission is available.
-      required: false
-      selector:
-        boolean:
-
+        boolean: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+        media_client_id:
+          name: Browser document
+          description: Select the HA card or popup that owns the active call. Requires that call's ID.
+          required: false
+          selector:
+            text: null
 create_account:
   name: Create SIP Account
   description: Create or replace a local SIP account for a standard SIP endpoint registering to Home Assistant.
@@ -873,58 +1490,72 @@ create_account:
       description: SIP username and central phonebook ID, for example MobileOffice.
       required: true
       selector:
-        text:
+        text: null
     display_name:
       name: Optional Display Name
       description: Optional friendly name shown in the central phonebook.
       required: false
       selector:
-        text:
+        text: null
     password:
       name: Optional Password
-      description: Optional password, preserved exactly as entered and never echoed. If omitted, Home Assistant generates one and returns it only in this administrator service response.
+      description: Optional password, preserved exactly as entered and never echoed. If omitted, Home Assistant
+        generates one and returns it only in this administrator service response.
       required: false
       selector:
         text:
           type: password
-    enabled:
-      name: Optional Enabled
-      required: false
-      default: true
-      selector:
-        boolean:
-    replace:
-      name: Optional Replace Existing
-      required: false
-      default: false
-      selector:
-        boolean:
     extension:
       name: Optional Extension
-      description: Optional internal extension published in the central phonebook. When set, this SIP endpoint can be called by name or by extension.
+      description: Optional internal extension published in the central phonebook. When set, this SIP endpoint can
+        be called by name or by extension.
       required: false
       selector:
-        text:
-    conference_group:
-      name: Optional Conference Group
-      description: Adds this registered SIP endpoint account to one or more conference groups. Use a comma-separated list for multiple groups.
-      required: false
-      selector:
-        text:
-    conference_ring:
-      name: Ring On Conference Start
-      description: Rings this registered SIP endpoint when another participant starts its conference group. The endpoint can still join manually when this is off.
-      required: false
-      default: false
-      selector:
-        boolean:
-    ring_group:
-      name: Optional Ring Group
-      description: Adds this registered SIP endpoint account to one or more ring groups. Use a comma-separated list for multiple groups.
-      required: false
-      selector:
-        text:
-
+        text: null
+    settings:
+      name: Settings
+      description: Enable the account or explicitly allow replacing an existing username.
+      collapsed: true
+      fields:
+        enabled:
+          name: Optional Enabled
+          required: false
+          default: true
+          selector:
+            boolean: null
+        replace:
+          name: Optional Replace Existing
+          required: false
+          default: false
+          selector:
+            boolean: null
+    membership:
+      name: Group membership
+      description: Choose existing groups and whether this destination rings when a conference starts.
+      collapsed: true
+      fields:
+        conference_group:
+          name: Optional Conference Group
+          description: Adds this registered SIP endpoint account to one or more conference groups. Use a comma-separated
+            list for multiple groups.
+          required: false
+          selector:
+            text: null
+        conference_ring:
+          name: Ring On Conference Start
+          description: Rings this registered SIP endpoint when another participant starts its conference group.
+            The endpoint can still join manually when this is off.
+          required: false
+          default: false
+          selector:
+            boolean: null
+        ring_group:
+          name: Optional Ring Group
+          description: Adds this registered SIP endpoint account to one or more ring groups. Use a comma-separated
+            list for multiple groups.
+          required: false
+          selector:
+            text: null
 remove_account:
   name: Remove SIP Endpoint Account
   description: Remove one local SIP account and its active registration.
@@ -933,18 +1564,17 @@ remove_account:
       name: Username
       required: true
       selector:
-        text:
-
+        text: null
 rotate_account_password:
   name: Rotate SIP Endpoint Password
-  description: Generate a new password for a local SIP account, clear its active registration and return the replacement only in this administrator service response.
+  description: Generate a new password for a local SIP account, clear its active registration and return the replacement
+    only in this administrator service response.
   fields:
     username:
       name: Username
       required: true
       selector:
-        text:
-
+        text: null
 enable_account:
   name: Enable SIP Endpoint Account
   description: Enable a local SIP account.
@@ -953,8 +1583,7 @@ enable_account:
       name: Username
       required: true
       selector:
-        text:
-
+        text: null
 disable_account:
   name: Disable SIP Endpoint Account
   description: Disable a local SIP account and clear its active registration.
@@ -963,21 +1592,18 @@ disable_account:
       name: Username
       required: true
       selector:
-        text:
-
+        text: null
 list_accounts:
   name: List SIP Endpoint Accounts
-  description: Return configured local SIP endpoint accounts without passwords to the administrator who called this service.
-
+  description: Return configured local SIP endpoint accounts without passwords to the administrator who called this
+    service.
 capture_sip:
   name: Capture SIP signaling
-  description: >-
-    Administrator diagnostic action. Start before a test call, then stop to
-    obtain a temporary download URL for a Wireshark-readable PCAP. Captures
-    this integration's SIP messages, not RTP audio or network-level packets.
-    Authentication values are removed; phone numbers and addresses remain.
-    Automatically stops after the selected duration or 4 MiB and deletes the
-    capture 15 minutes after stopping. Starting again replaces the old capture.
+  description: Administrator diagnostic action. Start before a test call, then stop to obtain a temporary download
+    URL for a Wireshark-readable PCAP. Captures this integration's SIP messages, not RTP audio or network-level
+    packets. Authentication values are removed; phone numbers and addresses remain. Automatically stops after the
+    selected duration or 4 MiB and deletes the capture 15 minutes after stopping. Starting again replaces the old
+    capture.
   fields:
     operation:
       name: Operation
@@ -985,10 +1611,10 @@ capture_sip:
       selector:
         select:
           options:
-            - start
-            - stop
-            - status
-            - clear
+          - start
+          - stop
+          - status
+          - clear
     duration:
       name: Maximum duration
       description: Used when starting a capture.
@@ -1000,12 +1626,10 @@ capture_sip:
           step: 1
           unit_of_measurement: s
           mode: box
-
 play_media:
   name: Play audio to the caller
-  description: Play an audio file on an Automation call and wait for transmission to
-    finish. Uses the call from its VoIP trigger or the outgoing call created in this execution.
-    Does not hang up automatically.
+  description: Play an audio file on an Automation call and wait for transmission to finish. Uses the call from
+    its VoIP trigger or the outgoing call created in this execution. Does not hang up automatically.
   fields:
     media:
       name: Audio file
@@ -1013,44 +1637,41 @@ play_media:
       selector:
         media:
           accept:
-            - audio/*
+          - audio/*
     timeout:
       name: Maximum playback duration
-      description: Includes media resolution, download, decoding and transmission.
-        Timeout stops playback. Defaults to 120 seconds.
+      description: Includes media resolution, download, decoding and transmission. Timeout stops playback. Defaults
+        to 120 seconds.
       selector:
         number:
           min: 1
           max: 600
           unit_of_measurement: s
           mode: box
-    call_id:
-      name: Call ID
-      description: Optional advanced selection. Native triggers and a single outgoing
-        Automation call select their own call automatically.
-      selector:
-        text: null
-    expected_generation:
-      name: Call generation
-      description: Only needed with an explicit call_id; use the generation returned by Call.
-      selector:
-        number:
-          min: 1
-          max: 2147483647
-          mode: box
-    device_id:
-      name: Phone for manual execution
-      description: Select the phone with an Automation call when testing manually.
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
-            - integration: esphome
-
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+        call_id:
+          name: Call ID
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+          selector:
+            text: null
 tts_say:
   name: Speak to the caller
-  description: Pronounce a message on the automation call. The call is selected by
-    its VoIP trigger; the next action waits for the announcement.
+  description: Pronounce a message on the automation call. The call is selected by its VoIP trigger; the next action
+    waits for the announcement.
   fields:
     tts_entity_id:
       name: Text-to-speech provider
@@ -1064,8 +1685,9 @@ tts_say:
       selector:
         text:
           multiline: true
-    advanced:
-      name: Advanced options
+    speech:
+      name: Speech options
+      description: Optional language and settings supported by the selected TTS provider.
       collapsed: true
       fields:
         language:
@@ -1077,53 +1699,51 @@ tts_say:
           name: Provider options
           selector:
             object: null
+    timing:
+      name: Time limits
+      description: Optional ringing and completion limits for this action.
+      collapsed: true
+      fields:
         timeout:
           name: Maximum announcement duration
-          description: Maximum time for browser readiness, speech generation and transmission.
-            Defaults to 120 seconds; this is not a ringing timeout.
+          description: Maximum time for browser readiness, speech generation and transmission. Defaults to 120 seconds;
+            this is not a ringing timeout.
           selector:
             number:
               min: 1
               max: 600
               unit_of_measurement: s
               mode: box
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
         call_id:
           name: Call ID
-          description: Optional advanced selection when handling multiple calls. Native
-            triggers and a single outgoing Automation call select their call automatically.
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
           selector:
             text: null
-        expected_generation:
-          name: Call generation
-          description: Only needed with an explicit Call ID. Native triggers and a single
-            outgoing Automation call supply it automatically.
-          selector:
-            number:
-              min: 1
-              max: 2147483647
-              mode: box
         device_id:
-          name: Phone for manual execution
-          description: Select the phone with the automation call when testing this
-            action without a VoIP trigger.
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
           selector:
             device:
               filter:
               - integration: voip_stack
-              - integration: esphome
-
-
+                model: SIP account
 wait_unanswered:
   name: Wait without answering
-  description: Keep an unanswered Automation contact call ringing without answering
-    or starting audio. The next action runs after the wait. If this is the last
-    action, the call ends unanswered. Caller cancellation stops the wait.
+  description: Keep an unanswered Automation contact call ringing without answering or starting audio. The next
+    action runs after the wait. If this is the last action, the call ends unanswered. Caller cancellation stops
+    the wait.
   fields:
     duration:
       name: Duration
-      description: Seconds to wait without answering, from 1 to 3600. Defaults to
-        60. For provider no-answer forwarding, allow more time than the provider's
-        forwarding timer.
+      description: Seconds to wait without answering, from 1 to 3600. Defaults to 60. For provider no-answer forwarding,
+        allow more time than the provider's forwarding timer.
       default: 60
       selector:
         number:
@@ -1132,96 +1752,164 @@ wait_unanswered:
           step: 1
           unit_of_measurement: s
           mode: box
-    advanced:
-      name: Advanced options
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
         device_id:
-          name: Phone for manual execution
-          description: Only needed outside a native VoIP trigger. The phone must
-            have an unanswered call handled by an Automation contact.
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
           selector:
             device:
               filter:
               - integration: voip_stack
-              - integration: esphome
+                model: SIP account
         call_id:
           name: Call ID
-          description: For legacy actions outside a native VoIP trigger.
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
           selector:
             text: {}
-        expected_generation:
-          name: Call generation
+send_dtmf:
+  name: Send keypad input
+  description: Send digits on the current Automation call or a selected phone's established call, using its existing
+    negotiated RTP or SIP INFO sender. Automation calls reuse the Text to Speech call context without a phone selector.
+  fields:
+    digits:
+      name: Digits
+      description: 'Up to 32 digits: 0-9, A-D, star and hash, sent in order.'
+      required: true
+      example: 1234#
+      selector:
+        text: {}
+    options:
+      name: Options
+      description: Optional settings for this action.
+      collapsed: true
+      fields:
+        duration_ms:
+          name: Press duration
+          default: 160
           selector:
             number:
-              min: 1
-              max: 2147483647
+              min: 40
+              max: 5000
+              unit_of_measurement: ms
               mode: box
-
-
+          description: Duration of each digit in milliseconds.
+        gap_ms:
+          name: Gap between digits
+          default: 100
+          selector:
+            number:
+              min: 50
+              max: 2000
+              unit_of_measurement: ms
+              mode: box
+          description: Pause between digits in milliseconds.
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+        call_id:
+          name: Call ID
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+          selector:
+            text: {}
+        line_id:
+          name: SIP line
+          description: Select a line when the physical phone has multiple SIP accounts.
+          selector:
+            text: {}
 wait_for_dtmf:
   name: Wait for keypad input
-  description: Wait for digits from the caller on this automation call. The next condition
-    can check the received digits or the timeout result.
+  description: 'Collect the caller''s digits. A 3-second pause completes the input; no # is required. Then use Caller
+    keypad input matches with Input collection completed, or Forward call with Use collected keypad input. No template
+    or response variable is needed.'
   fields:
     timeout:
-      name: Wait for digits
-      description: Seconds to wait after the call is answered. Defaults to 10 seconds.
+      name: Total waiting limit
+      description: Maximum wait after the call is answered, including pauses between digits. Omit to use the PBX
+        keypad-input limit.
       selector:
         number:
           min: 0.1
           max: 300
           unit_of_measurement: s
           mode: box
-    advanced:
-      name: Advanced options
+    options:
+      name: Options
+      description: Optional settings for this action.
       collapsed: true
       fields:
         max_digits:
-          name: Number of digits
-          description: Finish after this many digits. Defaults to one.
+          name: Maximum digits
+          description: Finish when this many digits arrive. Defaults to 32; a pause can finish input sooner.
           selector:
             number:
               min: 1
               max: 32
               mode: box
+          default: 32
+        inter_digit_timeout:
+          name: Pause between digits
+          description: After the first digit, this pause completes the collected input. Defaults to 3 seconds. No
+            end key is required; the total wait limit still applies.
+          selector:
+            number:
+              min: 0.1
+              max: 300
+              unit_of_measurement: s
+              mode: box
+          default: 3
         terminator:
-          name: End input key
-          description: 'Defaults to #. An empty value disables the end key.'
+          name: Optional end key
+          description: 'Optional # or * to finish input immediately. Empty by default. This is separate from the
+            pause between digits and the key is not included in the collected digits.'
           selector:
             select:
               options:
               - ''
               - '#'
               - '*'
+          default: ''
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
         call_id:
           name: Call ID
-          description: For legacy actions outside a native call trigger.
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
           selector:
             text: {}
-        expected_generation:
-          name: Call generation
-          selector:
-            number:
-              min: 1
-              max: 2147483647
-              mode: box
         device_id:
-          name: Phone for manual execution
-          description: Select the phone with the automation call when testing this
-            action without a VoIP trigger.
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
           selector:
             device:
               filter:
               - integration: voip_stack
-              - integration: esphome
-
+                model: SIP account
 set_voicemail_settings:
   name: Configure voicemail
-  description: >-
-    Enable a phone's mailbox independently of its forwarding rules. Omitted
-    fields retain their settings. Disabling the mailbox permanently deletes
-    its messages, files, PIN and mailbox settings. Enabling it again creates
+  description: Enable a phone's mailbox independently of its forwarding rules. Omitted fields retain their settings.
+    Disabling the mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates
     an empty mailbox.
   fields:
     device_id:
@@ -1230,21 +1918,18 @@ set_voicemail_settings:
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: Home Assistant softphone
-            - integration: voip_stack
-              model: SIP account
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     enabled:
       name: Enable mailbox
       selector:
-        boolean:
+        boolean: null
     max_seconds:
       name: Maximum message duration
-      description: Seconds allowed after the recording tone. New mailboxes use 180 seconds.
+      description: Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.
       selector:
         number:
-          min: 1
+          min: 0
           max: 3600
           mode: box
           unit_of_measurement: s
@@ -1254,25 +1939,22 @@ set_voicemail_settings:
       selector:
         media:
           accept:
-            - audio/*
+          - audio/*
     clear_greeting:
       name: Clear the greeting
       description: Use the recording tone alone. Do not combine with a new greeting.
       selector:
-        boolean:
+        boolean: null
     pin:
       name: Mailbox PIN
       description: Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access.
       selector:
         text:
           type: password
-
 get_voicemail:
   name: Get voicemail message
-  description: >-
-    Return the existing message file and HA media-source ID. Uses the message
-    from a Voicemail received trigger, or an explicitly selected mailbox and
-    message ID. Does not copy, move or mark the message as read.
+  description: Return the existing message file and HA media-source ID. Uses the message from a Voicemail received
+    trigger, or an explicitly selected mailbox and message ID. Does not copy, move or mark the message as read.
   fields:
     mailbox:
       name: Mailbox
@@ -1280,23 +1962,18 @@ get_voicemail:
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: Home Assistant softphone
-            - integration: voip_stack
-              model: SIP account
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     message_id:
       name: Message ID
       description: Optional when triggered by Voicemail received.
       selector:
-        text:
-
+        text: null
 transcribe_voicemail:
   name: Transcribe voicemail
-  description: >-
-    Transcribe the saved message from a Voicemail received trigger, or select
-    a mailbox and message ID explicitly. Choose an existing HA speech-to-text
-    entity. Returns text without changing the recording or marking it as read.
+  description: Transcribe the saved message from a Voicemail received trigger, or select a mailbox and message ID
+    explicitly. Choose an existing HA speech-to-text entity. Returns text without changing the recording or marking
+    it as read.
   fields:
     mailbox:
       name: Mailbox
@@ -1304,16 +1981,13 @@ transcribe_voicemail:
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: Home Assistant softphone
-            - integration: voip_stack
-              model: SIP account
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     message_id:
       name: Message ID
       description: Optional when triggered by Voicemail received. Select a saved message, not a call ID.
       selector:
-        text:
+        text: null
     stt_entity_id:
       name: Speech-to-text entity
       required: true
@@ -1325,7 +1999,7 @@ transcribe_voicemail:
       description: A language code supported by the selected speech-to-text provider, for example en or it.
       required: true
       selector:
-        text:
+        text: null
     timeout:
       name: Transcription timeout
       default: 120
@@ -1334,13 +2008,10 @@ transcribe_voicemail:
           min: 1
           max: 600
           unit_of_measurement: seconds
-
 send_to_voicemail:
   name: Send call to voicemail
-  description: >-
-    Hand the automation's current call to an enabled phone mailbox. Recording
-    owns the call from this point and ends it after the message. Place this
-    after any greeting or TTS action; do not append hangup.
+  description: Hand the automation's current call to an enabled phone mailbox. Recording owns the call from this
+    point and ends it after the message. Place this after any greeting or TTS action; do not append hangup.
   fields:
     mailbox:
       name: Destination mailbox
@@ -1348,136 +2019,127 @@ send_to_voicemail:
       selector:
         device:
           filter:
-            - integration: voip_stack
-              model: Home Assistant softphone
-            - integration: voip_stack
-              model: SIP account
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     skip_greeting:
       name: Skip the mailbox greeting
       description: Start with the recording tone, for example after a tts_say action.
       default: false
       selector:
-        boolean:
-    advanced:
-      name: Explicit call selection
+        boolean: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
         device_id:
-          name: Phone owning the call
+          name: Phone for manual testing
           selector:
             device:
               filter:
-                - integration: voip_stack
-                  model: Home Assistant softphone
+              - integration: voip_stack
+                model: SIP account
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
         call_id:
           name: Call ID
           selector:
-            text:
-        expected_generation:
-          name: Call generation
-          selector:
-            number:
-              min: 1
-              mode: box
-
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
 park:
   name: Park call
-  description: Leave an established audio call in a parking slot. Another phone retrieves it by calling the slot number.
+  description: Leave an established audio call in a parking slot. Another phone retrieves it by calling the slot
+    number.
   fields:
-    device_id:
-      name: Phone
-      description: The phone leaving the conversation. A native call trigger can select it automatically.
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
-            - integration: esphome
     slot:
       name: Parking slot
       description: Leave empty to use the first available configured slot.
       selector:
-        text:
-    advanced:
-      name: Advanced options
+        text: null
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
         call_id:
           name: Call ID
-          description: Optional explicit call belonging to the selected phone.
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
           selector:
-            text:
-        expected_generation:
-          name: Call generation
-          selector:
-            number:
-              min: 1
-              mode: box
-
+            text: null
 start_recording:
   name: Start call recording
-  description: Record both sides of an established conversation using the audio already passing through Home Assistant. Recording stops on hangup, media handoff or the configured duration limit.
+  description: Record both sides of an established conversation using the audio already passing through Home Assistant.
+    Recording stops on hangup, media handoff or the configured duration limit.
   fields:
-    device_id:
-      name: Phone
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
-            - integration: esphome
     max_seconds:
       name: Maximum duration
+      description: Zero records until stopped, hangup or media handoff. Omit to use the PBX recording limit.
       default: 3600
       selector:
         number:
-          min: 1
+          min: 0
           max: 3600
           unit_of_measurement: s
           mode: box
-    advanced:
-      name: Advanced options
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
+        device_id:
+          name: Phone for manual testing
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
         call_id:
           name: Call ID
           selector:
-            text:
-        expected_generation:
-          name: Call generation
-          selector:
-            number:
-              min: 1
-              mode: box
-
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
 stop_recording:
   name: Stop call recording
   description: Finish this phone's recording and return its existing audio file, while the conversation continues.
   fields:
-    device_id:
-      name: Phone
-      selector:
-        device:
-          filter:
-            - integration: voip_stack
-            - integration: esphome
-    advanced:
-      name: Advanced options
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
+        device_id:
+          name: Phone for manual testing
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
         call_id:
           name: Call ID
           selector:
-            text:
-        expected_generation:
-          name: Call generation
-          selector:
-            number:
-              min: 1
-              mode: box
-
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
 get_recording:
   name: Get call recording
-  description: Return the original recording's file path and Home Assistant media-source identifier without making another copy.
+  description: Return the original recording's file path and Home Assistant media-source identifier without making
+    another copy.
   fields:
     device_id:
       name: Phone
@@ -1485,15 +2147,14 @@ get_recording:
       selector:
         device:
           filter:
-            - integration: voip_stack
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     recording_id:
       name: Recording ID
       description: Identifier returned by Start call recording or the recording_finished event.
       required: true
       selector:
-        text:
-
+        text: null
 delete_recording:
   name: Delete call recording
   description: Delete the selected conversation recording and its metadata.
@@ -1504,18 +2165,17 @@ delete_recording:
       selector:
         device:
           filter:
-            - integration: voip_stack
-            - integration: esphome
+          - integration: voip_stack
+            model: SIP account
     recording_id:
       name: Recording ID
       description: Identifier returned by Start call recording or the recording_finished event.
       required: true
       selector:
-        text:
-
+        text: null
 get_phone_state:
   name: Get phone state
-  description: Read a phone, its calls and mailbox counters without changing the call.
+  description: Read state, calls and mailbox counters for the selected phone.
   fields:
     device_id:
       name: Phone
@@ -1524,14 +2184,10 @@ get_phone_state:
         device:
           filter:
           - integration: voip_stack
-            model: Home Assistant softphone
-          - integration: voip_stack
             model: SIP account
-          - integration: esphome
-
 pickup:
   name: Pick up call
-  description: Recover a ringing phone or parking slot on the selected phone.
+  description: Recover a ringing or parked call on the selected phone.
   fields:
     device_id:
       name: Recovering phone
@@ -1540,47 +2196,113 @@ pickup:
         device:
           filter:
           - integration: voip_stack
-            model: Home Assistant softphone
-          - integration: voip_stack
             model: SIP account
-          - integration: esphome
     target_device_id:
       name: Ringing phone
       selector:
         device:
           filter:
           - integration: voip_stack
-            model: Home Assistant softphone
-          - integration: voip_stack
             model: SIP account
-          - integration: esphome
     slot:
       name: Parking slot
       selector:
         text: {}
     answer_timeout:
       name: Wait for answer
-      default: 30
+      description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
+        zero is unlimited. Existing queue wait limits still apply.
       selector:
         number:
-          min: 1
-          max: 120
+          min: 0
+          max: 3600
+          step: 0.1
           unit_of_measurement: s
-    advanced:
-      name: Advanced options
+    options:
+      name: Options
+      description: Optional settings for this action.
+      collapsed: true
+      fields:
+        send_video:
+          name: Send video
+          description: When a browser retrieves a parked call, send its camera if video is accepted. Omit to keep
+            the current camera preference.
+          selector:
+            boolean: {}
+        accept_video:
+          name: Accept video
+          description: When a browser retrieves a parked call, turn off to continue with audio only. Omit to accept
+            offered remote video.
+          selector:
+            boolean: {}
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
       collapsed: true
       fields:
         call_id:
           name: Call ID
           selector:
             text: {}
-        expected_generation:
-          name: Call generation
-          selector:
-            number:
-              min: 0
-              mode: box
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
         leg_id:
           name: Call leg
           selector:
             text: {}
+provision_phone:
+  name: Prepare phone provisioning
+  description: Prepare the current configuration for download. A served file does not confirm that the phone applied
+    it.
+  fields:
+    device_id:
+      name: Physical phone
+      selector:
+        device:
+          integration: voip_stack
+    phone_id:
+      name: Physical phone ID
+      selector:
+        text: null
+get_phone_provisioning_state:
+  name: Get phone provisioning state
+  description: Read prepared and downloaded revisions. Only an administrator can explicitly request the private
+    provisioning URL.
+  fields:
+    device_id:
+      name: Physical phone
+      selector:
+        device:
+          integration: voip_stack
+    phone_id:
+      name: Physical phone ID
+      selector:
+        text: null
+    include_url:
+      name: Include private provisioning URL
+      description: The URL contains a device credential. Keep it private.
+      default: false
+      selector:
+        boolean: null
+refresh_phone_profiles:
+  name: Refresh catalog of supported phone models
+  description: Download the latest model catalog. To use updated setup instructions on an existing phone, open its
+    settings and update the instructions for its model.
+reload_card_associations:
+  name: Reload card associations
+  description: Reread saved storage and YAML dashboard configurations to update account associations. Does not reload
+    the PBX or start polling. Administrators only.
+rotate_phone_provisioning_token:
+  name: Rotate phone provisioning credential
+  description: Invalidate the old private download URL. Configure the new URL before the next phone download.
+  fields:
+    device_id:
+      name: Physical phone
+      selector:
+        device:
+          integration: voip_stack
+    phone_id:
+      name: Physical phone ID
+      selector:
+        text: null

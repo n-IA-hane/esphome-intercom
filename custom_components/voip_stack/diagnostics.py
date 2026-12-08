@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from .core.legacy_identifiers import (
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+    LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
+)
+
 from collections import Counter
 from typing import Any
 
@@ -10,10 +16,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
-from .config import trunk_config
-from .const import DOMAIN, INTEGRATION_VERSION
-from .runtime_diagnostics import runtime_resource_snapshot
-from .runtime_data import (
+from .ha.configuration.config import trunk_config
+from .ha.configuration.const import DOMAIN, INTEGRATION_VERSION
+from .ha.diagnostics.runtime_diagnostics import runtime_resource_snapshot
+from .ha.runtime.entry import (
     call_projection,
     endpoint_directory,
     runtime_data,
@@ -26,7 +32,15 @@ from .runtime_data import (
 # they are not authentication secrets. Keep public diagnostics useful through
 # allowlisted runtime summaries and redact all configured identity fields.
 TO_REDACT = {
+    "_migration_previous_username",
+    "legacy_phone_references",
+    "ha_bindings",
+    "admin_username",
+    "admin_password",
     "address",
+    "advertise_host",
+    "api_host",
+    "base_url",
     "assist_pipeline",
     "auth_username",
     "callee",
@@ -39,31 +53,48 @@ TO_REDACT = {
     "endpoint_id",
     "entity_id",
     "entry_id",
+    "esphome_sip_enrollments",
+    "esphome_phone_policies",
+    "esphome_mailboxes",
+    "esphome_phone_memberships",
     "extension",
-    "ha_softphone_conference_group",
-    "ha_softphone_extension",
-    "ha_softphone_ring_group",
+    LEGACY_INITIAL_ACCOUNT_CONFERENCE_GROUP_KEY,
+    LEGACY_INITIAL_ACCOUNT_EXTENSION_KEY,
+    LEGACY_INITIAL_ACCOUNT_RING_GROUP_KEY,
     "host",
+    "mac",
+    "membership_observed",
+    "membership_pending",
     "name",
     "number",
     "offline_forward_target",
+    "origin_entry_id",
     "outbound_proxy",
     "password",
+    "provisioning_token",
     "pin",
     "pin_hash",
     "peer",
     "peer_name",
     "phonebook_contacts",
+    "queues",
     "ring_group",
+    "route_id",
     "conference_group",
     "sip_accounts",
+    "managed_esphome_phones",
+    "members",
+    "agent_order",
+    "phone_services",
     "sip_uri",
     "subentry_id",
     "title",
     "trunk_auth_username",
+    "trunk_allowed_ips",
     "trunk_domain",
     "trunk_inbound_default_target",
     "trunk_outbound_proxy",
+    "trunk_outbound_media_address",
     "trunk_password",
     "trunk_server",
     "trunk_username",

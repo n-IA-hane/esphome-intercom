@@ -90,7 +90,7 @@ in `From` and a separate local `Contact`. Real WS3 and P4 calls both reached
   that this provider ignored the first flows is not yet proven. A packet
   capture from Home Assistant through successful registration is needed before
   changing standards-based transaction timing or startup ordering.
-- On a OnePlus Nord 5, browser softphone receive audio can develop audible gaps
+- On a OnePlus Nord 5, browser client receive audio can develop audible gaps
   and increment the playback underrun counter when the display uses a high
   refresh rate, especially during touch interaction or orientation changes.
   The same call path is stable on that phone at 60 Hz and has not reproduced on

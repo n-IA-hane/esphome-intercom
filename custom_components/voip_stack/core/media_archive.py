@@ -1,4 +1,4 @@
-"""Private, bounded WAV storage shared by mailboxes and call recordings.
+"""Bounded WAV storage shared by mailboxes and call recordings.
 
 SIP sessions own their recording handles. This module only owns queued disk
 writes, quota reservations and persisted media, with no signaling or audio
@@ -8,7 +8,9 @@ decoder of its own. Filesystem operations run through the supplied executor.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
+from typing import BinaryIO, NotRequired, Protocol, TypeGuard, TypedDict, TypeVar
 import json
 import logging
 import math
@@ -21,7 +23,10 @@ from uuid import uuid4
 import wave
 
 from .audio_format import AudioFormat, PcmFormat
-from ..session_cleanup import async_wait_for_cleanup
+from .task_cleanup import async_wait_for_cleanup, async_wait_for_owned_task
+from .task_runtime import create_deferred_task
+
+_T = TypeVar("_T")
 
 _IDENTITY = re.compile(r"^[0-9a-f]{32}$")
 _METADATA_RESERVE = 65536
@@ -31,11 +36,46 @@ _MAX_PCM_CHUNK = 32768
 _LOGGER = logging.getLogger(__name__)
 
 
+type RecordingFrame = tuple[str, bytes, AudioFormat, float]
+
+
+class ArchiveIO(Protocol):
+    """Run a filesystem operation with its arguments and return its actual result."""
+    def __call__[Result, *Args](self, operation: Callable[[*Args], Result], /, *args: *Args) -> Awaitable[Result]: ...
+
+
+class ArchiveSegment(TypedDict):
+    """The native PCM segment metadata persisted by this archive."""
+
+    file: str
+    channel: str
+    sample_rate: int
+    sample_width: int
+    channels: int
+    frames: int
+    start: float
+
+
+class ArchiveEntry(TypedDict):
+    """The existing on-disk message schema exposed to application policy."""
+
+    id: str
+    mailbox_id: str
+    kind: str
+    caller: NotRequired[str]
+    created_at: NotRequired[float]
+    read: bool
+    recovered: NotRequired[bool]
+    status: NotRequired[str]
+    error: NotRequired[str]
+    segments: list[ArchiveSegment]
+
+
 class ArchiveError(RuntimeError):
     """A recording cannot be created, finalized or accessed."""
 
 
-def _atomic_json(path: Path, data: dict) -> None:
+def _atomic_json(path: Path, data: Mapping[str, object]) -> None:
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     if len(raw) > _METADATA_RESERVE - 8192:
         raise ArchiveError("Recording metadata exceeds its bound")
@@ -59,7 +99,7 @@ def _segment_path(root: Path, identity: str, name: str) -> Path:
     return path
 
 
-def _validate_entry(data: dict, identity: str) -> None:
+def _validate_entry(data: object, identity: str) -> TypeGuard[ArchiveEntry]:
     if (not isinstance(data, dict) or not _IDENTITY.fullmatch(identity) or data.get("id") != identity
             or data.get("kind") not in {"voicemail", "recording"}
             or not isinstance(data.get("mailbox_id"), str)
@@ -67,23 +107,39 @@ def _validate_entry(data: dict, identity: str) -> None:
             or not isinstance(data.get("segments"), list)
             or len(data["segments"]) > _MAX_SEGMENTS):
         raise ArchiveError("Invalid recording metadata")
-    if not isinstance(data.get("read"), bool) or not math.isfinite(float(data.get("created_at", -1))):
+    if (not isinstance(data.get("read"), bool) or not isinstance(data.get("caller", ""), str)
+            or not isinstance(data.get("status", ""), str) or not isinstance(data.get("recovered", False), bool)
+            or not isinstance(data.get("error", ""), str)):
+        raise ArchiveError("Invalid recording state")
+    created = data.get("created_at", -1)
+    if isinstance(created, str):
+        # Older JSON imports accepted numeric text. Retain the validated
+        # instant when sorting those records with native numeric timestamps.
+        data["created_at"] = created = float(created)
+    if not isinstance(created, (int, float)) or not math.isfinite(created):
         raise ArchiveError("Invalid recording state")
     for segment in data["segments"]:
+        if isinstance(segment, dict) and isinstance(segment.get("start"), str):
+            segment["start"] = float(segment["start"])
         if (not isinstance(segment, dict) or segment.get("channel") not in {"caller", "callee"}
+                or not isinstance(segment.get("file"), str)
                 or segment.get("sample_width") not in {2, 3, 4}
+                or not isinstance(segment.get("sample_rate"), int) or not isinstance(segment.get("channels"), int)
                 or not isinstance(segment.get("frames"), int) or segment["frames"] < 0
-                or not math.isfinite(float(segment.get("start", -1))) or float(segment.get("start", -1)) < 0):
+                or not isinstance(segment.get("start"), (float, int))
+                or not math.isfinite(segment["start"]) or segment["start"] < 0):
             raise ArchiveError("Invalid recording audio format")
-        AudioFormat(segment["sample_rate"], {2: "s16le", 3: "s24le", 4: "s32le"}[segment["sample_width"]],
+        AudioFormat(segment["sample_rate"], {2: PcmFormat.S16LE, 3: PcmFormat.S24LE, 4: PcmFormat.S32LE}[segment["sample_width"]],
                     segment["channels"], 20)
+    return True
 
 
-def _read_entry(path, identity):
+def _read_entry(path: Path, identity: str) -> ArchiveEntry:
     if path.is_symlink() or path.stat().st_size > _METADATA_RESERVE:
         raise ArchiveError("Invalid recording metadata")
-    data = json.loads(path.read_text())
-    _validate_entry(data, identity)
+    data: object = json.loads(path.read_text())
+    if not _validate_entry(data, identity):
+        raise ArchiveError("Invalid recording metadata")
     return data
 
 
@@ -92,7 +148,7 @@ def _audio_bytes(root: Path, active: tuple[str, ...] = ()) -> int:
                if path.is_file() and not path.is_symlink() and path.name[:32] not in active) if root.exists() else 0
 
 
-def _consolidate(root, entry):
+def _consolidate(root: Path, entry: ArchiveEntry) -> ArchiveEntry:
     """Commit one complete audio file before removing format-change fragments."""
     if entry["kind"] == "recording":
         from .conversation_wave import write_wave
@@ -108,8 +164,9 @@ def _consolidate(root, entry):
     return result
 
 
-def _load(root: Path, quota_bytes=1024 ** 3) -> tuple[dict, int, int]:
-    entries, errors = {}, 0
+def _load(root: Path, quota_bytes: int = 1024 ** 3) -> tuple[dict[str, ArchiveEntry], int, int]:
+    entries: dict[str, ArchiveEntry] = {}
+    errors = 0
     if not root.exists():
         return entries, 0, 0
     for temporary in root.glob(".voicemail-*.tmp"):
@@ -150,7 +207,7 @@ def _load(root: Path, quota_bytes=1024 ** 3) -> tuple[dict, int, int]:
                 else:
                     path.unlink(missing_ok=True)
             if segments:
-                data.update(segments=segments, recovered=True, status="partial", error="interrupted")
+                data.update({"segments": segments, "recovered": True, "status": "partial", "error": "interrupted"})
                 _atomic_json(root / f"{identity}.json", data)
             pending.unlink()
         except (OSError, ValueError, KeyError, TypeError, ArchiveError):
@@ -186,15 +243,15 @@ def _load(root: Path, quota_bytes=1024 ** 3) -> tuple[dict, int, int]:
 
 
 class _DiskRecording:
-    def __init__(self, root: Path, entry: dict):
+    def __init__(self, root: Path, entry: ArchiveEntry) -> None:
         self.root, self.entry = root, entry
-        self.open_files = {}
-        self.current = {}
+        self.open_files: dict[str, tuple[wave.Wave_write, BinaryIO]] = {}
+        self.current: dict[str, ArchiveSegment] = {}
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.pending = root / f'{entry["id"]}.pending.json'
         _atomic_json(self.pending, entry)
 
-    def _close_channel(self, channel):
+    def _close_channel(self, channel: str) -> None:
         pair = self.open_files.pop(channel, None)
         if pair is not None:
             wav, stream = pair
@@ -205,7 +262,7 @@ class _DiskRecording:
             finally:
                 stream.close()
 
-    def write(self, frames):
+    def write(self, frames: Sequence[RecordingFrame]) -> None:
         for channel, pcm, fmt, offset in frames:
             width = 3 if fmt.pcm_format is PcmFormat.S24LE_IN_S32 else fmt.container_bytes_per_sample
             if fmt.pcm_format is PcmFormat.S24LE_IN_S32:
@@ -233,7 +290,7 @@ class _DiskRecording:
             self.open_files[channel][0].writeframesraw(pcm)
             previous["frames"] += len(pcm) // (width * fmt.channels)
 
-    def finish(self, error=""):
+    def finish(self, error: str = "") -> ArchiveEntry | None:
         try:
             for channel in tuple(self.open_files):
                 self._close_channel(channel)
@@ -246,7 +303,7 @@ class _DiskRecording:
                 _segment_path(self.root, self.entry["id"], segment["file"]).unlink(missing_ok=True)
         self.entry["segments"] = [segment for segment in self.entry["segments"] if segment["frames"]]
         if self.entry["segments"]:
-            self.entry.update(status="partial" if error else "complete", error=error)
+            self.entry.update({"status": "partial" if error else "complete", "error": error})
             _atomic_json(self.root / f'{self.entry["id"]}.json', self.entry)
             result = self.entry
         else:
@@ -260,26 +317,26 @@ class _DiskRecording:
 class ArchiveWriter:
     """One bounded recording sink. Offering PCM never waits for disk I/O."""
 
-    def __init__(self, store, disk, identity):
+    def __init__(self, store: MediaArchive, disk: _DiskRecording, identity: str) -> None:
         self.store, self.disk, self.identity = store, disk, identity
-        self.queue = asyncio.Queue(maxsize=_QUEUE_FRAMES)
+        self.queue: asyncio.Queue[RecordingFrame | None] = asyncio.Queue(maxsize=_QUEUE_FRAMES)
         self.failed = asyncio.Event()
         self.error = ""
         self.reserved = _METADATA_RESERVE
         self.started = time.monotonic()
         self.accepting = True
-        self.result = None
-        self.task = asyncio.create_task(self._run(), name=f"voip-archive-{identity}")
-        self._finish_task = None
+        self.result: ArchiveEntry | None = None
+        self.task = create_deferred_task(self._run(), name=f"voip-archive-{identity}")
+        self._finish_task: asyncio.Task[ArchiveEntry | None] | None = None
         self._final_headroom = 0
-        self._recording_timeline = {}
+        self._recording_timeline: dict[str, tuple[tuple[int, int, int], float]] = {}
         self._final_shape = (0, 0, 0)
 
     def fail(self, reason: str) -> None:
         """Mark this recording failed while retaining its normal finalization owner."""
         self._fail(reason)
 
-    def _fail(self, reason):
+    def _fail(self, reason: str) -> None:
         self.error = reason
         self.accepting = False
         self.failed.set()
@@ -288,7 +345,7 @@ class ArchiveWriter:
         except asyncio.QueueFull:
             pass
 
-    def offer(self, pcm: bytes, fmt: AudioFormat, *, channel="caller", offset=None) -> bool:
+    def offer(self, pcm: bytes, fmt: AudioFormat, *, channel: str = "caller", offset: float | None = None) -> bool:
         if not self.accepting:
             return False
         offset = time.monotonic() - self.started if offset is None else float(offset)
@@ -304,7 +361,8 @@ class ArchiveWriter:
             previous_layout, previous_end = self._recording_timeline.get(channel, (None, 0.0))
             start = max(offset, previous_end) if previous_layout != layout or offset > previous_end + 0.1 else previous_end
             end = start + len(pcm) / (fmt.sample_rate * fmt.channels * fmt.container_bytes_per_sample)
-            shape = tuple(max(old, new) for old, new in zip(self._final_shape, layout, strict=True))
+            shape = (max(self._final_shape[0], layout[0]), max(self._final_shape[1], layout[1]),
+                     max(self._final_shape[2], layout[2]))
             total_end = max(end, *(value[1] for value in self._recording_timeline.values()), 0.0)
             # Reserve finalization space as audio arrives, before accepting a
             # frame. Quota exhaustion can then retain a usable partial WAV.
@@ -327,7 +385,7 @@ class ArchiveWriter:
             self._final_headroom = headroom
         return True
 
-    async def _run(self):
+    async def _run(self) -> None:
         try:
             while not self.error:
                 first = await self.queue.get()
@@ -356,40 +414,139 @@ class ArchiveWriter:
                 self._fail("finalization_failed")
             await self.store._finished(self)
 
-    async def finish(self):
+    async def finish(self) -> ArchiveEntry | None:
         if self._finish_task is None:
             self.accepting = False
-            async def finish():
+            async def finish() -> ArchiveEntry | None:
                 if not self.task.done():
                     await self.queue.put(None)
                 await self.task
                 if self.error == "finalization_failed":
                     raise ArchiveError("Recording could not be finalized")
                 return deepcopy(self.result)
-            self._finish_task = asyncio.create_task(finish(), name=f"voip-archive-close-{self.identity}")
+            self._finish_task = create_deferred_task(finish(), name=f"voip-archive-close-{self.identity}")
         return await async_wait_for_cleanup(self._finish_task)
 
 
+def _account_rebind_entries(root: Path, mapping: Mapping[str, str]) -> tuple[dict[str, ArchiveEntry], dict[str, str]]:
+    """Read migration inputs without recovering, deleting or rewriting any file."""
+    entries, faults = {}, {}
+    for path in sorted(root.glob('*.json')):
+        identity = path.stem.removesuffix('.pending')
+        if not _IDENTITY.fullmatch(identity):
+            continue
+        try:
+            entry = _read_entry(path, identity)
+            if path.stem.endswith('.pending'):
+                if mapping.get(entry['mailbox_id'], entry['mailbox_id']) != entry['mailbox_id']:
+                    raise ArchiveError('interrupted_recording')
+                continue
+            for segment in entry['segments']:
+                if not _segment_path(root, identity, segment['file']).is_file():
+                    raise ArchiveError('missing_recording_segment')
+            entries[identity] = entry
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, ArchiveError) as error:
+            faults[path.name] = (str(error) if isinstance(error, ArchiveError)
+                                 and str(error) in {'interrupted_recording', 'missing_recording_segment'}
+                                 else 'invalid_recording_metadata')
+    return entries, faults
+
+
+class _PreparedAccountRebind:
+    """Commit only validated archive metadata while preserving every WAV segment."""
+
+    def __init__(self, owner: MediaArchive, previous: dict[str, ArchiveEntry], future: dict[str, ArchiveEntry], *,
+                 faults: dict[str, str] | None = None, mailboxes: dict[str, str] | None = None) -> None:
+        self.owner, self.previous, self.future = owner, previous, future
+        self.faults = faults or {}
+        self.mailboxes = mailboxes or {}
+        self.cache_previous = {key: deepcopy(owner._entries.get(key)) for key in previous}
+        self.committed = False
+
+    def recording_mailbox(self, identity: str) -> str:
+        if identity not in self.mailboxes:
+            raise ArchiveError('Unknown recording')
+        return self.mailboxes[identity]
+
+    async def commit(self) -> None:
+        async with self.owner._lock:
+            if self.owner._active or any(self.owner._entries.get(key) != value for key, value in self.cache_previous.items()):
+                raise ArchiveError("Media archive changed during account migration")
+            def write() -> None:
+                written = []
+                try:
+                    for identity, data in self.previous.items():
+                        if _read_entry(self.owner.root / f"{identity}.json", identity) != data:
+                            raise ArchiveError("Media archive metadata changed during account migration")
+                    for identity, data in self.future.items():
+                        if data != self.previous[identity]:
+                            _atomic_json(self.owner.root / f"{identity}.json", data)
+                            written.append(identity)
+                except BaseException:
+                    for identity in reversed(written):
+                        _atomic_json(self.owner.root / f"{identity}.json", self.previous[identity])
+                    raise
+            async def apply() -> None:
+                await self.owner.run_io(write)
+                self.owner._entries.update(deepcopy(self.future))
+                self.committed = True
+            await async_wait_for_cleanup(self.owner._start_operation(apply, name="voip-archive-account-rebind"))
+
+    async def rollback(self) -> None:
+        if not self.committed:
+            return
+        async with self.owner._lock:
+            def write() -> None:
+                for identity, data in self.previous.items():
+                    _atomic_json(self.owner.root / f"{identity}.json", data)
+            async def apply() -> None:
+                await self.owner.run_io(write)
+                for identity, value in self.cache_previous.items():
+                    if value is None:
+                        self.owner._entries.pop(identity, None)
+                    else:
+                        self.owner._entries[identity] = deepcopy(value)
+                self.committed = False
+            await async_wait_for_cleanup(self.owner._start_operation(apply, name="voip-archive-account-rebind-rollback"))
+
+
 class MediaArchive:
-    def __init__(self, root: Path, run_io, *, quota_bytes: int = 1024 ** 3):
+    def __init__(self, root: Path, run_io: ArchiveIO, *, quota_bytes: int = 1024 ** 3) -> None:
         self.root, self.run_io = Path(root), run_io
         self.quota_bytes = int(quota_bytes)
-        self._entries, self._active = {}, {}
+        self._entries: dict[str, ArchiveEntry] = {}
+        self._active: dict[str, ArchiveWriter] = {}
         self._used = self._reserved = self.recovery_errors = 0
         self._usage_dirty = False
         self._lock = asyncio.Lock()
+        self.recovery_faults: dict[str, str] = {}
+        self._operations: set[asyncio.Task[object]] = set()
+        self._close_task: asyncio.Task[None] | None = None
 
-    async def load(self):
+    def _start_operation(self, operation: Callable[[], Awaitable[_T]], *, name: str) -> asyncio.Task[_T]:
+        """Retain a filesystem transaction until disk I/O and its in-memory effects finish."""
+        async def execute() -> _T:
+            return await operation()
+
+        task = create_deferred_task(execute(), name=name)
+        self._operations.add(task)
+        task.add_done_callback(self._operations.discard)
+        return task
+
+    async def load(self) -> None:
         async with self._lock:
             if self._active:
                 raise ArchiveError("Cannot reload an active archive")
-            async def read():
-                return await self.run_io(_load, self.root, self.quota_bytes)
-            loading = asyncio.create_task(read(), name="voip-archive-load")
-            self._entries, self._used, self.recovery_errors = await async_wait_for_cleanup(loading)
-            self._usage_dirty = False
+            async def read() -> None:
+                entries, used, errors = await self.run_io(_load, self.root, self.quota_bytes)
+                _, faults = await self.run_io(_account_rebind_entries, self.root, {})
+                self._entries, self._used, self.recovery_errors = entries, used, errors
+                self.recovery_faults = faults
+                self._usage_dirty = False
 
-    async def _recount_usage(self, active):
+            await async_wait_for_cleanup(self._start_operation(read, name="voip-archive-load"))
+
+    async def _recount_usage(self, active: Iterable[str]) -> None:
         try:
             used = await self.run_io(_audio_bytes, self.root, tuple(active))
         except BaseException:
@@ -398,16 +555,56 @@ class MediaArchive:
         self._used = used
         self._usage_dirty = False
 
-    def _reserve(self, count):
+    @property
+    def mailbox_owners(self) -> tuple[str, ...]:
+        """Expose validated ownership references for the one account migration owner."""
+        return tuple(sorted({entry['mailbox_id'] for entry in self._entries.values()}))
+
+    def quarantine_records(self, identities: Iterable[str]) -> None:
+        """Keep restored-but-unconfirmed metadata out of mailbox views without deleting files."""
+        for identity in identities:
+            if identity not in self._active:
+                self._entries.pop(identity, None)
+
+    async def prepare_account_rebind(self, mapping: Mapping[str, str], *, load_from_storage: bool = False,
+                                     record_ids: Collection[str] | None = None, exclude_ids: Collection[str] = (),
+    ) -> _PreparedAccountRebind:
+        """Prepare exact mailbox ownership updates using the existing archive owner."""
+        async with self._lock:
+            if self._active:
+                raise ArchiveError("Cannot migrate an active media archive")
+            entries = self._entries
+            if load_from_storage:
+                entries, self.recovery_faults = await self.run_io(_account_rebind_entries, self.root, mapping)
+                self._usage_dirty = True
+            previous: dict[str, ArchiveEntry] = {}
+            future: dict[str, ArchiveEntry] = {}
+            for identity, entry in entries.items():
+                if identity in exclude_ids:
+                    continue
+                if record_ids is not None and identity not in record_ids:
+                    continue
+                target = mapping.get(entry['mailbox_id'], entry['mailbox_id'])
+                if not isinstance(target, str) or not 1 <= len(target) <= 255:
+                    raise ArchiveError("Invalid migrated mailbox identity")
+                if target != entry['mailbox_id'] or (record_ids is not None and self._entries.get(identity) != entry):
+                    previous[identity] = deepcopy(entry)
+                    future[identity] = {**deepcopy(entry), 'mailbox_id': target}
+            return _PreparedAccountRebind(self, previous, future, faults=dict(self.recovery_faults),
+                mailboxes={identity: row['mailbox_id'] for identity, row in entries.items()})
+
+    def _reserve(self, count: int) -> bool:
         if self._used + self._reserved + count > self.quota_bytes:
             return False
         self._reserved += count
         return True
 
-    async def begin(self, mailbox_id: str, *, kind="voicemail", caller="") -> ArchiveWriter:
+    async def begin(self, mailbox_id: str, *, kind: str = "voicemail", caller: str = "") -> ArchiveWriter:
         if kind not in {"voicemail", "recording"} or not 1 <= len(mailbox_id) <= 255:
             raise ArchiveError("Invalid recording destination")
         async with self._lock:
+            if self._close_task is not None:
+                raise ArchiveError("The media archive is closing")
             if self._usage_dirty:
                 try:
                     await self._recount_usage(self._active)
@@ -416,29 +613,32 @@ class MediaArchive:
             if not self._reserve(_METADATA_RESERVE):
                 raise ArchiveError("Media archive quota exceeded")
             identity = uuid4().hex
-            entry = {"id": identity, "mailbox_id": mailbox_id, "kind": kind,
+            entry: ArchiveEntry = {"id": identity, "mailbox_id": mailbox_id, "kind": kind,
                      "caller": str(caller)[:255], "created_at": time.time(), "read": False,
                      "recovered": False, "status": "recording", "error": "", "segments": []}
-            async def create():
-                return await self.run_io(_DiskRecording, self.root, entry)
             try:
-                creation = asyncio.create_task(create(), name=f"voip-archive-create-{identity}")
-                disk = await asyncio.shield(creation)
+                creation = self._start_operation(lambda: self.run_io(_DiskRecording, self.root, entry),
+                    name=f"voip-archive-create-{identity}")
             except BaseException:
-                async def rollback():
+                self._reserved -= _METADATA_RESERVE
+                raise
+            try:
+                disk = await async_wait_for_owned_task(creation)
+            except BaseException:
+                async def rollback() -> None:
                     try:
                         created = await creation
                         await self.run_io(created.finish)
                     finally:
                         self._reserved -= _METADATA_RESERVE
-                cleanup = asyncio.create_task(rollback(), name=f"voip-archive-create-rollback-{identity}")
+                cleanup = self._start_operation(rollback, name=f"voip-archive-create-rollback-{identity}")
                 await async_wait_for_cleanup(cleanup)
                 raise
             writer = ArchiveWriter(self, disk, identity)
             self._active[identity] = writer
             return writer
 
-    async def _finished(self, writer):
+    async def _finished(self, writer: ArchiveWriter) -> None:
         async with self._lock:
             if writer.result is not None and len(writer.result["segments"]) > 1:
                 from .mailbox_wave import wave_format
@@ -467,76 +667,93 @@ class MediaArchive:
                 if writer.result is not None:
                     self._entries[writer.identity] = deepcopy(writer.result)
 
-    def list(self, mailbox_id: str, *, kind="voicemail", offset=0, limit=None) -> list[dict]:
+    def list(self, mailbox_id: str, *, kind: str = "voicemail", offset: int = 0,
+             limit: int | None = None) -> list[ArchiveEntry]:
         entries = sorted((entry for entry in self._entries.values()
                           if entry["mailbox_id"] == mailbox_id and entry["kind"] == kind),
                          key=lambda entry: entry["created_at"], reverse=True)
         return deepcopy(entries[offset:None if limit is None else offset + limit])
 
-    def message(self, identity: str, mailbox_id: str) -> dict:
+    def message(self, identity: str, mailbox_id: str) -> ArchiveEntry:
         return deepcopy(self._require(identity, mailbox_id))
 
     def counts(self, mailbox_id: str) -> tuple[int, int]:
         entries = [entry for entry in self._entries.values() if entry["mailbox_id"] == mailbox_id and entry["kind"] == "voicemail"]
         return sum(not entry["read"] for entry in entries), sum(bool(entry["read"]) for entry in entries)
 
-    async def mark_read(self, identity: str, mailbox_id: str):
+    async def mark_read(self, identity: str, mailbox_id: str, *,
+                        on_committed: Callable[[], None] | None = None) -> None:
+        """Notify the mailbox after both disk and the in-memory message reflect the read."""
         async with self._lock:
             entry = deepcopy(self._require(identity, mailbox_id))
             entry["read"] = True
-            async def commit():
+            async def commit() -> None:
                 await self.run_io(_atomic_json, self.root / f"{identity}.json", entry)
                 self._entries[identity] = entry
-            await async_wait_for_cleanup(asyncio.create_task(commit(), name="voip-archive-mark-read"))
+                if on_committed is not None:
+                    on_committed()
+            await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-mark-read"))
 
-    def _require(self, identity, mailbox_id):
+    def _require(self, identity: str, mailbox_id: str) -> ArchiveEntry:
         entry = self._entries.get(identity)
         if entry is None or entry["mailbox_id"] != mailbox_id:
             raise ArchiveError("Recording does not belong to this mailbox")
         return entry
 
-    def segment_path(self, identity, mailbox_id, index=0):
+    def segment_path(self, identity: str, mailbox_id: str, index: int = 0) -> Path:
         entry = self._require(identity, mailbox_id)
         if not 0 <= index < len(entry["segments"]):
             raise ArchiveError("Recording segment does not exist")
         return _segment_path(self.root, identity, entry["segments"][index]["file"])
 
-    async def pcm_frames(self, identity, mailbox_id, index=0):
+    async def pcm_frames(self, identity: str, mailbox_id: str, index: int = 0) -> AsyncGenerator[bytes, None]:
         """Read one stored native format in bounded chunks outside the loop."""
         path = self.segment_path(identity, mailbox_id, index)
-        opening = asyncio.ensure_future(self.run_io(wave.open, str(path), "rb"))
+        opening = self._start_operation(lambda: self.run_io(wave.open, str(path), "rb"),
+            name=f"voip-archive-open-{identity}")
         try:
-            handle = await asyncio.shield(opening)
+            handle = await async_wait_for_owned_task(opening)
         except asyncio.CancelledError:
-            async def release_opening():
+            async def release_opening() -> None:
                 handle = await opening
                 await self.run_io(handle.close)
-            await async_wait_for_cleanup(asyncio.create_task(release_opening()))
+            await async_wait_for_cleanup(self._start_operation(release_opening,
+                name=f"voip-archive-discard-open-{identity}"))
             raise
         try:
             frame_samples = handle.getframerate() // 50
-            while pcm := await self.run_io(handle.readframes, frame_samples):
+            while True:
+                reading = self._start_operation(lambda: self.run_io(handle.readframes, frame_samples),
+                    name=f"voip-archive-read-{identity}")
+                pcm = await async_wait_for_cleanup(reading)
+                if not pcm:
+                    break
                 yield pcm
         finally:
-            await async_wait_for_cleanup(asyncio.ensure_future(self.run_io(handle.close)))
+            await async_wait_for_cleanup(self._start_operation(lambda: self.run_io(handle.close),
+                name=f"voip-archive-close-stream-{identity}"))
 
-    async def delete(self, identity: str, mailbox_id: str):
+    async def delete(self, identity: str, mailbox_id: str, *,
+                     on_committed: Callable[[], None] | None = None) -> None:
+        """Publish a completed deletion even if its initiating waiter has left."""
         async with self._lock:
             entry = self._require(identity, mailbox_id)
-            def remove():
+            def remove() -> None:
                 for segment in entry["segments"]:
                     _segment_path(self.root, identity, segment["file"]).unlink(missing_ok=True)
                 (self.root / f"{identity}.json").unlink(missing_ok=True)
-            async def commit():
+            async def commit() -> None:
                 await self.run_io(remove)
                 self._entries.pop(identity)
                 try:
                     await self._recount_usage(self._active)
                 except OSError:
                     _LOGGER.warning("Media archive size scan failed after deletion; retaining previous quota accounting", exc_info=True)
-            await async_wait_for_cleanup(asyncio.create_task(commit(), name="voip-archive-delete"))
+                if on_committed is not None:
+                    on_committed()
+            await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-delete"))
 
-    async def remove_mailbox(self, mailbox_id: str):
+    async def remove_mailbox(self, mailbox_id: str) -> None:
         """Delete mailbox messages without touching separate call recordings."""
         for writer in tuple(self._active.values()):
             if writer.disk.entry["mailbox_id"] == mailbox_id and writer.disk.entry["kind"] == "voicemail":
@@ -544,5 +761,18 @@ class MediaArchive:
         for entry in tuple(self.list(mailbox_id)):
             await self.delete(entry["id"], mailbox_id)
 
-    async def close(self):
-        await asyncio.gather(*(writer.finish() for writer in tuple(self._active.values())), return_exceptions=True)
+    async def close(self) -> None:
+        """Close writer admission before any outstanding disk transaction suspends."""
+        if self._close_task is None:
+            self._close_task = create_deferred_task(self._close(), name="voip-archive-close")
+        await async_wait_for_cleanup(self._close_task)
+
+    async def _close(self) -> None:
+        # A writer can be preparing its journal under this lock before it is
+        # visible in _active. Capture the full set after preparation finishes.
+        async with self._lock:
+            writers = tuple(self._active.values())
+        await asyncio.gather(*(writer.finish() for writer in writers), return_exceptions=True)
+        while operations := tuple(self._operations):
+            await asyncio.gather(*(async_wait_for_cleanup(task) for task in operations),
+                return_exceptions=True)

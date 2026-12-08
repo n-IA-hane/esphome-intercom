@@ -1,0 +1,123 @@
+"""Project the loaded phone directory and duration defaults into HA action descriptions."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import TYPE_CHECKING
+
+from homeassistant.const import EVENT_SERVICE_REGISTERED
+from homeassistant.helpers.service import async_get_all_descriptions, async_set_service_schema
+
+from ...pbx.plan.durations import configured_service_timeout
+from ..configuration import entry as native_entry
+from ..configuration.const import DOMAIN
+from ..runtime.entry import runtime_data
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from homeassistant.config_entries import ConfigEntry
+    from ...pbx.plan.phone_directory import PhoneDirectory
+
+ACTION_DURATION_FIELDS = {
+    "tts_say": ("timeout", "media_timeout"),
+    "play_media": ("timeout", "media_timeout"),
+    "wait_for_dtmf": ("timeout", "dtmf_timeout"),
+    "add_contact": ("timeout", "automation_timeout"),
+    "announce": ("timeout", "announcement_timeout"),
+    "wait_unanswered": ("duration", "unanswered_wait"),
+    "transcribe_voicemail": ("timeout", "transcription_timeout"),
+    "start_recording": ("max_seconds", "recording_timeout"),
+}
+
+
+def _populate_duration_prefill(entry: ConfigEntry | None, name: str, fields) -> None:
+    """Show the live stored policy as the editor prefill, including nested fields."""
+    selected = ACTION_DURATION_FIELDS.get(name)
+    if selected is None or entry is None:
+        return
+    field_name, setting_name = selected
+    try:
+        duration = configured_service_timeout(entry.data, setting_name)
+    except ValueError:
+        # An invalid owner must not present the shipped initial value as current.
+        duration = None
+
+    def populate(nested):
+        for key, field in nested.items():
+            if "fields" in field:
+                populate(field["fields"])
+            if key == field_name:
+                if duration is None:
+                    field.pop("default", None)
+                else:
+                    field["default"] = duration
+
+    populate(fields)
+
+
+async def async_update_duration_service_defaults(hass: HomeAssistant) -> None:
+    """Refresh native action-editor prefills after a live PBX policy edit."""
+    if not hass.services.has_service(DOMAIN, "call"):
+        return
+
+    descriptions = (await async_get_all_descriptions(hass)).get(DOMAIN, {})
+    entry = native_entry.config_entry(hass)
+    changed = False
+    for name in ACTION_DURATION_FIELDS:
+        description = descriptions.get(name)
+        if description is None:
+            continue
+        updated = deepcopy(description)
+        _populate_duration_prefill(entry, name, updated.get("fields", {}))
+        if updated != description:
+            async_set_service_schema(hass, DOMAIN, name, updated)
+            changed = True
+    if changed:
+        hass.bus.async_fire(EVENT_SERVICE_REGISTERED, {"domain": DOMAIN, "service": "call"})
+
+
+async def async_update_phone_service_selectors(hass: HomeAssistant, directory: PhoneDirectory | None) -> None:
+    """Populate dial destinations while preserving native device control selectors."""
+    if not hass.services.has_service(DOMAIN, "call") or directory is None or directory.closed:
+        return
+
+    generation = directory.generation
+    rows = directory.snapshot()
+    descriptions = (await async_get_all_descriptions(hass)).get(DOMAIN, {})
+    runtime = runtime_data(hass)
+    if (runtime is None or runtime.directory is not directory or directory.closed
+            or directory.generation != generation):
+        return
+    destinations = {}
+    for row in rows:
+        if not row.enabled:
+            continue
+        target = row.id if row.addressing.managed_account else row.extension or row.number or row.sip_uri or row.name
+        if target:
+            destinations.setdefault(target, row.display_name)
+    destination_options = [{"value": target, "label": label}
+                           for target, label in sorted(destinations.items(), key=lambda item: (item[1].casefold(), item[0].casefold()))]
+
+    def populate(fields):
+        for key, field in fields.items():
+            if "fields" in field:
+                populate(field["fields"])
+            if key not in {"destination", "fallback_destination", "return_destination", "forward_to",
+                           "busy_to", "unavailable_to", "no_answer_to", "fallback", "fallback_full",
+                           "fallback_timeout", "fallback_no_agents", "fallback_disabled", "fallback_removed", "targets"}:
+                continue
+            field["selector"] = {"select": {"options": destination_options, "custom_value": True,
+                                             "mode": "dropdown", "multiple": key == "targets"}}
+
+    entry = native_entry.config_entry(hass)
+    changed = False
+    for name, description in descriptions.items():
+        updated = deepcopy(description)
+        populate(updated.get("fields", {}))
+        _populate_duration_prefill(entry, name, updated.get("fields", {}))
+        if updated != description:
+            async_set_service_schema(hass, DOMAIN, name, updated)
+            changed = True
+    if changed:
+        # The native frontend refreshes its cached action descriptions on this event.
+        hass.bus.async_fire(EVENT_SERVICE_REGISTERED, {"domain": DOMAIN, "service": "call"})

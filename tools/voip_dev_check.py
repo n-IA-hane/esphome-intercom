@@ -71,18 +71,18 @@ def main() -> int:
     py = str(PYTHON if PYTHON.exists() else Path(sys.executable))
     run([py, "-m", "py_compile",
          "custom_components/voip_stack/__init__.py",
-         "custom_components/voip_stack/sip_client.py",
-         "custom_components/voip_stack/sip_listener.py",
+         "custom_components/voip_stack/drivers/sip/sip_client.py",
+         "custom_components/voip_stack/drivers/sip/sip_listener.py",
          "custom_components/voip_stack/core/video_rtp.py",
-         "custom_components/voip_stack/video_ws_view.py",
-         "custom_components/voip_stack/websocket_api.py",
+         "custom_components/voip_stack/ha/web/video_ws_view.py",
+         "custom_components/voip_stack/ha/web/websocket_api.py",
          "tools/sip_video_browser_probe.py",
          "tests/support/qualification_matrix.py"])
     run([py, "-m", "ruff", "check", "custom_components", "scripts", "tests", "tools"])
     run([py, "-m", "pytest", "-q", *SIP_PROFILE_TESTS])
     run([py, "tests/test_device_resolver_sip.py"])
     run([py, "tests/test_frontend_card_contract.py"])
-    run([py, "-m", "pytest", "-q", "tests/test_ha_softphone_backend_contract.py"])
+    run([py, "-m", "pytest", "-q", "tests/test_browser_phone_backend_contract.py"])
     run([py, "tests/test_qualification_matrix.py"])
     run([py, "tests/test_runtime_controller_target_model.py"])
     run([py, "tests/support/qualification_matrix.py", "--validate", "--summary"])

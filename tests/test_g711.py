@@ -25,6 +25,57 @@ alaw_to_s16le = G711.alaw_to_s16le
 s16le_to_alaw = G711.s16le_to_alaw
 
 
+# Independent scalar oracle: no constants or encoder internals imported from
+# the production vectorized implementation. Keep every signed-16 input below.
+_REFERENCE_BIAS = 0x84
+_REFERENCE_CLIP = 32635
+_REFERENCE_ULAW_SEG_END = (0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF, 0x3FFF, 0x7FFF)
+_REFERENCE_ALAW_SEG_END = (0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF)
+
+
+def _reference_segment(value: int, table: tuple[int, ...]) -> int:
+    for index, end in enumerate(table):
+        if value <= end:
+            return index
+    return len(table)
+
+
+def _reference_alaw_sample(sample: int) -> int:
+    # G.711 reduces linear PCM to 13 significant bits before segment selection.
+    # Searching sample >> 4 instead costs roughly 6 dB on decoded telephone audio.
+    sample >>= 3
+    if sample >= 0:
+        mask = 0xD5
+    else:
+        mask = 0x55
+        sample = -sample - 1
+    segment = _reference_segment(sample, _REFERENCE_ALAW_SEG_END)
+    if segment >= 8:
+        return 0x7F ^ mask
+    encoded = segment << 4
+    if segment < 2:
+        encoded |= (sample >> 1) & 0x0F
+    else:
+        encoded |= (sample >> segment) & 0x0F
+    return encoded ^ mask
+
+
+def _reference_ulaw_sample(sample: int) -> int:
+    if sample < 0:
+        sample = _REFERENCE_BIAS - sample
+        mask = 0x7F
+    else:
+        sample = _REFERENCE_BIAS + sample
+        mask = 0xFF
+    if sample > _REFERENCE_CLIP:
+        sample = _REFERENCE_CLIP
+    segment = _reference_segment(sample, _REFERENCE_ULAW_SEG_END)
+    if segment >= 8:
+        return 0x7F ^ mask
+    encoded = (segment << 4) | ((sample >> (segment + 3)) & 0x0F)
+    return encoded ^ mask
+
+
 def _pack(samples: tuple[int, ...]) -> bytes:
     return struct.pack(f"<{len(samples)}h", *samples)
 
@@ -74,10 +125,10 @@ def test_vectorized_encode_matches_scalar_reference_exhaustively() -> None:
     pcm = _pack(samples)
 
     assert G711.s16le_to_alaw(pcm) == bytes(
-        G711._encode_alaw_sample(sample) for sample in samples
+        _reference_alaw_sample(sample) for sample in samples
     )
     assert G711.s16le_to_ulaw(pcm) == bytes(
-        G711._encode_ulaw_sample(sample) for sample in samples
+        _reference_ulaw_sample(sample) for sample in samples
     )
 
 

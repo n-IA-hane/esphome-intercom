@@ -10,8 +10,10 @@ pytestmark = pytest.mark.ha
 
 
 async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkeypatch, socket_enabled):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import rtp, sdp
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+    from .sip_peer_sockets import bind_media_pair
 
     sessions = {}
     ended = asyncio.Event()
@@ -19,10 +21,10 @@ async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkey
     monkeypatch.setattr(view, "require_runtime_data", lambda _: SimpleNamespace(
         media=SimpleNamespace(sessions_for=lambda _: sessions)))
     monkeypatch.setattr(view, "call_projection", lambda _: None)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
+    phone_views = SimpleNamespace(diagnostics=lambda _endpoint_id: store, publish=lambda *, endpoint_id: None)
+    monkeypatch.setattr(view, "phone_views", lambda _hass: phone_views)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a: (ended, lambda: None))
+    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_KEEPALIVE_ATTEMPTS", 2)
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_KEEPALIVE_INTERVAL", .01)
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_REFRESH_INTERVAL", 10)
@@ -48,16 +50,18 @@ async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkey
             await self.messages.get()
             raise StopAsyncIteration
 
-    sockets = []
-    for _ in range(3):
+    local, control = bind_media_pair()
+    sockets = [local, control]
+    for _ in range(2):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind(("127.0.0.1", 0))
         sock.setblocking(False)
         sockets.append(sock)
-    local, first, second = sockets
+    first, second = sockets[2:]
+    stream = MediaStream(local.getsockname()[1], rtp_socket=local, rtcp_socket=control)
     session = view._VideoMediaSession(
         call_id="video-wakeup", local_rtp_port=local.getsockname()[1],
-        rtp_socket=local, remote_rtp_host="127.0.0.1",
+        rtp_socket=local, rtcp_socket=control, media_stream=stream, remote_rtp_host="127.0.0.1",
         remote_rtp_port=first.getsockname()[1], remote_rtcp_host="127.0.0.1",
         remote_rtcp_port=first.getsockname()[1], remote_rtcp_mux=True,
         video_format=sdp.RtpVideoFormat(payload_type=103), local_direction="recvonly",
@@ -87,14 +91,18 @@ async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkey
     finally:
         ended.set()
         await asyncio.wait_for(task, 1)
+        assert not stream.closed and local.fileno() >= 0 and control.fileno() >= 0
+        await stream.close()
         for sock in sockets:
             sock.close()
     assert not sessions
 
 
 async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_frames(monkeypatch, socket_enabled):
-    from custom_components.voip_stack import video_ws_view as view
+    from custom_components.voip_stack.ha.web import video_ws_view as view
     from custom_components.voip_stack.core import rtp, sdp, video_rtp
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+    from .sip_peer_sockets import bind_media_pair
 
     sessions = {}
     ended = asyncio.Event()
@@ -102,10 +110,10 @@ async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_f
     monkeypatch.setattr(view, "require_runtime_data", lambda _: SimpleNamespace(
         media=SimpleNamespace(sessions_for=lambda _: sessions)))
     monkeypatch.setattr(view, "call_projection", lambda _: None)
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
+    phone_views = SimpleNamespace(diagnostics=lambda _endpoint_id: store, publish=lambda *, endpoint_id: None)
+    monkeypatch.setattr(view, "phone_views", lambda _hass: phone_views)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a: (ended, lambda: None))
+    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
 
     class WebSocket:
         def __init__(self):
@@ -127,16 +135,19 @@ async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_f
         async def __anext__(self):
             await asyncio.Event().wait()
 
-    sockets = []
-    for _ in range(2):
+    local, control = bind_media_pair()
+    sockets = [local, control]
+    for _ in range(1):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind(("127.0.0.1", 0))
         sock.setblocking(False)
         sockets.append(sock)
-    local, peer = sockets
+    peer = sockets[2]
     target = local.getsockname()
+    stream = MediaStream(target[1], rtp_socket=local, rtcp_socket=control)
     session = view._VideoMediaSession(
         call_id=store["call_id"], local_rtp_port=target[1], rtp_socket=local,
+        rtcp_socket=control, media_stream=stream,
         remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
         remote_rtcp_host="127.0.0.1", remote_rtcp_port=peer.getsockname()[1],
         remote_rtcp_mux=True, video_format=sdp.RtpVideoFormat(payload_type=103),
@@ -169,6 +180,8 @@ async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_f
     finally:
         ended.set()
         await asyncio.wait_for(task, 1)
+        assert not stream.closed and local.fileno() >= 0 and control.fileno() >= 0
+        await stream.close()
         for sock in sockets:
             sock.close()
     assert not sessions

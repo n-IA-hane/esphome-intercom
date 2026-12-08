@@ -17,10 +17,10 @@ handle. An applicable routing rule can select another destination; without
 that selection, normal phonebook routing continues. HA's conditions and action
 sequences express your policy; VoIP Stack handles the call itself.
 
-This cookbook describes the native call automation interface developed for
-2026.10.0. The native triggers and Automation contact workflow are not part of
-2026.9.2. Existing event and state automations have a
-[migration guide](#move-existing-automations-gradually).
+Use the native VoIP triggers and actions for new automations. Existing event
+and state automations remain supported; the
+[migration guide](#move-existing-automations-gradually) explains how to adopt
+native call context without changing every rule at once.
 
 ## Start with the smallest rule
 
@@ -33,6 +33,12 @@ triggers supply the call they describe, and an outgoing Automation call keeps
 its context for the following actions. You do not need a copied Call-ID for
 these ordinary sequences. The advanced examples later explain explicit
 selection, concurrency and routing decisions when you need them.
+
+The action editor keeps manual phone and call selection in the closed
+**Specific call** section. Leave it empty for a native VoIP call trigger.
+Options that change the action itself have their own sections; the Phone
+target remains visible when starting a call or changing a saved setting.
+Existing flat YAML fields, including generation guards, remain supported.
 
 A call-control action can override the default for its own call. A notification
 alone does not take ownership or disable the phone's normal fallback.
@@ -49,10 +55,13 @@ alone does not take ownership or disable the phone's normal fallback.
 | Play information and end the call | [Information line](#say-a-message-and-end-the-call) |
 | Choose where a call rings based on presence or time | [Initial routing](#override-the-initial-destination) |
 | Ring a phone first, then try Assist | [No-answer forwarding](#forward-an-unanswered-ha-call-to-assist) |
-| Offer "press 1 or 2" choices | [Keypad menu](#build-a-small-keypad-menu) |
+| Offer "press 1 or 2" choices | [Template-free keypad menu](#build-a-one-key-menu-in-the-editor) |
+| Ring Home or check a PIN for a demo gate | [Welcome menu with a PIN](#build-a-welcome-menu-with-a-pin) |
 | Allow or block trunk calls for one phone | [External call access](#control-external-calls-per-phone) |
 | Act on a key during a conversation | [In-call DTMF](#dtmf-during-a-connected-call) |
-| Answer or decline from a phone notification | [Actionable notification](#actionable-doorbell-notification) |
+| Answer a phone notification and clear it when the call ends | [Actionable notification](#actionable-doorbell-notification) |
+| Read a new voicemail as text | [Native transcription and notification](#turn-a-saved-voicemail-into-a-notification) |
+| Observe a phone, mailbox or completed pickup | [Phone and mailbox observations](#phone-and-mailbox-observations) |
 | Understand failures, time limits and multiple callers | [Call behavior](#what-happens-to-the-call) and [troubleshooting](#test-and-troubleshoot-your-automation) |
 
 ## Contacts and phones have different jobs
@@ -63,14 +72,15 @@ alone does not take ownership or disable the phone's normal fallback.
 | Ordinary contact | A saved destination, such as an external number or SIP address | Mobile number, reception desk |
 | Automation contact | A named service whose call is handled by an HA automation | Welcome, Opening hours, Visitor menu |
 
-Use **Add phone** for a phone. Use **Add contact > Automation** for a greeting
-or menu. An Automation contact does not create a pretend phone device or phone
-entities in HA. It appears in the central phonebook so it can be called.
+Use **Add SIP account** for a phone identity. Use **Add contact > Automation**
+for a greeting or menu. An Automation contact has its own HA device and Call
+event entity and appears in the central phonebook as a callable service. It
+supplies no physical microphone or speaker.
 
 Creating the contact does not create an automation. The contact makes the
 service callable; the automation defines what that service does. A numeric
 extension is optional. Assign one if people should reach it by typing digits
-on a SIP phone or in the trunk's extension menu.
+on a SIP phone or in an explicitly configured Automation menu.
 
 ## Create your first greeting in the editor
 
@@ -244,9 +254,10 @@ external provider forwards an unanswered call to a mobile phone.
 1. Add a phonebook contact of type **Automation**, named `No answer`. Leave its
    fallback empty. No address, SIP account or physical phone is needed.
 2. Route the desired incoming calls to that contact. For a trunk fallback,
-   select it as the direct incoming destination and do not use DTMF collection,
-   which answers first. Normal explicit called-number routing still takes
-   precedence; use your routing automation if all trunk calls must be overridden.
+   select it as the configured incoming destination. Do not add a greeting or
+   keypad-input action to this unanswered sequence, because those answer the
+   call. Normal called-number routing still takes precedence; use your routing
+   automation if all trunk calls must be overridden.
 3. In the automation editor choose **VoIP call received**, destination
    `No answer`, then the action **Wait without answering**.
 
@@ -274,8 +285,8 @@ timer, so set the duration longer than that timer and verify the result with
 your provider. This is not packet dropping or a SIP `486 Busy` response.
 
 To send **every trunk call** to this contact instead of relying on a fallback
-only for unknown called numbers, add this routing automation as well. Keep the
-trunk in direct routing mode rather than DTMF mode:
+only for unknown called numbers, add this routing automation as well. The
+selected contact waits without answering; no menu action is involved:
 
 ```yaml
 alias: VoIP - Incoming trunk to No answer
@@ -358,15 +369,19 @@ use a direct script action for a greeting-and-forward sequence.
 | `voip_stack.call_connected` | The call becomes connected | Caller, destination, origin |
 | `voip_stack.call_ended` | The call ends | Destination, outcome and optional reason |
 | `voip_stack.dtmf_received` | A caller or called party presses a key | Caller, destination, key and source side |
+| `voip_stack.call_picked_up` | A pickup has committed to its receiving participant | Caller, destination and account filters |
+| `voip_stack.phone_state_changed` | The selected phone's committed state changes | Phone, optional From and To |
+| `voip_stack.mailbox_changed` | The selected phone's mailbox counts or settings change | Phone |
+| `voip_stack.voicemail_received` | A saved voicemail recording is ready | Optional Mailbox |
 
 The initial routing trigger is for a quick decision. A matching native trigger
 activates the existing decision window automatically; new automations do not
 need the older automation-routing switch. For a greeting, input menu or other
 longer sequence, route to an **Automation contact** instead.
 
-A caller-entered extension in the trunk's initial DTMF menu remains explicit:
-a broad initial-routing rule does not replace it. An unknown explicit extension
-fails instead of silently selecting another phone.
+An Automation menu handles input after initial routing. Its explicit forward
+uses the collected destination and does not silently replace an unknown
+extension with another phone.
 
 ## Choose conditions without writing templates
 
@@ -379,21 +394,126 @@ also offers conditions for the triggering call:
 | Call is from | Choose a branch for local calls or calls from a trunk |
 | Phone is available | Check a named phone's availability, DND setting and whether it already has a call |
 | Caller keypad input matches | Choose a menu branch after Wait for keypad input |
+| Phone is in state | Read the selected phone's current state |
+| Phone has a ringing call | Check whether a call is available for pickup |
+| Phone has voicemail | Check for unread messages, or all messages when Unread only is off |
 
 Caller, Destination and Call origin can usually be set directly in the trigger.
 Use a condition when you need to choose between actions inside an execution.
 For example, a **Choose** block can send local callers to reception and trunk
 callers to a greeting, without duplicating the whole automation.
 
-Phone availability is different from a no-answer timer. A disconnected browser
-can still be a configured logical phone with a ringing state. Use the
-availability condition to avoid selecting it, or a no-answer trigger to give
-it time to answer before forwarding.
+These condition snippets use the same native conditions as the visual editor.
+For example, check that the triggering call is connected before continuing:
+
+```yaml
+condition: voip_stack.is_call_state
+options:
+  state: in_call
+```
+
+After the default wait, match a complete choice, including one ended by a pause:
+
+```yaml
+condition: voip_stack.is_dtmf_result
+options:
+  status: completed
+  digits: "1"
+```
+
+Handle an input wait that expired without any digits:
+
+```yaml
+condition: voip_stack.is_dtmf_result
+options:
+  status: timeout
+  digits: ""
+```
+
+A timeout can also contain partial digits. The complete mixed-menu recipe below
+checks the collected number independently of its completion status, so both
+`#` and an inter-digit timeout can select the same destination.
+
+**Input collection completed** matches either existing result, `received` or
+`timeout`, while checking the complete string. It does not add a response
+status. Existing conditions that omit Result still default to Digits received.
+
+Phone availability is different from browser media readiness and a no-answer
+timer. An enabled account needs a valid SIP registration or a live associated
+HA document. A saved card selection alone does not keep a closed browser
+available. Availability does not prove that the receiving browser can play or
+capture audio. A present client that does not answer reaches the no-answer
+policy; an account with no receiving client follows its unavailable policy. See
+[account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
 For a keypad menu, select the input result and the key to match. This condition
 matches key `1` received by the preceding input-wait action:
 
 ![Keypad condition matching a received digit one](images/automation-keypad-condition.png)
+
+## Phone and mailbox observations
+
+Use **Phone state changed** for a selected phone's transitions between `idle`,
+`unavailable`, `calling`, `ringing`, `in_call` and `held`. **From** and **To** are
+optional filters. The native trigger is `voip_stack.phone_state_changed` with
+`options.phone`, plus optional `options.from` and `options.to`.
+
+**Phone mailbox changed**, `voip_stack.mailbox_changed`, also selects
+`options.phone`. It observes the mailbox projection, including messages read or
+deleted; it does not mean that a new recording arrived. Both triggers expose
+`trigger.phone` and `trigger.previous`. A phone-state transition can also carry
+`trigger.call` for that occurrence. Availability changes can have no call, and a
+mailbox observation does not take control of an unrelated active conversation.
+
+**Call picked up**, `voip_stack.call_picked_up`, describes a successful committed
+pickup. It exposes the ordinary call-trigger fields under `trigger.call` and
+uses their caller/destination/account filters. A pickup request or a recovering
+phone merely ringing has not completed that occurrence.
+
+The native conditions `voip_stack.is_phone_state` and
+`voip_stack.has_ringing_call` take `options.phone`; the first also requires
+`options.state`. `voip_stack.has_voicemail` takes `options.phone` and an optional
+`options.unread_only`, which defaults to `true`. These conditions read existing
+state and allocate no call or media. Use **Phone is available** when availability,
+DND and busy policy are the question, rather than testing only a state label.
+
+For a complete editor walkthrough that picks up the triggering ringing call,
+see [recover a ringing call](USER_GUIDE.md#recover-a-ringing-call-from-an-automation).
+For a newly saved recording use **Voicemail received** and the recipe below.
+
+## Turn a saved voicemail into a notification
+
+Enable the receiving phone's mailbox and its desired no-answer rule first.
+Configure an HA speech-to-text provider and choose a supported language. The
+provider must accept the integration's 16 kHz, mono, 16-bit PCM transcription
+stream; a configured TTS voice alone is not an STT provider.
+
+In the ordinary automation editor:
+
+1. Choose **Voicemail received**. Leave **Mailbox** empty for all mailboxes or
+   select the intended SIP account.
+2. Add **Transcribe voicemail**, select the installed **Speech-to-text entity**
+   and its **Language**, and set the action's response variable to `transcript`.
+   Leave Mailbox and Message ID unset: the trigger already selects that saved
+   message for this execution.
+3. Add **Persistent notification: Create**. Use `{{ transcript.text }}` as the
+   message and, optionally, `Voicemail from {{ transcript.caller }}` as its title.
+4. Use **Parallel** mode when separate messages may be processed together.
+   Test by leaving a voicemail; **Run actions** has no received-message context.
+
+**Voicemail received** runs after the archive writer has finalized the recording.
+`trigger.voicemail` contains `mailbox_id`, `message_id`, `caller`, `duration`,
+`partial`, `file_path` and `media_source_id`. It has no ready-made transcript.
+The Transcribe action returns `text`, `language`, `caller`, `mailbox_id` and
+`message_id` only after the selected provider finishes successfully. Concurrent
+triggered executions keep their own message selection.
+
+The recording and unread status remain unchanged. An unavailable or incompatible
+provider, an unsupported language, timeout or provider failure produces an action
+error while preserving the message. An independently run transcription must
+select both Mailbox and Message ID. The [complete YAML and provider requirements](VOICEMAIL.md#optional-transcription)
+use the same native trigger and action; no separate event listener or transcript
+store is needed.
 
 ## Understand the time limits
 
@@ -414,6 +534,53 @@ Every example below is an ordinary automation. Replace example phonebook names,
 TTS providers and HA entities with your own. No blueprint import is required.
 
 ## Override the initial destination
+
+### Overlapping routing rules
+
+Every matching native `voip_stack.route_requested` automation runs its normal
+Home Assistant conditions and actions. Its `select_inbound_destination`,
+`forward` or `route` action submits a choice to that call's existing initial
+decision window. A rule whose condition is false, or an automation that only
+records a notification, does not take ownership of routing.
+
+When multiple rules submit choices, the PBX compares their trigger filters in
+this order:
+
+1. Destination specificity: exact account, device, entity, number or alias;
+   then prefix (longer first); then numeric range (narrower first); then
+   regular expression; then no destination filter. A one-number range is
+   exact.
+2. Caller specificity, using the same exact, prefix, range and pattern order.
+3. Additional matching scope filters, such as origin and incoming line.
+4. The trigger's optional `priority`, with higher numbers first. The default
+   is `0`; the supported range is `-1000` to `1000`.
+
+An arbitrary regular expression is not ranked by its text length. If two
+overlapping patterns have the same other filters, give them different
+priorities or use one automation with **Choose**. Equal-ranked proposals for
+the same destination and options are accepted once. Conflicting choices at
+the same rank reject the call with `ambiguous_destination` (SIP `485`) before
+any proposed destination rings. This includes choosing different outgoing
+lines for the same destination.
+
+A lower-ranked proposal waits while a higher-ranked rule is still evaluating
+its conditions. If that rule finishes without proposing a route, the lower
+choice can proceed immediately. The existing **1.5-second decision window**
+remains the limit: at its deadline the best proposal already received wins;
+with no proposal, the normal configured fallback continues. Notification
+actions may finish afterward, but a late routing choice from that execution
+cannot replace the selected route. Keep long waits and media actions outside
+the initial routing decision.
+
+For example, an exact `destination_extension: "123"` rule is considered before
+a generic `destination_number: "[0-9]+"` pattern, independently of automation
+attachment order or action scheduling. Native routing automations are explicit
+overrides of the default directory route; without a submitted override, the
+normal exact-extension and configured-route precedence still applies.
+
+This proposal ordering is specific to native `route_requested` triggers.
+The legacy event/service API remains an explicit direct decision. Other call
+controls, such as hanging up an active call, retain their normal semantics.
 
 ### Route a door phone to P4 when home, otherwise use the default phone
 
@@ -454,14 +621,15 @@ with Home phone as Destination and use `voip_stack.forward`. With `on_failure: r
 resumes ringing if P4 is unavailable:
 
 ```yaml
-alias: VoIP - Move Home phone call to P4 when home
+alias: VoIP - Move unanswered Home phone call to P4 when home
 mode: parallel
 max: 10
 triggers:
-- trigger: voip_stack.call_received
+- trigger: voip_stack.call_unanswered
   options:
     destination: Home phone
     caller: Front Door
+    for: 00:00:15
 conditions:
 - condition: state
   entity_id: person.alex
@@ -469,13 +637,12 @@ conditions:
 actions:
 - action: voip_stack.forward
   data:
-    device_id: <home_phone_device_id>
     destination: Waveshare P4 Touch
     on_failure: resume
 ```
 
 This complete automation routes a trunk call to `Waveshare S3 Audio` before
-the fallback destination. It uses Home Assistant's native Event Entity trigger,
+the fallback destination. It uses the native VoIP trigger,
 so it needs no Jinja, Call-ID or helper timer:
 
 ```yaml
@@ -570,6 +737,8 @@ If the automation makes no selection, the configured phonebook fallback wins.
 
 ## Forward an unanswered HA call to Assist
 
+![Illustration of Assist handling an unanswered doorbell call](images/assist-unanswered-doorbell.png)
+
 Use **VoIP call unanswered**, select `Home phone` as the destination and choose the
 ringing duration. The wait stops if Home phone answers or the call moves elsewhere:
 
@@ -598,7 +767,7 @@ replaced ringing leg and delivers the call to Assist.
 Each execution retains its own call. No Call-ID is needed when several phones
 or callers use the same automation.
 
-Logical ringing is independent from browser connectivity. A browser softphone
+Logical ringing is independent from browser connectivity. A browser client
 that belongs to a ring group is allowed to enter `ringing` while its
 connectivity entity says `Disconnected`; no physical card rings, but state
 timers and missed-call automations still run. Opening the matching card during
@@ -633,17 +802,17 @@ are the most common patterns. Complete copyable examples follow the table:
 | Goal | Trigger/condition | Action |
 | --- | --- | --- |
 | Ring the whole house for an external call | Aggregate `route_requested` with `ingress: trunk` | `select_inbound_destination` to a ring group |
-| Route differently when nobody is home | Same initial event plus a normal person/presence state condition | Select an ESP, HA phone, Assist or another group; otherwise let the configured fallback run |
+| Route differently when nobody is home | Same initial event plus a normal person/presence state condition | Select an ESP, SIP account, Assist or another group; otherwise let the configured fallback run |
 | Use an office-hours destination | Same initial event plus a time condition | Select Reception during opening hours; allow the fallback or select Assist outside them |
 | Send an unanswered room phone elsewhere | That phone's call-state sensor remains `ringing` for a duration | `forward` to another room, group or Assist |
 | Notify on a no-answer timeout | That phone's Event Entity receives `missed` | Send a normal HA notification; no routing action is required |
 | React to keypad input during a connected call | The phone or aggregate Event Entity receives `dtmf` | Run a gate, light or other HA action |
 
-An explicit DTMF extension entered during initial trunk collection remains
-authoritative and bypasses the automation override. This prevents a broad
-automation from replacing a destination deliberately dialled by the caller.
-Likewise, a false condition should normally perform no action: after the short
-decision window, VoIP Stack follows the configured fallback transparently.
+Initial routing and menu input have separate owners. A matching routing
+automation selects the initial destination; a later Automation contact can
+collect digits and forward its own call. A false routing condition should
+normally perform no action: after the short decision window, VoIP Stack follows
+the configured destination transparently.
 
 ### Route to reception during office hours
 
@@ -804,9 +973,9 @@ actions:
     on_failure: resume
 ```
 
-This requires a configured and registered SIP trunk able to dial the public
-number. It creates an ordinary external telephone call, not a Companion-app
-VoIP channel. `on_failure: resume` leaves the original call available if the
+This requires a selected available SIP trunk able to dial the public number:
+a usable registration for a registered line, or a configured static route. It
+creates an ordinary external telephone call, not a Companion-app VoIP channel. `on_failure: resume` leaves the original call available if the
 trunk call cannot be started. Remove the `ingress: trunk` condition if local
 extension calls should use the same fallback.
 
@@ -907,70 +1076,123 @@ actions:
 
 ## Actionable doorbell notification
 
-Use **VoIP call received** with the receiving phone as Destination. The notification
-opens that phone's card or declines the triggering call. Microphone permission
-and audio remain with the browser or Companion view that answers.
+Use **VoIP call received** with the receiving account as Destination. The native
+HA automation sends a Companion notification even when the app and dashboard
+are completely closed. The phone does not need a dashboard open beforehand.
 
-The variables below identify this notification, so an old button cannot act on
-a newer call. Copy them unchanged; you do not enter a Call-ID yourself. Replace
-the notification service, phone device, phonebook names and dashboard path.
+Configure the receiving device once: open [Call popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views),
+choose its existing SIP account, enable **Receive call popups on this device**
+and save. The enabled association keeps the account callable after the app or
+dashboard closes. A saved card alone does not provide this receiver. The HA
+automation below supplies the operating-system notification; the popup preference
+does not itself send one or turn Companion into a native SIP phone.
+
+**Home phone** in this recipe must be the same account selected in **Call popups**
+on the smartphone that will answer. Select that account as the trigger's
+**Destination**, and choose the smartphone's `notify.mobile_app_...` action as
+the notification recipient. These are separate choices: the notification service
+selects the physical smartphone, while its popup preference selects the receiving
+VoIP account. Replace the account, caller filter and notify action with your own.
+
+The primary Answer URL is simply `/?voip_answer=1`. It opens the HA frontend and
+answers the incoming call for the associated popup account first. Otherwise, it
+uses the unique ringing account among phone cards in the opened page. Two
+different ringing accounts are ambiguous, so it does not choose between them.
+No fixed dashboard or account parameter is needed for the enabled popup.
+
+The frontend prepares microphone/audio before answering. No mounted card or
+pre-opened WebView is required for the popup. Keep microphone permission enabled.
+If the mobile system requires another user gesture, tap **Answer** in the popup.
+Do not run a separate `voip_stack.answer` automation before its media is ready.
+
+The notification has one **Answer** button. Tapping the notification body opens
+HA at `/`. Swiping or dismissing it only removes the notice; it sends no call
+command. The waiting call continues until its original no-answer deadline and
+configured fallback, such as voicemail or an IVR. Allow enough ringing time for
+notification delivery and app startup. Neither the link nor the new document
+resets the deadline. The channel is an Android notification category, not a
+native telephone-call channel.
+
+Use one automation with two native triggers and **Choose** branches. The Call-ID
+is used internally as the notification tag so the ended branch clears the same
+notice. Queued mode preserves send/clear order without waiting for the call.
+Leave **VoIP call ended** unfiltered: forwarding can change the final destination,
+while the Call-ID remains the same. An end event for another call can only clear
+that other call's tag, even if this phone never received its notification.
 
 ```yaml
 alias: VoIP - Actionable doorbell notification
-mode: parallel
+mode: queued
 triggers:
 - trigger: voip_stack.call_received
+  id: ringing
   options:
     destination: Home phone
     caller: Front Door
+- trigger: voip_stack.call_ended
+  id: ended
 actions:
-- variables:
-    decline_action: '{{ ''VOIP_DECLINE_'' ~ context.id }}'
-    notification_tag: '{{ ''voip_'' ~ context.id }}'
-- action: notify.mobile_app_your_phone
-  data:
-    title: 🔔 Front door
-    message: Front Door is calling Home phone
-    data:
-      tag: '{{ notification_tag }}'
-      channel: doorbell
-      importance: high
-      ttl: 0
-      priority: high
-      actions:
-      - action: URI
-        title: Answer
-        uri: /lovelace/phones?voip_answer=1&voip_endpoint={{ trigger.call.endpoint_id | urlencode
-          }}&voip_call_id={{ trigger.call.call_id | urlencode }}
-      - action: '{{ decline_action }}'
-        title: Decline
-- wait_for_trigger:
-  - trigger: event
-    event_type: mobile_app_notification_action
-    event_data:
-      action: '{{ decline_action }}'
-  timeout: 00:00:30
-- if:
-  - condition: template
-    value_template: '{{ wait.trigger is not none }}'
-  then:
-  - action: voip_stack.decline
-    data:
-      device_id: <home_phone_device_id>
-    continue_on_error: true
-- action: notify.mobile_app_your_phone
-  data:
-    message: clear_notification
-    data:
-      tag: '{{ notification_tag }}'
+- choose:
+  - conditions:
+    - condition: trigger
+      id: ringing
+    sequence:
+    - action: notify.mobile_app_your_phone
+      data:
+        title: 🔔 Front door
+        message: Front Door is calling Home phone
+        data:
+          tag: "{{ 'voip_' ~ trigger.call.call_id }}"
+          channel: doorbell
+          importance: high
+          ttl: 0
+          priority: high
+          clickAction: /
+          url: /
+          actions:
+          - action: URI
+            title: Answer
+            uri: /?voip_answer=1
+  - conditions:
+    - condition: trigger
+      id: ended
+    sequence:
+    - action: notify.mobile_app_your_phone
+      data:
+        message: clear_notification
+        data:
+          tag: "{{ 'voip_' ~ trigger.call.call_id }}"
 ```
 
-The Answer link selects both the phone and the original call. A stale link
-cannot answer a different call with another Call-ID. Decline waits only for the
-unique action sent in this notification. If the call has already ended, the
-call guard rejects Decline; `continue_on_error` lets the automation remove its
-old notification afterwards. A separate notification tag prevents that cleanup
-from clearing a newer notification.
+Both branches must use the same notify action and tag. `clear_notification`
+removes the notice when the call ends, including when it was answered elsewhere
+or forwarded before ending. See Companion's [notification clearing](https://companion.home-assistant.io/docs/notifications/notifications-basic/#clearing).
+
+To open an existing phone-card view and select a particular account instead,
+replace only the Answer URI with this variant. `voip_account` accepts an account
+name or extension; the expression supplies the receiving account's name:
+
+```yaml
+uri: "/lovelace/voip?voip_answer=1&voip_account={{ trigger.call.callee | urlencode }}"
+```
+
+Change `/lovelace/voip` to your own view. If the link must identify the original
+call exactly, optionally append
+`&voip_call_id={{ trigger.call.call_id | urlencode }}`. When present, that Call-ID
+must still match; a stale exact-call link cannot answer a replacement call.
+The simple primary URL selects the current incoming call and has no exact-call
+selector. The frontend checks its selected account and call again after media
+permission is ready, before asking HA to answer.
+
+The enabled popup association stays saved while the app is closed. Disabling it
+removes that closed-app receiver; reconnecting or reloading does not enable it
+again. Test this recipe with a real incoming call while the receiving app and
+dashboard are closed. **Run actions** does not supply the native call trigger.
+The caller's outgoing call must not open an incoming popup on that caller.
+
+To have Assist answer an unanswered call, configure a routing or forwarding
+fallback, such as the [unanswered-call recipe](#forward-an-unanswered-ha-call-to-assist).
+Dismissing the notification does not bypass that configured policy.
 
 This follows Home Assistant's [actionable notification pattern](https://companion.home-assistant.io/docs/notifications/actionable-notifications/).
 The same automation is available in
@@ -996,6 +1218,12 @@ stateless occurrences for every HA-owned call:
 - `calling_timeout_requested`, `ringing_timeout_requested`
 - `dtmf`
 - `ended`, `missed`, `failed`, `state_changed`
+- `application_occurrence`
+
+Conference room and membership events use `application_occurrence`, with the
+specific name such as `conference_participant_joined` in `type`. A member event
+includes its committed call state; a room event without a Call-ID does not.
+These events do not produce another answered or ended call occurrence.
 
 Existing `event.received` automations remain supported. For new rules, use the
 native VoIP triggers shown at the beginning of this guide.
@@ -1032,34 +1260,21 @@ session.
 
 ## DTMF during a connected call
 
-Initial trunk extension selection and established-call DTMF are deliberately
-separate:
+An Automation menu and established-call DTMF are separate uses of the same
+negotiated keypad input. A menu's **Wait for keypad input** action waits for its
+caller's digits. During a connected HA-managed call, each negotiated key can
+also emit a scoped `dtmf` occurrence while audio continues.
 
-- Digits used before routing select a phonebook extension and do not become
-  in-call automation events.
-- During an HA-bridged established call, each negotiated key emits one `dtmf`
-  occurrence while audio continues.
-- DTMF processing remains HA-side and adds no work to ESP firmware.
+This supports actions such as opening a gate when the answering participant
+presses a key. It does not create a second trunk routing state machine.
 
-This supports actions such as opening a gate when a participant presses a key,
-without turning the keypad into a second routing state machine.
+### Dial a phonebook extension from a menu
 
-### Dial a phonebook extension during initial trunk routing
-
-This path does not need an automation:
-
-1. Open the target phone Device and set its **Extension** entity, for example
-   `667` for the `Test` phone. A registered SIP account receives its extension
-   through the Add phone or Reconfigure flow. A manual contact receives it in
-   the optional `extension` field of `voip_stack.add_contact`.
-2. Reconfigure the trunk and select **Collect extension with DTMF**.
-3. Set a collection timeout and a normal fallback destination.
-4. Call the trunk and enter `667`. The phonebook routes the call to `Test`.
-
-Explicit digits are authoritative. A valid extension does not emit
-`route_requested` and cannot be replaced by a broad initial-routing
-automation. If the caller enters no digits, the optional automation decision
-and then the configured fallback are evaluated as described above.
+Give the target its real extension, such as `667` for the `Test` SIP account.
+Then route the incoming call to the `Welcome` Automation contact and use the
+[complete keypad-menu recipe](#build-a-small-keypad-menu). Its forward action
+resolves the collected digits through the same directory as an ordinary call.
+An optional inter-digit timeout belongs to that wait action, not the trunk.
 
 ### See received digits in persistent notifications
 
@@ -1103,14 +1318,22 @@ caller, receiving phone, key and source side.
 | --- | --- |
 | "Press 1 for reception" on an Automation contact | Speak the choices, then **Wait for keypad input**, then **Choose** |
 | "Press 5 during this door conversation to open the gate" | **VoIP call keypad digit received**, filtered to key 5 and the intended side |
-| Dial an extension in the incoming trunk menu | The trunk's existing extension-routing configuration |
+| Dial an extension after a trunk greeting | Route to an Automation contact, then use the [keypad-menu recipe](#build-a-small-keypad-menu) |
 
 **Wait for keypad input** accepts the caller's input on its Automation contact.
-Its usual result is one key. Under Advanced options you can request multiple
-keys; the terminator ends input and is not included in the collected digits.
-For example, with a three-digit limit, `1`, `0`, `0` produces `100`. If the
-caller presses the terminator first, the received digits can be empty. A timeout
-is a separate result even if some digits were collected before it expired.
+By default it collects a complete sequence, up to 32 digits, and finishes after
+a three-second pause. No `#` is required: `1` followed by a pause is `1`, and
+`111` followed by a pause is `111`. **Options** lets you change the pause
+or maximum length and optionally select an end key. Setting the maximum to one
+makes a single-key choice immediate. An explicitly selected end key is excluded
+from the result; pressing it before any digits produces an empty string.
+The pause returns the existing timeout result with any collected digits.
+**Pause between digits** (`inter_digit_timeout`, in seconds) restarts following
+each digit. **Optional end key** is a separate choice of `#` or `*`; it is not
+another typing timeout. The total `timeout` remains an absolute limit. For an
+extension menu, use the [complete Welcome recipe](#build-a-small-keypad-menu).
+It forwards collected digits even when the wait ends with `timeout`, so an
+inter-digit gap does not discard a valid extension.
 
 The **Caller keypad input matches** condition reads the result of the latest
 input wait in this execution. You do not need a response variable for ordinary
@@ -1143,9 +1366,9 @@ actions:
     entity_id: button.front_gate
 ```
 
-`source_leg: callee` prevents a key pressed by the receiving room phone from
-running the action. Replace the caller and button entities with values from
-your installation. The event also exposes `callee`, `transport` and `ingress`
+`source_leg: callee` accepts the key from the receiving Home phone. A key
+pressed by the visitor on the caller side does not match this recipe. Replace
+the caller and button entities with values from your installation. The event also exposes `callee`, `transport` and `ingress`
 for more specific conditions.
 
 Do not treat caller text or a DTMF digit as authentication on an untrusted
@@ -1186,7 +1409,30 @@ normal no-answer forward.
 An automation contact is a named telephone service, not a physical phone.
 In the integration, choose **Add contact**, select **Automation**, enter its
 name and optionally a numeric extension. Leave the extension empty to dial
-by its phonebook name. This creates no phone device or entities.
+by its phonebook name. It has a native HA **Automation contact** service device
+and call event entity, so an incoming trunk destination can select it directly.
+It does not create a SIP account, registration or physical phone endpoint.
+The contact ID owns this identity; changing its display name preserves the
+device and event identity.
+
+For an IVR, choose the ordinary **VoIP Stack: Call received** trigger. Select
+**Automation contact device** or **Automation contact call event**, then add
+Speak to the caller, Wait for keypad input and Forward call actions. These
+native VoIP triggers bind the actual call token automatically, so the actions
+need no manual Call ID. Use only one destination selection: device, entity or
+the existing manual destination/account filters.
+
+```yaml
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination_entity: event.welcome_call
+```
+
+Choose the actual event entity in your automation editor. A generic HA event
+entity trigger is useful for observing the contact, but does not bind the VoIP
+call context required by those IVR actions. Disabled, deleted or stale device
+and entity selections are rejected rather than routed to another destination.
 
 Choose a fallback destination for calls that no automation handles. The examples
 below assume your Assist extension is `1666`; use the extension configured in
@@ -1204,40 +1450,26 @@ data:
 
 Omit `extension` to call it by its phonebook name only. The same contact can be
 called from an ESP, a browser phone, a registered SIP phone, or selected by its
-extension in the incoming trunk DTMF menu. It is not an unknown external number.
+extension in an explicitly configured Automation menu. It is not an unknown
+external number.
 Use the call-received trigger for this service, rather than keeping an initial
 routing decision open during the greeting.
 
 ### Say a greeting, then connect to Assist
 
-Select **VoIP call received**, set Destination to `Welcome`, then add **Speak to
-the caller** and **Forward call**. Replace the TTS entity and Assist extension
-with yours. The action sequence is:
+Use the [complete greeting-and-forward recipe](#forward-after-the-greeting):
+filter **VoIP call received** to `Welcome`, run **Speak to the caller**, then
+**Forward call** to your Assist name or extension. The greeting finishes before
+forwarding, and the caller remains on the same call.
 
-```yaml
-alias: VoIP - Welcome then Assist
-mode: parallel
-max: 10
-triggers:
-- trigger: voip_stack.call_received
-  options:
-    destination: Welcome
-actions:
-- action: voip_stack.tts_say
-  data:
-    tts_entity_id: tts.piper
-    message: Welcome. How can I help you?
-- action: voip_stack.forward
-  data:
-    destination: '1666'
-```
-
-The second action runs after the greeting has been sent. The caller stays on
-the same call. Assist starts listening using its existing configuration; disable
-advanced call details if no opening conversation message is wanted.
+Assist starts listening without an opening text turn by default. Only
+**Provide advanced call details to the assistant** adds the optional initial
+call-metadata message. Configure personality and behavior in the conversation
+agent, and treat caller metadata as untrusted. See
+[callable Assist](USER_GUIDE.md#make-assist-callable).
 
 For a TTS failure to skip straight to Assist, add `continue_on_error: true` to
-the first action. Otherwise the failed native execution uses the contact's
+the TTS action. Otherwise the failed native execution uses the contact's
 fallback or ends the call. Hanging up cancels pending audio work.
 
 ### Choose a destination with an HA condition
@@ -1287,15 +1519,24 @@ actions:
       message: "Our office opens at nine. Thank you for calling."
 ```
 
-## Build a small keypad menu
+## Build a one-key menu in the editor
 
-Create an Automation contact named `Welcome`. In the editor, add a greeting,
-**Wait for keypad input**, then **Choose**. Each choice uses **Caller keypad
-input matches**. Leave the response variable unused; the condition obtains
-this execution's input result automatically.
+For a simple menu, use the normal automation editor from start to finish:
+
+1. Choose **VoIP call received**, with `Welcome` as its Automation contact.
+2. Add **Speak to the caller** and enter the greeting.
+3. Add **Wait for keypad input**. Its default collects the entered sequence until a three-second pause.
+4. Add **Choose**. For the first option, select **Caller keypad input matches**,
+   choose **Input collection completed**, and enter `1` under **Expected digits**.
+5. Add **Forward call** to that option and select `Home`.
+6. Add another option for digit `2`, forwarding to `Support`.
+
+A pause completes the choice. Leave response variables empty: the native
+condition reads this execution's complete keypad result. No template is needed.
+The same configuration in YAML contains no templates:
 
 ```yaml
-alias: VoIP - Welcome menu
+alias: VoIP - Simple Welcome menu
 mode: parallel
 triggers:
   - trigger: voip_stack.call_received
@@ -1305,10 +1546,226 @@ actions:
   - action: voip_stack.tts_say
     data:
       tts_entity_id: tts.piper
-      message: "Press one for reception or two for the assistant."
+      message: "Welcome. Press one for Home or two for Support, then pause."
   - action: voip_stack.wait_for_dtmf
     data:
-      timeout: 10
+      timeout: 15
+  - choose:
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "1"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Home
+              on_failure: terminate
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "2"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Support
+              on_failure: terminate
+    default:
+      - action: voip_stack.tts_say
+        data:
+          tts_entity_id: tts.piper
+          message: "No valid selection was entered. Goodbye."
+```
+
+Replace the TTS provider and destinations with your own. This menu also works
+when callers dial Welcome directly. For a PIN, use the native conditions in the
+[Welcome and PIN walkthrough](#build-a-welcome-menu-with-a-pin). The next recipe
+adds variable-length extension dialing with **Use collected keypad input**.
+
+## Build a small keypad menu
+
+This menu is an ordinary HA automation controlling an Automation contact.
+There is no trunk-wide digit collector to enable.
+
+Before adding the automation:
+
+1. In VoIP Stack, choose **Add contact**, select **Automation**, and name it
+   `Welcome`. An optional extension lets internal phones dial the same menu.
+2. Select `Welcome` as the named trunk's incoming destination. Existing DID
+   rules can instead select it only for the public numbers that need a menu.
+3. Create or select the real callable destinations `Reception` and `Support`,
+   or replace those names below. Give other receiving accounts their actual
+   extensions, for example `667` for Test. Menu choices `1` and `2` take
+   precedence over dialing destinations with those exact extension strings.
+4. Replace `tts.piper` below with a working TTS entity from your installation.
+   Keep one controlling automation for this contact.
+
+An Automation contact has a native HA device and **Call** event entity. In the
+**VoIP call received** trigger, choose the `Welcome` device under **Automation
+contact device**, or its **Automation contact call event** entity. Either
+selection follows the existing contact identity rather than its display name.
+Select one method.
+The manual **Destination** filter remains available and is used in the portable
+YAML below; leave it unset when using the device or event selector.
+
+To produce the greeting in the visual editor, add **Speak to the caller** and
+select the provider and message. To use a recorded greeting instead, replace
+that action with **Play audio to the caller** and choose an HA media item. Both
+answer this call and finish playback before the next action collects digits.
+
+```yaml
+alias: VoIP - Welcome extension menu
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination: Welcome
+actions:
+  - action: voip_stack.tts_say
+    data:
+      tts_entity_id: tts.piper
+      message: "Welcome. Press one for Reception, two for Support, or enter an extension. Pause for three seconds after your selection."
+  - action: voip_stack.wait_for_dtmf
+    data:
+      timeout: 30
+      inter_digit_timeout: 3
+      max_digits: 32
+      terminator: ""
+  - choose:
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "1"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Reception
+              on_failure: terminate
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "2"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Support
+              on_failure: terminate
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: ""
+        sequence:
+          - action: voip_stack.tts_say
+            data:
+              tts_entity_id: tts.piper
+              message: "No selection was entered. Please call again."
+    default:
+      - action: voip_stack.forward
+        data:
+          use_collected_digits: true
+          on_failure: terminate
+```
+
+The greeting answers the menu call and completes before input collection.
+A three-second gap after the latest digit ends the wait. No end key is
+required: `1` followed by a pause selects Reception, `2` followed by a pause
+selects Support, and `111` followed by a pause forwards to extension `111`.
+The 30-second total limit still applies. Native **Caller keypad input matches**
+conditions accept either confirmation or a completed pause. Entering no digits
+takes the explicit no-input branch and ends after its message. All other input
+uses **Forward call > Use collected keypad input**, with Destination left empty.
+No response variable or template is required.
+
+The menu waits for completion before comparing choices. It does not route on
+the first digit: `111` remains an extension even though it starts with menu
+choice `1`. Tune `inter_digit_timeout` and `timeout` to your callers' needs.
+The empty `terminator` disables the end key; set `terminator: "#"` if callers
+should also be able to confirm immediately with the hash key.
+Keep the gap long enough for the intended users to finish a multi-digit extension.
+
+Forwarding retains the current logical call and uses the normal destination,
+availability and authorization rules. It does not create a second incoming
+call. An unknown extension is not silently replaced with another destination.
+The explicit `on_failure: terminate` ends the menu call if its destination fails.
+The native call-received trigger binds each execution to its own call, so the
+recipe needs no manually entered Call-ID. Caller hangup cancels the pending
+menu work. After forwarding, the established conversation uses the same
+negotiated DTMF path for ordinary in-call keys.
+
+In **Forward call**, **Use collected keypad input** reads the complete result
+of the last **Wait for keypad input** in this same native call execution.
+Leave **Destination** empty when selecting it. Existing explicit destinations
+continue to work. Input is not read from a phone sensor or a different call.
+A new input wait replaces the previous result. Empty or unavailable input is
+rejected before routing, and the original call's generation and permissions
+remain in force. The normal destination, outgoing-trunk policy and failure
+handling still apply.
+
+Collected input selects local destinations by default. A caller cannot use
+this action to select an outgoing trunk directly by entering an external
+number, a provider service code or a saved alias that points to that trunk.
+This also covers aliases addressed to the configured trunk domain or proxy.
+If the menu is deliberately an external dial-out service, enable **Allow
+external numbers** (`allow_external_numbers: true`) on that same **Forward
+call** action. Existing restrictions on the source phone still apply.
+
+Fixed menu destinations such as Reception keep their ordinary routing.
+When a caller selects a local extension or queue, that destination's saved
+forwarding and fallback policies continue to work. The option does not filter
+keys sent during an established conversation: an account calling an external
+IVR through a trunk can still send DTMF to operate that IVR, without enabling
+external dial-out on this menu.
+
+![Native Forward call action with Destination empty and Use collected keypad input enabled](images/ivr-collected-input.png)
+
+## Build a welcome menu with a PIN
+
+This alternative Welcome menu offers two choices: **1** forwards the same call
+to `Home`; **2** asks for a numeric PIN before opening a demonstration cover in
+Home Assistant. It uses native HA actions and conditions with the current call context.
+No Jinja expressions or response variables are needed.
+
+Create an **Automation** contact named `Welcome` in the phonebook and select it
+as your trunk's incoming destination, or as the destination of the relevant DID
+rule. The contact has its own HA device and Call event entity. In the visual
+editor, you can select its **Automation contact device** in **VoIP call
+received**. The portable YAML below uses **Destination: Welcome** instead;
+choose one destination selector. Replace the existing Welcome automation with
+this sequence rather than enabling two controlling automations for the contact.
+
+Use your own TTS provider and an existing phone or ring group named `Home`.
+For this walkthrough, `cover.voip_demo_gate` must be a lab demonstration cover
+with no connection to a physical gate. The example opens only that demo entity.
+
+Save the automation in a YAML file loaded through your HA automation include.
+Define `voip_gate_pin` in `secrets.yaml` as a **quoted string of 1 to 32 numeric
+digits**, preserving any leading zeros. The `!secret` tag below is resolved when
+HA loads that file. It cannot be pasted into the automation editor's YAML view:
+the editor does not resolve `!secret` and cannot open an automation file that
+contains it. Keep this secret-backed example file-managed. To explore the other
+actions in the UI, use an editor-managed demonstration without a secret tag.
+
+```yaml
+alias: VoIP - Welcome Home and demo gate
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination: Welcome
+actions:
+  - action: voip_stack.tts_say
+    data:
+      tts_entity_id: tts.piper
+      message: "Welcome. Press one to call Home, or two for the demo gate."
+  - action: voip_stack.wait_for_dtmf
+    data:
+      timeout: 15
+      max_digits: 1
+      terminator: ""
   - choose:
       - conditions:
           - condition: voip_stack.is_dtmf_result
@@ -1318,62 +1775,128 @@ actions:
         sequence:
           - action: voip_stack.forward
             data:
-              destination: Reception
+              destination: Home
+              on_failure: terminate
       - conditions:
           - condition: voip_stack.is_dtmf_result
             options:
               status: received
               digits: "2"
         sequence:
-          - action: voip_stack.forward
-            data:
-              destination: "1666"
-      - conditions:
-          - condition: voip_stack.is_dtmf_result
-            options:
-              status: timeout
-        sequence:
           - action: voip_stack.tts_say
             data:
               tts_entity_id: tts.piper
-              message: "There was no selection. Connecting you to the assistant."
-          - action: voip_stack.forward
+              message: "Enter your PIN, then pause for three seconds. You may also press hash if you prefer."
+          - action: voip_stack.wait_for_dtmf
             data:
-              destination: "1666"
+              timeout: 15
+              inter_digit_timeout: 3
+              max_digits: 32
+              terminator: "#"
+          - choose:
+              - conditions:
+                  - condition: voip_stack.is_dtmf_result
+                    options:
+                      status: completed
+                      digits: !secret voip_gate_pin
+                  - condition: voip_stack.is_call_state
+                    options:
+                      state: in_call
+                sequence:
+                  - action: cover.open_cover
+                    target:
+                      entity_id: cover.voip_demo_gate
+                  - action: voip_stack.tts_say
+                    data:
+                      tts_entity_id: tts.piper
+                      message: "The demo gate has been opened. Goodbye."
+            default:
+              - action: voip_stack.tts_say
+                data:
+                  tts_entity_id: tts.piper
+                  message: "The PIN was not accepted. Goodbye."
     default:
       - action: voip_stack.tts_say
         data:
           tts_entity_id: tts.piper
-          message: "That selection is not available. Please call again."
+          message: "No valid selection was entered. Goodbye."
 ```
 
-The default branch ends after its message. To repeat the menu after an invalid or empty selection, put the greeting,
-input wait and choices inside HA's **Repeat** action, choose a fixed count, and
-use **Stop** immediately after a forward action. This repeats input collection,
-not failed attempts to reach a phone. Do not use an unlimited repeat: someone
-who never presses a key must eventually reach the fallback or finish the call.
-Digits entered before the input wait begins are not collected. The `#` key ends
-input by default; it is not included in the returned digits.
+In the visual editor, each **Choose** branch uses **Caller keypad input
+matches**. Set **Result: Received** and **Expected digits: 1** for Home, or
+**Expected digits: 2** for the PIN branch. Leave the action's response-variable
+field empty. The triggering call and the latest collected input are already
+available to these native conditions.
 
-### Use the menu for incoming trunk calls
+For the PIN, use **Caller keypad input matches**, choose **Input collection
+completed**, and enter the expected PIN. This accepts both confirmation with
+`#` and completion after the gap. Enter the expected PIN directly for an editor-managed
+automation. The file-managed example above instead resolves `!secret` in that
+same field. Neither method needs a template or a helper entity.
 
-Keep the greeting, **Wait for keypad input** and **Choose** in the same
-automation. The wait stores the caller's selection for the following conditions;
+The first wait collects one key, so `1` or `2` selects its branch immediately.
+The PIN wait collects the whole input for up to 15 seconds. `#` confirms early
+and is excluded from the returned digits; it is optional because a three-second
+gap also completes the wait. A gap or the total deadline returns `status:
+timeout` together with any collected digits. The comparison therefore checks
+the complete numeric string, without requiring `status: received`. A missing,
+shorter, longer or different PIN does not match. There is one attempt per call.
+
+The native **Call is in a state: In call** condition checks the original call
+and generation immediately before the cover action. Do not replace it with a
+global phone-state sensor: unrelated HA actions need this call-specific check
+after a wait. The cover action here is a demonstration, not a physical access
+control deployment. After its final message, the Automation contact call ends.
+Choice 1 instead transfers ownership to `Home`, so the conversation continues
+on the same call; `on_failure: terminate` ends it if forwarding fails.
+
+These native Home Assistant screens show the destination picker, the Welcome
+trigger and the keypad condition used to choose a menu branch:
+
+![Native Home Assistant Welcome menu setup: trunk destination, trigger and keypad condition](images/ivr-welcome-walkthrough.png)
+
+The action screenshot shows an unsaved editor draft using native keypad
+conditions, without templates, response variables or helper entities. Its
+demonstration cover has no connection to physical access. The file-managed
+recipe above uses `!secret` for the expected PIN; the editor does not resolve
+that tag.
+
+<details>
+<summary>Full native screenshots</summary>
+
+![Native trunk destination picker showing Welcome](images/ivr-welcome-trunk-full.png)
+
+![Native call-received trigger filtered to Welcome](images/ivr-welcome-trigger-full.png)
+
+![Native menu branches and expected keypad digits](images/ivr-welcome-actions-full.png)
+
+</details>
+
+## Use the menu for incoming trunk calls
+
+Keep the greeting, **Wait for keypad input** and forwarding decision in the
+same automation. The wait returns the caller's digits to that execution;
 you do not need a separate DTMF event automation or a Call-ID template.
 
-For calls from your provider, first select `Welcome` with the native
-`voip_stack.route_requested` trigger filtered to `ingress: trunk` and the
-`voip_stack.select_inbound_destination` action. The menu above then runs when
-that call reaches Welcome. Each choice can forward to a phonebook name, an
+For calls from your provider, select `Welcome` as the trunk's incoming
+destination. The menu then runs when that call reaches Welcome, without a
+second routing automation. If only some numbers or schedules need a menu,
+use a DID rule or the native `voip_stack.route_requested` trigger filtered to
+`ingress: trunk` and the `voip_stack.select_inbound_destination` action instead.
+A menu can forward to a phonebook name, an
 extension or a ring group. For example, use destination `"1"` if that is your
 home ring group's actual name or extension.
 
-**Leaving a message needs a voicemail destination.** To offer that choice,
-forward it to a configured voicemail service on your PBX or provider. Playing
-the greeting already answers the call; ending it afterwards is a hangup, not
-an unanswered busy rejection that can reliably trigger provider voicemail.
-VoIP Stack's menu does not itself record voicemail. If you only want to end
-the call, play an appropriate message and let that automation branch finish.
+**Leaving a message needs an enabled mailbox.** In the chosen menu branch,
+add **VoIP Stack: Send to voicemail** and select **Mailbox**. If this menu already
+spoke the desired greeting, enable **Skip greeting**. The recording tone still
+plays. Do not add Hang up afterwards: the mailbox application now records and
+ends the call. See the [native voicemail recipe](VOICEMAIL.md#send-a-call-to-voicemail).
+
+A voicemail service on an external PBX or provider is an optional destination.
+Playing a greeting already answers the call; ending it afterwards is a hangup,
+not an unanswered rejection that reliably invokes provider voicemail. For an
+information-only branch, play the message and let that branch finish.
 
 ## Keep evenings quiet
 
@@ -1449,7 +1972,7 @@ explains how to inspect those traces.
 | A caller gets the contact's fallback while the automation is waiting | Check whether a long delay occurs before its first call-handling action, and review the initial waiting limit |
 | No DTMF notification appears | Confirm HA handles that call's signaling/media, the peer sends SIP INFO or negotiated RTP telephone-event, and the filters match the sender side |
 | A TTS action refuses an ordinary ongoing conversation | Announcements belong to Automation contacts; they are not an audio injection action for arbitrary two-party calls |
-| Initial routing ignores a rule | Check the trigger filters and caller recognition; initial overrides are restricted to trusted configured/registered sources, and explicit trunk extension digits retain precedence |
+| Initial routing ignores a rule | Check the trigger filters and caller recognition; initial overrides are restricted to trusted configured/registered sources; later menu input belongs to the selected Automation contact |
 
 To test failure behavior, make one deliberate change at a time: disable the
 matching automation to check the contact's fallback, try a no-answer call, or
@@ -1474,19 +1997,21 @@ and advanced multi-call work. Leave them alone for native call-triggered
 examples in this guide. Extra templates are not required just because two
 callers arrive at the same time.
 
-## Browser auto-answer needs a running receiving card
+## Browser auto-answer needs a running receiving client
 
-Auto-answer is performed by the receiving card in the browser. Keep that card
-loaded in a running browser or Companion view, with persistent microphone
-permission. Changing dashboard views can unload the card, and a mobile browser
-can suspend a background tab.
+Auto-answer needs an active HA frontend in the receiving browser or Companion
+app, with persistent microphone permission. Keep the receiving phone's card
+loaded, or enable its
+[global call popup](USER_GUIDE.md#receive-calls-over-other-home-assistant-views).
+The browser owns the media; an enabled logical phone alone cannot answer while
+that client is closed or suspended.
 
-If Phone A calls Phone B while B's card is unloaded, A remains calling and B
-remains ringing. Opening B's card can then cause the automatic answer. The
-caller enters the connected state and its in-call keypad becomes available at
-that point. The setting is saved in HA, but answering still requires the
-receiving browser. For a two-browser-phone test, keep both receiving and
-calling cards loaded in separate browser tabs or devices.
+Without an active receiving client, the call can still ring logically and run
+the phone's routing, automation and no-answer rules. Opening the receiving card
+while it is ringing can then permit auto-answer. Once a browser call is
+established, changing HA views or removing its card keeps the page-owned media
+running. Closing the page or mobile background suspension remains a limit.
+For independent browser phones, use separate browser tabs or devices.
 
 ## Refresh the editor after updating
 
@@ -1508,6 +2033,11 @@ setting or rewrite your automations.
 
 For example, let the reception phone use the provider during opening hours,
 while keeping internal calls available all day.
+
+For a fixed setting, open the SIP account configuration, expand **Outgoing
+caller ID** and change **Can call external numbers**. It applies to the
+account's browsers, SIP handsets and ESP clients. The former External calls
+switch is retired; scheduled rules keep using the same action below.
 
 1. Create an ordinary automation with your time, presence or other HA trigger.
 2. Add action **VoIP Stack: Set external call access**.
@@ -1607,8 +2137,9 @@ have a native VoIP trigger or a unique outgoing call in its execution; it does
 not fall back to the configured preferred phone.
 
 **Timeouts and failures:** `answer_timeout` is the maximum wait for the called
-party's final answer (1-120 seconds, default 30). Ringing and early media do not
-start TTS. Busy, rejection, transport failure and timeout fail the Call action,
+party's final answer on the initial attempt (0-3600 seconds; omitted inherits
+the account and PBX value, zero is unlimited). A later forward selects its own
+attempt budget. Ringing and early media do not start TTS. Busy, rejection, transport failure and timeout fail the Call action,
 release its resources and stop the sequence. TTS `timeout` covers synthesis and
 transmission (default 120 seconds); failure or cancellation closes the outgoing
 call. Remote hangup stops the active operation and cleans up the session.
@@ -1621,10 +2152,11 @@ HA Delay is detected through this inactivity timeout, since the completed
 service action no longer owns the HA script. Keep explicit Hang up as the last
 action; the contact's incoming-call fallback does not route outgoing calls.
 
-This first outgoing application path supports registered SIP accounts, reachable
-ESPHome phones and direct SIP addresses. Browser destinations, groups, provider
-trunk routing and video origination are not supported on this path. Existing
-phone-originated calls keep their normal routing. Start the sequence from a
+Outgoing Automation calls support registered SIP accounts, reachable ESPHome
+phones, direct SIP addresses and external numbers through the selected available
+trunk. See [line selection and an external announcement](SIP_TRUNK.md#choose-an-outgoing-line).
+Browser destinations, groups and video origination are not supported on this
+path. Existing phone-originated calls keep their normal routing. Start the sequence from a
 normal time/event automation, not from a native VoIP call trigger that already
 owns another call. Administrators and automations may originate these calls.
 

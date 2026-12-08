@@ -17,14 +17,13 @@ PKG_DIR = ROOT / "custom_components" / "voip_stack"
 
 
 def _load_outbound_attempts():
-    full_name = f"{PKG_NAME}.outbound_attempts"
+    full_name = f"{PKG_NAME}.drivers.sip.outbound_attempts"
     dependency_names = (
         "custom_components",
         PKG_NAME,
-        f"{PKG_NAME}.media_ports",
-        f"{PKG_NAME}.session_cleanup",
-        f"{PKG_NAME}.sip_client",
-        f"{PKG_NAME}.sip_video_relay",
+        f"{PKG_NAME}.drivers.sip.session_cleanup",
+        f"{PKG_NAME}.drivers.sip.sip_client",
+        f"{PKG_NAME}.drivers.sip.sip_video_relay",
         full_name,
     )
     missing = object()
@@ -39,10 +38,7 @@ def _load_outbound_attempts():
             package.__path__ = [str(PKG_DIR)]
             sys.modules[PKG_NAME] = package
 
-        media_ports = types.ModuleType(f"{PKG_NAME}.media_ports")
-        media_ports.RtpPortReservation = type("RtpPortReservation", (), {})
-        sys.modules[media_ports.__name__] = media_ports
-        cleanup = types.ModuleType(f"{PKG_NAME}.session_cleanup")
+        cleanup = types.ModuleType(f"{PKG_NAME}.drivers.sip.session_cleanup")
         cleanup.async_cleanup_sip_runtime = None
 
         async def _wait_for_cleanup(task):
@@ -50,16 +46,16 @@ def _load_outbound_attempts():
 
         cleanup.async_wait_for_cleanup = _wait_for_cleanup
         sys.modules[cleanup.__name__] = cleanup
-        sip_client = types.ModuleType(f"{PKG_NAME}.sip_client")
+        sip_client = types.ModuleType(f"{PKG_NAME}.drivers.sip.sip_client")
         sip_client.SipCallClient = type("SipCallClient", (), {})
         sys.modules[sip_client.__name__] = sip_client
-        video_relay = types.ModuleType(f"{PKG_NAME}.sip_video_relay")
+        video_relay = types.ModuleType(f"{PKG_NAME}.drivers.sip.sip_video_relay")
         video_relay.SipVideoRtpRelay = type("SipVideoRtpRelay", (), {})
         sys.modules[video_relay.__name__] = video_relay
 
         spec = importlib.util.spec_from_file_location(
             full_name,
-            PKG_DIR / "outbound_attempts.py",
+            PKG_DIR / "drivers/sip/outbound_attempts.py",
         )
         if spec is None or spec.loader is None:
             raise RuntimeError(f"cannot load {full_name}")
@@ -104,10 +100,11 @@ class OutboundAttemptsTest(unittest.IsolatedAsyncioTestCase):
         outbound_attempts.async_cleanup_sip_runtime = cleanup
         client = SimpleNamespace(dialog_ids=SimpleNamespace(call_id="call-1"))
 
-        await outbound_attempts.async_close_client_and_release(
-            client,
-            _Ports(events),
-            bye=True,
+        leg = outbound_attempts.OutboundLeg(
+            member="Desk", uri=object(), client=client, ports=_Ports(events),
+        )
+        await outbound_attempts.async_close_outbound_leg(
+            leg, bye_or_cancel=True,
         )
 
         self.assertEqual(events, ["signaling:True", "ports"])
@@ -137,38 +134,48 @@ class OutboundAttemptsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, ["signaling", "video", "ports"])
         self.assertIsNone(leg.video_relay)
 
-    async def test_rejected_video_answer_releases_reserved_relay(self) -> None:
+    async def test_offer_consumer_retires_before_signaling_video_and_ports(self) -> None:
         events: list[str] = []
+
+        async def retire_offer() -> None:
+            events.append("offer")
+
+        async def cleanup(**kwargs) -> None:
+            events.append(f"signaling:{kwargs['terminate_client']}")
+
+        outbound_attempts.async_cleanup_sip_runtime = cleanup
         leg = outbound_attempts.OutboundLeg(
-            member="Audio only",
+            member="Lost candidate",
             uri=object(),
             client=SimpleNamespace(dialog_ids=SimpleNamespace(call_id="call-3")),
             ports=_Ports(events),
             video_relay=_Relay(events),
+            offer_progress=SimpleNamespace(close=retire_offer),
         )
 
-        answer = await outbound_attempts.async_apply_outbound_video_answer(
-            leg,
-            None,
-        )
+        await outbound_attempts.async_close_outbound_leg(leg, bye_or_cancel=True)
 
-        self.assertIsNone(answer)
-        self.assertEqual(events, ["video"])
+        self.assertEqual(events, ["offer", "signaling:True", "video", "ports"])
+        self.assertIsNone(leg.offer_progress)
         self.assertIsNone(leg.video_relay)
-        self.assertEqual(leg.video_failure_reason, "remote_video_rejected")
 
     async def test_dial_tasks_are_cancelled_and_joined(self) -> None:
         started = asyncio.Event()
+        joined = asyncio.Event()
 
         async def pending() -> None:
             started.set()
-            await asyncio.Event().wait()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                joined.set()
 
         task = asyncio.create_task(pending())
         await started.wait()
-        await outbound_attempts.async_cancel_and_join_tasks([task])
+        await outbound_attempts.async_cleanup_outbound_attempts([task], [])
 
         self.assertTrue(task.cancelled())
+        self.assertTrue(joined.is_set())
 
 
 if __name__ == "__main__":

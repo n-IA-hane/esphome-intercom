@@ -11,7 +11,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "ringing",
           "caller": "Virtual S3"
         }
@@ -28,7 +28,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "in_call"
         },
         "audio": {
@@ -48,7 +48,7 @@
     },
     {
       "expect": {
-        "softphone": {
+        "account": {
           "state": "idle",
           "last_reason": "remote_hangup"
         }

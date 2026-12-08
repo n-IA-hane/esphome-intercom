@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock
 
 from homeassistant.exceptions import ServiceValidationError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
+
+from .support.ha_frontend import prepare_frontend_dependency
+from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_compatibility
+
 
 pytestmark = pytest.mark.ha
 
@@ -22,11 +26,13 @@ def custom_integrations(enable_custom_integrations):
 
 @pytest.fixture
 def entry(hass, monkeypatch):
-    from custom_components.voip_stack import phonebook_services
+    from custom_components.voip_stack.ha.services import phonebook_services
 
     monkeypatch.setattr(phonebook_services, "_runtime_route_mappings", lambda _: [])
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
-    config = MockConfigEntry(domain="voip_stack", data={}, version=6)
+    prepare_frontend_dependency(hass)
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    config = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}), version=7, minor_version=7)
     config.add_to_hass(hass)
     return config
 
@@ -70,15 +76,15 @@ async def test_gui_create_edit_and_reset_profile_persists_in_one_contact(hass, e
 async def test_gui_rejects_inconsistent_profile_with_actionable_error(hass, entry):
     result = await create_contact(hass, entry, sip_profile="auto", dahua_audio="pcm")
     assert result["type"] == "form"
-    assert result["errors"] == {"base": "invalid_sip_profile"}
+    assert result["errors"] == {"base": "invalid_sip_profile", "compatibility": "invalid_sip_profile"}
     assert not entry.subentries
 
 
 async def test_add_contact_service_supports_two_profiles_for_same_uri(hass, entry):
     import voluptuous as vol
 
-    from custom_components.voip_stack import phonebook_services, services
-    from custom_components.voip_stack.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.services import phonebook_services, services
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
 
     refresh = AsyncMock()
     await services.async_register_services(hass, phonebook_services.build_phonebook_service_handlers(refresh))
@@ -110,14 +116,14 @@ async def test_add_contact_service_supports_two_profiles_for_same_uri(hass, entr
     {"dahua_audio": "pcm"}, {"type": "automation", "sip_profile": "dahua"},
 ])
 def test_invalid_profile_data_is_rejected(fields):
-    from custom_components.voip_stack.phonebook_services import ContactProfileError, contact_from_data
+    from custom_components.voip_stack.ha.configuration.contact_rules import ContactProfileError, contact_from_data
 
     with pytest.raises(ContactProfileError):
         contact_from_data({"name": "Test", **fields})
 
 
 def test_legacy_dahua_contact_keeps_metadata_without_manufactured_audio_override():
-    from custom_components.voip_stack.phonebook_services import contact_from_data
+    from custom_components.voip_stack.ha.configuration.contact_rules import contact_from_data
 
     metadata = {"sip_profile": "dahua", "sip_video_codec": "h264", "registered": True}
     contact = contact_from_data({"name": "Door", "metadata": metadata})
@@ -130,19 +136,20 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
     """Persist public settings, resolve each destination and inspect wire SDP."""
     import asyncio
     import json
-    from types import SimpleNamespace
     from unittest.mock import Mock
 
     from homeassistant.config_entries import ConfigSubentry
-    from custom_components.voip_stack import phonebook_services, services
-    from custom_components.voip_stack.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.services import phonebook_services, services
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
     from custom_components.voip_stack.core import sdp, sip
-    from custom_components.voip_stack.endpoint_dialing import EndpointDialer, OutboundLegPolicy
-    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
-    from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
-    from custom_components.voip_stack.roster import parse_roster_json
-    from custom_components.voip_stack.router import RouteAction, resolve_ha_router
-    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer, OutboundLegPolicy
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.ha.media.media_ports import reserve_rtp_ports
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+    from custom_components.voip_stack.pbx.plan.roster import parse_roster_json
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
 
     captured = []
     class Peer(asyncio.DatagramProtocol):
@@ -160,8 +167,10 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
     transport, _ = await hass.loop.create_datagram_endpoint(Peer, local_addr=("127.0.0.1", 0))
     port = transport.get_extra_info("sockname")[1]
     uri = f"sip:8001@127.0.0.1:{port}"
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "sip_port": 5099, "rtp_port": 40000})
     entry.runtime_data = VoipStackRuntime(
-        transport_config={"sip_port": 5099, "rtp_port": 40000},
+        transport_config=entry_transport_config(entry),
         assist_config={}, trunk_config={}, endpoints=EndpointRegistry(), phones=Mock(),
     )
     await services.async_register_services(hass, phonebook_services.build_phonebook_service_handlers(AsyncMock()))
@@ -201,20 +210,64 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
                 member=target, peers=[], roster_entries=contacts, local_name="Browser",
                 local_rtp_port_index=0, uri_override=route.sip_uri or uri,
                 roster_entry_override=route.entry,
-                port_reservation=SimpleNamespace(ports=(40000, 40002)),
-                policy=OutboundLegPolicy(force_common_audio=action is RouteAction.TRUNK, reuse_registered_flow=False),
+                port_reservation=reserve_rtp_ports(hass),
+                policy=OutboundLegPolicy(reuse_registered_flow=False),
             )
             assert attempt is not None
             try:
                 await attempt.client.invite(target="8001", remote_host="127.0.0.1", remote_sip_port=port, timeout=2)
                 offer = captured[-1]
-                offered = sdp.offered_pcm_formats(offer, allow_dahua_pcm=True)
+                offered = sdp.offered_pcm_formats(offer, optional_mappings=legacy_pcm_compatibility(True).optional_mappings)
                 assert any(item.encoding == "PCM" for item in offered) is pcm
-                assert {"PCMU", "PCMA", "L16"} <= {item.encoding for item in offered}
+                from custom_components.voip_stack.core.codec_policy import available_audio_codecs
+                baseline = {"OPUS", "G722", "PCMA", "PCMU"} & set(available_audio_codecs())
+                assert {item.encoding for item in offered} == baseline | ({"PCM", "L16"} if pcm else set())
                 assert b"a=ptime:20\r\n" in offer
                 assert attempt.client.peer_user_agent == ""
             finally:
                 await attempt.client.close()
+                attempt.ports.release()
         assert len(captured) == 4
+        assert not entry.runtime_data.rtp_port_pool.snapshot().used_ports
     finally:
         transport.close()
+
+
+async def test_contact_flow_reserves_offline_account_extension_before_runtime_setup(hass):
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+
+    config = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}), version=7, minor_version=7)
+    config.add_to_hass(hass)
+    hass.config_entries.async_add_subentry(config, ConfigSubentry(
+        subentry_type="phone", unique_id="phone:operator", title="Operator",
+        data={"kind": "sip_account", "username": "operator", "extension": "305"},
+    ))
+    hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
+
+    result = await create_contact(hass, config, name="Door", extension="305")
+    assert result["type"] == "form" and result["errors"] == {"base": "invalid_contact"}
+    saved = await hass.config_entries.subentries.async_configure(result["flow_id"], {
+        "name": "Door", "extension": "306", "sip_uri": "sip:8001@192.0.2.20",
+    })
+    assert saved["type"] == "create_entry"
+
+
+async def test_contact_compatibility_is_collapsed_and_roundtrips_saved_values(hass, entry):
+    from copy import deepcopy
+    from homeassistant.data_entry_flow import section
+
+    result = await create_contact(hass, entry, sip_profile="dahua", dahua_audio="symmetric")
+    assert result["type"] == "create_entry"
+    child = next(iter(entry.subentries.values()))
+    before = deepcopy(dict(child.data))
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "contact"), context={"source": "reconfigure", "subentry_id": child.subentry_id})
+    fields = {key.schema: value for key, value in form["data_schema"].schema.items()}
+    assert "sip_profile" not in fields and "dahua_audio" not in fields
+    assert isinstance(fields["compatibility"], section)
+    assert fields["compatibility"].options["collapsed"]
+    result = await hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"]({}))
+    assert result["type"] == "abort"
+    assert dict(entry.subentries[child.subentry_id].data) == before

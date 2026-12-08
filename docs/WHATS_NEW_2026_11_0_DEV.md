@@ -1,4 +1,4 @@
-> **VoIP Stack for Home Assistant does not require ESPHome or ESP devices.** You can use the integration with browser softphones and standard SIP phones.
+> **VoIP Stack for Home Assistant does not require ESPHome or ESP devices.** You can use the integration with browser clients and standard SIP phones.
 >
 > **For ESP firmware builds only: ESPHome 2026.10.0 or newer is required.**
 >
@@ -39,7 +39,7 @@ Unused facilities do not start hold audio or open an unused media archive. Closi
 
 ## We have call transfer!
 
-Make or answer a call, then pass the conversation to the person or room that should actually deal with it: a colleague, another Home Assistant softphone or a SIP phone, within the supported transfer paths.
+Make or answer a call, then pass the conversation to the person or room that should actually deal with it: a colleague, another browser client or a SIP phone, within the supported transfer paths.
 
 During the call:
 
@@ -331,7 +331,7 @@ There are also changes you should notice mainly because something annoying stops
 - **TCP and trunks:** improve dialog ownership, registration cleanup, UDP NAT-signaling maintenance and availability immediately after adding the first trunk.
 - **Dahua:** retain negotiated receive mappings independently of transmit selection and scope compatibility behavior to the explicit peer profile ([#115](https://github.com/n-IA-hane/esphome-intercom/issues/115)).
 
-The experimental native-Companion calling/menu prototype has been retired from distribution. **The normal dashboard softphone inside Companion remains available.** Update automations that referred to a retired prototype endpoint.
+The experimental native-Companion calling/menu prototype has been retired from distribution. **The normal phone card inside Companion remains available.** Update automations that referred to a retired prototype endpoint.
 
 ## ESPHome component updates
 

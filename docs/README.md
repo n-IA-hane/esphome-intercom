@@ -16,6 +16,18 @@ beyond the project overview in the [top-level README](../README.md).
 5. **Custom integrations or difficult faults:** continue with the protocol,
    service and testing references below. They do not replace the user walkthrough.
 
+## Release channels
+
+These guides cover stable **2026.12.0**, including the VoIP Dashboard, global call
+popups, shared SIP accounts, queues, paging, desk-phone provisioning and managed
+ESP registration. Version notes at the relevant setup steps identify which
+release introduced a feature. Existing PBX functions such as voicemail,
+transfers, parking, SIP BLF and MWI are also available in **2026.11.0**.
+
+Choose the [release and installation path](../README.md#installation) first.
+Keep the ESP firmware's package and component sources coordinated with the
+selected channel; updating HACS does not flash a device.
+
 Historical release notes and migration entries describe their named versions.
 Do not use an old release example as the current installation procedure.
 
@@ -29,33 +41,37 @@ explains how to carry settings from an older YAML into the new device packages.
 
 | Need | Document |
 |---|---|
-| Set up the new PBX features with practical examples | [Illustrated PBX walkthrough](PBX_WORKFLOWS.md) |
+| Set up call handling with practical examples | [Illustrated PBX walkthrough](PBX_WORKFLOWS.md) |
 | Learn the complete everyday workflow | [User guide](USER_GUIDE.md) |
+| Share contacts and see ringing, busy and available phones | [LDAP directory](PHONEBOOK_PROTOCOL.md) and [SIP busy lamps](USER_GUIDE.md#busy-lamps-on-sip-phones) |
+| Choose a compact card, operator Dashboard or call popup | [Card views](USER_GUIDE.md#choose-a-card-view) and [global popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views) |
+| View interface illustrations and the Android screen recording | [Media examples](MEDIA_EXAMPLES.md) |
 | Build greetings, keypad menus and call routing in the HA editor | [Automation as dialplan cookbook](AUTOMATION_DIALPLAN.md) |
-| Review the current release | [Release history](../CHANGELOG.md) |
+| Review the current release changes | [2026.12 changes](WHATS_NEW_2026_12_0_DEV.md) and [release history](../CHANGELOG.md) |
 | Choose a board and maintained YAML | [Deployment guide](DEPLOYMENT_GUIDE.md) |
 | Start simple and add ESP voice, calls, music or presentation | [Package walkthrough](../packages/README.md#work-through-a-full-profile) |
 | Complete the shortest supported setup | [Quick start](../README.md#fastest-start) |
 | Update an existing installation | [Breaking changes](BREAKING_CHANGES.md) |
-| Connect ESP firmware to a classic PBX | [Static SIP peers without REGISTER](CLASSIC_PBX.md) |
+| Connect ESP firmware to a classic PBX | [Registered accounts](ESP_REGISTRATION.md) or [static SIP peers](CLASSIC_PBX.md) |
 | Configure ESP and HA options | [Configuration reference](reference.md) |
 | Diagnose calls and media | [Testing and debug](TESTING_AND_DEBUG.md) |
 | Resolve a specific failure | [Troubleshooting](troubleshooting.md) |
 
 Published release notes and their artifacts are available in the
 [GitHub releases](https://github.com/n-IA-hane/esphome-intercom/releases).
-The PBX additions in these guides are included in the updated 2026.11.0
-release; they were not in 2026.10.1.
+Use the changelog for version differences; the task guides describe how to use
+the supported functions.
 
 ## Architecture and protocols
 
 | Topic | Document |
 |---|---|
 | Component and lifecycle ownership | [Architecture](ARCHITECTURE.md) |
+| Shared account identity, clients and document presence | [Accounts and clients](ACCOUNTS_AND_CLIENTS.md) |
 | Canonical end-to-end paths | [Call flows](CALL_FLOWS.md) |
 | SIP, SDP and RTP endpoint contract | [ESP VoIP profile](voip_profile.md) |
 | Retired proprietary protocol boundary | [Intercom protocol](INTERCOM_PROTOCOL.md) |
-| Phonebook rows and media capabilities | [Phonebook protocol](PHONEBOOK_PROTOCOL.md) |
+| Standard LDAP directory, roster rows and contact types | [Phonebook protocol](PHONEBOOK_PROTOCOL.md) |
 | Name, extension, group and trunk resolution | [Dial-plan resolver](DIALPLAN_RESOLVER.md) |
 | ESP entities published to HA | [ESP entity surface](ESP_ENTITY_SURFACE.md) |
 
@@ -67,13 +83,67 @@ release; they were not in 2026.10.1.
 | Persistent phone defaults and automation precedence | [Phone routing](PHONE_ROUTING.md) |
 | Contextual routing recipes | [Automation cookbook](AUTOMATION_DIALPLAN.md) |
 | Ring and conference groups | [Groups](GROUPS.md) |
+| Native group devices, queues, operator state and metrics | [Groups and queues](GROUPS_AND_QUEUES.md) |
+| Finite messages and live one-way calls | [Paging](PAGING.md) |
+| Called-number extraction and routing | [Incoming numbers](INBOUND_NUMBERS.md) |
+| Desk-phone directory setup and TLS | [LDAP phones](LDAP_PHONES.md) |
+| Managed handsets, lines, keys and delivery | [Phone provisioning](PHONE_PROVISIONING.md) |
+| Discovery and application evidence by model | [Phone discovery matrix](PHONE_DISCOVERY_MATRIX.md) |
+| Telephone Assist and scoped call tools | [Assist intents](ASSIST_INTENTS.md) |
+| Schedules, on-call policy and door controls | [Office automations](OFFICE_AUTOMATIONS.md) |
+| Dahua compatibility settings and limits | [Dahua phones](DAHUA.md) |
 | Phone mailboxes, SIP message indicators and optional transcription | [Voicemail](VOICEMAIL.md) |
 | Parking, retrieval and directed pickup | [Call parking](CALL_PARKING.md) |
 | Blind transfer from the card and consultation transfer from a SIP handset | [Transfer a call](USER_GUIDE.md#forward-or-transfer-a-call) |
 | Play an ordinary ESPHome announcement or PCM sound | [ESPHome sound actions](ESPHOME_SOUND_ACTIONS.md) |
 | Record an established conversation | [Conversation recording](CALL_RECORDING.md) |
 | Provider registration and external routing | [SIP trunk](SIP_TRUNK.md) |
-| Browser and P4 video codec paths | [SIP video](SIP_VIDEO.md) |
+| Browser, SIP, P4 and supported S3 JPEG video paths | [SIP video](SIP_VIDEO.md) |
+| Register an ESP to HA or another PBX and select a line | [ESP accounts](ESP_REGISTRATION.md) |
+| Capture an ESP display through the existing native action | [Screenshot setup](ESP_SCREENSHOT.md) |
+
+## Media and implementation references
+
+These contributor references describe the implemented contracts. Their software,
+protocol and hardware evidence has the scope stated in each document.
+
+| Topic | Document |
+| --- | --- |
+| Codec selection, capabilities and per-leg packet times | [Audio negotiation](AUDIO_NEGOTIATION.md) |
+| Shared media offer/answer and update rules | [Media negotiation contract](MEDIA_NEGOTIATION_CONTRACT.md) |
+| ESP per-codec audio configuration | [ESP audio codecs](ESP_AUDIO_CODECS.md) |
+| Audio/video processing and conversion | [Media processing](MEDIA_PROCESSING.md) |
+| Committed bridge payload ownership | [Bridge payload lifetime](BRIDGE_PAYLOAD_LIFETIME.md) |
+| Call authority, preparation, parking and pickup | [Call control boundaries](CALL_CONTROL_CONSOLIDATION.md) |
+| Conversations, permanent participants and consultation identity | [Call identity and ownership](CALL_IDENTITY_AND_OWNERSHIP.md) |
+| Conference frame ports and mixer lifetime | [Conference PCM transport](CONFERENCE_PCM_CONSOLIDATION.md) |
+| One outgoing operation and its accepted result | [Outgoing attempt completion](OUTBOUND_ATTEMPT_CONSOLIDATION.md) |
+| Routing context and outcome ownership | [Routing and cause contracts](ROUTING_CONTEXT_AND_CAUSE_OWNERSHIP.md) |
+| Terminal reasons, diagnostics and SIP status | [Terminal causes](TERMINAL_CAUSES.md) |
+| Inherited ringing budgets and unlimited durations | [Ringing policy](RINGING_POLICY.md) |
+| SIP subscription transport and lease recovery | [Notification recovery](NOTIFY_TRANSPORT_RECOVERY.md) |
+| ESP incoming, outgoing and REFER deadlines | [Firmware call timeouts](FIRMWARE_CALL_TIMEOUTS.md) |
+| Caller identity through a provider line | [Trunk caller identity](TRUNK_CALLER_IDENTITY.md) |
+| P4 display, camera and media boundaries | [P4 hardware and media](P4_HARDWARE_AND_MEDIA.md) |
+| BOX V2 microphone delivery and processors | [Waveshare V2 processing](WAVESHARE_V2_PROCESSING.md) |
+| Independent PBX interoperability evidence | [Peer PBX qualification](PEER_PBX_QUALIFICATION.md) |
+| FreeSWITCH registration and media recipes | [FreeSWITCH](FREESWITCH.md) |
+
+## Release notes
+
+The latest documented changes are in [2026.12.0](WHATS_NEW_2026_12_0_DEV.md). Earlier notes
+retain their named source versions and qualification limits:
+
+| Release | Notes |
+| --- | --- |
+| 2026.11 development | [November preview](WHATS_NEW_2026_11_0_DEV.md) |
+| 2026.10 development | [October preview](WHATS_NEW_2026_10_0_DEV.md) |
+| 2026.9.3 development | [September 9.3 preview](WHATS_NEW_2026_9_3_DEV.md) |
+| 2026.9.2 | [9.2 release](WHATS_NEW_2026_9_2.md) and [development notes](WHATS_NEW_2026_9_2_DEV.md) |
+| 2026.9.1 | [9.1 release](WHATS_NEW_2026_9_1.md) |
+| 2026.9.0 | [9.0 release](WHATS_NEW_2026_9_0.md) |
+| 2026.8.2 | [8.2 release](WHATS_NEW_2026_8_2.md) |
+| 2026.8.1 | [8.1 release](WHATS_NEW_2026_8_1.md) |
 
 ## Qualification
 
@@ -88,13 +158,20 @@ Each ESPHome component ships its own README with the full option list, YAML snip
 
 - [`voip_stack`](https://github.com/n-IA-hane/esphome-voip-stack), the ESP SIP
   phone component.
-- [`esp_video_camera`](https://github.com/Psix-anp/esphome-esp-video-camera), the
-  ESP32-P4 Espressif V4L2 camera surface used by the native camera entity and
-  SIP video sources.
+- [`esp_video_camera`](https://github.com/n-IA-hane/esphome-esp-video-camera/tree/main),
+  the maintained ESP32-P4 Espressif V4L2 camera surface used by the native camera
+  entity and SIP video sources, based on the
+  [upstream component](https://github.com/Psix-anp/esphome-esp-video-camera).
 - [`esp_jpeg_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_jpeg_video_source),
   [`esp_h264_video_source`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/esp_h264_video_source)
-  and [`p4_video_renderer`](https://github.com/n-IA-hane/esphome-voip-stack/tree/main/esphome/components/p4_video_renderer),
-  the compile-gated P4 SIP video TX and RX paths.
+  and [`p4_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/main/esphome/components/p4_video_renderer),
+  the compile-gated P4 video sources and independent renderer. VoIP owns the
+  transport adapter; rendering is reusable by other frame producers.
+- [`esp_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer/tree/main),
+  the standalone JPEG receive/display component used by supported S3
+  profiles. A camera source and a receive display are separate capabilities.
+- [`esp_screenshot`](https://github.com/n-IA-hane/esphome-screenshot/tree/main),
+  native display snapshots for supported LVGL and P4 MIPI display backends.
 - [`esp_audio_stack`](https://github.com/n-IA-hane/esphome-audio-stack/tree/main/esphome/components/esp_audio_stack), the
   coordinated full-duplex audio backend for shared codec buses, dual I2S
   MEMS/amp boards that need software reference handling, Espressif
@@ -121,3 +198,11 @@ Each ESPHome component ships its own README with the full option list, YAML snip
   device harness. It is not a production YAML component.
 
 For an offline or browsable copy, [build the documentation site](DOCUMENTATION_SITE.md).
+
+
+The [component compatibility reference](STABILIZATION.md) describes the recommended
+builder, source selections and supported API behavior. Contributors can use the
+[session collector APIs](FINAL_SESSION_HARNESS.md) to integrate device, media and
+Dashboard observations into an existing test driver.
+
+- [Account media processing](MEDIA_PROCESSING.md), native per-account TX/RX diagnostics and optional ESP presentation.

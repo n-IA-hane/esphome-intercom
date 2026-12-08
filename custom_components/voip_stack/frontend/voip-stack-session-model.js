@@ -1,13 +1,13 @@
-/** Pure logical-phone identity rules for the page-level softphone engine. */
+/** Pure logical-phone identity rules for the page-level accountMode engine. */
 
-export function normaliseSoftphoneSelector(selector = {}) {
+export function normaliseAccountSelector(selector = {}) {
   const deviceId = String(selector?.device_id || "").trim();
   const endpointId = String(selector?.endpoint_id || "").trim();
   return { endpoint_id: endpointId, device_id: deviceId };
 }
 
-export function softphoneScopeKey(selector = {}) {
-  const normalised = normaliseSoftphoneSelector(selector);
+export function accountScopeKey(selector = {}) {
+  const normalised = normaliseAccountSelector(selector);
   return normalised.endpoint_id
     ? `endpoint:${normalised.endpoint_id}`
     : normalised.device_id
@@ -15,12 +15,12 @@ export function softphoneScopeKey(selector = {}) {
       : "preferred";
 }
 
-export function softphoneStateMatches(
+export function accountStateMatches(
   state,
   selector = {},
 ) {
   if (!state) return false;
-  const wanted = normaliseSoftphoneSelector(selector);
+  const wanted = normaliseAccountSelector(selector);
   const stateEndpoint = String(state.endpoint_id || "").trim();
   const stateDevice = String(
     state.device_id || state.endpoint_device_id || "",

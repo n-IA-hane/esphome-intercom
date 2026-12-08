@@ -18,15 +18,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  software:
+  source-channel:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Verify committed YAML and package source channel
+        env:
+          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !(endsWith(github.ref_name, '-dev') || contains(github.ref_name, '-dev.')))) && 'main' || 'dev' }}
+        run: python3 scripts/yaml_paths.sh check --expect remote --ref "$COMPONENT_REF"
+
+  coordinated-sources:
+    runs-on: ubuntu-latest
+    outputs:
+      manifest: ${{ steps.resolve.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Freeze coordinated revisions
+        id: resolve
+        env:
+          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !(endsWith(github.ref_name, '-dev') || contains(github.ref_name, '-dev.')))) && 'main' || 'dev' }}
+          COMPONENT_MANIFEST: ${{ inputs.component_manifest }}
+        run: |
+          public_backend=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_REF_TYPE" == branch && "$GITHUB_REF_NAME" != dev && "$GITHUB_REF_NAME" != main ) ]]; then
+            public_backend+=(--public-backend-from-channel)
+          fi
+          python3 scripts/coordinated_sources.py --resolve-only --ref "$COMPONENT_REF" "${public_backend[@]}" --output coordinated-sources.json
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          manifest = json.loads(Path('coordinated-sources.json').read_text())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('manifest=' + json.dumps(manifest, separators=(',', ':')) + '\n')
+          PYTHON
+      - name: Preserve resolved sources
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: resolved-sources
+          path: coordinated-sources.json
+          if-no-files-found: error
+
+  # One shard per runner: the suite binds fixed SIP and RTP ports, so shards
+  # must not share a network stack. scripts/software_shards.py owns the plan.
+  # The shard list here and SOFTWARE_SHARDS must agree; the "software" gate
+  # below fails when a shard is missing or a test runs zero or two times.
+  software:
+    needs: coordinated-sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      SOFTWARE_SHARDS: "4"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Configure bounded official APT mirrors
+        uses: ./.github/actions/configure-apt
       - name: Check out coordinated ESP component sources
         env:
-          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !endsWith(github.ref_name, '-dev'))) && 'main' || 'dev' }}
-          COMPONENT_MANIFEST: ${{ inputs.component_manifest }}
+          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !(endsWith(github.ref_name, '-dev') || contains(github.ref_name, '-dev.')))) && 'main' || 'dev' }}
+          COMPONENT_MANIFEST: ${{ needs.coordinated-sources.outputs.manifest }}
         run: >-
           python3 scripts/coordinated_sources.py --root .. --ref "$COMPONENT_REF"
           --output test-results/coordinated-sources.json
@@ -34,7 +88,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: coordinated-sources
+          name: coordinated-sources-software-shard-${{ matrix.shard }}
           path: test-results/coordinated-sources.json
           if-no-files-found: error
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -45,73 +99,290 @@ jobs:
         run: python -m pip install -r requirements-test.txt -r requirements-firmware-test.txt
       - name: Verify Node frontend test dependency
         run: node --version
+      - name: Install independent capture-file tools
+        run: |
+          sudo apt-get update
+          # Measured video fixtures decode their actual captured codec bytes.
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wireshark-common tshark ffmpeg
+          command -v capinfos
       - name: Check Python code and test fixtures
         run: python -m ruff check custom_components/voip_stack scripts tests tools/esp_profile.py
-      - name: Run software suite
+      - name: Record the unsharded software selection
         env:
-          PYTEST_ADDOPTS: --junitxml=test-results/software.xml -ra
+          PYTEST_ADDOPTS: --collect-only -p no:cacheprovider
+          VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
           AUDIO_STACK_REPO: ${{ github.workspace }}/../esphome-audio-stack
           AUDIO_LIBS_REPO: ${{ github.workspace }}/.test-deps/esp-audio-libs
-        run: PYTHON=python scripts/test_suite.sh software-full --keep-going
+          MIPI_COMPONENTS_SOURCE: ${{ github.workspace }}/esphome/components
+        run: |
+          set -o pipefail
+          PYTHON=python scripts/test_suite.sh software-full --keep-going \
+            | tee "test-results/software-selection-${{ matrix.shard }}.txt" | tail -n 3
+      - name: Run software suite shard
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/software-shard-${{ matrix.shard }}-of-${{ env.SOFTWARE_SHARDS }}.xml -ra -vv
+          VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
+          AUDIO_STACK_REPO: ${{ github.workspace }}/../esphome-audio-stack
+          AUDIO_LIBS_REPO: ${{ github.workspace }}/.test-deps/esp-audio-libs
+          MIPI_COMPONENTS_SOURCE: ${{ github.workspace }}/esphome/components
+        run: >-
+          PYTHON=python scripts/test_suite.sh software-full --keep-going
+          --shard "${{ matrix.shard }}/$SOFTWARE_SHARDS"
+          --shard-manifest "test-results/software-shard-${{ matrix.shard }}-of-$SOFTWARE_SHARDS.json"
       - name: Require executed software tests
-        run: python scripts/check_test_results.py test-results/software.xml
+        run: python scripts/check_test_results.py "test-results/software-shard-${{ matrix.shard }}-of-$SOFTWARE_SHARDS.xml"
+      - name: Preserve software test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: software-results-shard-${{ matrix.shard }}
+          path: |
+            test-results/software-shard-*
+            test-results/software-selection-*
+          if-no-files-found: error
+
+  # Keeps the single "software" check that the release verifier requires.
+  software-suite:
+    name: software
+    needs: software
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOFTWARE_SHARDS: "4"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Collect shard results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: software-results-shard-*
+          path: test-results
+          merge-multiple: true
+      - name: Require every shard to have succeeded
+        env:
+          SHARD_RESULT: ${{ needs.software.result }}
+        run: test "$SHARD_RESULT" = success
+      - name: Require the shards to cover the unsharded selection exactly once
+        run: |
+          selections=()
+          for shard in $(seq 1 "$SOFTWARE_SHARDS"); do
+            selections+=(--selection "test-results/software-selection-$shard.txt")
+          done
+          python3 scripts/software_shards.py verify --count "$SOFTWARE_SHARDS" \
+            --results-dir test-results "${selections[@]}"
+      - name: Require executed software tests
+        run: python3 scripts/check_test_results.py test-results/software-shard-*.xml
       - name: Preserve software test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: software-results
-          path: test-results/software.xml
+          path: test-results
           if-no-files-found: error
 
-  home-assistant:
+  mipi-driver-host:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk_boundary: [5, 6]
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Configure bounded official APT mirrors
+        uses: ./.github/actions/configure-apt
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.14"
+      - name: Install canonical host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ ninja-build
+          python -m pip install -r requirements-firmware-test.txt
+      - name: Check out the immutable official host runner and canonical main
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: esphome/esphome
+          ref: 3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee
+          path: .test-deps/esphome
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /esphome/
+            /script/
+            /tests/components/main.cpp
+            /tests/testing_helpers.py
+            /tests/__init__.py
+            /pyproject.toml
+            /platformio.ini
+      - name: Execute the complete local MIPI owner with canonical gtest
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.test-deps/esphome
+          ESPHOME_BUILD_PATH: ${{ runner.temp }}/mipi-host-sdk${{ matrix.sdk_boundary }}
+          ESPHOME_DEFAULT_COMPILE_PROCESS_LIMIT: "1"
+          ASAN_OPTIONS: detect_leaks=0:allocator_may_return_null=1
+          TMPDIR: ${{ runner.temp }}
+          MIPI_TEST_IDF_MAJOR: ${{ matrix.sdk_boundary }}
+          GTEST_OUTPUT: xml:${{ github.workspace }}/test-results/mipi-sdk${{ matrix.sdk_boundary }}.xml
+        run: |
+          mkdir -p test-results
+          ulimit -c 0
+          set -o pipefail
+          python tests/fixtures/mipi_dsi/run_canonical.py --check-source > test-results/mipi-sdk${{ matrix.sdk_boundary }}-source.json
+          python tests/fixtures/mipi_dsi/run_canonical.py 2>&1 | tee test-results/mipi-sdk${{ matrix.sdk_boundary }}.log
+          python scripts/check_test_results.py test-results/mipi-sdk${{ matrix.sdk_boundary }}.xml
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          path = Path(os.environ['GTEST_OUTPUT'].removeprefix('xml:'))
+          cases = ET.parse(path).getroot().findall('.//testcase')
+          assert len(cases) == 29, len(cases)
+          assert not any(case.find('skipped') is not None for case in cases)
+          PY
+      - name: Preserve driver boundary results and exact source identities
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mipi-driver-sdk${{ matrix.sdk_boundary }}-host
+          path: test-results/mipi-sdk${{ matrix.sdk_boundary }}*
+          if-no-files-found: error
+
+  home-assistant:
+    needs: coordinated-sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Configure bounded official APT mirrors
+        uses: ./.github/actions/configure-apt
+      - name: Check out coordinated ESP component sources
+        env:
+          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !(endsWith(github.ref_name, '-dev') || contains(github.ref_name, '-dev.')))) && 'main' || 'dev' }}
+          COMPONENT_MANIFEST: ${{ needs.coordinated-sources.outputs.manifest }}
+        run: >-
+          python3 scripts/coordinated_sources.py --root .. --ref "$COMPONENT_REF"
+          --output test-results/ha-coordinated-sources.json
+      - name: Preserve coordinated source identities
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ha-coordinated-sources
+          path: test-results/ha-coordinated-sources.json
+          if-no-files-found: error
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+          # CPython >=3.14.4 fixes autospec with lazy forward annotations.
+          check-latest: true
           cache: pip
       - name: Install dependencies for independent SIP and video peers
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg cmake libssl-dev libsndfile1-dev zlib1g-dev \
+          sudo apt-get install -y ffmpeg cmake libssl-dev libsndfile1-dev zlib1g-dev ldap-utils \
+            libopus-dev libspandsp-dev \
             sip-tester libavcodec-dev libavfilter-dev libavformat-dev \
             libswscale-dev libavdevice-dev libavutil-dev
+          command -v ldapsearch
       - name: Build pinned independent SIP test peer
         run: |
           scripts/build_sip_test_peer.sh "$RUNNER_TEMP/sip-peer"
           echo "$RUNNER_TEMP/sip-peer/bin" >> "$GITHUB_PATH"
           echo "VOIP_TEST_BARESIP_MODULE_PATH=$RUNNER_TEMP/sip-peer/lib/baresip/modules" >> "$GITHUB_ENV"
+      - name: Prepare actual Asterisk test runtime from official Ubuntu packages
+        run: |
+          asterisk_root="$RUNNER_TEMP/asterisk-runtime"
+          asterisk_packages="$RUNNER_TEMP/asterisk-packages"
+          asterisk_evidence="$GITHUB_WORKSPACE/test-results/asterisk-runtime"
+          mkdir -p "$asterisk_root" "$asterisk_packages/partial" "$asterisk_evidence"
+          # APT verifies the configured official Ubuntu indexes and package hashes.
+          # Download and extract only: the fixture owns every Asterisk process.
+          sudo apt-get -y --download-only --reinstall --no-install-recommends \
+            -o "Dir::Cache::archives=$asterisk_packages/" install asterisk asterisk-modules
+          apt-cache policy asterisk asterisk-modules > "$asterisk_evidence/apt-policy.txt"
+          for package in "$asterisk_packages"/*.deb; do
+            dpkg-deb --field "$package" Package Version Architecture Source >> "$asterisk_evidence/packages.txt"
+            dpkg-deb --extract "$package" "$asterisk_root"
+          done
+          sha256sum "$asterisk_packages"/*.deb > "$asterisk_evidence/package-sha256.txt"
+          # Ubuntu's multiarch module directory is exposed at the fixture's
+          # existing extracted-runtime path without changing package contents.
+          if [[ ! -d "$asterisk_root/usr/lib/asterisk/modules" ]]; then
+            module_file=$(find "$asterisk_root/usr/lib" -name chan_pjsip.so -print -quit)
+            test -n "$module_file"
+            mkdir -p "$asterisk_root/usr/lib/asterisk"
+            ln -s "$(dirname "$module_file")" "$asterisk_root/usr/lib/asterisk/modules"
+          fi
+          test -f "$asterisk_root/usr/lib/asterisk/modules/chan_pjsip.so"
+          LD_LIBRARY_PATH="$asterisk_root/usr/lib:$asterisk_root/usr/lib/x86_64-linux-gnu" \
+            "$asterisk_root/usr/sbin/asterisk" -V | tee "$asterisk_evidence/version.txt"
+          find "$asterisk_root/usr/sbin/asterisk" "$asterisk_root/usr/lib" -type f -print0 \
+            | sort -z | xargs -0 sha256sum > "$asterisk_evidence/runtime-sha256.txt"
+          echo "VOIP_TEST_ASTERISK_ROOT=$asterisk_root" >> "$GITHUB_ENV"
       - name: Install Home Assistant test dependencies
-        run: python -m pip install -r requirements-test.txt -r requirements-ha-test.txt
+        id: ha-dependencies
+        run: |
+          python -m pip install uv==0.13.7
+          uv pip install --system -r requirements-ha-test.txt
+      - name: Check core call paths before the extended suite
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/call-smoke.xml -ra
+        run: PYTHON=python HA_PYTHON=python scripts/test_suite.sh calls --keep-going
+      - name: Require executed core call tests
+        run: python scripts/check_test_results.py test-results/call-smoke.xml
       - name: Run Home Assistant suite
         env:
           PYTEST_ADDOPTS: --junitxml=test-results/home-assistant.xml -ra
+          VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
         run: PYTHON=python HA_PYTHON=python scripts/test_suite.sh ha --keep-going
       - name: Require executed Home Assistant tests
         run: python scripts/check_test_results.py test-results/home-assistant.xml
+      - name: Type check all PBX and application contracts
+        if: ${{ !cancelled() && steps.ha-dependencies.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          PYTHON=python HA_PYTHON=python scripts/test_suite.sh pbx-types | tee test-results/pbx-types.log
       - name: Preserve Home Assistant test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: home-assistant-results
-          path: test-results/home-assistant.xml
+          path: |
+            test-results/home-assistant.xml
+            test-results/call-smoke.xml
+            test-results/pbx-types.log
+            test-results/asterisk-runtime/
           if-no-files-found: error
 
   browser-presentation:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Configure bounded official APT mirrors
+        uses: ./.github/actions/configure-apt
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.14"
+          # Native HA fixtures need CPython >=3.14.4 for autospec annotations.
+          check-latest: true
       - run: python -m pip install -r requirements-browser-test.txt
+      - name: Install native Home Assistant test dependencies separately
+        run: |
+          python -m pip install uv==0.13.7
+          uv venv --python "$(command -v python)" "$RUNNER_TEMP/ha-browser-tests"
+          uv pip install --python "$RUNNER_TEMP/ha-browser-tests/bin/python" -r requirements-ha-test.txt
+          echo "HA_PYTHON=$RUNNER_TEMP/ha-browser-tests/bin/python" >> "$GITHUB_ENV"
+          echo "VOIP_BROWSER_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - name: Install browser and media fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth ffmpeg wireshark-common sip-tester cmake libssl-dev libsndfile1-dev zlib1g-dev \
+            libopus-dev libspandsp-dev libavcodec-dev libavfilter-dev libavformat-dev \
+            libswscale-dev libavdevice-dev libavutil-dev
+          command -v capinfos
+          command -v sipp
           python -m playwright install --with-deps chromium
           mkdir -p "$RUNNER_TEMP/browser-bin"
           python - <<'PY'
@@ -124,18 +395,146 @@ jobs:
               )
           PY
           echo "$RUNNER_TEMP/browser-bin" >> "$GITHUB_PATH"
+      - name: Build pinned independent SIP test peer
+        run: |
+          scripts/build_sip_test_peer.sh "$RUNNER_TEMP/sip-peer"
+          echo "$RUNNER_TEMP/sip-peer/bin" >> "$GITHUB_PATH"
+          echo "VOIP_TEST_BARESIP_MODULE_PATH=$RUNNER_TEMP/sip-peer/lib/baresip/modules" >> "$GITHUB_ENV"
       - name: Check call controls and decoded video in Chromium
         env:
-          PYTEST_ADDOPTS: --junitxml=test-results/browser.xml -ra
-        run: PYTHON=python scripts/test_suite.sh browser --keep-going
+          PYTEST_ADDOPTS: --junitxml=test-results/browser.xml -ra -vv -o faulthandler_timeout=15
+        run: xvfb-run -a env PYTHON=python scripts/test_suite.sh browser --keep-going
       - name: Require executed browser tests
         run: python scripts/check_test_results.py test-results/browser.xml
+      - name: Check shared-account calls with native HA and real Chromium
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/browser-ha.xml -ra -vv -o faulthandler_timeout=15 --basetemp=${{ runner.temp }}/bha
+        run: xvfb-run -a env PYTHON=python scripts/test_suite.sh browser-ha --keep-going
+      - name: Require executed native HA browser tests
+        run: python scripts/check_test_results.py test-results/browser-ha.xml
+      - name: Bundle only synthetic browser media witnesses
+        if: always()
+        run: |
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import tarfile
+
+          base = Path(os.environ['RUNNER_TEMP']) / 'bha'
+          patterns = ('MAIN-STALL.json', 'CHROMIUM_CONFERENCE_PCM.json',
+                      'wire.pcap', 'tcpdump.log', 'tshark-peer-window.stderr',
+                      'transfer_a/*-dec.wav', '*/microphone-*.wav', '*/*.pcm',
+                      '*/PCM-RMS-OBSERVATION.json',
+                      '*/SERVED-ASSETS.json', '*/worker-websocket-observer.json')
+          output = Path('test-results/browser-media-witnesses.tar.gz')
+          output.parent.mkdir(exist_ok=True)
+          with tarfile.open(output, 'w:gz') as archive:
+              for case in sorted([*base.glob('test_real_duplex_media_survive*'),
+                                  *base.glob('test_three_chromium_conference*')]):
+                  for pattern in patterns:
+                      for witness in sorted(case.glob(pattern)):
+                          if witness.is_file() and not witness.is_symlink():
+                              archive.add(witness, arcname=str(witness.relative_to(base)), recursive=False)
+          PYTHON
       - name: Preserve browser test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: browser-results
-          path: test-results/browser.xml
+          path: |
+            test-results/browser.xml
+            test-results/browser-ha.xml
+            test-results/browser-media-witnesses.tar.gz
+          if-no-files-found: error
+
+  assist-media-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Configure bounded official APT mirrors
+        uses: ./.github/actions/configure-apt
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+      - name: Install host compiler and the official ESPHome Python dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ ninja-build
+          python -m pip install -r requirements-firmware-test.txt pytest==9.0.3 pytest-asyncio==1.4.0 pytest-timeout==2.4.0
+      - name: Read the pinned official host runner
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: esphome/esphome
+          ref: 3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee
+          path: .test-deps/esphome
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /esphome/
+            /script/
+            /tests/testing_helpers.py
+            /tests/__init__.py
+            /pyproject.toml
+            /platformio.ini
+      - name: Read pinned micro-decoder0.4.0 host sources
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: esphome-libs/micro-decoder
+          ref: 4d06df93a1ee69788dfc7d8676cbd66371b3eae9
+          path: .test-deps/micro-decoder
+          persist-credentials: false
+      - name: Read pinned micro-flac0.3.0 host sources
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: esphome-libs/micro-flac
+          ref: f9c27d4d0166021db977d7fc37d205b21d81e9f2
+          path: .test-deps/micro-flac
+          persist-credentials: false
+      - name: Run six actual VA transition-method cases
+        run: >-
+          python -m pytest -q tests/test_voice_assistant_idle_runtime.py
+          --junitxml=test-results/voice-assistant-idle.xml
+      - name: Run twelve real HTTP/player/FLAC lifecycle cases with sanitizers
+        run: |
+          python scripts/test_assist_media_host.py --esphome-source .test-deps/esphome \
+            --micro-decoder .test-deps/micro-decoder --micro-flac .test-deps/micro-flac \
+            --build-parent "$RUNNER_TEMP/assist-media-host" --junit test-results/assist-media.xml
+          python scripts/check_test_results.py test-results/voice-assistant-idle.xml
+          python scripts/check_test_results.py test-results/assist-media.xml
+      - name: Preserve media lifecycle results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: assist-media-host-results
+          path: |
+            test-results/voice-assistant-idle.xml
+            test-results/assist-media.xml
+          if-no-files-found: error
+
+  editorial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+      - run: >-
+          python -m pip install pytest==9.0.3 pytest-asyncio==1.4.0
+          pytest-timeout==2.4.0 voluptuous==0.16.0 PyYAML==6.0.3
+      - name: Check documentation assets and text style separately from call tests
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/editorial.xml -ra
+        run: PYTHON=python scripts/test_suite.sh editorial --keep-going
+      - name: Require executed editorial tests
+        run: python scripts/check_test_results.py test-results/editorial.xml
+      - name: Preserve editorial test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: editorial-results
+          path: test-results/editorial.xml
           if-no-files-found: error
 
   documentation:
@@ -149,43 +548,233 @@ jobs:
       - run: mkdocs build --strict
 
   box-v2-firmware:
+    needs: coordinated-sources
+    name: ${{ matrix.job_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            job_name: box-v2-firmware
+            label: FULL dual-microphone AFE with the native UI
+            profile: yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml
+            build_dir: box-v2
+          - variant: voip-only
+            job_name: box-v2-voip-only-firmware
+            label: VoIP-only dual-microphone AEC and Opus with the native UI
+            profile: yamls/voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml
+            build_dir: box-v2-voip-only
+    env:
+      FIRMWARE_VARIANT: ${{ matrix.variant }}
+      FIRMWARE_PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Check out coordinated ESP component sources
         env:
-          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !endsWith(github.ref_name, '-dev'))) && 'main' || 'dev' }}
-          COMPONENT_MANIFEST: ${{ inputs.component_manifest }}
+          COMPONENT_REF: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (github.ref_type == 'tag' && !(endsWith(github.ref_name, '-dev') || contains(github.ref_name, '-dev.')))) && 'main' || 'dev' }}
+          COMPONENT_MANIFEST: ${{ needs.coordinated-sources.outputs.manifest }}
         run: >-
           python3 scripts/coordinated_sources.py --root .. --ref "$COMPONENT_REF"
-          --output test-results/box-v2-coordinated-sources.json
+          --output "test-results/${{ matrix.build_dir }}-coordinated-sources.json"
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.14.2"
+          python-version: "3.14"
       - name: Install official ESPHome and composition helper dependency
-        run: python -m pip install esphome==2026.10.0 pytest==9.0.3
-      - name: Compile and link FULL dual-microphone AFE with the native UI
+        run: python -m pip install -r requirements-firmware-test.txt pytest==9.0.3 pytest-asyncio==1.4.0 pytest-timeout==2.4.0
+      - name: Compile and link ${{ matrix.label }}
+        env:
+          FIRMWARE_BUILD_DIR: ${{ runner.temp }}/${{ matrix.build_dir }}
         run: |
           python - <<'PY'
           import os
           from pathlib import Path
           from esphome import yaml_util
           from tests.test_package_composition import device_config
-          profile = 'yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml'
+          profile = os.environ['FIRMWARE_PROFILE']
           original = yaml_util.load_yaml(Path(profile))
-          config = device_config(Path(os.environ['RUNNER_TEMP']) / 'box-v2',
+          config = device_config(Path(os.environ['FIRMWARE_BUILD_DIR']),
                                  original['substitutions']['firmware_features'], profile)
-          data = yaml_util.load_yaml(config)
-          data['substitutions'].update(audio_processor='afe', mic_mix='passthrough')
-          config.write_text(yaml_util.dump(data))
+          if os.environ['FIRMWARE_VARIANT'] == 'full':
+              data = yaml_util.load_yaml(config)
+              data['substitutions'].update(audio_processor='afe', mic_mix='passthrough')
+              config.write_text(yaml_util.dump(data))
           PY
           set -o pipefail
-          python -m esphome compile "$RUNNER_TEMP/box-v2/device.yaml" 2>&1 | tee test-results/box-v2-firmware.log
+          python -m esphome compile "$FIRMWARE_BUILD_DIR/device.yaml" 2>&1 | tee "test-results/${{ matrix.build_dir }}-firmware.log"
+      - name: Verify native round text and visibility with the compiled LVGL source
+        if: matrix.variant == 'full'
+        env:
+          FIRMWARE_BUILD_DIR: ${{ runner.temp }}/${{ matrix.build_dir }}
+          RESULT_PREFIX: ${{ matrix.build_dir }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          project = Path(os.environ['FIRMWARE_BUILD_DIR'])
+          sources = list(project.rglob('managed_components/lvgl__lvgl/.component_hash'))
+          assert len(sources) == 1, sources
+          host = Path(os.environ['RUNNER_TEMP']) / 'lvgl-round-text'
+          host.mkdir(parents=True, exist_ok=True)
+          env = dict(os.environ, LVGL_HOST_SOURCE=str(sources[0].parent),
+                     LVGL_HOST_BUILD_ROOT=str(host))
+          prefix = os.environ['RESULT_PREFIX']
+          subprocess.run([sys.executable, '-m', 'pytest', '-q',
+              'tests/test_lvgl_round_text_runtime.py',
+              'tests/test_lvgl_round_text_caller_runtime.py',
+              'tests/test_p4_ui_updates_runtime.py',
+              '--basetemp=' + str(host / 'text-pytest'),
+              '--junitxml=test-results/' + prefix + '-round-text.xml'], env=env, check=True)
+          # Reuse the same plain library and configuration rather than building
+          # LVGL again for the existing visibility contracts.
+          library = host / 'round-text/lvgl/lib/liblvgl.a'
+          assert library.is_file(), library
+          env.update(LVGL_HOST_LIBRARY=str(library),
+                     LVGL_HOST_CONFIG=str(Path('tests/fixtures/lvgl_round_text/lv_conf.h').resolve()))
+          subprocess.run([sys.executable, '-m', 'pytest', '-q',
+              'tests/test_lvgl_visibility_runtime.py',
+              '--basetemp=' + str(host / 'visibility-pytest'),
+              '--junitxml=test-results/' + prefix + '-visibility.xml'], env=env, check=True)
+          PY
       - name: Preserve full firmware build and source identities
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: box-v2-firmware
-          path: test-results/box-v2-*
+          name: ${{ matrix.job_name }}
+          path: test-results/${{ matrix.build_dir }}-*
+          if-no-files-found: error
+
+  ws3-public-firmware:
+    needs: [source-channel, coordinated-sources]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14"
+      - name: Install the qualified official ESPHome revision
+        run: python -m pip install -r requirements-firmware-test.txt
+      - name: Copy the public WS3 Audio profile without source overrides
+        run: |
+          python - <<'PY'
+          import hashlib
+          import importlib.metadata
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          profile = Path('yamls/full-experience/single-bus/waveshare-s3-full-afe.yaml')
+          project = Path(os.environ['RUNNER_TEMP']) / 'ws3-public-project'
+          project.mkdir(parents=True)
+          device = project / 'device.yaml'
+          shutil.copyfile(profile, device)
+          assert device.read_bytes() == profile.read_bytes()
+          (project / 'secrets.yaml').write_text(
+              'wifi_ssid: ci-fixture-network\nwifi_password: ci-fixture-password\n')
+          output = Path('test-results/ws3-public')
+          output.mkdir(parents=True)
+          shutil.copyfile(device, output / 'input.yaml')
+          commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert commit == os.environ['GITHUB_SHA']
+          version = importlib.metadata.version('esphome')
+          receipt = json.loads(importlib.metadata.distribution('esphome').read_text('direct_url.json'))
+          assert receipt['vcs_info']['commit_id'] == '3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee'
+          (output / 'input.json').write_text(json.dumps({
+              'checkout_commit': commit,
+              'profile': profile.as_posix(),
+              'profile_sha256': hashlib.sha256(profile.read_bytes()).hexdigest(),
+              'copied_input_sha256': hashlib.sha256(device.read_bytes()).hexdigest(),
+              'esphome_version': version,
+              'source_overrides': False,
+              'secrets': ['wifi_ssid', 'wifi_password'],
+          }, indent=2) + '\n')
+          PY
+      - name: Compile the literal public WS3 Audio configuration
+        id: ws3_compile
+        run: |
+          set -o pipefail
+          python -m esphome compile "$RUNNER_TEMP/ws3-public-project/device.yaml" 2>&1 | tee test-results/ws3-public/compile.log
+      - name: Record actual fetched source commits and firmware artifacts
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.ws3_compile.outcome }}
+          COMPONENT_MANIFEST: ${{ needs.coordinated-sources.outputs.manifest }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          from scripts.firmware_manifest import stage_distribution_notices
+          project = Path(os.environ['RUNNER_TEMP']) / 'ws3-public-project'
+          output = Path('test-results/ws3-public')
+          output.mkdir(parents=True, exist_ok=True)
+          stage_distribution_notices(output / 'firmware')
+          clones = []
+          for domain in ('packages', 'external_components'):
+              cache = project / '.esphome' / domain
+              for checkout in sorted(cache.iterdir()) if cache.is_dir() else []:
+                  if not (checkout / '.git').exists():
+                      continue
+                  def git(*args):
+                      return subprocess.check_output(['git', '-C', str(checkout), *args], text=True).strip()
+                  clones.append({
+                      'cache': checkout.relative_to(project).as_posix(),
+                      'url': git('remote', 'get-url', 'origin'),
+                      'commit': git('rev-parse', 'HEAD'),
+                      'tree': git('rev-parse', 'HEAD^{tree}'),
+                      'tracked_changes': git('status', '--porcelain', '--untracked-files=no'),
+                  })
+          (output / 'fetched-sources.json').write_text(json.dumps(clones, indent=2) + '\n')
+          expected = json.loads(os.environ['COMPONENT_MANIFEST'])
+          source_shas = {item['repository']: item['sha'] for item in expected['components'].values()}
+          source_shas['n-IA-hane/esphome-intercom'] = expected.get('public_backend_sha', expected['backend_sha'])
+          seen = set()
+          for fetched in clones:
+              repository = fetched['url'].removesuffix('.git').split('github.com/')[-1]
+              if repository in source_shas:
+                  assert fetched['commit'] == source_shas[repository], fetched
+                  assert not fetched['tracked_changes'], fetched
+                  seen.add(repository)
+          if os.environ['BUILD_OUTCOME'] == 'success':
+              assert {'n-IA-hane/esphome-intercom', 'n-IA-hane/esphome-voip-stack',
+                      'n-IA-hane/esphome-audio-stack', 'n-IA-hane/esphome-runtime-controller'} <= seen
+          artifacts = []
+          for build in sorted((project / '.esphome/build').glob('*')):
+              for name in ('firmware.elf', 'firmware.ota.bin', 'firmware.factory.bin'):
+                  source = build / 'build' / name
+                  if source.is_file():
+                      target = output / 'firmware' / build.name / name
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copyfile(source, target)
+                      artifacts.append({
+                          'path': target.relative_to(output).as_posix(),
+                          'bytes': target.stat().st_size,
+                          'sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+                      })
+              lock = build / 'dependencies.lock'
+              if lock.is_file():
+                  shutil.copyfile(lock, output / (build.name + '-dependencies.lock'))
+          (output / 'firmware.json').write_text(json.dumps(artifacts, indent=2) + '\n')
+          if os.environ['BUILD_OUTCOME'] == 'success':
+              assert clones, 'Successful public build must record fetched Git sources'
+              assert any(item['path'].endswith('firmware.ota.bin') for item in artifacts)
+              assert any(item['path'].endswith('firmware.elf') for item in artifacts)
+          PY
+      - name: Preserve public WS3 firmware, inputs and actual source identities
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ws3-public-firmware
+          path: test-results/ws3-public
           if-no-files-found: error

@@ -76,7 +76,7 @@ class LiveVoipQualificationContractTest(unittest.TestCase):
         ctx = SimpleNamespace(
             esp=esp,
             ws=SimpleNamespace(
-                softphone_state=AsyncMock(
+                account_state=AsyncMock(
                     return_value={
                         "extension": "666",
                         "groups": {

@@ -1,7 +1,19 @@
-/** Pure negotiated-media rules for the browser softphone. */
+/** Pure negotiated-media rules for the browser client. */
 
 const PCM_FORMATS = Object.freeze(["s16le", "s24le", "s24le_in_s32", "s32le"]);
-const FRAME_MS = Object.freeze([10, 16, 20, 32]);
+const MAX_SAMPLE_RATE = 192000;
+const MAX_FRAME_MS = 1000;
+const MAX_PCM_FRAME_BYTES = MAX_SAMPLE_RATE * 2 * 4;
+
+export function pcmFrameSamples(sampleRate, frameMs, label = "audio format") {
+  const raw = sampleRate * frameMs / 1000;
+  const samples = Math.round(raw);
+  const tolerance = 8 * Number.EPSILON * Math.max(1, Math.abs(raw));
+  if (!Number.isSafeInteger(samples) || samples < 1 || Math.abs(raw - samples) > tolerance) {
+    throw new Error(`${label} does not form whole PCM frames`);
+  }
+  return samples;
+}
 
 export function parsePcmFormat(token, label = "audio format") {
   const parts = String(token || "").split(":");
@@ -16,14 +28,19 @@ export function parsePcmFormat(token, label = "audio format") {
   if (!PCM_FORMATS.includes(pcmFormat)) {
     throw new Error(`${label} has unsupported PCM format ${pcmFormat}`);
   }
+  if (!Number.isInteger(sampleRate) || sampleRate < 1 || sampleRate > MAX_SAMPLE_RATE) {
+    throw new Error(`${label} has unsupported sample_rate ${sampleRate}`);
+  }
   if (![1, 2].includes(channels)) {
     throw new Error(`${label} has unsupported channel count ${channels}`);
   }
-  if (!FRAME_MS.includes(frameMs)) {
+  if (frameMs <= 0 || frameMs > MAX_FRAME_MS) {
     throw new Error(`${label} has unsupported frame_ms ${frameMs}`);
   }
-  if ((sampleRate * frameMs) % 1000 !== 0) {
-    throw new Error(`${label} does not form whole PCM frames`);
+  const frameSamples = pcmFrameSamples(sampleRate, frameMs, label);
+  const bytesPerSample = pcmFormat === "s16le" ? 2 : pcmFormat === "s24le" ? 3 : 4;
+  if (frameSamples * channels * bytesPerSample > MAX_PCM_FRAME_BYTES) {
+    throw new Error(`${label} exceeds local PCM frame byte budget`);
   }
   return { sampleRate, pcmFormat, channels, frameMs };
 }
@@ -38,6 +55,23 @@ export function resolveSessionFormats(negotiated = null) {
     tx: parsePcmFormat(txFormat, "selected_tx_format"),
     rx: parsePcmFormat(rxFormat, "selected_rx_format"),
   };
+}
+
+export function mergeAudioSessionPayload(previous, update) {
+  const merged = { ...(previous || {}), ...(update || {}) };
+  for (const direction of ["tx", "rx"]) {
+    const plain = `${direction}_format`;
+    const selected = `selected_${direction}_format`;
+    if (Object.hasOwn(update || {}, plain) && !Object.hasOwn(update || {}, selected)) {
+      delete merged[selected];
+    }
+  }
+  return merged;
+}
+
+export function hasAudioSessionContract(value) {
+  return Boolean(value) && ["tx_format", "rx_format", "selected_tx_format",
+    "selected_rx_format", "audio_direction", "audio_mode"].some((key) => Object.hasOwn(value, key));
 }
 
 export function normaliseAudioMode(value) {

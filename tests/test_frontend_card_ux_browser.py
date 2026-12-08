@@ -1,0 +1,818 @@
+"""Real browser controls preserve keyboard focus and identify mailbox messages."""
+
+from pathlib import Path
+import re
+import shutil
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FRONTEND = ROOT / "custom_components/voip_stack/frontend"
+pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
+
+
+@pytest.fixture
+def card_page():
+    playwright = pytest.importorskip("playwright.sync_api")
+    if not shutil.which("chromium"):
+        pytest.skip("Chromium is unavailable")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
+        page = browser.new_page(viewport={"width": 360, "height": 800}, timezone_id="UTC")
+
+        def serve(route):
+            name = route.request.url.split("/")[-1].split("?")[0]
+            path = FRONTEND / name
+            route.fulfill(
+                content_type="text/javascript" if path.is_file() else "text/html",
+                body=path.read_text() if path.is_file() else "<html><body></body></html>",
+            )
+
+        page.route("http://card.test/**", serve)
+        page.goto("http://card.test/")
+        page.evaluate("""async () => {
+          await import('/voip-stack-card.js');
+          const card=window.card=document.createElement('voip-stack-card');
+          card.style.cssText='display:block;width:340px';
+          card.config={mode:'sip_account',device_id:'desk-device',name:'Ingresso'};
+          card._activeDeviceInfo={device_id:'desk-device',endpoint_id:'desk',name:'Ingresso'};
+          card._accountSnapshot={state:'idle',enabled:true,call_id:'',device_id:'desk-device',endpoint_id:'desk',can_control:true};
+          card._voipStateEntityId='sensor.desk_state';
+          card._destinationEntityId='sensor.desk_destination';
+          card._hass={language:'it',user:{is_admin:true},config:{location_name:'Casa'},states:{
+            'sensor.desk_state':{state:'idle'},'sensor.desk_destination':{state:'Cucina'}}};
+          document.body.append(card);
+          let stateHostConfigured=false;
+          window.queryCardState=async snapshot=>{
+            const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+            const previousSend=card._hass.callWS;
+            card._hass.callWS=async request=>{
+              if(request.type==='voip_stack/account_state')return {...snapshot};
+              if(previousSend)return previousSend(request);
+              throw Error('Unexpected request '+request.type);
+            };
+            if(!stateHostConfigured){
+              engine.configure(card._hass);
+              stateHostConfigured=true;
+            }
+            // This layout fixture controls the HA query and media presentation
+            // boundaries. The production reducer still admits every Call fact;
+            // inspecting it does not start a separate microphone/socket flow.
+            const accepted=await engine.readAccountState({endpoint_id:snapshot.endpoint_id,
+              device_id:snapshot.device_id},{forMedia:true});
+            if(!accepted||!card._applyAccountSnapshot(accepted)){
+              throw Error('The runtime did not admit the supplied server state');
+            }
+            card._accountStateLoaded=true;
+            card._render();
+            return accepted;
+          };
+        }""")
+        try:
+            yield page
+        finally:
+            browser.close()
+
+
+def test_italian_card_commands_match_dashboard_labels(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_visible()
+    assert page.locator("voip-stack-card").evaluate("el => el.shadowRoot.querySelectorAll('.video-call').length") == 0
+    expect(page.get_by_role("button", name="Opzioni", exact=True)).to_be_visible()
+    shared = page.evaluate("""async () => {
+      const {dashboardTranslate}=await import('/voip-stack-dashboard-model.js');
+      const {voipStackTranslate}=await import('/voip-stack-i18n.js');
+      return ['Call','Answer','Decline','Hang up'].map(label=>[
+        voipStackTranslate(card._hass,label),dashboardTranslate('it',label)]);
+    }""")
+    assert shared == [["Chiama", "Chiama"], ["Rispondi", "Rispondi"],
+                      ["Rifiuta", "Rifiuta"], ["Riaggancia", "Riaggancia"]]
+    page.evaluate("""() => {
+      card._accountSnapshot={...card._accountSnapshot,state:'ringing',call_id:'offer',caller:'Portone'};
+      card._render();
+    }""")
+    expect(page.get_by_role("button", name="Rispondi", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Rifiuta", exact=True)).to_be_visible()
+    page.evaluate("""() => {
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call'};
+      card._render();
+    }""")
+    expect(page.get_by_role("button", name="Riaggancia chiamata", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize("detail", ["version", "labels"])
+def test_audio_call_details_keep_accessible_icons_and_version_in_options(card_page, detail, tmp_path):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""() => {
+      document.body.style.cssText='margin:12px;background:#142234;font-family:Arial';
+      document.documentElement.style.cssText='--primary-text-color:#eef3fa;--secondary-text-color:#acb8ca;--ha-card-background:rgba(20,31,44,.6);--divider-color:rgba(190,210,230,.22)';
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call',call_id:'audio-details',
+        peer_name:'Cucina',connected_at:Date.now()/1000-12};card._render();
+    }""")
+    page.locator("voip-stack-card").screenshot(path=str(tmp_path / "audio-details.png"))
+    expect(page.get_by_role("status")).to_contain_text("Cucina")
+    expect(page.locator(".audio-call-summary")).to_have_text(re.compile(r"^\d+:\d{2}$"))
+    expect(page.locator(".audio-call-summary .call-duration")).to_be_visible()
+    if detail == "version":
+        expect(page.locator(".version")).not_to_be_visible()
+        page.get_by_role("button", name="Opzioni", exact=True).click()
+        expect(page.locator(".version")).to_be_visible()
+    else:
+        expect(page.get_by_role("button", name="Tastierino", exact=True).locator(".settings-label")).to_be_hidden()
+        expect(page.get_by_role("button", name="Opzioni", exact=True).locator(".settings-label")).to_be_hidden()
+    page.evaluate("""() => {
+      card.config.mode='esp_mirror';card._hass.states['sensor.desk_state'].state='in_call';
+      card._mirroredCallId='physical-call';card._render();
+    }""")
+    expect(page.locator(".microphone-control")).not_to_be_visible()
+    page.locator("voip-stack-card").screenshot(path=str(tmp_path / "mirror-details.png"))
+    page.evaluate("card._hass.states['sensor.desk_state'].state='unavailable';card._render()")
+    expect(page.locator(".audio-call-summary")).not_to_be_visible()
+
+
+@pytest.mark.parametrize(("phase", "identity", "expected"), [
+    ("calling", "Answer", "Chiamata a Answer..."),
+    ("in_call", "Reception@Hotel", "In chiamata con Reception@Hotel"),
+    ("ended", "*42 $& {name}", "Chiamata con *42 $& {name} terminata."),
+])
+def test_italian_call_messages_preserve_literal_counterparty_names(card_page, phase, identity, expected):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""({phase,identity}) => {
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:phase==='ended'?'idle':phase,
+        call_id:'literal-name',direction:'outgoing',peer_name:identity,callee:identity};
+      if(phase==='ended')card._captureEndReason('terminal','remote_hangup','remote',identity);
+      card._render();
+    }""", {"phase": phase, "identity": identity})
+    expect(page.get_by_role("status")).to_have_text(expected)
+    if phase == "in_call":
+        expect(page.locator(".audio-call-summary")).to_be_hidden()
+
+
+@pytest.mark.parametrize("mode", ["sip_account", "esp_mirror", "ha_transfer"])
+def test_keypad_activation_retains_button_focus_and_tab_order(card_page, mode):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""mode => {
+      card.config.mode=mode==='esp_mirror' ? mode : 'sip_account';
+      card._startCallService='call';
+      if(mode==='ha_transfer') {
+        card._accountSnapshot={...card._accountSnapshot,state:'in_call',call_id:'transfer-call'};
+        card._transferDraft={callId:'transfer-call',keypad:false,manual:''};
+      }
+      card._render();
+    }""", mode)
+    page.get_by_role("button", name="Tastierino", exact=True).click()
+    number = page.get_by_role("textbox", name="Numero, nome o URI SIP")
+    expect(number).to_be_focused()
+    digit = page.get_by_role("button", name="2", exact=True)
+    digit.focus()
+    digit.press("Space")
+    expect(digit).to_be_focused()
+    expect(page.get_by_role("textbox", name="Numero, nome o URI SIP")).to_have_value("2")
+    page.keyboard.press("Tab")
+    following = page.get_by_role("button", name="3", exact=True)
+    expect(following).to_be_focused()
+    following.press("Enter")
+    expect(following).to_be_focused()
+    expect(page.get_by_role("textbox", name="Numero, nome o URI SIP")).to_have_value("23")
+    page.get_by_role("button", name="4", exact=True).click()
+    assert page.evaluate("card.shadowRoot.activeElement !== card._els.keypadInput")
+    number.fill("sip:cucina@example.test")
+    assert page.evaluate("card._manualTarget()") == "sip:cucina@example.test"
+
+
+def test_mailbox_actions_identify_caller_and_localized_date(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""() => {
+      card._accountSnapshot.voicemail={enabled:true,total:2};
+      card._mailboxMessages=[
+        {id:'first',caller:'Portone',created_at:1704110400,read:false},
+        {id:'second',caller:'Portone',created_at:1704196800,read:true}];
+      card._mailboxOpen=true;card._mailboxOffset=2;card._mailboxTotal=2;
+      card._renderMailbox();card._render();
+    }""")
+    # Intl locale data may pad the day/month; retain independent fixed dates.
+    for day in [1, 2]:
+        date = rf"0?{day}\/0?1\/2024, 12:00:00"
+        for action in ["Ascolta", "Elimina"]:
+            name = re.compile(rf"^{action}: Portone, {date}$")
+            expect(page.get_by_role("button", name=name)).to_be_visible()
+
+
+@pytest.mark.parametrize("field,label", [
+    ("queues", "Code"), ("ring_group", "Gruppo di squillo"), ("paging_groups", "Gruppi annunci"),
+    ("conference_group", "Gruppo conferenza"),
+])
+def test_group_membership_choices_toggle_without_modifiers_and_use_confirmed_state(card_page, field, label):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async field => {
+      window.saves=[];window.errors=[];window.failNext=false;
+      window.confirmed={...card._accountSnapshot,endpoint_id:'desk',device_id:'desk-device',
+        queues:[],groups:{ring_group:'',conference_group:''},paging_groups:[]};
+      card._rosterEntries=[
+        {id:'queue:first',name:'First',metadata:{virtual_endpoint:'queue'}},
+        {id:'queue:second',name:'Second',metadata:{virtual_endpoint:'queue'}},
+        {id:'ring:first',name:'First',metadata:{group_type:'ring'}},
+        {id:'ring:second',name:'Second',metadata:{group_type:'ring'}},
+        {id:'conference:first',name:'First',metadata:{group_type:'conference'}},
+        {id:'conference:second',name:'Second',metadata:{group_type:'conference'}},
+        {id:'paging:first',name:'First',metadata:{virtual_endpoint:'paging',paging_group_id:'first'}},
+        {id:'paging:second',name:'Second, upstairs',enabled:false,
+          metadata:{virtual_endpoint:'paging',paging_group_id:'second'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        if(failNext){failNext=false;throw Error('Rejected membership write');}
+        const key=data.field||'queues';const values=data.value||data.queues;
+        if(['ring_group','conference_group'].includes(key))
+          confirmed={...confirmed,groups:{...confirmed.groups,[key]:values.join(', ')}};
+        else confirmed={...confirmed,[key]:[...values]};
+      };
+      card._showError=message=>errors.push(message);
+      card._loadAccountState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      engine._phoneStates.set('desk',{endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']});
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._render();
+    }""", field)
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name=label, exact=True)
+    expect(groups).to_be_visible(timeout=1500)
+    summary = groups.locator("summary")
+    summary.click()
+    first = groups.get_by_role("checkbox", name="First", exact=True)
+    second_name = "Second, upstairs" if field == "paging_groups" else "Second"
+    second = groups.get_by_role("checkbox", name=second_name, exact=True)
+    first.click()
+    expect(first).to_be_checked()
+    summary.click()
+    summary.click()
+    second.click()
+    expect(first).to_be_checked()
+    expect(second).to_be_checked()
+    first.click()
+    expect(first).not_to_be_checked()
+    expect(second).to_be_checked()
+    second.click()
+    expect(first).not_to_be_checked()
+    expect(second).not_to_be_checked()
+    assert page.evaluate("saves.map(s=>s.data.value||s.data.queues)") == (
+        [["first"], ["first", "second"], ["second"], []] if field == "paging_groups"
+        else [["First"], ["First", "Second"], ["Second"], []])
+    assert page.get_by_role("button", name="Rimuovi da tutti i gruppi annunci", exact=True).count() == 0
+    page.evaluate("window.failNext=true")
+    first.click()
+    expect(first).not_to_be_checked()
+    assert page.evaluate("errors") == ["Rejected membership write"]
+    first.focus()
+    first.press("Space")
+    expect(groups).to_have_attribute("aria-busy", "false")
+    expect(first).to_be_checked()
+    first.press("Space")
+    expect(groups).to_have_attribute("aria-busy", "false")
+    expect(first).not_to_be_checked()
+
+
+def test_conference_picker_reopens_legacy_csv_and_preserves_ring_on_conference(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      window.saves=[];
+      window.confirmed={...card._accountSnapshot,
+        groups:{ring_group:'RG Casa',conference_group:'CG Casa, CG Monitor',conference_ring:true}};
+      card._rosterEntries=[
+        {id:'conference:monitor',name:'CG Monitor',metadata:{group_type:'conference',group_id:'monitor'}},
+        {id:'conference:casa',name:'CG Casa',metadata:{group_type:'conference',group_id:'casa'}},
+        {id:'ring:casa',name:'RG Casa',metadata:{group_type:'ring'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const names=data.value.map(value=>card._rosterEntries.find(entry=>entry.metadata.group_id===value)?.name||value);
+        confirmed={...confirmed,groups:{...confirmed.groups,conference_group:names.join(', ')}};
+      };
+      card._loadAccountState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name="Gruppo conferenza", exact=True)
+    expect(groups).to_be_visible(timeout=1500)
+    groups.locator("summary").click()
+    casa = groups.get_by_role("checkbox", name="CG Casa", exact=True)
+    monitor = groups.get_by_role("checkbox", name="CG Monitor", exact=True)
+    expect(casa).to_be_checked()
+    expect(monitor).to_be_checked()
+    expect(page.get_by_role("checkbox", name="Squilla per le conferenze", exact=True)).to_be_checked()
+    assert groups.locator("input:not([type=checkbox])").count() == 0
+    casa.click()
+    expect(casa).not_to_be_checked()
+    casa.click()
+    expect(casa).to_be_checked()
+    assert page.evaluate("confirmed.groups") == {
+        "ring_group": "RG Casa", "conference_group": "CG Casa, CG Monitor", "conference_ring": True,
+    }
+    assert page.evaluate("saves.map(s=>s.data)") == [
+        {"phone": "desk", "field": "conference_group", "value": ["monitor"]},
+        {"phone": "desk", "field": "conference_group", "value": ["casa", "monitor"]},
+    ]
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    expect(casa).to_be_checked()
+    expect(monitor).to_be_checked()
+    assert page.locator("voip-stack-card input[list='sip-account-conference-group-options']").count() == 0
+
+
+def test_conference_picker_esp_mirror_uses_the_same_confirmed_membership_service(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      card.config.mode='esp_mirror';card._settingsOpen=true;
+      card._rosterEntries=[
+        {id:'conference:casa',name:'CG Casa',metadata:{group_type:'conference',group_id:'casa'}},
+        {id:'conference:monitor',name:'CG Monitor',metadata:{group_type:'conference',group_id:'monitor'}}];
+      window.saves=[];
+      window.confirmed={endpoint_id:'esp:desk',device_id:'desk-device',
+        groups:{conference_group:'CG Casa, CG Monitor'}};
+      engine._phoneStates.set('esp:desk',confirmed);
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const names=data.value.map(value=>card._rosterEntries.find(entry=>entry.metadata.group_id===value).name);
+        confirmed={...confirmed,groups:{conference_group:names.join(', ')}};
+        engine._phoneStates.set('esp:desk',confirmed);
+      };
+      card._render();
+    }""")
+    groups = page.get_by_role("group", name="Gruppo conferenza", exact=True)
+    expect(groups).to_be_visible()
+    groups.locator("summary").click()
+    casa = groups.get_by_role("checkbox", name="CG Casa", exact=True)
+    monitor = groups.get_by_role("checkbox", name="CG Monitor", exact=True)
+    expect(casa).to_be_checked()
+    expect(monitor).to_be_checked()
+    casa.click()
+    expect(casa).not_to_be_checked()
+    expect(monitor).to_be_checked()
+    monitor.click()
+    expect(monitor).not_to_be_checked()
+    assert page.evaluate("saves") == [
+        {"domain": "voip_stack", "service": "set_phone_memberships",
+         "data": {"phone": "desk-device", "field": "conference_group", "value": ["monitor"]}},
+        {"domain": "voip_stack", "service": "set_phone_memberships",
+         "data": {"phone": "desk-device", "field": "conference_group", "value": []}},
+    ]
+    assert page.evaluate("confirmed.groups.conference_group") == ""
+
+
+def test_conference_ring_esp_mirror_uses_canonical_account_state_without_firmware_switch(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      card.config.mode='esp_mirror';card._settingsOpen=true;
+      window.saves=[];
+      window.confirmed={endpoint_id:'esp:desk',device_id:'desk-device',
+        conference_group:'CG Casa',conference_ring:false};
+      engine._phoneStates.set('esp:desk',confirmed);
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._rosterEntries=[{id:'conference:casa',name:'CG Casa',
+        metadata:{group_type:'conference',group_id:'casa'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_account_settings:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        if(domain!=='voip_stack'||service!=='set_account_settings')throw Error('Firmware group write');
+        saves.push({domain,service,data});
+        confirmed={...confirmed,conference_ring:data.conference_ring};
+        engine._phoneStates.set('esp:desk',confirmed);
+      };
+      card._render();
+    }""")
+    ring = page.get_by_role("checkbox", name="Squilla per le conferenze", exact=True)
+    expect(ring).not_to_be_checked()
+    expect(ring).to_be_enabled(timeout=1500)
+    ring.click()
+    expect(ring).to_be_checked()
+    ring.click()
+    expect(ring).not_to_be_checked()
+    assert page.evaluate("saves") == [
+        {"domain": "voip_stack", "service": "set_account_settings",
+         "data": {"device_id": "desk-device", "conference_ring": True}},
+        {"domain": "voip_stack", "service": "set_account_settings",
+         "data": {"device_id": "desk-device", "conference_ring": False}},
+    ]
+
+
+@pytest.mark.parametrize("field,label,kind", [
+    ("ring_group", "Gruppo di squillo", "ring"),
+    ("queues", "Code", "queue"),
+    ("paging_groups", "Gruppi annunci", "paging"),
+    ("conference_group", "Gruppo conferenza", "conference"),
+])
+def test_membership_picker_does_not_invent_saved_groups_outside_catalog(card_page, field, label, kind):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async ({field,kind}) => {
+      window.saves=[];
+      const groups={ring_group:'Missing group',conference_group:'Missing group'};
+      window.confirmed={...card._accountSnapshot,groups,queues:['Missing group'],paging_groups:['Missing group']};
+      card._rosterEntries=[{id:'existing',name:'Existing group',
+        metadata:{group_type:kind,virtual_endpoint:kind,paging_group_id:'existing'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const values=data.value||data.queues;
+        if(['ring_group','conference_group'].includes(field))
+          confirmed={...confirmed,groups:{...confirmed.groups,[field]:values.join(', ')}};
+        else confirmed={...confirmed,[field]:[...values]};
+      };
+      card._loadAccountState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+    }""", {"field": field, "kind": kind})
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name=label, exact=True)
+    expect(groups).to_be_visible(timeout=1500)
+    groups.locator("summary").click()
+    assert groups.locator("label").all_text_contents() == ["Existing group"]
+    assert groups.locator("input:not([type=checkbox])").count() == 0
+    assert page.evaluate("saves") == []
+    groups.get_by_role("checkbox", name="Existing group", exact=True).click()
+    expect(groups.get_by_role("checkbox", name="Existing group", exact=True)).to_be_checked()
+    assert page.evaluate("saves.map(s=>[s.service,s.data.value||s.data.queues])") == [[
+        "set_phone_queues" if field == "queues" else "set_phone_memberships",
+        ["existing"] if field == "paging_groups" else ["Existing group"],
+    ]]
+
+
+def test_paging_clear_renders_confirmed_state_while_phone_monitor_lags(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      window.confirmed={...card._accountSnapshot,endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']};
+      card._rosterEntries=[{id:'paging:first',name:'First',metadata:{virtual_endpoint:'paging',paging_group_id:'first'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{confirmed={...confirmed,paging_groups:[...data.value]};};
+      card._loadAccountState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+      const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
+      engine._phoneStates.set('desk',{endpoint_id:'desk',device_id:'desk-device',paging_groups:['first']});
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;card._render();
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    if page.get_by_role("group", name="Gruppi annunci", exact=True).count():
+        groups = page.get_by_role("group", name="Gruppi annunci", exact=True)
+        groups.locator("summary").click()
+        groups.get_by_role("checkbox", name="First", exact=True).click()
+        expect(groups.get_by_role("checkbox", name="First", exact=True)).not_to_be_checked()
+    else:
+        page.get_by_role("button", name="Rimuovi da tutti i gruppi annunci", exact=True).click()
+        assert page.get_by_role("listbox", name="Gruppi annunci", exact=True).evaluate("el=>el.selectedOptions.length") == 0
+    assert page.evaluate("confirmed.paging_groups") == []
+
+
+def test_paging_options_save_existing_groups_once_and_clear_memberships(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""() => {
+      window.saves=[]; window.loads=0;
+      card._accountSnapshot={...card._accountSnapshot,endpoint_id:'desk',paging_groups:['office']};
+      card._rosterEntries=[
+        {id:'paging:office',name:'Ufficio',enabled:true,metadata:{virtual_endpoint:'paging',paging_group_id:'office'}},
+        {id:'paging:empty',name:'Ingresso',enabled:false,metadata:{virtual_endpoint:'paging',paging_group_id:'empty'}},
+        {id:'queue:support',name:'Supporto',metadata:{group_type:'queue'}}];
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        card._accountSnapshot={...card._accountSnapshot,paging_groups:[...data.value]};
+      };
+      card._loadAccountState=async()=>{loads++;};
+      card._render();
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name="Gruppi annunci", exact=True)
+    expect(groups).to_be_visible()
+    groups.locator("summary").click()
+    assert groups.locator("label").all_text_contents() == ["Ingresso", "Ufficio"]
+    expect(groups.get_by_role("checkbox", name="Ufficio", exact=True)).to_be_checked()
+    groups.get_by_role("checkbox", name="Ingresso", exact=True).click()
+    assert page.evaluate("saves") == [{"domain": "voip_stack", "service": "set_phone_memberships",
+        "data": {"phone": "desk", "field": "paging_groups", "value": ["empty", "office"]}}]
+    assert page.evaluate("loads") == 1
+    groups.get_by_role("checkbox", name="Ingresso", exact=True).click()
+    groups.get_by_role("checkbox", name="Ufficio", exact=True).click()
+    assert page.evaluate("saves[2].data.value") == []
+    assert page.evaluate("loads") == 3
+    assert groups.locator("input:checked").count() == 0
+
+
+def test_paging_options_require_admin_and_supported_server_in_esp_mirror(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine}=await import('/voip-stack-engine.js');
+      window.engine=voipStackEngine;
+      card.config.mode='esp_mirror';
+      card._hass.services={voip_stack:{set_phone_memberships:{}}};
+      card._settingsOpen=true;
+      card._render();
+    }""")
+    groups = page.get_by_role("group", name="Gruppi annunci", exact=True)
+    expect(groups).to_be_hidden()
+    page.evaluate("""() => {
+      engine._phoneStates.set('esp:desk',{endpoint_id:'esp:desk',device_id:'desk-device',paging_groups:[]});
+      engine._phoneStateRevision=1;engine._phoneStateFailed=false;
+      card._rosterEntries=[{id:'paging:office',name:'Ufficio',metadata:{virtual_endpoint:'paging',paging_group_id:'office'}}];
+      window.saves=[];
+      card._hass.callService=async(domain,service,data)=>{saves.push(data);};
+      card._render();
+    }""")
+    expect(groups).to_be_visible()
+    groups.locator("summary").click()
+    groups.get_by_role("checkbox", name="Ufficio", exact=True).click()
+    assert page.evaluate("saves") == [{"phone": "desk-device", "field": "paging_groups", "value": ["office"]}]
+    page.evaluate("""() => {card._hass.user.is_admin=false;card._render();}""")
+    expect(groups).to_be_hidden()
+    page.evaluate("""async () => {await card._setGroupSetting('paging_groups',['office']);}""")
+    assert page.evaluate("saves.length") == 1
+    page.evaluate("""() => {engine._phoneStates.clear();}""")
+
+
+def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tmp_path):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.route("**/audio_worker_platform.mjs", lambda route: route.fulfill(
+        content_type="text/javascript", body=(Path(__file__).parent / "support/audio_worker_platform.mjs").read_text()))
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      const id = 'video-toolbar';
+      window.actions = [];
+      card._hangup = () => actions.push('hangup');
+      card._hass.callWS = async request => { actions.push(request.service); return {}; };
+      card.config.name = 'VoIP Stack';
+      const state={...card._accountSnapshot,state:'in_call',call_id:id,
+        generation:7,sequence:1,revision:1,endpoint_id:'desk',direction:'outgoing',
+        peer_name:'Portone',can_control:true,can_attach_media:false,media_owner:'other',
+        video_active:true,parking:{enabled:true,video_supported:true},
+        connected_at:Date.now()/1000-12};
+      await queryCardState(state);
+      engine._endpointId = 'desk';
+      engine._callId = id;
+      engine._callGeneration = 7;
+      engine.retainLocalMedia(id, 'desk', 7);
+      window.deniedMute=engine.setMicrophoneMuted(true,{call_id:id,endpoint_id:'desk'});
+      // The media I/O boundary is inert in this layout test. Give the real
+      // AudioSession a completed inactive setup and an open transport so a
+      // state notification does not begin a second, unrelated media recovery.
+      // PCM delivery and microphone capture are qualified by the native peers.
+      const {resolveSessionFormats}=await import('/voip-stack-media-model.js?v=dev');
+      const {installAudioWorkerPlatform,createAudioTransport}=await import('/audio_worker_platform.mjs');
+      installAudioWorkerPlatform(globalThis,{nativePorts:true});
+      const payload={tx_format:'16000:s16le:1:20',rx_format:'16000:s16le:1:20'};
+      const transport=await createAudioTransport({send(){},close(){}},payload);
+      await engine._audioSession.setup({capture:false,playback:false,
+        transport,agreement:transport.agreement,formats:resolveSessionFormats(payload),
+        microphoneAntiAlias:true},{assertCurrent(){},activate(){}});
+      engine._ws=transport;
+      const video = await engine._loadVideo();
+      video._callId = id;
+      video._endpointId = 'desk';
+      video._active = true;
+      video._canReceive = true;
+      await queryCardState({...state,sequence:2,revision:2,
+        can_attach_media:true,media_owner:'self'});
+    }""")
+    assert page.evaluate("deniedMute") is False
+    header = page.locator(".header")
+    status = page.get_by_role("status")
+    audio_time = page.locator(".audio-call-summary")
+    expect(header).to_have_text("VoIP Stack")
+    expect(header).to_be_visible()
+    expect(status).to_have_text("In chiamata con Portone")
+    expect(audio_time).to_have_text(re.compile(r"^\d+:\d{2}$"))
+
+    hangup = page.get_by_role("button", name="Riaggancia chiamata", exact=True)
+    def audio_timer_gap():
+        clock_box = audio_time.locator(".call-duration").bounding_box()
+        return hangup.bounding_box()["y"] - (clock_box["y"] + clock_box["height"])
+
+    assert 0 <= audio_timer_gap() <= 16
+    page.locator("voip-stack-card").screenshot(path=str(tmp_path / "audio-timer.png"))
+    mute = page.locator(".microphone-control")
+    mute.click()
+    expect(mute).to_have_attribute("aria-pressed", "true")
+    expect(mute.locator(".settings-label")).to_be_hidden()
+    expect(audio_time).not_to_have_text(audio_time.inner_text())
+
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      const source = document.createElement('canvas');
+      source.width = 32; source.height = 24;
+      const bitmap = await createImageBitmap(source);
+      engine._video._receiver._queueDecodedFrame({bitmap, displayWidth:32, displayHeight:24,
+        timestamp:1000, close:() => bitmap.close()});
+    }""")
+    expect(page.locator(".video-canvas")).to_be_visible()
+    expect(header).to_be_hidden()
+    expect(page.locator(".status")).to_be_hidden()
+    expect(page.locator(".status-reason")).to_be_hidden()
+    expect(audio_time).to_be_hidden()
+    expect(page.get_by_text("Portone", exact=True).filter(visible=True)).to_have_count(1)
+    expect(page.locator(".hangup-peer")).to_have_text("Portone")
+    expect(page.locator(".hangup-duration")).to_be_visible()
+    expect(hangup).to_have_count(1)
+    assert hangup.bounding_box()["width"] == 48
+    page.locator("voip-stack-card").screenshot(path=str(tmp_path / "video-toolbar.png"))
+    video_time = page.locator(".hangup-duration")
+    # These labels intentionally do not receive pointer events. Click their
+    # screen positions, as a user would, without waiting for actionable labels.
+    for label in (page.locator(".hangup-peer"), video_time):
+        box = label.bounding_box()
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        assert page.evaluate("actions") == []
+    expect(video_time).not_to_have_text(video_time.inner_text())
+    handset = hangup.bounding_box()
+    page.mouse.click(handset["x"] + handset["width"] + 2, handset["y"] + handset["height"] / 2)
+    assert page.evaluate("actions") == []
+
+    expect(mute).to_have_attribute("aria-pressed", "true")
+    mute.click()
+    expect(mute).to_have_attribute("aria-pressed", "false")
+    keypad = page.locator("button[aria-controls=voip-keypad-panel]")
+    keypad.click()
+    expect(keypad).to_have_attribute("aria-expanded", "true")
+    keypad.click()
+    expect(keypad).to_have_attribute("aria-expanded", "false")
+    options = page.locator("button[aria-controls=voip-settings-panel]")
+    options.click()
+    expect(options).to_have_attribute("aria-expanded", "true")
+    options.click()
+    expect(options).to_have_attribute("aria-expanded", "false")
+    park = page.get_by_role("button", name="Parcheggia chiamata", exact=True)
+    park.click()
+    assert page.evaluate("actions") == ["park"]
+    page.evaluate("""async () => {
+      await queryCardState({...card._accountSnapshot,sequence:3,revision:3,
+        parking:{enabled:true,video_supported:false}});
+    }""")
+    expect(park).to_be_disabled()
+    box = park.bounding_box()
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    assert page.evaluate("actions") == ["park"]
+    hangup.click()
+    assert page.evaluate("actions") == ["park", "hangup"]
+
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      await queryCardState({...card._accountSnapshot,sequence:4,revision:4,video_active:false});
+      engine._video._active = false;
+      engine._video._emit();
+    }""")
+    expect(page.locator(".video-canvas")).to_be_hidden()
+    expect(header).to_be_visible()
+    expect(status).to_have_text("In chiamata con Portone")
+    expect(audio_time).to_be_visible()
+    expect(audio_time).to_have_text(re.compile(r"^\d+:\d{2}$"))
+    assert 0 <= audio_timer_gap() <= 16
+
+
+def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      const contacts = [
+        {id:'record-one', name:'Desk @ West', metadata:{device_id:'registry-one'}},
+        {id:'record-two', extension:426, metadata:{device_id:'registry-two'}},
+        {id:'record-three', name:' ', number:'+390123'},
+        {id:'record-four', sip_uri:'sip:door@example.test'},
+        {id:'record-five'},
+      ];
+      card._sharedEntityIds = {phonebook:'sensor.roster'};
+      window.updateRoster = entries => {
+        card._hass.states['sensor.roster'] = {attributes:{roster_json:JSON.stringify(entries)}};
+        card._loadSharedRoster();
+        card._render();
+      };
+      window.contacts = contacts;
+      window.calls = []; window.transfers = [];
+      localStorage.setItem('voip_softphone_target_desk-device', 'registry-two');
+      card._loadAccountTargetPreference();
+      updateRoster(contacts);
+      engine.prepareAudioCall = async () => {};
+      card._hass.callWS = async request => {
+        if(request.type==='voip_stack/account_state')return {...card._accountSnapshot};
+        if(request.type==='call_service'&&request.service==='call'){
+          calls.push(request.service_data.destination);
+          return {response:{schema_version:2,phone:{device_id:'desk-device',endpoint_id:'desk'},
+            call:{state:'idle',call_id:'',endpoint_id:'desk'}}};
+        }
+        if (request.service === 'transfer') {
+          transfers.push(request.service_data); return {response:{success:true}};
+        }
+        throw Error(`Unexpected control request ${request.type}`);
+      };
+      engine.configure(card._hass);
+    }""")
+    picker = page.locator(".destination-select")
+    expect(picker).to_have_value("426")
+    assert picker.locator("option").evaluate_all("options => options.map(o => [o.value, o.text])") == [
+        [address, address] for address in ("Desk @ West", "426", "+390123", "sip:door@example.test")
+    ]
+    assert page.evaluate("localStorage.getItem('voip_softphone_target_desk-device')") is None
+    saved = "voip_softphone_destination_desk-device"
+    assert page.evaluate("key => localStorage.getItem(key)", saved) == "426"
+
+    picker.select_option("Desk @ West")
+    await_start = "card._startAccountCall({},card._callOperationId)"
+    page.evaluate(await_start)
+    assert page.evaluate("calls") == ["Desk @ West"]
+    assert page.evaluate("key => localStorage.getItem(key)", saved) == "Desk @ West"
+    page.evaluate("""() => {
+      card._accountSnapshot = {...card._accountSnapshot, state:'in_call',
+        call_id:'transfer-1', endpoint_id:'desk', peer_name:'Current call'};
+      card._toggleTransfer();
+    }""")
+    picker.select_option("sip:door@example.test")
+    page.evaluate("card._submitTransfer()")
+    assert page.evaluate("transfers") == [
+        {"device_id": "desk-device", "call_id": "transfer-1", "destination": "sip:door@example.test"}
+    ]
+    assert page.evaluate("key => localStorage.getItem(key)", saved) == "Desk @ West"
+
+    page.evaluate("""() => {
+      card._accountSnapshot = {...card._accountSnapshot, state:'idle', call_id:''};
+      updateRoster(contacts.slice(1));
+    }""")
+    expect(picker).to_have_value("")
+    expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_disabled()
+    assert page.evaluate(await_start + ".catch(error => error.message)") == "No endpoint available"
+    assert page.evaluate("calls") == ["Desk @ West"]
+
+    page.evaluate("card._accountKeypadOpen = true; card._accountManualTarget = ''")
+    assert page.evaluate(await_start + ".catch(error => error.message)") == "No destination entered"
+    page.evaluate("card._setManualTarget('*42');" + await_start)
+    assert page.evaluate("calls") == ["Desk @ West", "*42"]
+
+
+@pytest.mark.parametrize("video_supported", [None, False, True])
+def test_video_park_button_uses_backend_capability_and_public_action(card_page, video_supported):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""supported => {
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call',
+        call_id:'video-park-current',video_active:true,send_video:true,
+        parking:{enabled:true}};
+      if(supported!==null)card._accountSnapshot.parking.video_supported=supported;
+      window.parkRequests=[];
+      card._hass.callWS=request=>{
+        parkRequests.push(request);
+        return new Promise((_resolve,reject)=>{window.rejectPark=reject;});
+      };
+      card._render();
+    }""", video_supported)
+    park = page.get_by_role("button", name="Parcheggia chiamata", exact=True)
+    expect(park).to_be_visible()
+    assert park.count() == 1
+    if video_supported is not True:
+        expect(park).to_be_disabled()
+        park.evaluate("button=>button.click()")
+        assert page.evaluate("parkRequests") == []
+        return
+
+    expect(park).to_be_enabled()
+    park.click()
+    expect(park).to_be_disabled()
+    assert page.evaluate("parkRequests") == [{
+        "type": "call_service", "domain": "voip_stack", "service": "park",
+        "service_data": {"device_id": "desk-device", "call_id": "video-park-current"}, "return_response": True,
+    }]
+    assert page.evaluate("card._accountSnapshot.call_id") == "video-park-current"
+    page.evaluate("rejectPark(new Error('Parking lot is full'))")
+    expect(park).to_be_enabled()
+    expect(page.locator(".error")).to_have_text("Parking lot is full")
+    expect(page.locator(".error")).to_be_visible()

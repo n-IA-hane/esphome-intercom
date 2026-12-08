@@ -16,9 +16,9 @@ from tests.support.service_schemas import load_service_schemas, schema_fields
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 AUTOMATION_COOKBOOK = DOCS / "AUTOMATION_DIALPLAN.md"
-AUTOMATION_ROUTING = ROOT / "custom_components" / "voip_stack" / "automation_routing.py"
-DTMF_EVENTS = ROOT / "custom_components" / "voip_stack" / "dtmf_events.py"
-WEBSOCKET_API = ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+AUTOMATION_ROUTING = ROOT / "custom_components" / "voip_stack" / "ha/automation/automation_routing.py"
+DTMF_EVENTS = ROOT / "custom_components" / "voip_stack" / "ha/presentation/dtmf_events.py"
+CALL_EVENTS = ROOT / "custom_components" / "voip_stack" / "ha/presentation/call_events.py"
 MARKDOWN_FILES = (
     ROOT / "README.md",
     *sorted(path for path in DOCS.rglob("*.md") if "private" not in path.parts),
@@ -53,19 +53,33 @@ MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*$", re.MULTILINE)
 YAML_EXAMPLES = tuple(sorted((ROOT / "examples").glob("*.yaml")))
 
 
+def _load_yaml_example(text):
+    """Read documented !secret references without opening any secret files."""
+    class ExampleLoader(yaml.SafeLoader):
+        pass
+
+    ExampleLoader.add_constructor(
+        "!secret", lambda loader, node: "!secret " + loader.construct_scalar(node)
+    )
+    return yaml.load(text, Loader=ExampleLoader)
+
+
 def _service_fields() -> dict[str, set[str]]:
     services = yaml.safe_load(
         (ROOT / "custom_components/voip_stack/services.yaml").read_text()
     )
     result: dict[str, set[str]] = {}
-    for name, service in services.items():
-        fields: set[str] = set()
-        for key, value in (service.get("fields") or {}).items():
-            if key == "advanced":
-                fields.update((value.get("fields") or {}).keys())
+    def field_names(fields):
+        names = set()
+        for key, value in fields.items():
+            if "fields" in value:
+                names.update(field_names(value["fields"]))
             else:
-                fields.add(key)
-        result[name] = fields
+                names.add(key)
+        return names
+
+    for name, service in services.items():
+        result[name] = field_names(service.get("fields") or {})
     return result
 
 
@@ -237,7 +251,8 @@ def test_public_markdown_headings_use_sentence_case_without_emoji() -> None:
                 continue
             if emoji.search(heading):
                 errors.append(f"{document.relative_to(ROOT)}: emoji in {heading!r}")
-            words = heading.split()
+            # A section number is not the first word of the sentence.
+            words = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", heading).split()
             for raw_word in words[1:]:
                 word = raw_word.strip("`*_.,:;!?()[]{}")
                 if (
@@ -260,7 +275,11 @@ def test_published_release_notes_are_not_duplicated_under_docs() -> None:
 
 
 def test_ha_services_are_documented_and_examples_use_real_fields() -> None:
+    # YAML examples use the public backend contract, including explicit guards
+    # intentionally omitted from the native action editor.
     service_fields = _service_fields()
+    for service, schema in load_service_schemas().items():
+        service_fields[service] = schema_fields(schema)
     services_guide = (DOCS / "SERVICES.md").read_text()
     reference = (DOCS / "reference.md").read_text()
     for service in service_fields:
@@ -272,7 +291,7 @@ def test_ha_services_are_documented_and_examples_use_real_fields() -> None:
     for document in CURRENT_SERVICE_DOCS:
         for index, block in enumerate(YAML_FENCE.findall(document.read_text()), 1):
             try:
-                parsed = yaml.safe_load(block)
+                parsed = _load_yaml_example(block)
             except yaml.YAMLError:
                 # ESPHome examples may contain custom !include/!lambda tags.
                 continue
@@ -331,7 +350,7 @@ def test_automation_cookbook_actions_pass_the_runtime_schemas() -> None:
     runtime = load_service_schemas()
     errors: list[str] = []
     for index, block in enumerate(YAML_FENCE.findall(AUTOMATION_COOKBOOK.read_text()), 1):
-        parsed = yaml.safe_load(block)
+        parsed = _load_yaml_example(block)
         for service, payload in _walk_service_payloads(parsed):
             schema = runtime.get(service)
             if schema is None:
@@ -351,12 +370,12 @@ def test_automation_cookbook_actions_pass_the_runtime_schemas() -> None:
 def test_automation_cookbook_uses_real_event_types_and_payload_fields() -> None:
     """Pin cookbook event recipes to the event types and fields emitted by code."""
 
-    event_types = set(_literal_assignment(AUTOMATION_ROUTING, "AUTOMATION_EVENT_TYPES"))
-    call_fields = _mapping_keys_in_function(WEBSOCKET_API, "_fire_call_event", "event")
+    event_types = set(_literal_assignment(ROOT / "custom_components/voip_stack/ha/runtime/event_types.py", "AUTOMATION_EVENT_TYPES"))
+    call_fields = _mapping_keys_in_function(CALL_EVENTS, "fire_call_event", "event")
     dtmf_fields = _mapping_keys_in_function(DTMF_EVENTS, "publish_dtmf_event", "payload")
     errors: list[str] = []
     for index, block in enumerate(YAML_FENCE.findall(AUTOMATION_COOKBOOK.read_text()), 1):
-        parsed = yaml.safe_load(block)
+        parsed = _load_yaml_example(block)
         received_types: set[str] = set()
         for trigger in _walk_event_received_triggers(parsed):
             configured = (trigger.get("options") or {}).get("event_type") or []
@@ -393,7 +412,9 @@ def test_internal_reports_are_not_in_public_checkout() -> None:
         if path and (ROOT / path).is_file()
         and (
             path.startswith(("docs/audits/", "docs/ESP_AUDIT_", "docs/ESP_COMPONENT_CONSOLIDATION_"))
-            or path in ("docs/COMMUNITY_REGRESSIONS.md", "docs/FORK_RETIREMENT.md")
+            or path.startswith((".secrets/", ".codex/", "docs/internal/"))
+            or path in ("docs/COMMUNITY_REGRESSIONS.md", "docs/FORK_RETIREMENT.md",
+                        "docs/USER_CONTRACT.md", "qualification/recovery_inventory.json")
         )
     ]
     assert not forbidden, f"Internal reports must remain private: {forbidden}"

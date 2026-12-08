@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+
+
 import asyncio
+import importlib
 import importlib.util
 from pathlib import Path
 import sys
@@ -11,15 +15,14 @@ import types
 import unittest
 
 
-MODULE_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "custom_components"
-    / "voip_stack"
-    / "websocket_owner.py"
-)
-SPEC = importlib.util.spec_from_file_location(
-    "voip_stack_websocket_owner_test", MODULE_PATH
-)
+COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack"
+MODULE_PATH = COMPONENT / "ha/web/websocket_owner.py"
+PACKAGE_NAME = "voip_stack_websocket_owner_test"
+PACKAGE = types.ModuleType(PACKAGE_NAME)
+PACKAGE.__path__ = [str(COMPONENT)]
+sys.modules[PACKAGE_NAME] = PACKAGE
+LegKind = importlib.import_module(f"{PACKAGE_NAME}.pbx.call.phases").LegKind
+SPEC = importlib.util.spec_from_file_location(f"{PACKAGE_NAME}.ha.web.websocket_owner", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 OWNER_MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = OWNER_MODULE
@@ -29,9 +32,8 @@ MediaWebSocketOwner = OWNER_MODULE.MediaWebSocketOwner
 WebSocketOwnerBusyError = OWNER_MODULE.WebSocketOwnerBusyError
 async_claim_media_owner = OWNER_MODULE.async_claim_media_owner
 async_claim_call_media_owner = OWNER_MODULE.async_claim_call_media_owner
-async_release_local_media_if_unowned = OWNER_MODULE.async_release_local_media_if_unowned
 async_release_media_owner = OWNER_MODULE.async_release_media_owner
-async_revoke_media_owners = OWNER_MODULE.async_revoke_media_owners
+async_revoke_media_owners = importlib.import_module(f"{PACKAGE_NAME}.drivers.ws.runtime").async_revoke_media_owners
 media_websocket_owner_status = OWNER_MODULE.media_websocket_owner_status
 
 
@@ -71,29 +73,38 @@ class _FakeTransport:
             raise RuntimeError("synthetic transport failure")
 
 
-class _CallRegistry:
-    def __init__(self, client_id: str = "") -> None:
-        self.sessions = {
-            "call-1": types.SimpleNamespace(
-                metadata={"media_client_id": client_id},
-                revision=1,
-            )
-        }
-        self.softphone_media = {"call-1": {"media_client_id": client_id}}
+class _CallRegistry(importlib.import_module(f"{PACKAGE_NAME}.pbx.runtime.registry").CallRegistry):
+    """Use actual calls, claims, participants and descriptor ownership."""
 
-    @staticmethod
-    def resolve_session_id(call_id: str) -> str:
-        return call_id
+    def __init__(self, client_id="", *, endpoint_id="kitchen"):
+        super().__init__(allow_dark_sessions=True)
+        self.endpoints = importlib.import_module(f"{PACKAGE_NAME}.pbx.account.endpoint_registry").EndpointRegistry()
+        self.bind_endpoint_registry(self.endpoints)
+        self.softphone_media = {}
+        self.add_call("call-1", client_id, endpoint_id=endpoint_id)
 
-    def resource_for(self, call_id: str, _kind: str):
-        return self.softphone_media.get(call_id)
+    def add_call(self, call_id, client_id="", *, endpoint_id="office"):
+        session = self.upsert(call_id, state="in_call")
+        session.update_participants(endpoint_id=endpoint_id, source_endpoint_id=endpoint_id)
+        self.add_participant(call_id, endpoint_id, client_id, canonical=True)
+        return session
 
-    def add_call(self, call_id: str, client_id: str = "") -> None:
-        self.sessions[call_id] = types.SimpleNamespace(
-            metadata={"media_client_id": client_id},
-            revision=1,
-        )
-        self.softphone_media[call_id] = {"media_client_id": client_id}
+    def add_participant(self, call_id, endpoint_id, client_id, *, canonical=False):
+        endpoint_type = importlib.import_module(f"{PACKAGE_NAME}.pbx.account.phone_endpoint").PhoneEndpoint
+        self.endpoints.register(endpoint_type(endpoint_id=endpoint_id, name=endpoint_id,
+            kind="browser", availability="available"))
+        self.claim_endpoint(call_id, endpoint_id, role="source" if canonical else "destination")
+        self.observe_leg(call_id, f"browser:{endpoint_id}", kind=LegKind.BROWSER, role='browser_phone', projects_account=True,
+            endpoint_id=endpoint_id, state="in_call")
+        session = self.get_session(call_id)
+        session.legs[f"browser:{endpoint_id}"].media_client_id = client_id
+        session.bind_media_owner(endpoint_id, client_id)
+        descriptor = {"endpoint_id": endpoint_id, "media_client_id": client_id}
+        key = "softphone_media" if canonical else f"softphone_media_endpoint:{endpoint_id}"
+        self.own_resource(call_id, f"{key}:{call_id}", descriptor, None)
+        if canonical:
+            self.softphone_media[call_id] = descriptor
+        return descriptor
 
 
 class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
@@ -229,11 +240,10 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
 
     def test_forwarded_call_keeps_source_and_destination_browser_identities(self):
         bucket = _MediaRuntime()
-        registry = _CallRegistry("receiver-document")
-        registry.sessions["call-1"].metadata.update(
-            endpoint_id="reception", source_endpoint_id="caller",
-            source_media_client_id="caller-document",
-        )
+        registry = _CallRegistry("receiver-document", endpoint_id="reception")
+        registry.add_participant("call-1", "caller", "caller-document")
+        call = registry.get_session("call-1")
+        call.update_participants(source_endpoint_id="caller")
         for endpoint, client, expected in (
             ("caller", "caller-document", "available"),
             ("caller", "receiver-document", "other"),
@@ -241,44 +251,37 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
             ("reception", "caller-document", "other"),
         ):
             self.assertEqual(media_websocket_owner_status(bucket, registry, "call-1", endpoint, client), expected)
-        OWNER_MODULE._set_call_media_client_id(registry, "call-1", "new-source", "caller")
-        self.assertEqual(registry.sessions["call-1"].metadata["media_client_id"], "receiver-document")
+        with self.assertRaises(WebSocketOwnerBusyError):
+            OWNER_MODULE._set_call_media_client_id(registry, "call-1", "new-source", "caller")
+        self.assertEqual(call.media_owner_for("reception"), "receiver-document")
         self.assertEqual(registry.softphone_media["call-1"]["media_client_id"], "receiver-document")
-        self.assertEqual(registry.sessions["call-1"].metadata["source_media_client_id"], "new-source")
+        self.assertEqual(call.media_owner_for("caller"), "caller-document")
 
-    def test_local_bridge_media_status_is_scoped_to_each_endpoint(self) -> None:
+    def test_two_browser_descriptors_keep_client_pinning_separate(self):
+        registry = _CallRegistry("source-document", endpoint_id="source")
+        target = registry.add_participant("call-1", "target", "target-document")
+        source = registry.softphone_media["call-1"]
+        for endpoint, own_id, other_id in (("source", "source-document", "target-document"),
+                                           ("target", "target-document", "source-document")):
+            self.assertEqual(media_websocket_owner_status(_MediaRuntime(), registry,
+                "call-1", endpoint, own_id), "available")
+            self.assertEqual(media_websocket_owner_status(_MediaRuntime(), registry,
+                "call-1", endpoint, other_id), "other")
+            OWNER_MODULE._set_call_media_client_id(registry, "call-1", own_id, endpoint)
+            with self.assertRaises(WebSocketOwnerBusyError):
+                OWNER_MODULE._set_call_media_client_id(registry, "call-1", other_id, endpoint)
+        self.assertEqual(source["media_client_id"], "source-document")
+        self.assertEqual(target["media_client_id"], "target-document")
+        self.assertEqual(registry.get_session("call-1").media_owner_for("target"), "target-document")
+
+    def test_document_media_status_is_scoped_to_each_endpoint(self):
         bucket = _MediaRuntime()
-        registry = _CallRegistry("caller-document")
-        snapshot = types.SimpleNamespace(
-            caller_endpoint_id="office",
-            callee_endpoint_id="kitchen",
-            caller_media_owner_id="caller-document",
-            callee_media_owner_id="callee-document",
-        )
-        bridge = types.SimpleNamespace(get_call=lambda _call_id: snapshot)
-
-        self.assertEqual(
-            media_websocket_owner_status(
-                bucket,
-                registry,
-                "call-1",
-                "kitchen",
-                "callee-document",
-                local_bridge=bridge,
-            ),
-            "available",
-        )
-        self.assertEqual(
-            media_websocket_owner_status(
-                bucket,
-                registry,
-                "call-1",
-                "kitchen",
-                "caller-document",
-                local_bridge=bridge,
-            ),
-            "other",
-        )
+        registry = _CallRegistry("caller-document", endpoint_id="office")
+        registry.add_participant("call-1", "kitchen", "callee-document")
+        self.assertEqual(media_websocket_owner_status(bucket, registry, "call-1",
+            "kitchen", "callee-document"), "available")
+        self.assertEqual(media_websocket_owner_status(bucket, registry, "call-1",
+            "kitchen", "caller-document"), "other")
 
     async def test_disconnected_other_document_cannot_rebind_call_identity(
         self,
@@ -289,6 +292,7 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
             user_id="user-a",
             client_id="reloaded-document",
         )
+        revision = registry.get_session("call-1").revision
 
         with self.assertRaises(WebSocketOwnerBusyError):
             await async_claim_call_media_owner(
@@ -309,7 +313,7 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
             registry.softphone_media["call-1"]["media_client_id"],
             "closed-document",
         )
-        self.assertEqual(registry.sessions["call-1"].revision, 1)
+        self.assertEqual(registry.sessions["call-1"].revision, revision)
 
     async def test_live_channel_blocks_other_document_identity_takeover(
         self,
@@ -345,141 +349,93 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
             registry.sessions["call-1"].metadata["media_client_id"],
             "document-a",
         )
-        self.assertEqual(bucket.get("video_ws_owners"), {})
+        self.assertEqual(bucket.owners_for("video"), {})
 
-    async def test_disconnected_local_leg_rebinds_before_owner_claim(self) -> None:
+    async def test_disconnected_participant_reconnects_with_the_same_document(self):
         bucket = _MediaRuntime()
-        registry = _CallRegistry()
-        snapshot = types.SimpleNamespace(
-            caller_endpoint_id="office",
-            callee_endpoint_id="kitchen",
-            caller_media_owner_id="office-document",
-            callee_media_owner_id="closed-kitchen-document",
-        )
-        rebinds: list[tuple[str, str, str]] = []
-        bridge = types.SimpleNamespace(
-            get_call=lambda _call_id: snapshot,
-            rebind_media_owner=lambda call_id, endpoint_id, owner_id: rebinds.append(
-                (call_id, endpoint_id, owner_id)
-            ),
-        )
-        replacement = MediaWebSocketOwner(
-            user_id="user-a",
-            client_id="new-kitchen-document",
-        )
-
-        owners, _lock, owner_key = await async_claim_call_media_owner(
-            bucket,
-            registry,
-            "call-1",
-            "kitchen",
-            replacement,
-            channel="audio",
-            timeout=1.0,
-            pin_client_identity=False,
-            local_bridge=bridge,
-        )
-
-        self.assertEqual(
-            rebinds,
-            [("call-1", "kitchen", "new-kitchen-document")],
-        )
+        registry = _CallRegistry("office-document", endpoint_id="office")
+        descriptor = registry.add_participant("call-1", "kitchen", "kitchen-document")
+        call = registry.get_session("call-1")
+        leg = find_document_participant(call, "kitchen")
+        replacement = MediaWebSocketOwner(user_id="user-a", client_id="kitchen-document")
+        owners, _lock, owner_key = await async_claim_call_media_owner(bucket, registry,
+            "call-1", "kitchen", replacement, channel="audio", timeout=1.0)
         self.assertIs(owners[owner_key], replacement)
+        self.assertIs(find_document_participant(call, "kitchen"), leg)
+        self.assertEqual(call.media_owner_for("office"), "office-document")
+        self.assertEqual(descriptor["media_client_id"], "kitchen-document")
 
-    async def test_local_rebind_race_is_reported_as_busy_without_owner_leak(
-        self,
-    ) -> None:
+    async def test_disconnected_participant_rejects_another_document(self):
         bucket = _MediaRuntime()
-        registry = _CallRegistry()
-        snapshot = types.SimpleNamespace(
-            caller_endpoint_id="office",
-            callee_endpoint_id="kitchen",
-            caller_media_owner_id="office-document",
-            callee_media_owner_id="closed-kitchen-document",
-        )
+        registry = _CallRegistry("office-document", endpoint_id="office")
+        registry.add_participant("call-1", "kitchen", "kitchen-document")
+        call = registry.get_session("call-1")
+        revision = call.revision
+        for endpoint in ("office", "kitchen"):
+            for channel in ("audio", "video"):
+                with self.subTest(endpoint=endpoint, channel=channel):
+                    with self.assertRaises(WebSocketOwnerBusyError):
+                        await async_claim_call_media_owner(bucket, registry, "call-1", endpoint,
+                            MediaWebSocketOwner(user_id="same-ha-user", client_id="new-page-document"),
+                            channel=channel, timeout=1.0)
+        self.assertEqual(call.revision, revision)
+        self.assertEqual(bucket.owners_for("audio"), {})
+        self.assertEqual(bucket.owners_for("video"), {})
+        self.assertEqual(bucket.identity_locks, {})
 
-        def _raise_ended(*_args) -> None:
-            raise RuntimeError("call ended during local lease rebind")
+    async def test_ended_call_cannot_claim_media_ownership(self):
+        bucket = _MediaRuntime()
+        registry = _CallRegistry("document")
+        # Use the same package's typed cause at the registry boundary.
+        causes = importlib.import_module(f"{PACKAGE_NAME}.pbx.call.causes")
+        termination = importlib.import_module(f"{PACKAGE_NAME}.pbx.call.termination")
+        await registry.get_session("call-1").terminate(termination.TerminationIntent(causes.TerminalReason.LOCAL_HANGUP))
+        for client_id in ("document", "replacement-document"):
+            with self.assertRaises(WebSocketOwnerBusyError):
+                await async_claim_call_media_owner(bucket, registry, "call-1", "kitchen",
+                    MediaWebSocketOwner(user_id="user-a", client_id=client_id),
+                    channel="audio", timeout=1.0)
+        self.assertEqual(bucket.owners_for("audio"), {})
+        self.assertEqual(bucket.owners_for("video"), {})
 
-        bridge = types.SimpleNamespace(
-            get_call=lambda _call_id: snapshot,
-            rebind_media_owner=_raise_ended,
-        )
+    async def test_media_channel_release_preserves_permanent_participant(self):
+        registry = _CallRegistry("document")
+        call = registry.get_session("call-1")
+        leg = find_document_participant(call, "kitchen")
+        bucket = _MediaRuntime()
+        owners = {}
+        for channel in ("audio", "video"):
+            owner = MediaWebSocketOwner(user_id="user", client_id="document")
+            owners[channel] = owner
+            await async_claim_call_media_owner(bucket, registry, "call-1", "kitchen",
+                owner, channel=channel, timeout=1.0)
+        for channel in ("audio", "video"):
+            await async_release_media_owner(bucket.owners_for(channel), bucket.owner_lock_for(channel),
+                "kitchen|call-1", owners[channel])
+            self.assertTrue(owners[channel].released.is_set())
+            self.assertTrue(call.live)
+            self.assertIs(find_document_participant(call, "kitchen"), leg)
+            self.assertEqual(call.media_owner_for("kitchen"), "document")
+        self.assertEqual(bucket.owners_for("audio"), {})
+        self.assertEqual(bucket.owners_for("video"), {})
 
-        with self.assertRaises(WebSocketOwnerBusyError):
-            await async_claim_call_media_owner(
-                bucket,
-                registry,
-                "call-1",
-                "kitchen",
-                MediaWebSocketOwner(
-                    user_id="user-a",
-                    client_id="replacement-document",
-                ),
-                channel="audio",
-                timeout=1.0,
-                pin_client_identity=False,
-                local_bridge=bridge,
-            )
-
-        self.assertEqual(bucket.get("audio_ws_owners"), {})
-        self.assertEqual(bucket.get("video_ws_owners"), {})
-
-    async def test_local_lease_releases_only_after_last_media_channel(self) -> None:
-        key = "kitchen|call-1"
-        bucket = _MediaRuntime(
-            {
-                "audio_ws_owners": {key: object()},
-                "video_ws_owners": {key: object()},
-            }
-        )
-        releases: list[tuple[str, str, str]] = []
-        bridge = types.SimpleNamespace(
-            release_media=lambda call_id, endpoint_id, token: (
-                releases.append((call_id, endpoint_id, token)) or True
-            )
-        )
-        lease = types.SimpleNamespace(
-            call_id="call-1",
-            endpoint_id="kitchen",
-            token="lease",
-        )
-
-        self.assertFalse(
-            await async_release_local_media_if_unowned(bucket, bridge, lease)
-        )
-        bucket["audio_ws_owners"].clear()
-        self.assertFalse(
-            await async_release_local_media_if_unowned(bucket, bridge, lease)
-        )
-        bucket["video_ws_owners"].clear()
-        self.assertTrue(
-            await async_release_local_media_if_unowned(bucket, bridge, lease)
-        )
-        self.assertEqual(releases, [("call-1", "kitchen", "lease")])
-
-    async def test_local_lease_release_failure_is_visible_in_debug_log(
-        self,
-    ) -> None:
-        def fail_release(_call_id: str, _endpoint_id: str, _token: str) -> None:
-            raise RuntimeError("call ended before release")
-
-        bridge = types.SimpleNamespace(release_media=fail_release)
-        lease = types.SimpleNamespace(
-            call_id="call-1",
-            endpoint_id="kitchen",
-            token="lease",
-        )
-
-        with self.assertLogs(OWNER_MODULE._LOGGER.name, level="DEBUG") as logs:
-            released = await async_release_local_media_if_unowned(
-                _MediaRuntime(),
-                bridge,
-                lease,
-            )
-
-        self.assertFalse(released)
-        self.assertIn("call_id=call-1 endpoint_id=kitchen", "\n".join(logs.output))
+    async def test_old_channel_release_cannot_retire_reconnected_participant(self):
+        registry = _CallRegistry("document")
+        call = registry.get_session("call-1")
+        leg = find_document_participant(call, "kitchen")
+        bucket = _MediaRuntime()
+        previous = MediaWebSocketOwner(user_id="user", client_id="document")
+        owners, lock, key = await async_claim_call_media_owner(bucket, registry, "call-1", "kitchen",
+            previous, channel="audio", timeout=1.0)
+        await async_release_media_owner(owners, lock, key, previous)
+        replacement = MediaWebSocketOwner(user_id="user", client_id="document")
+        await async_claim_call_media_owner(bucket, registry, "call-1", "kitchen", replacement,
+            channel="audio", timeout=1.0)
+        await async_release_media_owner(owners, lock, key, previous)
+        self.assertIs(owners[key], replacement)
+        self.assertFalse(replacement.released.is_set())
+        self.assertIs(find_document_participant(call, "kitchen"), leg)
+        self.assertEqual(call.media_owner_for("kitchen"), "document")
 
     async def test_reconnect_revokes_then_waits_for_previous_teardown(self) -> None:
         owners: dict[str, object] = {}

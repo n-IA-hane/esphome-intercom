@@ -7,8 +7,8 @@ from typing import Any
 from homeassistant.components import system_health
 from homeassistant.core import HomeAssistant, callback
 
-from .phone_endpoint import EndpointAvailability, EndpointKind
-from .runtime_data import (
+from .pbx.account.phone_endpoint import EndpointAvailability, EndpointKind
+from .ha.runtime.entry import (
     runtime_data,
     sip_endpoint_manager,
     sip_registrar,
@@ -36,8 +36,11 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     registrar_snapshot = registrar.snapshot() if registrar is not None else {}
     trunk = sip_trunk(hass)
     calls = runtime.sip if runtime is not None else None
-    port_pool = runtime.rtp_port_pool if runtime is not None else {}
-    used_ports = port_pool.get("used") if isinstance(port_pool, dict) else None
+    used_ports = (
+        runtime.rtp_port_pool.snapshot().used_ports
+        if runtime is not None
+        else frozenset()
+    )
     media = runtime.media if runtime is not None else None
     return {
         "sip_udp_ready": bool(getattr(endpoint, "udp_server", None)),
@@ -59,14 +62,14 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
         ),
         "trunk_registered": bool(getattr(trunk, "registered", False)),
         "active_calls": calls.active_count() if calls is not None else 0,
-        "reserved_rtp_ports": len(used_ports) if isinstance(used_ports, set) else 0,
+        "reserved_rtp_ports": len(used_ports),
         "runtime_tasks": len(runtime.tasks) if runtime is not None else 0,
         "active_media_owners": sum(
             len(media.owners_for(channel))
             for channel in ("audio", "video")
         ) if media is not None else 0,
         "media_workers": (
-            len(media.debug_capture_tasks) + int(media.transcoder is not None)
+            len(media.debug_capture_tasks) + len(media.transcoders)
             if media is not None
             else 0
         ),

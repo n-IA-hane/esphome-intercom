@@ -3,6 +3,11 @@
 
 from __future__ import annotations
 
+from tests import media_negotiation_inputs as media_inputs
+
+from .support.sip_policy import configured_registrar_policy
+from .permanent_media_support import make_memory_relay, close_relay
+
 from dataclasses import replace
 
 from .voip_phase1_support import (
@@ -11,8 +16,8 @@ from .voip_phase1_support import (
     asyncio,
     audio_format,
     contextlib,
-    dtmf,
     patch,
+    recorded_tcp_connections,
     sdp,
     sip,
     sip_auth,
@@ -31,14 +36,141 @@ from .voip_phase1_support import (
 )
 
 
+def _permanent_relay(*, released=None, **options):
+    fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
+    relay = make_memory_relay(
+        sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
+        sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt), **options)
+    if released is not None:
+        for leg in (relay.left_media, relay.right_media):
+            leg.stream.lease = types.SimpleNamespace(
+                release=lambda port=leg.local_port: released.append(port))
+    return relay
+
+
+class SipRegisteredTcpRecoveryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_bad_frame_preserves_authenticated_registration_and_flow(self):
+        registrar_module = _load_intercom_module("drivers.sip.sip_registrar")
+        registrar = registrar_module.SipRegistrar(policy=configured_registrar_policy(), enabled=True,
+            accounts=[registrar_module.SipAccount("desk", "Desk", "test-only-password")],
+            local_ip="127.0.0.1", local_sip_port=5060)
+        server = sip_listener.SipTcpServer(host="127.0.0.1", port=0,
+            local_ip="127.0.0.1", local_rtp_port=35000,
+            supported_formats=[audio_format.AudioFormat(16000)],
+            on_invite=unittest.mock.AsyncMock(), on_register=registrar.handle_register,
+            on_flow_closed=registrar.remove_flow)
+        writer = None
+        try:
+            self.assertTrue(await server.start())
+            port = server.server.sockets[0].getsockname()[1]
+            registrar.local_sip_port = server.endpoint.local_sip_port = port
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            client_port = writer.get_extra_info("sockname")[1]
+            uri = f"sip:127.0.0.1:{port}"
+
+            async def receive():
+                raw = await asyncio.wait_for(sip_tcp_io.read_sip_stream_message(reader), 2)
+                self.assertIsNotNone(raw)
+                return sip.parse_message(raw)
+
+            def request(method, sequence, identity, authorization=""):
+                headers = [
+                    ("Via", f"SIP/2.0/TCP 127.0.0.1:{client_port};branch=z9hG4bK-{identity}-{sequence};rport"),
+                    ("From", "<sip:desk@127.0.0.1>;tag=desk"),
+                    ("To", "<sip:desk@127.0.0.1>"), ("Call-ID", identity),
+                    ("CSeq", f"{sequence} {method}"),
+                ]
+                if method == "REGISTER":
+                    headers.extend((("Contact", f"<sip:desk@127.0.0.1:{client_port};transport=tcp>"),
+                                    ("Expires", "120")))
+                if authorization:
+                    headers.append(("Authorization", authorization))
+                return sip.build_request(method, uri, headers)
+
+            writer.write(request("REGISTER", 1, "tcp-recovery"))
+            await writer.drain()
+            challenge = await receive()
+            self.assertEqual(challenge.status_code, 401)
+            authorization = sip_auth.build_digest_authorization(
+                challenge_header=challenge.header("WWW-Authenticate"), username="desk",
+                password="test-only-password", method="REGISTER", uri=uri)
+            writer.write(request("REGISTER", 2, "tcp-recovery", authorization))
+            await writer.drain()
+            self.assertEqual((await receive()).status_code, 200)
+            binding = registrar.registered_contacts("desk")[0]
+
+            writer.write(f"OPTIONS {uri} SIP/2.0\r\nBroken header\r\nContent-Length: 0\r\n\r\n".encode()
+                         + request("OPTIONS", 1, "after-bad-frame"))
+            await writer.drain()
+            response = await receive()
+            self.assertEqual((response.status_code, response.header("Call-ID")), (200, "after-bad-frame"))
+            self.assertIs(registrar.registered_contacts("desk")[0], binding)
+            self.assertFalse(writer.is_closing())
+        finally:
+            if writer is not None:
+                writer.close()
+                await writer.wait_closed()
+            await server.stop()
+        self.assertFalse(registrar.registered_contacts("desk"))
+
+
 class SipProtocolBugFixTest(unittest.TestCase):
+    def test_combined_via_keeps_the_first_transaction_branch(self):
+        message = sip.parse_message(
+            b"OPTIONS sip:desk@example.test SIP/2.0\r\n"
+            b"Via: SIP/2.0/UDP first.example;branch=z9hG4bK-first, "
+            b"SIP/2.0/TCP second.example;branch=z9hG4bK-second\r\n"
+            b"Content-Length: 0\r\n\r\n"
+        )
+        self.assertEqual(len(message.header_values("Via")), 2)
+        self.assertEqual(sip.parse_via(message.header("Via")).branch, "z9hG4bK-first")
+
+    def test_tel_identity_is_preserved_without_becoming_a_sip_route(self):
+        self.assertEqual(sip.format_name_addr("tel:+390551234", "External caller"),
+                         '"External caller" <tel:+390551234>')
+        with self.assertRaises(sip.SipError):
+            sip.parse_sip_uri("tel:+390551234")
+
+    def test_oversized_request_can_return_a_bounded_transaction_error(self):
+        headers = [
+            ("Via", "SIP/2.0/UDP phone.example;branch=z9hG4bK-size;rport"),
+            ("From", "<sip:phone@example.test>;tag=source"),
+            ("To", "<sip:desk@example.test>"), ("Call-ID", "large-request"),
+            ("CSeq", "1 INVITE"),
+        ]
+        wire = sip.build_request("INVITE", "sip:desk@example.test", headers,
+                                 b"x" * (sip.MAX_SIP_BODY_BYTES + 1))
+        request, status = sip.oversized_request_envelope(wire)
+        self.assertEqual(status, 413)
+        self.assertEqual(request.header("Call-ID"), "large-request")
+        self.assertEqual(request.body, b"")
+        response = sip.build_uas_response(request, status, "Content Too Large")
+        first = sip.parse_message(response)
+        second = sip.parse_message(sip.build_uas_response(request, status, "Content Too Large"))
+        self.assertTrue(first.header("To").endswith(";tag=" + sip.extract_tag(second.header("To"))))
+        self.assertTrue(sip.extract_tag(first.header("To")))
+        self.assertIsNone(sip.oversized_request_envelope(wire.replace(b"INVITE", b"ACK")))
+
+    def test_numeric_wire_fields_use_the_parser_error_contract(self) -> None:
+        for parser, value in (
+            (sip.parse_host_port, "host:50udp"),
+            (sip.parse_host_port, "[::1]:bad"),
+            (sip.parse_via, "SIP/2.0/UDP host:5060;rport=bad"),
+            (sip.parse_cseq, "bad INVITE"),
+            (sip.parse_message, b"SIP/2.0 bad Broken\r\nContent-Length: 0\r\n\r\n"),
+        ):
+            with self.subTest(parser=parser.__name__, value=value):
+                with self.assertRaises(sip.SipError):
+                    parser(value)
+
     def test_trunk_flow_binding_releases_only_original_dialog(self) -> None:
-        module = _load_intercom_module("trunk_signaling")
+        module = _load_intercom_module("drivers.sip.trunk_signaling")
         closed = []
         attached = {}
         trunk = types.SimpleNamespace(
             open_outbound_dialog=lambda call_id: (lambda raw: True, object()),
             close_outbound_dialog=closed.append,
+            active_registrar_target=("127.0.0.1", 5060),
             _udp_local_port=35000,
         )
         client = types.SimpleNamespace(
@@ -48,12 +180,13 @@ class SipProtocolBugFixTest(unittest.TestCase):
         )
         self.assertTrue(module.reuse_registered_trunk_flow(trunk, client))
         self.assertEqual(client.local_sip_port, 35000)
+        self.assertEqual(client.initial_next_hop, trunk.active_registrar_target)
         client.dialog_ids.call_id = "new-call"
         attached["close"]()
         self.assertEqual(closed, ["original"])
 
     def test_unavailable_trunk_flow_leaves_client_transport_unchanged(self) -> None:
-        module = _load_intercom_module("trunk_signaling")
+        module = _load_intercom_module("drivers.sip.trunk_signaling")
         client = types.SimpleNamespace(
             dialog_ids=types.SimpleNamespace(call_id="call"), local_sip_port=5060,
         )
@@ -258,29 +391,6 @@ class SipProtocolBugFixTest(unittest.TestCase):
             frozenset({"100rel", "from-change", "replaces", "timer", "tdialog"}),
         )
 
-    def test_dtmf_collector_emits_one_digit_per_event(self) -> None:
-        digits: list[str] = []
-        proto = dtmf._DtmfProtocol(101, digits.append, remote_host="127.0.0.1")
-
-        def packet(*, sequence: int, timestamp: int, ended: bool, ssrc: bytes = b"ssrc") -> bytes:
-            header = bytearray(12)
-            header[0] = 0x80
-            header[1] = 101
-            header[2:4] = int(sequence).to_bytes(2, "big")
-            header[4:8] = int(timestamp).to_bytes(4, "big")
-            header[8:12] = ssrc
-            payload = bytes([5, 0x80 if ended else 0x00, 0x00, 0xA0])
-            return bytes(header) + payload
-
-        proto.datagram_received(packet(sequence=0, timestamp=999, ended=False), ("127.0.0.2", 5000))
-        proto.datagram_received(packet(sequence=1, timestamp=1234, ended=False), ("127.0.0.1", 5000))
-        proto.datagram_received(packet(sequence=2, timestamp=1234, ended=True), ("127.0.0.1", 5000))
-        proto.datagram_received(packet(sequence=3, timestamp=1234, ended=True), ("127.0.0.1", 5000))
-        proto.datagram_received(
-            packet(sequence=4, timestamp=5678, ended=False, ssrc=b"evil"),
-            ("127.0.0.1", 5000),
-        )
-        self.assertEqual(digits, ["5"])
 
     def test_response_contact_uses_configured_local_sip_port(self) -> None:
         request = sip.parse_message(
@@ -338,7 +448,11 @@ class SipProtocolBugFixTest(unittest.TestCase):
                 b"",
             )
         )
-        client._send_invite_error_ack(msg, "192.168.1.30", 5060)
+        async def send_ack():
+            # The transaction retains the ACK on the running loop's timer.
+            client._send_invite_error_ack(msg, "192.168.1.30", 5060)
+
+        asyncio.run(send_ack())
         raw, addr = client.transport.sent[0]  # type: ignore[union-attr]
         parsed = sip.parse_message(raw)
         self.assertEqual(addr, ("192.168.1.30", 5060))
@@ -379,7 +493,7 @@ class SipProtocolBugFixTest(unittest.TestCase):
         )
 
         def offer(connection: str, cseq: int) -> sip.SipMessage:
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 "192.0.2.20",
                 connection,
                 42000,
@@ -465,7 +579,7 @@ class SipProtocolBugFixTest(unittest.TestCase):
         )
 
         def offer(video_direction: str, cseq: int) -> sip.SipMessage:
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 "192.0.2.20",
                 "192.0.2.20",
                 42000,
@@ -557,7 +671,7 @@ class SipProtocolBugFixTest(unittest.TestCase):
             local_video_rtp_port=41002,
             local_video_direction="sendrecv",
         )
-        body = sdp.build_offer_directional(
+        body = media_inputs.build_offer_directional(
             "192.0.2.20",
             "192.0.2.20",
             42000,
@@ -597,7 +711,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
     async def test_trunk_start_schedules_rfc_registration_without_blocking_setup(
         self,
     ) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="127.0.0.1",
@@ -637,7 +751,6 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
     def _confirmed_audio_client():
         sent: list[tuple[bytes, tuple[str, int]]] = []
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        negotiated = sdp.audio_format_to_rtp(pcm, 96)
         client = sip_client.SipCallClient(
             local_ip="127.0.0.1",
             local_name="HA",
@@ -649,9 +762,13 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             sendto=lambda data, addr: sent.append((data, addr)), close=lambda: None
         )
         client.dialog_ids.remote_tag = "remote"
-        initial_sdp = sdp.build_offer_directional(
+        initial_sdp = media_inputs.build_offer_directional(
             "127.0.0.1", "127.0.0.1", 41000, [pcm], [pcm]
         )
+        # The confirmed fixture retains the bounds advertised by its SDP.
+        initial_formats = sdp.offered_pcm_formats(initial_sdp)
+        assert len(initial_formats) == 1 and initial_formats[0].audio_format == pcm
+        negotiated = initial_formats[0]
         current = sip_client.SipDialog(
             target="P4",
             remote_host="127.0.0.2",
@@ -959,22 +1076,8 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_rtp_relay_concurrent_stop_is_single_owner_and_failure_safe(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
-
-        class FakeTransport:
-            def __init__(self) -> None:
-                self.closed = 0
-
-            def close(self) -> None:
-                self.closed += 1
+        released = []
+        relay = _permanent_relay(released=released)
 
         class FailingVideoRelay:
             def __init__(self) -> None:
@@ -988,52 +1091,46 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 await self.release.wait()
                 raise OSError("video teardown failed")
 
-        left_transport = FakeTransport()
-        right_transport = FakeTransport()
-        video = FailingVideoRelay()
-        relay.left_transport = left_transport  # type: ignore[assignment]
-        relay.right_transport = right_transport  # type: ignore[assignment]
-        relay.video_relay = video
-
+        left_transport, right_transport = relay.left_transport, relay.right_transport
+        codecs = (relay.left_media.receiver, relay.left_media.encoder,
+                  relay.right_media.receiver, relay.right_media.encoder)
+        video = relay.video_relay = FailingVideoRelay()
         first = asyncio.create_task(relay.stop())
         second = asyncio.create_task(relay.stop())
-        await video.entered.wait()
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertEqual(left_transport.closed, 1)
-        self.assertEqual(right_transport.closed, 1)
-        first.cancel()
-        await asyncio.sleep(0)
-        first.cancel()
-        await asyncio.sleep(0)
-        self.assertFalse(first.done())
-        video.release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await first
-        await second
-        await relay.stop()
+        try:
+            await video.entered.wait()
+            self.assertFalse(relay.connected)
+            # Detaching the connection cannot release either signaling leg.
+            self.assertEqual(released, [])
+            self.assertEqual((left_transport.close_calls, right_transport.close_calls), (0, 0))
+            self.assertEqual(codecs, (relay.left_media.receiver, relay.left_media.encoder,
+                                     relay.right_media.receiver, relay.right_media.encoder))
+            first.cancel()
+            await asyncio.sleep(0)
+            first.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(first.done())
+            video.release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            await second
+            await relay.stop()
+            self.assertEqual(video.calls, 1)
+            self.assertEqual(released, [])
+            self.assertEqual((left_transport.close_calls, right_transport.close_calls), (0, 0))
+        finally:
+            video.release.set()
+            await asyncio.gather(first, second, return_exceptions=True)
+            await close_relay(relay)
+        self.assertEqual(sorted(released), [42000, 42002])
+        self.assertEqual((left_transport.close_calls, right_transport.close_calls), (1, 1))
 
-        self.assertEqual(video.calls, 1)
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertEqual(left_transport.closed, 1)
-        self.assertEqual(right_transport.closed, 1)
-
-    async def test_rtp_relay_stop_cancels_and_joins_inflight_start(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
-
-        class FakeSocket:
-            def __init__(self) -> None:
-                self.closed = False
-
-            def close(self) -> None:
-                self.closed = True
+    async def test_media_leg_close_cancels_and_joins_inflight_start(self) -> None:
+        # Binding now belongs to the permanent RTP/RTCP stream, independently
+        # of any relay. Exercise the same late endpoint-factory completion.
+        media = _load_intercom_module("drivers.sip.media_stream")
+        ports = _load_intercom_module("core.media.sockets")
+        released = []
 
         class FakeTransport:
             def __init__(self) -> None:
@@ -1042,82 +1139,74 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             def close(self) -> None:
                 self.closed = True
 
-        sockets = [FakeSocket(), FakeSocket()]
-        transports: list[FakeTransport] = []
-        entered = asyncio.Event()
-        resume = asyncio.Event()
+        allocated = []
+        transports = []
+        entered, resume = asyncio.Event(), asyncio.Event()
+        stream = media.MediaStream(42000, lease=types.SimpleNamespace(
+            release=lambda: released.append(42000)))
 
-        def fake_socket(_port: int) -> FakeSocket:
-            return sockets.pop(0)
+        def fake_socket(_port):
+            value = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            value.bind(("127.0.0.1", 0))
+            allocated.append(value)
+            return value
 
         async def delayed_endpoint(*_args, **_kwargs):
             entered.set()
             try:
                 await resume.wait()
             except asyncio.CancelledError:
-                # Model an endpoint factory that completes ownership transfer
-                # while cancellation is already in flight.
                 await resume.wait()
             transport = FakeTransport()
             transports.append(transport)
             return transport, object()
 
-        relay._rtp_socket = fake_socket  # type: ignore[method-assign]
-        loop = asyncio.get_running_loop()
-        with patch.object(
-            loop,
-            "create_datagram_endpoint",
-            side_effect=delayed_endpoint,
+        with patch.object(ports, "bind_sip_audio_socket", side_effect=fake_socket), patch.object(
+            asyncio.get_running_loop(), "create_datagram_endpoint", side_effect=delayed_endpoint,
         ):
-            start = asyncio.create_task(relay.start())
-            await entered.wait()
-            stop = asyncio.create_task(relay.stop())
+            start = asyncio.create_task(stream.start())
+            await asyncio.wait_for(entered.wait(), 1)
+            close = asyncio.create_task(stream.close())
             await asyncio.sleep(0)
-            self.assertFalse(stop.done())
+            self.assertFalse(close.done())
             resume.set()
-            with self.assertRaises(asyncio.CancelledError):
+            with self.assertRaisesRegex(RuntimeError, "ended while binding"):
                 await start
-            await stop
-            await relay.stop()
-
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertIsNone(relay.left_transport)
-        self.assertIsNone(relay.right_transport)
+            await close
+            await stream.close()
+        self.assertEqual(released, [42000])
+        self.assertIsNone(stream.rtp_transport)
+        self.assertIsNone(stream.rtcp_transport)
         self.assertTrue(all(transport.closed for transport in transports))
-        with self.assertRaisesRegex(RuntimeError, "already been stopped"):
-            await relay.start()
+        self.assertTrue(all(sock.fileno() == -1 for sock in allocated))
+        with self.assertRaisesRegex(RuntimeError, "has ended"):
+            await stream.start()
 
     async def test_rtp_relay_debug_write_failure_does_not_break_teardown(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
+        released = []
+        writes = []
+        relay = _permanent_relay(released=released, debug_capture=True,
+            capture_directory=Path("unused"), capture_name="failing-relay-debug")
         relay._capture_buffers["left"] = bytearray(b"audio")
 
         def fail_write() -> None:
+            writes.append(True)
             raise OSError("diagnostic filesystem unavailable")
 
-        relay._write_debug_capture_files = fail_write  # type: ignore[method-assign]
-
-        await relay.stop()
-        await relay.stop()
-
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertEqual(relay._capture_buffers, {})
+        relay._write_debug_capture_files = fail_write
+        try:
+            await relay.stop()
+            await relay.stop()
+            self.assertEqual(released, [])
+            self.assertEqual(relay._capture_buffers, {})
+            self.assertEqual(writes, [True])
+        finally:
+            await close_relay(relay)
+        self.assertEqual(sorted(released), [42000, 42002])
 
     def test_rtp_relay_debug_capture_rolls_back_partial_leg_group(self) -> None:
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-        )
+        relay = _permanent_relay()
         real_commit = sip_rtp_bridge.commit_capture_file
         commits = 0
 
@@ -1128,39 +1217,28 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 raise OSError("relay diagnostic rename failed")
             real_commit(temporary, destination)
 
-        with (
-            tempfile.TemporaryDirectory() as temp_dir,
-            patch.object(
-                sip_rtp_bridge,
-                "debug_capture_transaction",
-                side_effect=lambda: contextlib.nullcontext(),
-            ),
-            patch.object(
-                sip_rtp_bridge,
-                "commit_capture_file",
-                side_effect=fail_second_commit,
-            ),
-            patch.object(sip_rtp_bridge, "prune_debug_captures"),
-        ):
-            directory = Path(temp_dir)
-            relay._capture_snapshot = {
-                "left": (b"left", fmt, directory / "left.wav"),
-                "right": (b"right", fmt, directory / "right.wav"),
-            }
-            with self.assertRaisesRegex(OSError, "rename failed"):
-                relay._write_debug_capture_files()
-            self.assertEqual(list(directory.iterdir()), [])
+        try:
+            with (
+                tempfile.TemporaryDirectory() as temp_dir,
+                patch.object(sip_rtp_bridge, "debug_capture_transaction",
+                    side_effect=lambda _directory: contextlib.nullcontext()),
+                patch.object(sip_rtp_bridge, "commit_capture_file", side_effect=fail_second_commit),
+                patch.object(sip_rtp_bridge, "prune_debug_captures"),
+            ):
+                directory = Path(temp_dir)
+                relay._capture_snapshot = {
+                    "left": (b"left", fmt, directory / "left.wav"),
+                    "right": (b"right", fmt, directory / "right.wav"),
+                }
+                with self.assertRaisesRegex(OSError, "rename failed"):
+                    relay._write_debug_capture_files()
+                self.assertEqual(list(directory.iterdir()), [])
+        finally:
+            asyncio.run(close_relay(relay))
 
     async def test_rtp_relay_child_cancellation_does_not_poison_teardown(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
+        released = []
+        relay = _permanent_relay(released=released)
 
         class CancelledVideoRelay:
             calls = 0
@@ -1169,71 +1247,67 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 self.calls += 1
                 raise asyncio.CancelledError
 
-        video = CancelledVideoRelay()
-        relay.video_relay = video
-
-        await relay.stop()
-        await relay.stop()
-
-        self.assertEqual(video.calls, 1)
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertIsNone(relay.video_relay)
+        video = relay.video_relay = CancelledVideoRelay()
+        try:
+            await relay.stop()
+            await relay.stop()
+            self.assertEqual(video.calls, 1)
+            self.assertEqual(released, [])
+            self.assertIsNone(relay.video_relay)
+        finally:
+            await close_relay(relay)
+        self.assertEqual(sorted(released), [42000, 42002])
 
     async def test_rtp_relay_drops_debug_snapshot_when_writer_pool_is_full(self) -> None:
-        capture_limits = _load_intercom_module("debug_capture")
-        reserved = 0
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            debug_capture=True,
-            capture_name="bounded-relay-debug",
-            on_release=released.append,
-        )
+        capture_limits = _load_intercom_module("core.utilities.debug_capture")
+        reserved, released = 0, []
+        relay = _permanent_relay(released=released, debug_capture=True,
+            capture_directory=Path("unused"), capture_name="bounded-relay-debug")
         relay._capture_buffers["left"].extend(b"audio")
         try:
-            for _index in range(
-                capture_limits.DEBUG_CAPTURE_MAX_PENDING_WRITES
-            ):
+            for _index in range(capture_limits.DEBUG_CAPTURE_MAX_PENDING_WRITES):
                 self.assertTrue(capture_limits.try_reserve_debug_capture_write())
                 reserved += 1
             await relay.stop()
+            self.assertEqual(released, [])
         finally:
             for _index in range(reserved):
                 capture_limits.release_debug_capture_write()
-
+            await close_relay(relay)
         self.assertEqual(relay.debug_capture_dropped_writes, 1)
         self.assertEqual(relay._capture_snapshot, {})
-        self.assertEqual(released, [(42000, 42002)])
+        self.assertEqual(sorted(released), [42000, 42002])
 
-    async def test_rtp_relay_partial_bind_failure_releases_first_socket(self) -> None:
-        first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        first.bind(("127.0.0.1", 0))
-        blocker.bind(("127.0.0.1", 0))
-        left_port = first.getsockname()[1]
-        right_port = blocker.getsockname()[1]
+    async def test_media_leg_partial_bind_failure_releases_first_socket(self) -> None:
+        media = _load_intercom_module("drivers.sip.media_stream")
+        # Fail RTCP after this same permanent leg has bound its RTP socket.
+        while True:
+            first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            first.bind(("127.0.0.1", 0))
+            local_port = first.getsockname()[1]
+            try:
+                blocker.bind(("127.0.0.1", local_port + 1))
+                break
+            except OSError:
+                first.close()
+                blocker.close()
         first.close()
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=left_port,
-            right_port=right_port,
-        )
+        released = []
+        stream = media.MediaStream(local_port, lease=types.SimpleNamespace(
+            release=lambda: released.append(local_port)))
         try:
             with self.assertRaises(OSError):
-                await relay.start()
+                await stream.start()
             probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
-                probe.bind(("0.0.0.0", left_port))
+                probe.bind(("0.0.0.0", local_port))
             finally:
                 probe.close()
         finally:
+            await stream.close()
             blocker.close()
+        self.assertEqual(released, [local_port])
 
     async def test_incompatible_invite_200_is_acked_then_closed_with_bye(self) -> None:
         class FakeTransport:
@@ -1267,7 +1341,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 b"",
             )
         )
-        compatible = client._commit_200_ok(
+        compatible = await client._commit_200_ok(
             response,
             "ESP",
             "127.0.0.2",
@@ -1285,7 +1359,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([message.uri for message in messages], ["sip:dialog@127.0.0.2:5090;transport=udp"] * 2)
         self.assertEqual(
             [message.header("To") for message in messages],
-            ["<sip:ESP@127.0.0.2:5060>;tag=remote"] * 2,
+            [response.header("To")] * 2,
         )
         bye_tasks = tuple(client._exceptional_bye_tasks)
         for task in bye_tasks:
@@ -1330,7 +1404,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertFalse(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "ESP",
                 "127.0.0.2",
@@ -1350,7 +1424,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(*bye_tasks, return_exceptions=True)
 
-    def test_invite_200_commits_directional_audio_and_dtmf_payloads(self) -> None:
+    async def test_invite_200_commits_directional_audio_and_dtmf_payloads(self) -> None:
         class FakeTransport:
             def __init__(self) -> None:
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
@@ -1370,7 +1444,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
         client._invite_cseq = 7
-        client._local_sdp_body = sdp.build_offer_directional(
+        client._local_sdp_body = media_inputs.build_offer_directional(
             "127.0.0.1",
             "127.0.0.1",
             41000,
@@ -1379,6 +1453,20 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
         offered_audio = sdp.offered_pcm_formats(client._local_sdp_body)[0]
         offered_dtmf = sdp.offered_dtmf_formats(client._local_sdp_body)[0]
+        # Preserve the recorded single-clock offer behind this remapping
+        # witness. The current automatic offer also lists a separate 16 kHz
+        # event mapping, which correctly takes precedence for 16 kHz audio.
+        other_events = {fmt.payload_type for fmt in sdp.offered_dtmf_formats(client._local_sdp_body)
+                        if fmt.payload_type != offered_dtmf.payload_type}
+        lines = []
+        for line in client._local_sdp_body.splitlines():
+            if line.startswith("m=audio "):
+                parts = line.split()
+                line = " ".join([*parts[:3], *(pt for pt in parts[3:] if int(pt) not in other_events)])
+            if any(line.startswith((f"a=rtpmap:{pt} ", f"a=fmtp:{pt} ")) for pt in other_events):
+                continue
+            lines.append(line)
+        client._local_sdp_body = "\r\n".join(lines) + "\r\n"
         answer = (
             "v=0\r\no=- 2 1 IN IP4 127.0.0.2\r\n"
             "s=answer\r\nc=IN IP4 127.0.0.2\r\nt=0 0\r\n"
@@ -1407,7 +1495,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "ESP",
                 "127.0.0.2",
@@ -1433,7 +1521,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             ["ACK"],
         )
 
-    def test_zoiper_200_replay_commits_dialog_without_defensive_bye(self) -> None:
+    async def test_zoiper_200_replay_commits_dialog_without_defensive_bye(self) -> None:
         """A sanitized Zoiper answer must establish, not tear down, the call."""
 
         class FakeTransport:
@@ -1453,7 +1541,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
         client._invite_cseq = 7
-        client._local_sdp_body = sdp.build_offer_directional(
+        client._local_sdp_body = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             41000,
@@ -1485,7 +1573,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "peer",
                 "192.0.2.20",
@@ -1501,7 +1589,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             ["ACK"],
         )
 
-    def test_invite_200_routes_ack_and_bye_through_reversed_record_route(self) -> None:
+    async def test_invite_200_routes_ack_and_bye_through_reversed_record_route(self) -> None:
         class FakeTransport:
             def __init__(self) -> None:
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
@@ -1520,7 +1608,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
         client._invite_cseq = 7
-        client._local_sdp_body = sdp.build_offer(
+        client._local_sdp_body = media_inputs.build_offer(
             "127.0.0.1",
             "127.0.0.1",
             41000,
@@ -1554,7 +1642,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "ESP",
                 "127.0.0.2",
@@ -1577,7 +1665,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(client.bye())
             await asyncio.sleep(0)
 
-        asyncio.run(start_bye())
+        await start_bye()
 
         messages = [sip.parse_message(raw) for raw, _addr in transport.sent]
         self.assertEqual([message.method for message in messages], ["ACK", "BYE"])
@@ -1604,7 +1692,9 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         reader = asyncio.StreamReader()
         reader.feed_data(b"OPTIONS sip:ha SIP/2.0\r\nX-Fill: " + b"x" * sip.MAX_SIP_MESSAGE_BYTES + b"\r\n\r\n")
         reader.feed_eof()
-        self.assertIsNone(await sip_tcp_io.read_sip_stream_message(reader))
+        with self.assertRaises(sip.SipMessageTooLarge) as raised:
+            await sip_tcp_io.read_sip_stream_message(reader)
+        self.assertEqual(raised.exception.status, 513)
 
     async def test_sip_tcp_reader_expires_idle_and_partial_frames(self) -> None:
         idle = asyncio.StreamReader()
@@ -1636,7 +1726,9 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             + padding
             + b"\r\n\r\n"
         )
-        self.assertIsNone(await asyncio.wait_for(sip_tcp_io.read_sip_stream_message(reader), timeout=0.1))
+        with self.assertRaises(sip.SipMessageTooLarge) as raised:
+            await asyncio.wait_for(sip_tcp_io.read_sip_stream_message(reader), timeout=0.1)
+        self.assertEqual(raised.exception.status, 513)
 
     async def test_sip_tcp_reader_rejects_ambiguous_content_length(self) -> None:
         reader = asyncio.StreamReader()
@@ -1753,7 +1845,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(received[0].header("Call-ID"), right_call_id)
 
     async def test_trunk_registration_filters_call_id_method_and_cseq(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="127.0.0.1",
@@ -1869,7 +1961,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             local_addr=("127.0.0.1", 0),
         )
         server_port = server_transport.get_extra_info("sockname")[1]
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="127.0.0.1",
@@ -1948,7 +2040,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
 
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="registrar.example",
@@ -2014,7 +2106,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
         server_port = server_transport.get_extra_info("sockname")[1]
         trunk = sip_trunk.SipTrunkClient(
-            config=sip_trunk.SipTrunkConfig(
+            config=sip_trunk.SipTrunkConfig(options_interval=30,
                 enabled=True,
                 transport="udp",
                 server="logical.invalid",
@@ -2058,8 +2150,11 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             def close(self) -> None:
                 pass
 
+            def is_closing(self) -> bool:
+                return False
+
         trunk = sip_trunk.SipTrunkClient(
-            config=sip_trunk.SipTrunkConfig(
+            config=sip_trunk.SipTrunkConfig(options_interval=30,
                 enabled=True,
                 transport="udp",
                 server="proxy.example",
@@ -2097,7 +2192,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
         receive_task = asyncio.create_task(trunk._receive_loop())
         trunk.queue.put_nowait((response, ("192.0.2.10", 5060)))
-        self.assertEqual(await asyncio.wait_for(responses.get(), timeout=1), response)
+        self.assertEqual(await asyncio.wait_for(responses.get(), timeout=1), (response, ("192.0.2.10", 5060)))
         receive_task.cancel()
         await asyncio.gather(receive_task, return_exceptions=True)
         trunk.close_outbound_dialog("dialog-1")
@@ -2116,7 +2211,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             def close(self) -> None:
                 self.closed = True
 
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="192.0.2.10",
@@ -2199,7 +2294,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 raise OSError("first target unavailable")
             return asyncio.StreamReader(), writer
 
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tcp",
             server="pbx.example",
@@ -2268,7 +2363,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             observed.update(host=host, port=port, **kwargs)
             return asyncio.StreamReader(), Writer()
 
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tls",
             server="registrar.example",
@@ -2300,7 +2395,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         await trunk.stop()
 
     def test_trunk_outbound_proxy_uri_selects_host_and_port(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tcp",
             server="pbx.example",
@@ -2327,7 +2422,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(secure.registrar_target, ("secure.example", 5061))
 
     async def test_udp_trunk_drops_packets_outside_resolved_proxy_hosts(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="pbx.example",
@@ -2376,7 +2471,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
 
     async def test_trunk_routes_in_dialog_responses_to_endpoint_owner(self) -> None:
-        config = sip_trunk.SipTrunkConfig(enabled=True, transport="udp", server="pbx.example", port=5060, domain="pbx.example", username="ha", auth_username="ha", password="", expires=300)
+        config = sip_trunk.SipTrunkConfig(options_interval=30, enabled=True, transport="udp", server="pbx.example", port=5060, domain="pbx.example", username="ha", auth_username="ha", password="", expires=300)
         trunk = sip_trunk.SipTrunkClient(config=config, local_ip="127.0.0.1", local_sip_port=5060)
         trunk._trusted_udp_hosts = frozenset({"192.0.2.10"})
         handled = []
@@ -2399,7 +2494,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
 
     def test_video_trunk_endpoint_rejects_missing_media_update_handler(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tcp",
             server="pbx.example",
@@ -2439,7 +2534,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(trunk.inbound_endpoint)
 
     def test_trunk_inbound_endpoint_inherits_video_policy(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tcp",
             server="pbx.example",
@@ -2513,7 +2608,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                     ("CSeq", "1 INVITE"),
                     ("Content-Type", "application/sdp"),
                 ],
-                sdp.build_offer(
+                media_inputs.build_offer(
                     "192.0.2.10",
                     "192.0.2.10",
                     42000,
@@ -2578,25 +2673,23 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_confirmed_dialog_rejects_reinvite_but_keeps_call_alive(self) -> None:
-        class FakeTransport:
-            def __init__(self) -> None:
-                self.sent: list[tuple[bytes, tuple[str, int]]] = []
-
-            def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
-                self.sent.append((data, addr))
-
-        client = sip_client.SipCallClient(
-            local_ip="127.0.0.1", local_name="HA", local_sip_port=5060, local_rtp_port=41000
-        )
-        transport = FakeTransport()
-        client.transport = transport  # type: ignore[assignment]
-        client.dialog = types.SimpleNamespace(
-            session_timer=sip.SipSessionTimer(),
-            remote_host="127.0.0.2",
-            remote_sip_port=5060,
+        client, current, sent, _negotiated = self._confirmed_audio_client()
+        client.dialog = replace(
+            current,
+            target="ESP",
+            remote_uri="sip:ESP@127.0.0.2",
             remote_target_uri="sip:ESP@127.0.0.2:5060",
-        )  # type: ignore[assignment]
-        client.dialog_ids.remote_tag = "remote"
+        )
+        accepted = client.dialog
+        rejected = asyncio.Event()
+        send = client.transport.sendto
+
+        def observe_response(raw, addr):
+            send(raw, addr)
+            if sip.parse_message(raw).status_code == 488:
+                rejected.set()
+
+        client.transport.sendto = observe_response
 
         def request(method: str, cseq: int, *, remote_tag: str = "remote") -> bytes:
             return sip.build_request(
@@ -2613,15 +2706,25 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 b"v=0\r\na=sendonly\r\n",
             )
 
-        client.queue.put_nowait((request("INVITE", 2, remote_tag="wrong"), ("127.0.0.2", 5060)))
-        client.queue.put_nowait((request("INVITE", 3), ("127.0.0.2", 5060)))
-        client.queue.put_nowait((request("ACK", 3), ("127.0.0.2", 5060)))
-        client.queue.put_nowait((request("BYE", 4), ("127.0.0.2", 5060)))
-
-        self.assertEqual(await client.wait_for_dialog_termination(timeout=0.1), "remote_hangup")
-        responses = [sip.parse_message(raw) for raw, _addr in transport.sent]
-        self.assertEqual([response.status_code for response in responses], [481, 488, 200])
-        self.assertIn("Session renegotiation is not supported", responses[1].header("Warning"))
+        watcher = asyncio.create_task(client.wait_for_dialog_termination())
+        try:
+            client.queue.put_nowait((request("INVITE", 2, remote_tag="wrong"), ("127.0.0.2", 5060)))
+            client.queue.put_nowait((request("INVITE", 3), ("127.0.0.2", 5060)))
+            client.queue.put_nowait((request("ACK", 3), ("127.0.0.2", 5060)))
+            await asyncio.wait_for(rejected.wait(), 1)
+            self.assertIs(client.dialog, accepted)
+            self.assertFalse(watcher.done())
+            client.queue.put_nowait((request("BYE", 4), ("127.0.0.2", 5060)))
+            self.assertEqual(await asyncio.wait_for(watcher, 1), "remote_hangup")
+            responses = [sip.parse_message(raw) for raw, _addr in sent]
+            self.assertEqual([response.status_code for response in responses], [481, 488, 200])
+            self.assertIn("Session renegotiation is not supported", responses[1].header("Warning"))
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+            client.dialog = None
+            client.transport = None
+            await client.close()
 
     async def test_refer_deadline_includes_serialization_with_reader_active(self):
         client, _current, _sent, _negotiated = self._confirmed_audio_client()
@@ -2743,18 +2846,16 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_local_video_reinvite_preserves_full_audio_payload_space(self) -> None:
         client, current, sent, negotiated = self._confirmed_audio_client()
-        client.allow_directional_audio_payloads = True
         wideband = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10)
         narrowband = sdp.RtpPcmFormat(98, "L16", 16000, 1, 10)
-        current.local_sdp_body = sdp.build_offer_directional(
+        current.local_sdp_body = media_inputs.build_offer_directional(
             "127.0.0.1",
             "127.0.0.1",
             41000,
-            [wideband.audio_format],
-            [narrowband.audio_format],
-            send_rtp_formats=(wideband,),
-            recv_rtp_formats=(narrowband,),
-            allow_directional_payloads=True,
+            [wideband.audio_format, narrowband.audio_format],
+            [wideband.audio_format, narrowband.audio_format],
+            send_rtp_formats=(wideband, narrowband),
+            recv_rtp_formats=(wideband, narrowband),
         )
         current.send_format = wideband
         current.recv_format = wideband
@@ -2771,10 +2872,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             [(item.payload_type, item.sample_rate) for item in offered],
             [(96, 48000), (98, 16000)],
         )
-        self.assertEqual(
-            sdp.audio_flow_attributes(request.body),
-            {98: "recv", 96: "send"},
-        )
+        self.assertNotIn(b"a=x-voip-stack-", request.body)
         client.queue.put_nowait(
             (
                 self._response_to_request(request, 488, "Not Acceptable Here"),
@@ -2790,7 +2888,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
 
         client, current, sent, _negotiated = self._confirmed_audio_client()
-        current.local_sdp_body = sdp.build_offer_directional(
+        current.local_sdp_body = media_inputs.build_offer_directional(
             "127.0.0.1", "127.0.0.1", 41000,
             list(HA_TRUNK_AUDIO_FORMATS), list(HA_TRUNK_AUDIO_FORMATS),
             include_common_codecs=True,
@@ -2936,7 +3034,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         current.local_video_format = jpeg
         current.local_video_rtp_port = 43000
         current.local_video_direction = "sendrecv"
-        current.local_sdp_body = sdp.build_offer_directional(
+        current.local_sdp_body = media_inputs.build_offer_directional(
             "127.0.0.1",
             "127.0.0.1",
             41000,
@@ -3115,7 +3213,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             return sip_client.PreparedDialogMediaUpdate(commit=commit, rollback=rollback)
 
         client.on_media_update = prepare
-        body = sdp.build_offer_directional("127.0.0.2", "127.0.0.2", 43000,
+        body = media_inputs.build_offer_directional("127.0.0.2", "127.0.0.2", 43000,
                                           [negotiated.audio_format], [negotiated.audio_format])
         first = self._remote_dialog_request(client, "UPDATE", 2, body=body)
         collision = self._remote_dialog_request(client, "UPDATE", 3, body=body)
@@ -3159,7 +3257,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             client,
             "INVITE",
             2,
-            body=sdp.build_offer_directional(
+            body=media_inputs.build_offer_directional(
                 "127.0.0.2",
                 "127.0.0.2",
                 42000,
@@ -3284,7 +3382,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 body,
             )
 
-        offer = sdp.build_offer_directional(
+        offer = media_inputs.build_offer_directional(
             "127.0.0.2",
             "127.0.0.2",
             43000,
@@ -3380,7 +3478,10 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         published: list[object] = []
 
         async def on_media_update(_previous, updated, method):
-            self.assertEqual(method, "INVITE")
+            # The offer was already sent in our 200; this ACK contains the
+            # accepted answer, so the media layer must not initiate an offer
+            # to another leg or rewrite this contract as a remote offer.
+            self.assertEqual(method, "LOCAL_OFFER")
 
             async def commit() -> None:
                 committed.append(updated.remote_rtp_port)
@@ -3448,7 +3549,12 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_remote_reinvite_2xx_retransmits_over_tcp_until_ack(self) -> None:
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        negotiated = sdp.audio_format_to_rtp(pcm, 96)
+        # Establish the same receive bounds as a real initial negotiation.
+        offer = media_inputs.build_offer_directional(
+            "127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm]).encode()
+        negotiated = media_inputs.negotiate_directional(offer, [pcm], [pcm],
+            local_capabilities=sip_client.HA_AUDIO_CAPABILITIES)
+        assert negotiated is not None
         client = sip_client.SipCallClient(
             local_ip="127.0.0.1",
             local_name="HA",
@@ -3477,8 +3583,11 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             call_id=client.dialog_ids.call_id,
             local_uri="sip:HA@127.0.0.1:5060",
             remote_uri="sip:ESP@127.0.0.2:5060",
-            send_format=negotiated,
-            recv_format=negotiated,
+            send_format=negotiated.send,
+            recv_format=negotiated.recv,
+            recv_formats=negotiated.recv_formats,
+            send_formats=negotiated.send_formats,
+            **sip_client.remote_audio_rtcp_fields(offer),
             remote_target_uri="sip:ESP@127.0.0.2:5060",
         )
 
@@ -3494,13 +3603,6 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 headers.append(("Content-Type", "application/sdp"))
             return sip.build_request(method, "sip:HA@127.0.0.1:5060", headers, body)
 
-        offer = sdp.build_offer_directional(
-            "127.0.0.2",
-            "127.0.0.2",
-            42000,
-            [pcm],
-            [pcm],
-        ).encode()
         with (
             patch.object(sip_client, "SIP_T1", 0.002),
             patch.object(sip_client, "SIP_T2", 0.004),
@@ -3547,7 +3649,11 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 return
 
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        negotiated = sdp.audio_format_to_rtp(pcm, 96)
+        offer = media_inputs.build_offer_directional(
+            "127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm]).encode()
+        negotiated = media_inputs.negotiate_directional(offer, [pcm], [pcm],
+            local_capabilities=sip_client.HA_AUDIO_CAPABILITIES)
+        assert negotiated is not None
         client = sip_client.SipCallClient(
             local_ip="127.0.0.1",
             local_name="HA",
@@ -3568,17 +3674,13 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             call_id=client.dialog_ids.call_id,
             local_uri="sip:HA@127.0.0.1:5060",
             remote_uri="sip:ESP@127.0.0.2:5060",
-            send_format=negotiated,
-            recv_format=negotiated,
+            send_format=negotiated.send,
+            recv_format=negotiated.recv,
+            recv_formats=negotiated.recv_formats,
+            send_formats=negotiated.send_formats,
+            **sip_client.remote_audio_rtcp_fields(offer),
             remote_target_uri="sip:ESP@127.0.0.2:5060",
         )
-        offer = sdp.build_offer_directional(
-            "127.0.0.2",
-            "127.0.0.2",
-            42000,
-            [pcm],
-            [pcm],
-        ).encode()
         reinvite = sip.build_request(
             "INVITE",
             "sip:HA@127.0.0.1:5060",
@@ -3919,7 +4021,18 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 ("127.0.0.2", 5060),
             )
 
-        client._read_response = read_response  # type: ignore[method-assign]
+        active_reads = maximum_reads = 0
+
+        async def observed_read_response(timeout):
+            nonlocal active_reads, maximum_reads
+            active_reads += 1
+            maximum_reads = max(maximum_reads, active_reads)
+            try:
+                return await read_response(timeout)
+            finally:
+                active_reads -= 1
+
+        client._read_response = observed_read_response  # type: ignore[method-assign]
 
         self.assertEqual(
             await client.invite(
@@ -3945,7 +4058,8 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             "cancelled",
         )
         await release
-        self.assertEqual(read_count, 2)
+        self.assertGreaterEqual(read_count, 2)
+        self.assertEqual(maximum_reads, 1)
         self.assertEqual(
             [sip.parse_message(raw).method for raw, _addr in transport.sent],
             ["INVITE", "CANCEL", "ACK"],
@@ -4013,7 +4127,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([sip.parse_message(raw).method for raw, _addr in transport.sent], ["CANCEL", "ACK", "BYE"])
 
     async def test_trunk_old_tcp_reader_cannot_clear_replacement(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tcp",
             server="127.0.0.1",
@@ -4070,7 +4184,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
     async def test_trunk_transport_loss_preserves_confirmed_dialog_for_new_flow(self) -> None:
         """A confirmed trunk dialog must outlive the TCP flow that carried it."""
 
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="tcp",
             server="pbx.example",
@@ -4098,6 +4212,8 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 41000,
                 invite.send_format,
                 invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
                 remote_sdp=invite.remote_sdp,
                 video_port=41002,
                 video_format=invite.answer_video_format,
@@ -4181,7 +4297,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 ("Contact", f"<sip:caller@{source_ip}:5060;transport=tcp>"),
                 ("Content-Type", "application/sdp"),
             ]
-            body = sdp.build_offer_directional(
+            body = media_inputs.build_offer_directional(
                 source_ip,
                 source_ip,
                 remote_rtp_port,
@@ -4474,6 +4590,8 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 41000,
                 invite.send_format,
                 invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
                 remote_sdp=invite.remote_sdp,
             )
 
@@ -4531,7 +4649,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 body,
             )
 
-        initial_offer = sdp.build_offer_directional(
+        initial_offer = media_inputs.build_offer_directional(
             "127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm]
         ).encode()
         await endpoint._handle_datagram(
@@ -4594,7 +4712,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         accepted: list[tuple[str, int]] = []
         routed: list[sip_listener.SipInitialInvite] = []
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        local_offer = sdp.build_offer_directional(
+        local_offer = media_inputs.build_offer_directional(
             "127.0.0.1", "127.0.0.1", 41000, [pcm], [pcm]
         )
 
@@ -4611,6 +4729,14 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             routed.append(initial)
             return sip_listener.UasDelayedOfferPlan(local_offer, accept_answer)
 
+        def send(raw, address):
+            sent.append(raw)
+            message = sip.parse_message(raw)
+            if message.method == "BYE":
+                response = sip.build_uas_response(message, 200, "OK")
+                asyncio.get_running_loop().call_soon(endpoint.submit_datagram, response, address)
+            return True
+
         endpoint = sip_listener.SipUdpEndpoint(
             local_ip="127.0.0.1",
             local_sip_port=5060,
@@ -4618,7 +4744,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             supported_formats=[pcm],
             on_invite=on_invite,
             on_offerless_invite=on_offerless,
-            send_override=lambda raw, _addr: not sent.append(raw),
+            send_override=send,
         )
         call_id = "initial-delayed-offer"
         remote_tag = "remote"
@@ -4729,7 +4855,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         rollbacks: list[str] = []
         terminated: list[tuple[str, str]] = []
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        local_offer = sdp.build_offer_directional(
+        local_offer = media_inputs.build_offer_directional(
             "127.0.0.1", "127.0.0.1", 41000, [pcm], [pcm]
         )
 
@@ -4792,7 +4918,9 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             "z9hG4bKack",
             to_tag=sip.extract_tag(final.header("To")),
         )
-        with patch.object(sip_listener, "_INVITE_2XX_TIMEOUT", 0.02):
+        from custom_components.voip_stack.drivers.sip import sip_server_dialogs
+
+        with patch.object(sip_server_dialogs, "_INVITE_2XX_TIMEOUT", 0.02):
             await endpoint._handle_datagram(ack, ("127.0.0.2", 5060))
             await endpoint._handle_datagram(ack, ("127.0.0.2", 5060))
             await endpoint.wait_closed()
@@ -4873,7 +5001,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*tuple(endpoint._request_tasks))
 
     async def test_trunk_reserves_control_capacity_under_invite_load(self) -> None:
-        config = sip_trunk.SipTrunkConfig(
+        config = sip_trunk.SipTrunkConfig(options_interval=30,
             enabled=True,
             transport="udp",
             server="127.0.0.1",
@@ -5110,6 +5238,9 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
                 self.sent.append((data, addr))
 
+            def close(self) -> None:
+                return None
+
         client = sip_client.SipCallClient(
             local_ip="192.168.1.10",
             local_name="17770000000",
@@ -5122,6 +5253,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
+        self.enterContext(recorded_tcp_connections(transport.sent))
         response_count = 0
 
         async def read_response(_timeout: float):
@@ -5209,6 +5341,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
+        self.enterContext(recorded_tcp_connections(transport.sent))
         response_count = 0
 
         async def read_response(_timeout: float):
@@ -5301,7 +5434,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
-        remote_offer = sdp.build_offer_directional(
+        remote_offer = media_inputs.build_offer_directional(
             "192.0.2.10",
             "192.0.2.10",
             42000,
@@ -5676,8 +5809,10 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertTrue(invites[0].header("Contact").startswith("<sip:17770000000@192.168.1.10:5060"))
-        self.assertEqual(invites[0].header("X-Voip-Stack-Caller-Name"), "17770000000")
-        self.assertEqual(invites[2].header("X-Voip-Stack-Caller-Name"), "17770000000")
+        self.assertEqual(sip.name_addr_display_name(invites[0].header("From")), "17770000000")
+        self.assertEqual(sip.name_addr_display_name(invites[2].header("From")), "17770000000")
+        self.assertFalse(any(key.lower().startswith("x-voip-stack-")
+                             for request in invites for key, _value in request.headers))
         self.assertEqual(invites[0].body, invites[2].body)
         video_payload = sdp.DEFAULT_H264_FORMAT.payload_type
         self.assertIn(
@@ -5712,25 +5847,71 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_trunk_invite_separates_identity_contact_and_proxy_route(self) -> None:
+        resolutions = []
+        transports = []
+        provider_wire = []
+        provider_invites = []
+        provider_responses = []
+
         class Resolver:
             async def resolve(self, uri, *, transport=""):
                 self_outer.assertEqual(uri.host, "fs1.voip.example")
-                self_outer.assertEqual(transport, "UDP")
+                self_outer.assertIn(transport, {"UDP", "TCP"})
+                resolutions.append(transport)
                 return (
                     sip_resolution.SipServerTarget(
                         "fs1.voip.example",
                         5060,
-                        "UDP",
+                        transport,
                         ("192.0.2.10",),
                     ),
                 )
 
         class FakeTransport:
             def __init__(self) -> None:
-                self.sent: list[tuple[bytes, tuple[str, int]]] = []
+                self.sent = provider_wire
+                self.closed = False
+                self.protocol = sip_client.SipDatagramQueueProtocol(client.queue)
+                self.protocol.connection_made(self)
+                transports.append(self)
+
+            def close(self) -> None:
+                self.closed = True
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+                self_outer.assertFalse(self.closed)
                 self.sent.append((data, addr))
+                request = sip.parse_message(data)
+                if request.method == "INVITE":
+                    provider_invites.append(request)
+                    if request.header("Authorization"):
+                        self.respond(request, 180, "Ringing")
+                    else:
+                        self.respond(request, 401, "Unauthorized")
+                elif request.method == "CANCEL":
+                    # CANCEL and the pending INVITE have separate responses.
+                    # Keep the production UDP ingress and response reader as
+                    # the sole owner of both client transactions.
+                    self.respond(request, 200, "OK")
+                    self.respond(provider_invites[-1], 487, "Request Terminated")
+
+            def respond(self, request, status, reason):
+                headers = [
+                    ("Via", request.header("Via")),
+                    ("From", request.header("From")),
+                    ("To", request.header("To") + ";tag=provider"),
+                    ("Call-ID", request.header("Call-ID")),
+                    ("CSeq", request.header("CSeq")),
+                ]
+                if status == 401:
+                    headers.append((
+                        "WWW-Authenticate",
+                        'Digest realm="voip.example", nonce="nonce", '
+                        'algorithm=SHA-256, qop="auth"',
+                    ))
+                raw = sip.build_response(status, reason, headers)
+                provider_responses.append(sip.parse_message(raw))
+                self.protocol.datagram_received(raw, ("192.0.2.10", 5060))
 
         self_outer = self
         client = sip_client.SipCallClient(
@@ -5749,34 +5930,20 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         client.include_route_metadata = False  # External trunk uses standard identities.
         transport = FakeTransport()
         client.transport = transport  # type: ignore[assignment]
-        responses = 0
-
-        async def read_response(_timeout: float):
-            nonlocal responses
-            responses += 1
-            invite = sip.parse_message(transport.sent[-1][0])
-            status, reason = (401, "Unauthorized") if responses == 1 else (180, "Ringing")
-            headers = [
-                ("Via", invite.header("Via")),
-                ("From", invite.header("From")),
-                ("To", '<sip:0800000000@voip.example>;tag=provider'),
-                ("Call-ID", invite.header("Call-ID")),
-                ("CSeq", invite.header("CSeq")),
-            ]
-            if status == 401:
-                headers.append(
-                    (
-                        "WWW-Authenticate",
-                        'Digest realm="voip.example", nonce="nonce", '
-                        'algorithm=SHA-256, qop="auth"',
-                    )
-                )
-            return sip.parse_message(sip.build_response(status, reason, headers)), (
-                "192.0.2.10",
-                5060,
-            )
-
-        client._read_response = read_response  # type: ignore[method-assign]
+        client.protocol = transport.protocol
+        # This provider fixture supports UDP. Model a real TCP refusal when
+        # request growth crosses RFC 3261's threshold, then acquire a fresh
+        # datagram transport. Large successful TCP calls have wire coverage in
+        # test_sip_large_trunk_requests, including authentication and cleanup.
+        async def select(host, port):
+            if client.signaling_transport == "TCP":
+                import errno
+                raise ConnectionRefusedError(errno.ECONNREFUSED, "UDP-only provider fixture")
+            if client.transport is None:
+                client.transport = FakeTransport()
+                client.protocol = client.transport.protocol
+            client._resolved_signaling_target = (host, port)
+        client._select_initial_signaling_target = select
         result = await client.invite(
             target="0800000000",
             remote_host="voip.example",
@@ -5804,6 +5971,34 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             'uri="sip:0800000000@voip.example:5060;transport=udp"',
             authorization,
         )
+        self.assertEqual(resolutions, ["UDP", "TCP"])
+        self.assertEqual(len(transports), 2)
+        self.assertTrue(transports[0].closed)
+        self.assertFalse(transports[1].closed)
+        await client.close()
+        messages = [sip.parse_message(raw) for raw, _addr in provider_wire]
+        self.assertEqual([message.method for message in messages], ["INVITE", "ACK", "INVITE", "CANCEL", "ACK"])
+        cancel, final_ack = messages[-2:]
+        for message in (cancel, final_ack):
+            self.assertEqual(message.uri, authenticated.uri)
+            for header in ("Call-ID", "Via", "From", "Route"):
+                self.assertEqual(message.header(header), authenticated.header(header))
+            self.assertEqual(sip.parse_cseq(message.header("CSeq")).number,
+                             sip.parse_cseq(authenticated.header("CSeq")).number)
+        self.assertEqual([address for _raw, address in provider_wire[-2:]], [("192.0.2.10", 5060)] * 2)
+        self.assertEqual([(message.status_code, sip.parse_cseq(message.header("CSeq")).method)
+                          for message in provider_responses],
+                         [(401, "INVITE"), (180, "INVITE"), (200, "CANCEL"), (487, "INVITE")])
+        self.assertEqual(final_ack.header("To"), provider_responses[-1].header("To"))
+        self.assertTrue(all(item.closed for item in transports))
+        self.assertTrue(client._closed)
+        self.assertIsNone(client.transport)
+        self.assertIsNone(client.dialog)
+        self.assertFalse(client._invite_transaction_active)
+        self.assertTrue(client._invite_task.done())
+        self.assertEqual(client._invite_task.result(), "cancelled")
+        self.assertTrue(client._close_task.done())
+        self.assertTrue(client.queue.empty())
 
     async def test_pending_cancel_waits_for_provisional_then_terminates_invite(self) -> None:
         class FakeTransport:
@@ -5957,6 +6152,93 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sent)
 
 
+    async def _confirmed_inbound_bye_fixture(self):
+        sent = []
+        pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
+        async def answer(invite):
+            body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", 41000,
+                invite.send_format, invite.recv_format, remote_sdp=invite.remote_sdp,
+                recv_formats=invite.recv_formats, send_formats=invite.send_formats,
+                dtmf_direction=invite.dtmf_direction)
+            return sip_listener.SipInviteResult(200, "OK", answer_sdp=body)
+        endpoint = sip_listener.SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=5060,
+            local_rtp_port=41000, supported_formats=[pcm], on_invite=answer,
+            send_override=lambda raw, _addr: not sent.append(sip.parse_message(raw)))
+        call_id = "crossed-bye"
+        local_tag = ""
+        def request(method, sequence, body=b"", *, remote_tag="peer", target_tag=None):
+            tag = local_tag if target_tag is None else target_tag
+            headers = [("Via", f"SIP/2.0/UDP 127.0.0.2:5060;branch=z9hG4bK{method}{remote_tag}"),
+                ("From", f"<sip:peer@127.0.0.2>;tag={remote_tag}"),
+                ("To", "<sip:HA@127.0.0.1>" + (";tag=" + tag if tag else "")),
+                ("Contact", "<sip:peer@127.0.0.2:5060>"), ("Call-ID", call_id),
+                ("CSeq", f"{sequence} {method}")]
+            if body:
+                headers.append(("Content-Type", "application/sdp"))
+            return sip.build_request(method, "sip:HA@127.0.0.1:5060", headers, body)
+        offer = media_inputs.build_offer_directional("127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm])
+        await endpoint._handle_datagram(request("INVITE", 1, offer.encode()), ("127.0.0.2", 5060))
+        final = next(message for message in sent if message.status_code == 200)
+        local_tag = sip.extract_tag(final.header("To"))
+        await endpoint._handle_datagram(request("ACK", 1), ("127.0.0.2", 5060))
+        return endpoint, request, sent
+
+    async def test_crossed_bye_completes_existing_terminal_owner(self):
+        endpoint, request, sent = await self._confirmed_inbound_bye_fixture()
+        operation = asyncio.create_task(endpoint.async_send_bye("crossed-bye"))
+        try:
+            async with asyncio.timeout(1):
+                while not any(message.method == "BYE" for message in sent):
+                    await asyncio.sleep(0)
+            await endpoint._handle_datagram(request("BYE", 2), ("127.0.0.2", 5060))
+            self.assertTrue(await operation)
+            self.assertNotIn("crossed-bye", endpoint.active_dialogs)
+            self.assertEqual(sent[-1].status_code, 200)
+        finally:
+            await asyncio.gather(operation, return_exceptions=True)
+            await endpoint.wait_closed()
+
+    async def test_external_bye_wait_cancellation_still_propagates(self):
+        endpoint, _request, sent = await self._confirmed_inbound_bye_fixture()
+        operation = asyncio.create_task(endpoint.async_send_bye("crossed-bye"))
+        try:
+            async with asyncio.timeout(1):
+                while not any(message.method == "BYE" for message in sent):
+                    await asyncio.sleep(0)
+            operation.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await operation
+            dialog = endpoint.active_dialogs["crossed-bye"]
+            self.assertFalse(dialog.termination_task.cancelled())
+            bye = next(message for message in sent if message.method == "BYE")
+            headers = [(key, bye.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
+            await endpoint._handle_datagram(sip.build_response(200, "OK", headers), ("127.0.0.2", 5060))
+        finally:
+            await endpoint.wait_closed()
+
+
+    async def test_old_bye_tags_cannot_end_next_dialog_with_reused_call_id(self):
+        previous, old_request, _sent = await self._confirmed_inbound_bye_fixture()
+        delayed_bye = old_request("BYE", 2)
+        await previous._handle_datagram(delayed_bye, ("127.0.0.2", 5060))
+        await previous.wait_closed()
+        endpoint, current_request, sent = await self._confirmed_inbound_bye_fixture()
+        notifications = []
+        async def terminated(call_id, reason):
+            notifications.append((call_id, reason))
+        endpoint.on_terminated = terminated
+        current = endpoint.active_dialogs["crossed-bye"]
+        try:
+            await endpoint._handle_datagram(delayed_bye, ("127.0.0.2", 5060))
+            self.assertEqual(sent[-1].status_code, 481)
+            self.assertIs(endpoint.active_dialogs["crossed-bye"], current)
+            self.assertEqual(notifications, [])
+            await endpoint._handle_datagram(current_request("BYE", 2), ("127.0.0.2", 5060))
+            self.assertEqual(notifications, [("crossed-bye", "remote_hangup")])
+        finally:
+            await endpoint.wait_closed()
+
+
 class ReferSubscriptionTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def notification(status, *, event="refer", content_type="message/sipfrag"):
@@ -6039,3 +6321,37 @@ class ReferSubscriptionTest(unittest.IsolatedAsyncioTestCase):
         subscription.bind(11, first=False)
         self.assertEqual(subscription.notify(self.notification(200, event="refer;id=10"))[0], 481)
         self.assertEqual(subscription.notify(self.notification(200, event="refer;id=11"))[0], 200)
+
+
+class DtmfIngressContractTest(unittest.IsolatedAsyncioTestCase):
+    async def test_dtmf_leg_emits_one_digit_per_event(self) -> None:
+        digits: list[str] = []
+        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
+        relay = make_memory_relay(
+            sip_rtp_bridge.RtpPeer("127.0.0.1", 5000, 96, fmt, dtmf_payload_type=101),
+            sip_rtp_bridge.RtpPeer("127.0.0.3", 6000, 96, fmt, dtmf_payload_type=101))
+        relay.on_dtmf = lambda side, digit, _transport: digits.append(digit) if side == "left" else None
+        proto = relay.left_media
+
+        def packet(*, sequence: int, timestamp: int, ended: bool, ssrc: bytes = b"ssrc") -> bytes:
+            header = bytearray(12)
+            header[0] = 0x80
+            header[1] = 101
+            header[2:4] = int(sequence).to_bytes(2, "big")
+            header[4:8] = int(timestamp).to_bytes(4, "big")
+            header[8:12] = ssrc
+            payload = bytes([5, 0x80 if ended else 0x00, 0x00, 0xA0])
+            return bytes(header) + payload
+
+        try:
+            proto.receive_rtp(packet(sequence=0, timestamp=999, ended=False), ("127.0.0.2", 5000))
+            proto.receive_rtp(packet(sequence=1, timestamp=1234, ended=False), ("127.0.0.1", 5000))
+            proto.receive_rtp(packet(sequence=2, timestamp=1234, ended=True), ("127.0.0.1", 5000))
+            proto.receive_rtp(packet(sequence=3, timestamp=1234, ended=True), ("127.0.0.1", 5000))
+            proto.receive_rtp(
+                packet(sequence=4, timestamp=5678, ended=False, ssrc=b"evil"),
+                ("127.0.0.1", 5000),
+            )
+            self.assertEqual(digits, ["5"])
+        finally:
+            await close_relay(relay)

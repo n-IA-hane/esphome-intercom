@@ -15,13 +15,16 @@ from tests.support.service_schemas import load_service_schemas
 
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = ROOT / "custom_components" / "voip_stack"
 CONFIG_FLOW = ROOT / "custom_components" / "voip_stack" / "config_flow.py"
-CONST = ROOT / "custom_components" / "voip_stack" / "const.py"
-SERVICES = ROOT / "custom_components" / "voip_stack" / "services.py"
+TRUNK_FORM = CONFIG_FLOW.parent / "ha/configuration/trunk_form.py"
+PHONE_FORM = CONFIG_FLOW.parent / "ha/configuration/phone_flow.py"
+CONST = ROOT / "custom_components" / "voip_stack" / "ha/configuration/const.py"
+SERVICES = ROOT / "custom_components" / "voip_stack" / "ha/services/services.py"
 SERVICES_YAML = ROOT / "custom_components" / "voip_stack" / "services.yaml"
 STRINGS = ROOT / "custom_components" / "voip_stack" / "strings.json"
 TRANSLATIONS = ROOT / "custom_components" / "voip_stack" / "translations"
-CONFIG = ROOT / "custom_components" / "voip_stack" / "config.py"
+CONFIG = ROOT / "custom_components" / "voip_stack" / "ha/configuration/config.py"
 INIT = ROOT / "custom_components" / "voip_stack" / "__init__.py"
 
 
@@ -79,30 +82,72 @@ def test_translation_placeholders_match_source_strings(language: str) -> None:
     } == {path: _format_fields(value) for path, value in source.items()}
 
 
+@pytest.mark.parametrize("path", [STRINGS, *sorted(TRANSLATIONS.glob("*.json"))])
+def test_registered_service_ui_text_has_native_translations(path: Path) -> None:
+    """Cover each action and its flattened fields, including collapsed sections."""
+    descriptions = yaml.safe_load(SERVICES_YAML.read_text())
+    translated = json.loads(path.read_text())["services"]
+
+    assert set(translated) == set(descriptions)
+    for name, description in descriptions.items():
+        service = translated[name]
+        assert service["name"].strip(), name
+        assert service["description"].strip(), name
+        fields = {}
+        sections = set()
+        for key, value in (description.get("fields") or {}).items():
+            if "fields" in value:
+                sections.add(key)
+                assert service["sections"][key]["name"].strip(), f"{name}.{key}"
+                fields.update(value["fields"])
+            else:
+                fields[key] = value
+        assert set(service.get("fields", {})) == set(fields), name
+        assert set(service.get("sections", {})) == sections, name
+        for key, value in fields.items():
+            field = service["fields"][key]
+            assert field["name"].strip(), f"{name}.{key}"
+            if value.get("description"):
+                assert field["description"].strip(), f"{name}.{key}"
+
+
+@pytest.mark.parametrize("choice", [False, True])
+def test_legacy_account_camera_field_is_yaml_compatible_and_hidden_from_editor(choice):
+    schemas = load_service_schemas()
+    payload = {"device_id": "device-desk", "send_video": choice,
+               "call_id": "active-call", "media_client_id": "owning-card"}
+    assert schemas["set_account_settings"](payload) == payload
+    descriptions = yaml.safe_load(SERVICES_YAML.read_text())
+    assert "send_video" not in descriptions["set_account_settings"]["fields"]
+    assert "send_video" in descriptions["set_send_video"]["fields"]
+
+
 def _load_disabled_trunk_data():
     """Load the pure config helper without importing Home Assistant."""
 
-    from .voip_phase1_support import PKG_NAME
+    from .voip_phase1_support import PKG_NAME, _load_intercom_module
 
-    config_tree = ast.parse(CONFIG_FLOW.read_text())
-    helper = next(
-        node
-        for node in config_tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_disabled_trunk_data"
-    )
-    const_namespace: dict[str, object] = {"__file__": str(CONST)}
-    exec(compile(CONST.read_text(), str(CONST), "exec"), const_namespace)
+    config_tree = ast.parse(TRUNK_FORM.read_text())
+    helpers = [node for node in config_tree.body if isinstance(node, ast.FunctionDef)
+               and node.name in {"_trunk_codec_values", "_disabled_trunk_data"}]
+    assert len(helpers) == 2
+    const_namespace = vars(_load_intercom_module("ha.configuration.const"))
     namespace = {
         "__name__": f"{PKG_NAME}.config_flow",
-        "__package__": PKG_NAME,
+        "__package__": f"{PKG_NAME}.ha.configuration",
         "Mapping": dict,
         "Any": object,
+        "AUDIO_CODECS": _load_intercom_module("core.codec_policy").AUDIO_CODECS,
+        "normalize_codecs": _load_intercom_module("core.codec_policy").normalize_codecs,
+        "DEFAULT_AUDIO_CODECS": _load_intercom_module("core.codec_policy").DEFAULT_AUDIO_CODECS,
+        "VIDEO_CODECS": _load_intercom_module("core.codec_policy").VIDEO_CODECS,
+        "normalized_invite_size_config": _load_intercom_module("core.sip_invite_size").normalized_invite_size_config,
         **const_namespace,
     }
     exec(
         compile(
-            ast.fix_missing_locations(ast.Module(body=[helper], type_ignores=[])),
-            str(CONFIG_FLOW),
+            ast.fix_missing_locations(ast.Module(body=helpers, type_ignores=[])),
+            str(TRUNK_FORM),
             "exec",
         ),
         namespace,
@@ -129,13 +174,14 @@ def test_disabled_trunk_uses_safe_defaults_for_empty_legacy_values(
     assert result[constants["CONF_TRUNK_TRANSPORT"]] == "udp"
     assert result[constants["CONF_TRUNK_PORT"]] == constants["VOIP_STACK_SIP_PORT"]
     assert result[constants["CONF_TRUNK_EXPIRES"]] == 300
-    assert result[constants["CONF_TRUNK_DTMF_TIMEOUT_MS"]] == 3000
+    assert constants["CONF_TRUNK_DTMF_TIMEOUT_MS"] not in result
+    assert constants["CONF_TRUNK_DTMF_ENABLED"] not in result
     assert result["sip_accounts"] == []
     assert result[constants["CONF_PHONEBOOK_CONTACTS"]] == []
 
 
 def test_trunk_password_config_field_is_masked() -> None:
-    source = CONFIG_FLOW.read_text()
+    source = TRUNK_FORM.read_text()
     trunk_step = source[source.index("async def async_step_trunk") :]
 
     assert "TextSelectorConfig" in source
@@ -170,13 +216,13 @@ def _service_description_field(document: dict, service: str, field: str) -> dict
 @pytest.mark.parametrize(
     ("service", "expected_integrations"),
     [
-        ("answer", {"voip_stack", "esphome"}),
-        ("decline", {"voip_stack", "esphome"}),
-        ("call", {"voip_stack", "esphome"}),
-        ("hangup", {"voip_stack", "esphome"}),
+        ("answer", {"voip_stack"}),
+        ("decline", {"voip_stack"}),
+        ("call", {"voip_stack"}),
+        ("hangup", {"voip_stack"}),
         ("forward", {"voip_stack"}),
         ("set_dnd", {"voip_stack"}),
-        ("set_ha_softphone_settings", {"voip_stack"}),
+        ("set_account_settings", {"voip_stack"}),
     ],
 )
 def test_phone_service_pickers_expose_only_compatible_integrations(
@@ -189,6 +235,7 @@ def test_phone_service_pickers_expose_only_compatible_integrations(
     assert "device" in selector
     filters = (selector.get("device") or {}).get("filter") or []
     assert {item["integration"] for item in filters} == expected_integrations
+    assert {item["model"] for item in filters} == {"SIP account"}
     fields = document[service]["fields"]
     assert "endpoint_id" not in fields
     assert "entity_id" not in fields
@@ -199,26 +246,60 @@ def test_phone_service_pickers_expose_only_compatible_integrations(
 
 def test_purge_picker_is_limited_to_esphome_devices() -> None:
     document = yaml.safe_load(SERVICES_YAML.read_text())
-    selector = document["purge_devices"]["fields"]["device_id"]["selector"]
-
-    assert selector["device"]["filter"] == [{"integration": "esphome"}]
+    assert 'purge_devices' not in document
 
 
 def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> None:
     document = yaml.safe_load(SERVICES_YAML.read_text())
 
     expected_primary = {
-        "call": {"device_id", "destination", "send_video", "source_automation", "answer_timeout", "trunk_id"},
-        "answer": {"device_id", "send_video"},
-        "decline": {"device_id"},
-        "hangup": {"device_id"},
-        "forward": {"device_id", "destination", "on_failure", "trunk_id"},
+        "call": {"device_id", "destination", "send_video", "receive_video", "source_automation", "answer_timeout", "trunk_id"},
+        "answer": {"send_video"},
+        "decline": set(),
+        "hangup": set(),
+        "forward": {"destination", "use_collected_digits", "allow_external_numbers", "on_failure", "trunk_id"},
         "select_inbound_destination": {"destination"},
+    }
+    expected_sections = {
+        "call": {"options": {"ha_bridge"}},
+        "answer": {"options": {"accept_video"}, "specific_call": {"device_id", "call_id"}},
+        "decline": {"options": {"status", "reason", "decline_reason"},
+                    "specific_call": {"device_id", "line_id", "call_id", "media_client_id"}},
+        "hangup": {"specific_call": {"device_id", "line_id", "call_id"}},
+        "forward": {"options": {"ringing_timeout"},
+                    "specific_call": {"device_id", "call_id", "expected_state", "expected_sequence"}},
+        "select_inbound_destination": {"options": {"ringing_timeout", "trunk_id"},
+                    "specific_call": {"call_id", "expected_state", "expected_sequence"}},
     }
     for service, primary in expected_primary.items():
         fields = document[service]["fields"]
-        assert set(fields) == {*primary, "advanced"}
-        assert fields["advanced"]["collapsed"] is True
+        sections = expected_sections[service]
+        assert set(fields) == primary | sections.keys()
+        for section, nested in sections.items():
+            assert fields[section]["collapsed"] is True
+            assert set(fields[section]["fields"]) == nested
+        visible = primary | {key for nested in sections.values() for key in nested}
+        assert not {"expected_generation", "call_generation", "dial_id", "attempt_id"} & visible
+        if "specific_call" in sections:
+            assert list(fields)[-1] == "specific_call"
+
+    # Native sections organize the editor only. Existing flat YAML still
+    # carries its captured call identity and generation guards to the backend.
+    schemas = load_service_schemas()
+    guarded = {"call_id": "existing-call", "expected_generation": 7, "dial_id": 3}
+    compiled = yaml.safe_load(yaml.safe_dump({"action": "voip_stack.answer", "data": guarded}))
+    validated = schemas["answer"](compiled["data"])
+    assert all(validated[key] == value for key, value in guarded.items())
+    for service in ("call", "answer", "decline", "hangup", "forward", "select_inbound_destination"):
+        payload = {"destination": "Kitchen"} if service in {"call", "forward", "select_inbound_destination"} else {}
+        if service == "select_inbound_destination":
+            payload["call_id"] = "existing-call"
+        with pytest.raises(vol.Invalid):
+            schemas[service]({**payload, "specific_call": {"call_id": "existing-call"}})
+
+    external = document["forward"]["fields"]["allow_external_numbers"]
+    assert external["default"] is False
+    assert external["selector"] == {"boolean": {}}
 
 
 def test_home_assistant_call_actions_have_one_destination_vocabulary() -> None:
@@ -249,7 +330,7 @@ def test_phone_actions_have_one_device_selector() -> None:
         "hangup",
         "forward",
         "set_dnd",
-        "set_ha_softphone_settings",
+        "set_account_settings",
     ):
         required = (
             {"destination": "Kitchen"}
@@ -278,12 +359,16 @@ def test_debug_and_media_capture_options_disclose_separate_behaviors(path: Path)
     capture_title = user_step["data"]["media_capture"].lower()
     capture_description = user_step["data_description"]["media_capture"].lower()
 
-    assert "debug" in debug_title
-    assert "without recording" in debug_description or "senza registrare" in debug_description
+    assert "diagnostic" in debug_title and "sip" in debug_title and "media" in debug_title
+    assert "debug" in debug_description
+    assert "does not record" in debug_description or "non registra" in debug_description
     assert "audio" in capture_title
+    assert "priv" in capture_title
     assert "15" in capture_description
     assert "8" in capture_description
-    assert "~/.cache/voip_stack_debug" in capture_description
+    assert "voip_stack" in capture_description and "debug" in capture_description
+    assert "media" in capture_description
+    assert "~/.cache" not in capture_description
     assert "0700" in capture_description
     assert "24" in capture_description
     assert "64 mib" in capture_description
@@ -378,15 +463,16 @@ def test_advanced_assist_context_is_opt_in_and_persisted_by_config_flow() -> Non
 
 def test_phone_and_assist_flows_share_one_complete_route_namespace() -> None:
     flow_source = CONFIG_FLOW.read_text()
-    shared_source = CONFIG_FLOW.with_name("config_validation.py").read_text()
+    shared_source = (COMPONENT / "ha/configuration/config_validation.py").read_text()
     mappings = shared_source[shared_source.index("def entry_route_mappings(") :]
     assert "entry_route_mappings as _entry_route_mappings" in flow_source
     assist_node = next(node for node in ast.walk(ast.parse(flow_source))
                        if isinstance(node, ast.AsyncFunctionDef) and node.name == "async_step_assist")
     assist = ast.get_source_segment(flow_source, assist_node)
-    phone_aliases = flow_source[
-        flow_source.index("    def _validate_aliases(") :
-        flow_source.index("    def _normalized_common(")
+    phone_source = PHONE_FORM.read_text()
+    phone_aliases = phone_source[
+        phone_source.index("    def _validate_aliases(") :
+        phone_source.index("    def _normalized_common(")
     ]
 
     assert "include_assist: bool = True" in mappings

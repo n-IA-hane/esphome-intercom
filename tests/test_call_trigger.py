@@ -2,21 +2,24 @@
 
 import asyncio
 from datetime import timedelta
+import logging
+from unittest.mock import Mock
 
 import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.trigger import TriggerConfig
 
-from custom_components.voip_stack import automation_context, trigger
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.ha.automation import automation_context
+from custom_components.voip_stack import trigger
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.fixture
 def registry(monkeypatch):
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry = CallRegistry(allow_dark_sessions=True)
     registry.activate()
     monkeypatch.setattr(automation_context, "call_registry", lambda _: registry)
     monkeypatch.setattr(trigger, "call_registry", lambda _: registry)
@@ -43,7 +46,7 @@ async def test_native_runner_binds_each_call_across_await(hass, registry, action
         return object()
 
     def runner(payload, description, context):
-        assert payload["call"]["callee"] == "Prova"
+        assert payload["call"]["callee"] == "Sample contact"
         task = asyncio.create_task(action())
         tasks.append(task)
         if len(tasks) == 2:
@@ -52,7 +55,7 @@ async def test_native_runner_binds_each_call_across_await(hass, registry, action
 
     subject = trigger.VoipCallTrigger(
         hass,
-        TriggerConfig("voip_stack.call_received", options={"destination": "Prova"}),
+        TriggerConfig("voip_stack.call_received", options={"destination": "Sample contact"}),
     )
     detach = await subject.async_attach_runner(runner)
     try:
@@ -63,7 +66,7 @@ async def test_native_runner_binds_each_call_across_await(hass, registry, action
                     "event_type": "automation_requested",
                     "call_id": session.call_id,
                     "generation": session.generation,
-                    "callee": "Prova",
+                    "callee": "Sample contact",
                 },
             )
         async with asyncio.timeout(2):
@@ -95,15 +98,40 @@ async def test_delayed_action_does_not_select_replacement_call(hass, registry):
         automation_context.current_execution.reset(binding)
 
 
+async def test_received_trigger_ignores_outgoing_ringing_but_keeps_local_application_ingress(hass, registry):
+    session = registry.upsert("local-application", state="ringing", owner="automation")
+    seen = []
+
+    async def action(payload):
+        seen.append(payload["call"])
+        return object()
+
+    subject = trigger.VoipCallTrigger(hass, TriggerConfig("voip_stack.call_received"))
+    detach = await subject.async_attach_runner(lambda payload, *_args: hass.async_create_task(action(payload)))
+    try:
+        common = {"call_id": session.call_id, "generation": session.generation,
+            "sequence": session.event_context.sequence, "callee": "Announcements"}
+        hass.bus.async_fire(trigger.CALL_EVENT, {**common, "event_type": "ringing", "direction": "outgoing"})
+        await hass.async_block_till_done()
+        assert seen == []
+        hass.bus.async_fire(trigger.CALL_EVENT, {**common, "event_type": "automation_requested",
+            "direction": "incoming", "scope": "sip_bridge", "route_kind": "automation"})
+        await hass.async_block_till_done()
+        assert len(seen) == 1 and seen[0]["event_type"] == "automation_requested"
+        assert registry.get_session(session.call_id) is session and session.live
+    finally:
+        detach()
+
+
 def test_filters_use_snapshot_and_allow_optional_destination():
     snapshot = {
         "caller": "Alice",
-        "callee": "Prova",
+        "callee": "Sample contact",
         "called_extension": "666",
         "ingress": "extension",
     }
     assert trigger.matches_call(snapshot, {})
-    assert trigger.matches_call(snapshot, {"destination": "  prova "})
+    assert trigger.matches_call(snapshot, {"destination": "  sample contact "})
     assert trigger.matches_call(snapshot, {"destination": "666"})
     assert not trigger.matches_call(snapshot, {"caller": "Bob"})
     assert not trigger.matches_call(snapshot, {"ingress": "trunk"})
@@ -118,6 +146,35 @@ def test_legacy_explicit_action_is_unchanged_without_context(hass):
         context=Context(),
     )
     assert automation_context.bind_call_action(call) is call
+
+
+@pytest.mark.parametrize("guard", ["debug_disabled", "different_call", "inactive", "stale_generation", "missing_trace"])
+def test_action_actor_never_looks_up_an_unconfirmed_automation(hass, registry, monkeypatch, guard):
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import trace
+
+    session = registry.upsert("current", state="ringing", owner="automation")
+    execution = automation_context.CallExecution(session.token, {})
+    execution.active = guard != "inactive"
+    binding = automation_context.current_execution.set(execution)
+    logger = logging.getLogger("voip-action-actor-guard")
+    logger.setLevel(logging.INFO if guard == "debug_disabled" else logging.DEBUG)
+    lookup = Mock(side_effect=AssertionError("Unconfirmed execution must not query automation names"))
+    monkeypatch.setattr(er, "async_get", lookup)
+    trace_read = Mock(return_value=None if guard == "missing_trace" else ("automation.unrelated", "trace-run"))
+    monkeypatch.setattr(trace, "trace_id_get", trace_read)
+    if guard == "stale_generation":
+        monkeypatch.setattr(registry, "is_generation_current", lambda *_: False)
+    try:
+        assert automation_context.call_action_actor(
+            hass, "other" if guard == "different_call" else "current", logger=logger,
+        ) == "Home Assistant action"
+        lookup.assert_not_called()
+        if guard in {"debug_disabled", "different_call", "inactive"}:
+            trace_read.assert_not_called()
+    finally:
+        automation_context.current_execution.reset(binding)
+        logger.setLevel(logging.NOTSET)
 
 
 async def test_connection_projections_start_one_automation(hass, registry):

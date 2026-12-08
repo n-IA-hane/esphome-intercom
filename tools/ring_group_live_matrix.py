@@ -17,8 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+try:
+    from tools.qualification_paths import configured_path
+except ModuleNotFoundError:
+    from qualification_paths import configured_path
+
+
 HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
-WILDIX_CONFIG = Path(os.environ.get("WILDIX_CONFIG", "/home/codex/.baresip-wildix-426"))
+WILDIX_CONFIG = configured_path("WILDIX_CONFIG")
 CASA_URL = f"{HA_BASE}/lovelace/default_view"
 TEST_URL = f"{HA_BASE}/lovelace/test"
 EXPECT_VIDEO = os.environ.get("EXPECT_VIDEO", "") == "1"
@@ -26,7 +32,7 @@ DIRECT_VIDEO_ONLY = os.environ.get("DIRECT_VIDEO_ONLY", "") == "1"
 ESP_WINNER_ONLY = os.environ.get("ESP_WINNER_ONLY", "") == "1"
 SKIP_ESP_WINNER = os.environ.get("SKIP_ESP_WINNER", "") == "1"
 CALLER_CONFIG = (
-    Path("/home/codex/.baresip-wildix-426-video")
+    configured_path("WILDIX_VIDEO_CONFIG") or WILDIX_CONFIG
     if EXPECT_VIDEO and "WILDIX_CONFIG" not in os.environ
     else WILDIX_CONFIG
 )
@@ -52,7 +58,7 @@ def _load_runtime_dependencies() -> None:
         from playwright.sync_api import sync_playwright as playwright_factory
         from ha_playwright_auth import context_kwargs as browser_context_kwargs
         from inbound_routing_qualification import HomeAssistantApi as ApiClient
-        from ha_softphone_matrix import (
+        from browser_phone_matrix import (
             BareSip as BareSipClient,
             CLICK as click_script,
             HA_BASE as matrix_ha_base,
@@ -333,7 +339,7 @@ def main(*, output: Path | None = None) -> int:
                 phone_settings.append(settings)
                 service(
                     "voip_stack",
-                    "set_ha_softphone_settings",
+                    "set_account_settings",
                     {
                         "device_id": settings["device_id"],
                         "ring_group": RING_GROUP_NAME,
@@ -733,7 +739,7 @@ def main(*, output: Path | None = None) -> int:
             with suppress(Exception):
                 service(
                     "voip_stack",
-                    "set_ha_softphone_settings",
+                    "set_account_settings",
                     settings,
                 )
         _set_esp_dnd(original_esp_dnd)
@@ -761,7 +767,7 @@ if __name__ == "__main__":
     DIRECT_VIDEO_ONLY = bool(arguments.direct_video_only)
     ESP_WINNER_ONLY = bool(arguments.esp_winner_only)
     CALLER_CONFIG = (
-        Path("/home/codex/.baresip-wildix-426-video")
+        configured_path("WILDIX_VIDEO_CONFIG") or WILDIX_CONFIG
         if EXPECT_VIDEO and "WILDIX_CONFIG" not in os.environ
         else WILDIX_CONFIG
     )

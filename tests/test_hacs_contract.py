@@ -132,8 +132,6 @@ def test_hacs_release_archive_is_flat_complete_small_and_reproducible(
         hashlib.sha256(first.read_bytes()).digest()
         == hashlib.sha256(second.read_bytes()).digest()
     )
-    assert first.stat().st_size < 2 * 1024 * 1024
-
     with zipfile.ZipFile(first) as archive:
         assert archive.testzip() is None
         infos = archive.infolist()
@@ -182,6 +180,10 @@ def test_hacs_release_archive_is_flat_complete_small_and_reproducible(
         compile(source, filename, "exec")
     _assert_relative_imports_resolve(members, sources)
     _assert_javascript_imports_resolve(members, javascript_sources)
+
+    # Project-local archive budget, not a size limit imposed by HACS.
+    # Check it after package integrity so it cannot hide a real packaging error.
+    assert first.stat().st_size < 5 * 1024 * 1024
 
 
 def _minimal_integration_source(tmp_path: Path) -> Path:

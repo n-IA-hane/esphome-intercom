@@ -24,7 +24,7 @@ audio faults. Use the SIP capture for signaling that passes through HA.
 
 Report the exact route, for example **HA card > trunk Work > door station**,
 and whether the fault is signaling, received audio, transmitted audio or video.
-Start with [HA integration diagnostics](../README.md#before-opening-an-issue).
+Start with the [issue evidence checklist](TESTING_AND_DEBUG.md#before-opening-an-issue).
 Use the ESP steps below only when an ESP is involved; use SIP capture for calls
 that pass through HA. The [developer test guide](TESTING_AND_DEBUG.md) is for
 maintainers reproducing a fault, not a requirement for opening a useful issue.
@@ -72,10 +72,10 @@ entries are **ESPHome firmware actions**, not HA services to paste directly into
 HA's Actions editor. These dumps do not require verbose audio tracing.
 
 The dumps report component state, negotiated formats and existing counters.
-Older firmware must be
-rebuilt to add them; installing a HACS update does not change ESP firmware.
-The VoIP action is part of ESP VoIP Stack 2026.10.0, and the Audio action requires
-Audio Stack 2026.10.1 (or the corresponding development previews).
+Older firmware must be rebuilt to add them; installing a HACS update does not
+change ESP firmware. The maintained packages provide these actions
+through their coordinated component sources. Rebuild the matching board profile
+when upgrading firmware that does not expose them.
 
 For custom YAMLs, see the
 [ESP VoIP diagnostic button](https://github.com/n-IA-hane/esphome-voip-stack/blob/main/README.md#before-opening-an-issue)
@@ -83,9 +83,37 @@ and [Audio Stack diagnostic button](https://github.com/n-IA-hane/esphome-audio-s
 For a Runtime Controller state problem, its detailed dump separately requires
 `debug: true`; see the [runtime diagnostic guide](https://github.com/n-IA-hane/esphome-runtime-controller/blob/main/README.md#diagnosing-a-stuck-state).
 
-Use the [report template](../README.md#before-opening-an-issue) when opening an
+Use the [report template](TESTING_AND_DEBUG.md#before-opening-an-issue) when opening an
 issue. A diagnostic snapshot is a starting point; a packet or audio recording
 may still be needed to establish why a fault occurs.
+
+## Follow one call in Home Assistant
+
+Open the account device's **Activity** to see who called and how the call
+ended. For a PBX-wide view, open the **VoIP Stack** device (model **PBX**).
+
+At the logger's INFO level, search the Home Assistant log for `PBX | Call`
+to find the outcome and the parties. To see what made the routing decision:
+
+1. Open **Settings > Devices & services > VoIP Stack**, then **Enable debug logging**.
+2. Reproduce the call once. Disable debug logging to download the log.
+3. Search for the called number or phone name. Copy the `call_id` at the end
+   of a matching line and search for it to follow that call across components.
+
+For an incoming number block, the trunk line shows the original number, the
+number after normalization, and the SIP field that supplied it. Subsequent
+lines show whether HA accepted a routing action or used the trunk fallback,
+which phone policy applied, and which destination the PBX tried. Queue offer
+results explain which operator rang and whether the offer was answered.
+For a decision made by a traced HA automation, the log includes its name when
+Core can identify the current run. Open that automation's native **Traces** to
+inspect its conditions. A manual service call can appear as a Home Assistant
+action. Transfers and parking records use the same call reference.
+
+These decision messages use the standard integration logger
+`custom_components.voip_stack`. The **SIP/RTP** diagnostic option provides
+additional media details. Audio recording and SIP packet capture have their
+own controls.
 
 ## Capture SIP signaling from Home Assistant (including HA OS)
 
@@ -183,15 +211,46 @@ transport and destination address/port. A successful attempt reports the local
 port and elapsed time. A failed attempt includes the exception type, operating
 system error number and elapsed time, even when no INVITE was sent.
 
-`reason=message_size` means an initially UDP request exceeded 1300 bytes and
-triggered a TCP attempt. This can happen when video adds more SDP to the SIP
-request; it does not mean the video itself uses TCP. If every TCP connection
+Calls to a current authenticated UDP registration keep UDP without probing
+TCP first, including for large INVITEs. The registrar validates the selected
+Contact before the client acquires its signaling flow. By default a trunk
+with a current UDP registration also uses its registration socket for the
+initial INVITE and its authenticated retry. If the provider accepts TCP,
+**Allow TCP for large invitations** permits a separate TCP connection for an
+oversized initial INVITE on an ordinary registration. The UDP registration
+stays active and the authenticated retry follows the initial INVITE. This policy
+does not pin ordinary registrations to an observed source address: Contact and
+Record-Route still control dialog routing. RFC 5626 Outbound registrations
+retain their existing fixed-flow behavior. An arbitrary URI or a borrowed UDP
+socket alone does not enable this policy.
+
+Preserving registered UDP is an interoperability choice, similar to
+[Asterisk's default `disable_tcp_switch=yes`](https://docs.asterisk.org/Latest_API/API_Documentation/Module_Configuration/res_pjsip/),
+rather than an exception granted by
+[RFC 3261 section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1).
+For trunk INVITEs, diagnosis uses the size of the complete request including
+Digest. At 1,300 bytes, or earlier on a small known path MTU, the driver
+tries equivalent compact forms. An INVITE larger than the path MTU can
+travel as one UDP datagram in several IP fragments. If REGISTER and OPTIONS
+work but the provider never sees a video INVITE, compare the captures at
+both ends for missing fragments, including on the authenticated retry.
+A phone's local camera switch
+still permits reception of remote video. See [Large SIP invitations](SIP_TRUNK.md#large-sip-invitations).
+
+For other initially UDP requests, `reason=message_size` means the request
+exceeded 1300 bytes and triggered a TCP attempt. This can happen when video
+adds more SDP; it does not mean the video itself uses TCP. If every TCP connection
 candidate is explicitly refused/reset or reports protocol-unreachable before
 the request is sent, the client retries the original UDP route once, as described
-in RFC 3261 section 18.1.1. The log marks this with
-`reason=connection_rejected_before_send`. Timeouts and unrelated errors do not
-enable that retry. Explicit transport choices and reused registration flows
-remain unchanged, and TLS is never downgraded by this recovery.
+in RFC 3261 section 18.1.1. The same compatibility recovery covers a confirmed
+plain TCP connection-setup timeout toward a resolved IP address, such as a
+firewall silently dropping SYN packets while UDP remains reachable. It uses
+the existing setup budget and preserves the original SDP and dialog identity.
+The log marks this with `reason=connection_failed_before_send`. DNS, writer
+publication, unrelated errors, cancellation and SIP response timeouts do not
+enable that retry. A request already queued or sent over TCP is never replayed
+over UDP by this recovery. Explicit TCP/TLS choices remain unchanged, and TLS
+is never downgraded.
 
 These entries describe application-level attempts and outcomes, not captured
 TCP SYN/RST packets. For an on-wire handshake or firewall diagnosis, capture
@@ -211,13 +270,13 @@ sharing logs; authentication headers are not added by these diagnostic entries.
   Direct SIP only happens when the phonebook contains complete direct route
   data.
 
-## HA softphone does not ring
+## SIP account does not ring
 
 - Confirm HA reports both implicit SIP listeners ready in logs:
   `SIP UDP listener ready`, `SIP TCP listener ready` and
   `SIP endpoint enabled on UDP+TCP/<port>`.
 - Confirm the INVITE Request-URI reaches HA's advertised host and SIP port.
-- Check HA softphone DND and active-call state. A second inbound call while HA
+- Check SIP account DND and active-call state. A second inbound call while HA
   is ringing or in-call should receive busy.
 - For trunk calls, no route hint means the configured inbound default target;
   an explicit unresolved route hint terminates as `route_not_found`.
@@ -226,50 +285,57 @@ sharing logs; authentication headers are not added by these diagnostic entries.
 
 ## Unknown or unregistered caller is rejected
 
-The phonebook is an outbound dial plan, not an inbound caller allowlist. An ESP
-or HA may therefore receive a compatible SIP INVITE from any peer that can
-reach its listener, even when the caller is absent from the phonebook and has
-not registered to HA. The optional HA registrar authenticates `REGISTER`; it
-does not require every inbound caller to own an account.
+Check admission separately from the destination phonebook. HA requires a
+configured trunk, an existing locally owned SIP leg or a Digest-authenticated
+account for a new call. A `401` followed by a new authenticated INVITE can be
+the normal account challenge; a repeating rejection needs investigation of
+the account and the exact Request-URI.
 
-Unknown callers may reach local HA, ESP, registered-phone and group targets.
-They cannot use HA as an unauthenticated gateway to the configured external
-trunk; outbound trunk routes require a registered, roster-known, HA-local or
-trusted-trunk origin.
+An ESP accepts calls through its recognized configured PBX bindings. Direct
+calls require `registration.accept_direct_calls: true`; use this explicitly
+for a standalone direct-call installation. A phonebook entry alone does not
+grant incoming-call access. See [registered ESP accounts](ESP_REGISTRATION.md).
 
-- Check DND, busy state, Request-URI routing and SDP compatibility before
-  treating an unknown caller as unauthorized.
-- Keep SIP/RTP on a trusted LAN or VPN. Use firewall, VLAN, VPN or an SBC when
-  caller admission policy is required; the ESP profile does not provide
-  SIP/TLS, SRTP or an inbound caller allowlist.
+After admission, check DND, busy state, destination routing and SDP
+compatibility. Keep unencrypted SIP/RTP on the intended LAN or VPN. Network
+access and SIP account admission address different parts of that boundary.
 
 ## Call fails with `media_incompatible`
 
 The SDP offer/answer did not produce a usable PCM RTP format, or HA could not
 build the required bridge conversion. Use explicit supported PCM profiles such
 as `16000:s16le:1:16`, `16000:s16le:1:32`, `16000:s16le:1:20`, or
-`48000:s16le:1:10`. A call also needs one common packet time across the selected
-TX and RX directions; rates may differ, but `frame_ms`/`ptime` must match.
+`48000:s16le:1:10`. Standard SDP negotiates accepted mappings for both
+directions; TX and RX may use different rates and packet times. Maintained PCM
+profiles can send 16 kHz/20 ms while receiving 48 kHz/10 ms. The peer must accept
+the declared alternatives, and packets must fit the receive envelope.
 
 Check the ESP firmware codec: FULL and P4 profiles use PCM; ESP32-S3 VoIP-only
-profiles can use Opus. HA softphone/trunk legs can negotiate additional codecs,
+profiles can use Opus. SIP account/trunk legs can negotiate additional codecs,
 but the bridge must support conversion to the format actually selected by the
 ESP. PCM and Opus are separate firmware choices.
 
 ## HA cannot route a name
 
 - Ensure `sensor.voip_phonebook` contains the target.
-- If an ESP has just rebooted or been reflashed, check
-  `sensor.<device>_voip_contacts`. If it is `unknown` or empty while the device
-  is otherwise online, wait for HA to see the ESPHome
-  `esphome.<slug>_set_roster_json` service or call `voip_stack.push_phonebook`
-  for diagnostics. Current builds automatically refresh when that service is
-  registered.
+- For an ESP, first identify the phonebook provider. With compatible managed
+  LDAP firmware, verify enrollment and the managed account, delivered directory
+  configuration, listener/network reachability, a successful refresh/query for
+  the current generation and the Native snapshot commit. Manual contacts must
+  survive refresh. An online API or JSON push alone proves none of those steps.
+- LDAP is the sole dynamic ESP provider. If the required directory actions are
+  missing, rebuild and upload matching ESP firmware and update maintained HA
+  packages. `voip_stack.push_phonebook` requests a central directory rebuild;
+  it does not send JSON rows to firmware. Follow the
+  [phonebook guide](PHONEBOOK_PROTOCOL.md#standard-ldap-directory).
 - For local ESP-only routing, declare the contact in
   `voip_stack.static_contacts`.
 - Use a direct SIP URI (`sip:name@host:5060`) when bypassing HA.
 - Use `ha_bridge: true` when HA must bridge a logical target.
-- For external numbers, confirm the optional trunk is configured and registered.
+- For external numbers, confirm the selected trunk is enabled and ready.
+  Registered trunks need a valid binding; static trunks need an active runtime
+  and configured trusted networks. Check [trunk selection](SIP_TRUNK.md), rather
+  than assuming REGISTER is required for every trunk.
 - Check whether the entry is disabled. Disabled entries reject instead of
   routing through HA.
 - Check `extension` aliases for local/internal targets. Numeric targets from
@@ -336,6 +402,10 @@ because `navigator.mediaDevices` or `getUserMedia` is unavailable.
 
 - Use Home Assistant through HTTPS or another secure browser context.
 - Grant microphone permission to the browser or Companion app.
+- With a cast dashboard, the **receiver** must expose a microphone to its own
+  browser. Granting access on the phone that started casting does not grant a
+  microphone on the receiver. If the receiver reports no microphone track,
+  answer on a registered phone or a browser with an available microphone.
 - After updating VoIP Stack, restart HA and reset the frontend cache. In the
   Companion app use **Settings > Companion App > Troubleshooting > Reset
   frontend cache**.
@@ -351,14 +421,20 @@ final response.
 
 ## Hold, UPDATE or re-INVITE
 
-ESP endpoints do not renegotiate established media. A hold or media-changing
-re-INVITE receives `488 Not Acceptable Here`; the original dialog and media
-remain active and a later BYE must still end the call normally.
+Compare the offer with the
+[in-dialog compatibility table](ARCHITECTURE.md#in-dialog-media-compatibility).
+ESP Native rejects established audio-contract changes, but compatible video
+add/remove and direction changes can use its existing media owner. Active
+video retargets and incompatible formats remain rejected. A rejected request
+must preserve the original dialog and media, including a later normal BYE.
 
 HA-owned dialogs accept compatible peer-initiated UPDATE or re-INVITE offers.
-If HA returns `488`, inspect whether the peer tried to add/remove video, change
-the established video codec, supplied an unsupported audio shape, sent an
-offerless re-INVITE, or requested video that the other bridge leg rejected.
+If HA returns `488`, inspect the exact incompatible format or direction,
+established video codec change, unavailable converter/resources, or rejection
+by the other bridge leg. Video add/remove is not inherently invalid. An
+offerless re-INVITE is a supported delayed offer: HA sends the offer in
+`200 OK` and requires a compatible answer in ACK. Diagnose an invalid/missing
+ACK answer separately from the absence of SDP in the request.
 For an audio-only SIP bridge, an accepted video addition produces a second
 re-INVITE toward the destination before HA answers the source. A rejected offer
 must not replace the previous audio media. For an accepted update, inspect
@@ -366,11 +442,25 @@ must not replace the previous audio media. For an accepted update, inspect
 and the video relay counters. A re-INVITE 2xx also requires ACK; HA terminates
 the dialog if that ACK never arrives.
 
+A successful answer can reject only the video stream with a zero video port.
+Its accepted audio address, codec and packet-time limits still apply. The call
+keeps its audio connection while the camera request reports that video was
+declined; unused video sockets and reservations are released.
+
 ## No audio
 
 - Confirm RTP ports are reachable in both directions.
 - Check selected TX/RX formats in the SIP snapshot.
 - Check RTP packet/byte counters on both HA and ESP.
+- A provider can announce a media hostname on a different host from SIP
+  signaling. HA resolves media hostnames during negotiation and pins one
+  selected IPv4 address for that media generation, consistently for sending
+  and source admission. A later negotiation gets a fresh DNS snapshot. The
+  original SDP is retained, and unrelated packet sources remain excluded.
+  Hostname preparation has an eight-second default timeout; local re-INVITEs
+  use their remaining signaling deadline instead. A hostname without a usable
+  IPv4 address cannot be committed. Resolution failure rejects an incoming
+  offer, or ends the dialog if its final answer has already been accepted.
 - For HA bridge calls, inspect relay logs for conversion/drop messages.
 - Capture WAV from the HA websocket probe or a SIP softphone. Counters that
   increase do not prove audible audio.
@@ -392,13 +482,13 @@ the dialog if that ACK never arrives.
 - `speaker_only` profiles intentionally have no microphone path. They can play
   remote audio but cannot send local microphone audio back.
 - If one browser works and another does not, check which browser owns the HA
-  softphone media WebSocket for that active call.
+  browser media WebSocket for that active call.
 
 ## Trunk does not register
 
 - Confirm `trunk_enabled` is on; when off, no trunk runtime is created.
 - Check `sip_trunk.trunk_status_code`, `trunk_status_reason` and
-  `trunk_last_sip_event` in the HA softphone snapshot.
+  `trunk_last_sip_event` in the account state snapshot.
 - Confirm provider transport, server, port, username/auth username and password.
 - If the provider requires an outbound proxy, set `trunk_outbound_proxy`.
 - INFO logs should show REGISTER, challenge if present, and final registration
@@ -406,22 +496,25 @@ the dialog if that ACK never arrives.
 
 ## Inbound trunk call routes to the wrong target
 
-- Confirm the provider offers RFC2833/telephone-event DTMF in SDP.
-- Prefer negotiated RTP `telephone-event`. The widely deployed legacy SIP INFO
-  DTMF representation is also accepted; acoustic in-band tones are not.
-- Check that the target exists in the central phonebook and has the matching
-  `extension` value.
-- Keep the inbound DTMF timeout short, normally 3 seconds. Set it to `0` when you do not want trunk pre-answer/DTMF and want inbound calls to follow the normal dialplan immediately.
-- If no digits arrive, HA uses `trunk_inbound_default_target`.
-- If digits arrive but do not resolve, HA logs them and terminates the answered
-  trunk leg as `route_not_found`.
+- Check the received called number and any matching DID rule, then the named
+  trunk's configured inbound destination.
+- Check any matching native routing automation and its selected destination.
+- For a spoken menu, route to the intended Automation contact and verify that
+  its call-received automation runs. Trunks no longer collect extensions
+  automatically.
+- Verify the receiving account or contact has the extension entered by the
+  caller. The [Welcome menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
+  forwards non-empty digits even when the wait returns `timeout` after a gap.
+- Menu input requires negotiated RTP `telephone-event` or compatible SIP INFO.
+  Acoustic in-band tones are not decoded. A valid initial route is separate
+  from whether a peer sends usable in-call digits.
 
 ## Card state looks wrong
 
 - ESP mirror cards should follow ESPHome entity state and ESP buttons. They do
-  not own RTP counters for the HA softphone leg.
-- HA softphone cards should follow `voip_stack` softphone snapshots/events.
+  not own RTP counters for the browser media leg.
+- SIP account cards should follow `voip_stack` account snapshots/events.
   The card must not infer terminal state locally.
 - Hard-refresh the dashboard after upgrading the frontend resource.
 - If multiple browsers are open, only the browser that attached the HA
-  softphone media WebSocket owns live browser audio for the active HA call.
+  browser media WebSocket owns live browser audio for the active HA call.

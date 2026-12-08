@@ -55,9 +55,14 @@
 # =============================================================================
 
 substitutions:
+  # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
+  voip_calling_timeout: 120s
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@main"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@main"
   runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@main"
   gmf_ai_audio_source: ""
-  firmware_features: [voip, display, status_led, diagnostics]
+  firmware_features: [voip, directory, blf, mwi, display, status_led, diagnostics]
+  # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
   # Hardware identity is shared by the SIP transport setting. The selected
   # SIP transport setting is exposed by the SIP transport sensor and the unified
   # phonebook row.
@@ -132,3 +137,19 @@ substitutions:
 # navigation, esp_audio_stack codec controls and AEC controls.
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/spotpear-ball-v2-phone.yaml@main
+
+# Register to another PBX
+# Keep the automatic Home Assistant endpoint and add a second SIP account in parallel.
+# Add pbx_sip_password to secrets.yaml. If voip_stack: is already present, merge
+# these settings into that block instead of adding a duplicate root key.
+# Home Assistant remains the default line. Choose pbx with the line selector,
+# when available, or use start_call_on_line with line: pbx.
+# voip_stack:
+#   registration:
+#     max_accounts: 2  # One managed HA account plus one PBX account.
+#     accounts:
+#       - account_id: pbx
+#         registrar: pbx.example.org
+#         username: '100'
+#         password: !secret pbx_sip_password
+#         transport: udp

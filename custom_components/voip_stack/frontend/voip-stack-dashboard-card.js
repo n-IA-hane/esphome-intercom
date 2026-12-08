@@ -1,0 +1,499 @@
+/** Operator dashboard: a view and command surface over the shared phone engine. */
+const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get("v") || "dev"; } catch (_) { return "dev"; } })();
+const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`);
+const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
+const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
+const { phoneCallPresentation } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const {
+  normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo,
+  dashboardSections, phonePresentation, dashboardCanCall,
+  dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
+} = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
+const { buildDashboardSkeleton, buildDashboardTile, dashboardElement, dashboardIcon } = await import(`./voip-stack-dashboard-view.js?v=${encodeURIComponent(VERSION)}`);
+await import(`./voip-stack-dashboard-card-editor.js?v=${encodeURIComponent(VERSION)}`);
+
+class VoipStackDashboardCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._entityIds = new VoipEntityIds();
+    this._devices = [];
+    this._devicesRevision = 0;
+    this._roster = [];
+    this._rosterRaw = null;
+    this._tiles = new Map();
+    this._tileData = new Map();
+    this._epoch = 0;
+    this._pending = "";
+    this._error = "";
+    this._ownerSnapshot = null;
+    this._ownerSelector = "";
+    this._phonePresentation = {video:false,settings:false,keypad:false,transfer:false,controls:false,keypadAvailable:false,optionsAvailable:false};
+    this._videoFocusCallId = "";
+    this._connectionReady = () => {
+      if (!this.isConnected) return;
+      this._entityIds.update(this._hass, () => this._catalogChanged());
+      this._bind();
+    };
+    this._engineListener = () => {
+      this._render();
+      const owner = this._owner();
+      if (owner?.browser_client && voipStackEngine.videoVisible && voipStackEngine.endpointId === owner.endpoint_id &&
+          this._videoFocusCallId !== voipStackEngine.callId) {
+        this._videoFocusCallId = voipStackEngine.callId;
+        const otherDashboard = voipStackEngine.videoCanvasOwner?.hasAttribute?.("data-dashboard-phone") &&
+          voipStackEngine.videoCanvasOwner !== this._phoneView;
+        if (!otherDashboard) this._phoneView?.focusPhoneView?.();
+      }
+    };
+    this._resizeObserver = new ResizeObserver(() => this._measure());
+  }
+
+  _t(text) { return dashboardTranslate(this._hass?.language, text, (value) => voipStackTranslate(this._hass, value)); }
+
+  get _store() { return voipStackEngine.phoneStateSnapshot(); }
+
+  setConfig(config) {
+    const value = normaliseDashboardConfig(config);
+    if (value.device_id !== this._config.device_id) {
+      this._epoch++;
+      this._releaseOwner();
+      this._ownerSnapshot = null;
+      this._phonePresentation = {video:false,settings:false,keypad:false,transfer:false,controls:false,keypadAvailable:false,optionsAvailable:false};
+      this._videoFocusCallId = "";
+      this._pending = "";
+      this._error = "";
+      this._els?.dialog.close();
+    }
+    this._config = value;
+    this._configurePhoneView();
+    this._renderKey = "";
+    if (this.isConnected) this._bindOwner();
+    this._render();
+  }
+
+  set hass(hass) {
+    const languageChanged = this._hass?.language !== hass?.language;
+    this._hass = hass;
+    if (this._phoneView) this._phoneView.hass = hass;
+    if (languageChanged && this._els) {
+      this._resizeObserver.disconnect(); this._els = null; this._tiles.clear(); this._renderKey = "";
+    }
+    this._entityIds.update(hass, () => this._catalogChanged());
+    if (this.isConnected) this._bind();
+    this._readRoster();
+    this._render();
+  }
+
+  connectedCallback() {
+    this._epoch++;
+    this._pending = "";
+    this._connection?.addEventListener?.("ready", this._connectionReady);
+    voipStackEngine.addEventListener("state", this._engineListener);
+    if (this._els) {
+      this._resizeObserver.observe(this._els.card);
+      this._measure();
+    }
+    this._bind(); this._render();
+  }
+
+  disconnectedCallback() {
+    this._epoch++;
+    this._pending = "";
+    this._connection?.removeEventListener?.("ready", this._connectionReady);
+    this._resizeObserver.disconnect();
+    this._unsubPhones?.(); this._unsubPhones = null;
+    this._releaseOwner();
+    voipStackEngine.removeEventListener("state", this._engineListener);
+    this._els?.dialog.close();
+    // The document runtime retains its resources independently of this view.
+  }
+
+  _bind() {
+    const connection = this._hass?.connection;
+    if (!connection) return;
+    if (connection !== this._connection) {
+      this._epoch++;
+      this._pending = "";
+      this._connection?.removeEventListener?.("ready", this._connectionReady);
+      this._connection = connection;
+      connection.addEventListener?.("ready", this._connectionReady);
+      this._devices = this._entityIds.devices;
+      this._unsubPhones?.(); this._unsubPhones = null;
+      this._releaseOwner(); this._ownerSnapshot = null;
+    }
+    voipStackEngine.configure(this._hass);
+    if (!this._unsubPhones) {
+      this._unsubPhones = voipStackEngine.subscribePhoneStates((event) => {
+        if (!this.isConnected) return;
+        // The engine alone accepts monitor revisions and membership. This
+        // callback invalidates rendering after that shared projection changes.
+        if (event.kind === "snapshot") this._renderKey = "";
+        this._bindOwner();
+        this._render();
+      });
+    }
+    this._entityIds.update(this._hass, () => this._catalogChanged());
+    this._bindOwner();
+  }
+
+  _catalogChanged() {
+    this._devices = this._entityIds.devices;
+    this._devicesRevision++;
+    this._error = this._entityIds.error;
+    this._readRoster(); this._configurePhoneView(); this._bindOwner(); this._render();
+  }
+
+  _readRoster() {
+    const raw = this._hass?.states?.[this._entityIds.phonebook]?.attributes?.roster_json;
+    if (raw === this._rosterRaw) return;
+    this._rosterRaw = raw; this._roster = parseDashboardRoster(raw);
+  }
+
+  _owner() { return ownerDeviceInfo(this._devices, this._store.phones, this._config.device_id); }
+
+  _bindOwner() {
+    const owner = this._owner();
+    const selector = owner?.browser_client ? owner.device_id : "";
+    if (selector === this._ownerSelector && owner?.endpoint_id === this._ownerEndpointId) return;
+    this._releaseOwner();
+    this._ownerSnapshot = null;
+    if (!selector || !this.isConnected) return;
+    this._ownerSelector = selector;
+    this._ownerEndpointId = owner.endpoint_id;
+    const binding = this._ownerBinding = {};
+    const epoch = this._epoch;
+    const accountSelector = {endpoint_id: owner.endpoint_id, device_id: selector};
+    const deliver = (state) => {
+      if (!this.isConnected || epoch !== this._epoch || this._ownerBinding !== binding) return;
+      if (state?.device_id && state.device_id !== selector) return;
+      if (owner.endpoint_id && state?.endpoint_id && owner.endpoint_id !== state.endpoint_id) return;
+      this._ownerSnapshot = state;
+      this._render();
+    };
+    this._unsubOwner = voipStackEngine.subscribeAccountState((state) => {
+      if (this._ownerBinding !== binding) return;
+      deliver(state);
+    }, accountSelector);
+    voipStackEngine.readAccountState(accountSelector).then((state) => {
+      deliver(state);
+    }).catch((error) => {
+      if (epoch === this._epoch && this._ownerBinding === binding) {
+        this._error = error?.message || String(error); this._render();
+      }
+    });
+  }
+
+  _releaseOwner() {
+    this._ownerBinding = null;
+    this._unsubOwner?.(); this._unsubOwner = null; this._ownerSelector = "";
+    this._ownerEndpointId = undefined;
+  }
+
+  _measure() {
+    if (!this._els) return;
+    const width = this._els.card.clientWidth;
+    this._els.card.style.setProperty("--dash-columns", dashboardColumnCount(width));
+    this.classList.toggle("compact", width < 900);
+    this.classList.toggle("narrow", width < 520);
+  }
+
+  _render() {
+    if (!this.shadowRoot) return;
+    if (!this._els) {
+      this._els = buildDashboardSkeleton(this.shadowRoot, (text) => this._t(text), {
+        command: (action) => this._ownerCommand(action), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
+      });
+      this._resizeObserver.observe(this._els.card);
+      this._ensurePhoneView();
+      this._measure();
+    }
+    const key = JSON.stringify([this._store.revision, this._store.ready, this._store.error, this._rosterRaw,
+      this._devicesRevision, this._config, this._ownerSnapshot, this._pending, this._error,
+      voipStackEngine.active, voipStackEngine.callId, voipStackEngine.endpointId]);
+    if (key === this._renderKey) return;
+    this._renderKey = key;
+    const e = this._els; const owner = this._owner();
+    const customTitle = this._config.title?.trim();
+    e.title.textContent = customTitle || owner?.name || "";
+    e.ownerName.textContent = owner
+      ? customTitle ? [owner.name, owner.extension].filter(Boolean).join(" · ") : owner.extension || ""
+      : this._t("Select the calling phone in the card editor.");
+    e.ownerName.hidden = !e.ownerName.textContent;
+    const notice = this._error || this._store.error || (!this._store.ready ? this._t("Waiting for phone state") : "");
+    e.notice.textContent = this._t(notice); e.notice.hidden = !notice;
+    e.notice.classList.toggle("error", !!(this._error || this._store.error));
+    const sections = dashboardSections(this._store.phones, this._roster, this._config.device_id);
+    this._ensurePhoneView();
+    this._renderPhoneSurface();
+    this._renderHeader(owner ? { ...owner, icon: sections.owner?.icon, metadata: sections.owner?.metadata } : null);
+    this._tileData.clear();
+    // Header details need the owner metadata, independently of visible tiles.
+    if (sections.owner) this._tileData.set(sections.owner.tile_key, sections.owner);
+    const retained = new Set();
+    for (const sectionName of ["internals", "contacts"]) {
+      const values = sections[sectionName]; const section = e.sections[sectionName];
+      section.heading.textContent = `${this._t(section.label)} (${values.length})`; section.empty.hidden = !!values.length;
+      let previous = null;
+      for (const value of values) {
+        const tileKey = value.tile_key; retained.add(tileKey); this._tileData.set(tileKey, value);
+        let tile = this._tiles.get(tileKey);
+        if (!tile) {
+          tile = buildDashboardTile(tileKey, { select: (id) => this._selectTile(id), pickup: (id) => this._pickup(id) });
+          this._tiles.set(tileKey, tile);
+        }
+        const presentation = JSON.stringify([value, owner?.device_id, owner?.state,
+          owner?.availability, this._store.ready, this._pending, this._hass?.language]);
+        if (tile.presentation !== presentation) {
+          this._renderTile(tile, value, owner);
+          tile.presentation = presentation;
+        }
+        const expected = previous ? previous.nextSibling : section.grid.firstChild;
+        if (tile.root !== expected) section.grid.insertBefore(tile.root, expected);
+        previous = tile.root;
+      }
+    }
+    for (const [id, tile] of this._tiles) if (!retained.has(id)) { tile.root.remove(); this._tiles.delete(id); }
+    if (e.dialog.open) this._renderDetails();
+  }
+
+  _configurePhoneView() {
+    if (!this._phoneView) return;
+    const owner = this._owner();
+    const config = {...this._config, type:"custom:voip-stack-card", mode:owner?.browser_client ? "sip_account": "esp_mirror"};
+    const key = JSON.stringify(config);
+    if (key !== this._phoneConfigKey) { this._phoneConfigKey = key; this._phoneView.setConfig(config); }
+    if (this._hass) this._phoneView.hass = this._hass;
+  }
+
+  _ensurePhoneView() {
+    if (!this.isConnected || !this._els) return;
+    if (this._phoneView) {
+      if (this._phoneView.parentElement !== this._els.phoneHost) this._els.phoneHost.append(this._phoneView);
+      this._configurePhoneView();
+      return;
+    }
+    if (this._phoneViewPromise) return;
+    this._phoneViewPromise = customElements.whenDefined("voip-stack-card").then(() => {
+      if (!this.isConnected || !this._els) return;
+      const phone = document.createElement("voip-stack-card");
+      phone.setAttribute("data-dashboard-phone", "");
+      this._phoneView = phone;
+      phone.setDashboardMode?.(true);
+      phone.addEventListener("voip-presentation-changed", event => {
+        this._phonePresentation = event.detail;
+        this._renderPhoneSurface();
+      });
+      this._configurePhoneView();
+      this._els.phoneHost.append(phone);
+      this._renderPhoneSurface();
+    }).finally(() => { this._phoneViewPromise = null; });
+  }
+
+  _renderPhoneSurface() {
+    if (!this._els) return;
+    const {video,settings,keypad,transfer,controls,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    this._els.phoneHost.hidden = !(video || settings || keypad || transfer || controls);
+    this._els.card.classList.toggle("controls-mode", !!controls && !(video || settings || keypad || transfer));
+    this._els.scroller.hidden = !!(video || settings || keypad || transfer);
+    this._els.card.classList.toggle("video-mode", !!video && !settings);
+    this._els.card.classList.toggle("options-mode", !!settings);
+    this._els.options.disabled = !this._phoneView || !optionsAvailable;
+    this._els.options.setAttribute("aria-expanded", String(!!settings));
+    this._els.keypad.disabled = !this._phoneView || !keypadAvailable;
+    this._els.keypad.setAttribute("aria-expanded", String(!!keypad));
+  }
+
+  _openOptions() {
+    this._phoneView?.togglePhoneOptions?.();
+  }
+
+  _toggleKeypad() {
+    this._phoneView?.togglePhoneKeypad?.();
+  }
+
+  _renderHeader(owner) {
+    const e = this._els; const value = owner ? phonePresentation(owner) : null; const call = value?.primary;
+    e.ownerCall.hidden = !call;
+    if (!call) return;
+    if (this._pending?.action === "call" && !this._pending.callId) this._pending.callId = call.id;
+    const snapshot = this._callSnapshot(owner, call);
+    const incoming = phoneCallPresentation(snapshot).incoming;
+    e.ownerCall.className = `owner-call ${incoming ? "ringing" : "busy"}`;
+    e.callIcon.setAttribute("icon", incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
+    e.callLabel.textContent = this._t(incoming ? "Incoming call" : call.held ? "On hold" : value.label);
+    e.callPeer.textContent = call.peer_name || owner.name || "";
+    const peer = this._store.phones.get(call.peer_endpoint_id);
+    const caller = snapshot.caller || "";
+    e.callNumber.textContent = peer?.extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
+    e.callNumber.hidden = !e.callNumber.textContent;
+    const offeredVideo = !!owner?.browser_client && !!snapshot.video_offered;
+    e.answerVideo.hidden = !incoming || !offeredVideo;
+    e.answer.querySelector("span").textContent = this._t(offeredVideo ? "Answer audio only" : "Answer");
+    e.answer.hidden = !incoming; e.decline.hidden = !incoming; e.hangup.hidden = incoming;
+    e.moreCalls.hidden = value.calls.length < 2;
+    for (const button of [e.answerVideo, e.answer, e.decline, e.moreCalls]) button.disabled = !!this._pending;
+    e.hangup.disabled = !!this._pending &&
+      !(this._pending.action === "call" && this._pending.callId === call.id);
+  }
+
+  _renderTile(tile, phone, owner) {
+    const state = phonePresentation(phone, { contactTile: true });
+    tile.root.className = `tile ${state.visual}${phone.owner ? " owner" : ""}${phone.kind === "contact" ? " contact" : ""}${phone.dnd ? " dnd" : ""}${this._store.ready ? "" : " stale"}`;
+    tile.name.textContent = phone.name || ""; tile.extension.textContent = phone.extension || phone.number || "";
+    tile.extension.hidden = !tile.extension.textContent;
+    const typeLabel = this._t(dashboardTypeFor(phone));
+    tile.icon.setAttribute("icon", dashboardIconFor(phone));
+    const offline = ["offline", "unavailable"].includes(phone.availability);
+    tile.availability.hidden = phone.kind === "contact" || (!offline && phone.availability !== "available");
+    tile.availability.className = `availability-icon${offline ? " offline" : ""}`;
+    tile.availability.setAttribute("icon", offline ? "mdi:close-circle-outline" : "mdi:check-circle");
+    tile.availability.title = this._t(offline ? "Offline" : "Online");
+    tile.owner.textContent = this._t("Your phone"); tile.owner.hidden = !phone.owner;
+    tile.mail.hidden = !phone.mailbox?.waiting; tile.mailCount.textContent = phone.mailbox?.new ? String(phone.mailbox.new) : "";
+    tile.mail.setAttribute("aria-label", `${this._t("Voicemail")}: ${phone.mailbox?.new || 0}`);
+    tile.callCount.textContent = String(state.calls.length); tile.callCount.hidden = state.calls.length < 2;
+    tile.ringingBell.hidden = state.visual !== "ringing" || !!phone.owner;
+    tile.status.hidden = phone.kind === "contact";
+    tile.statusCopy.textContent = `${this._t(state.label)}${state.peer && state.visual !== "idle" && state.visual !== "offline" ? `${state.label === "In call with" ? " " : ": "}${state.peer}` : ""}`;
+    tile.dot.hidden = ["ringing", "calling", "busy"].includes(state.visual);
+    tile.held.hidden = !state.held.length && !phone.dnd;
+    tile.held.querySelector("ha-icon").setAttribute("icon", state.held.length ? "mdi:pause-circle" : "mdi:minus-circle");
+    tile.heldCopy.textContent = state.held.length ? state.held.map((call) => `${call.peer_name || ""} ${this._t("On hold").toLowerCase()}`.trim()).join(", ") : "DND";
+    tile.attended.hidden = !state.attended; tile.attendedCopy.textContent = this._t("Attended transfer");
+    const candidate = dashboardPickupCandidate(owner, phone, this._store.ready && !this._pending);
+    const eligible = state.calls.filter((call) => call.pickup_available);
+    tile.actions.hidden = phone.owner || phone.state !== "ringing" || !eligible.length;
+    tile.pickup.disabled = !!this._pending || !this._store.ready || owner?.state !== "idle" || !owner;
+    tile.pickupLabel.textContent = this._t(eligible.length > 1 ? "Choose call" : "Pick up");
+    tile.pickup.setAttribute("aria-label", `${tile.pickupLabel.textContent}: ${phone.name}`);
+    const canCall = dashboardCanCall(owner, phone, this._store.ready && !this._pending);
+    const description = [phone.owner ? this._t("Your phone") : "", phone.mailbox?.waiting ? `${this._t("Voicemail")}: ${phone.mailbox.new || 0}` : ""].filter(Boolean).join(". ");
+    const identity = `${phone.name || ""}${phone.extension ? `, ${phone.extension}` : ""}`;
+    tile.main.setAttribute("aria-label", [identity, typeLabel,
+      tile.statusCopy.textContent || this._t(state.summaryLabel), description,
+      this._t(canCall ? "Call" : "Call details")].filter(Boolean).join(". "));
+    tile.main.title = `${typeLabel}, ${this._t(canCall ? "Call" : "Call details")}`;
+    tile.main.disabled = !!this._pending;
+    tile.pickup.dataset.callId = candidate?.id || "";
+  }
+
+  _ownerTileKey() { const owner = this._owner(); return owner ? `endpoint:${owner.endpoint_id}` : ""; }
+
+  _selectTile(key) {
+    const phone = this._tileData.get(key);
+    if (dashboardCanCall(this._owner(), phone, this._store.ready && !this._pending)) this._runAction("call", phone);
+    else this._openDetails(key);
+  }
+
+  _pickup(key, explicitCall = null) {
+    const phone = this._tileData.get(key); const owner = this._owner();
+    const candidate = explicitCall || dashboardPickupCandidate(owner, phone, this._store.ready && !this._pending);
+    if (!candidate) { this._openDetails(key); return; }
+    this._runAction("pickup", phone, candidate);
+  }
+
+  _ownerCommand(action, explicitCall = null) {
+    const owner = this._owner(); const call = explicitCall || phonePresentation(owner).primary;
+    if (!call || !owner) return;
+    this._runAction(action, owner, call);
+  }
+
+  _callSnapshot(owner, call) {
+    const document = this._ownerSnapshot;
+    const sameOccurrence = document?.endpoint_id === owner.endpoint_id &&
+      document.call_id === call.id && Number.isSafeInteger(call.generation) &&
+      call.generation > 0 && document.generation === call.generation;
+    return { ...(sameOccurrence ? document : {}), endpoint_id: owner.endpoint_id, device_id: owner.device_id,
+      call_id: call.id, generation: call.generation,
+      state: call.state === "early" ? "ringing" : call.state === "confirmed" ? call.held ? "held" : "in_call" : owner.state,
+      peer_name: call.peer_name, direction: call.direction };
+  }
+
+  async _runAction(action, target, call = null) {
+    const interrupted = this._pending;
+    if (interrupted && !(action === "hangup" && interrupted.action === "call" && interrupted.callId === call?.id)) return;
+    const owner = this._owner();
+    if (!owner) return;
+    if (action === "call" && !dashboardCanCall(owner, target, this._store.ready)) return;
+    if (action === "pickup" && (!this._store.ready || owner.state !== "idle" || !call?.pickup_available)) return;
+    const epoch = this._epoch;
+    const operation = {action};
+    if (interrupted) interrupted.cancelled = true;
+    this._pending = operation; this._error = ""; this._render();
+    try {
+      this._phoneView?.focusPhoneView?.();
+      if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
+        shouldAbort: () => operation.cancelled === true,
+      });
+      else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
+      else if (action === "answer" || action === "answer_video") {
+        if (owner.browser_client && this._phoneView?.answerPhoneCall) {
+          await this._phoneView.answerPhoneCall({video:action === "answer_video"});
+        } else {
+          await voipStackEngine.dashboardAnswer(owner, this._callSnapshot(owner, call));
+        }
+      }
+      else await voipStackEngine.dashboardTerminate(action, owner, this._callSnapshot(owner, call));
+    } catch (error) {
+      if (epoch === this._epoch && this._pending === operation) this._error = error?.message || String(error);
+    } finally {
+      if (epoch === this._epoch && this._pending === operation) {
+        this._pending = "";
+        this._render();
+      }
+    }
+  }
+
+  _openDetails(key) {
+    if (!this._tileData.has(key)) return;
+    this._detailKey = key; this._renderDetails();
+    if (!this._els.dialog.open) this._els.dialog.showModal();
+  }
+
+  _renderDetails() {
+    const phone = this._tileData.get(this._detailKey); const e = this._els;
+    const presentation = phonePresentation(phone);
+    e.detailsTitle.textContent = phone?.name || this._t("Call details");
+    e.detailsSummary.textContent = [phone?.extension || phone?.number, this._t(presentation.label)].filter(Boolean).join(" · ");
+    e.detailsRows.replaceChildren();
+    const owner = this._owner(); const calls = presentation.calls;
+    if (!calls.length) {
+      if (presentation.summaryLabel) e.detailsRows.append(dashboardElement("p", "empty", this._t(presentation.summaryLabel)));
+      return;
+    }
+    for (const call of calls) {
+      const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", call.peer_name || ""));
+      row.append(dashboardElement("div", "details-state", this._t(call.held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
+      const actions = dashboardElement("div", "details-actions");
+      const addAction = (label, icon, handler) => {
+        const button = dashboardElement("button", "action"); button.type = "button"; button.disabled = !!this._pending;
+        button.append(dashboardIcon(icon), dashboardElement("span", "", this._t(label))); button.onclick = handler; actions.append(button);
+      };
+      if (phone.owner) {
+        const snapshot = this._callSnapshot(owner, call);
+        if (phoneCallPresentation(snapshot).incoming) {
+          const offeredVideo = owner?.browser_client && snapshot.video_offered;
+          if (offeredVideo) addAction("Answer with video", "mdi:video", () => this._ownerCommand("answer_video", call));
+          addAction(offeredVideo ? "Answer audio only" : "Answer", "mdi:phone", () => this._ownerCommand("answer", call));
+          addAction("Decline", "mdi:phone-hangup", () => this._ownerCommand("decline", call));
+        } else addAction("Hang up", "mdi:phone-hangup", () => this._ownerCommand("hangup", call));
+      } else if (call.pickup_available && owner?.state === "idle" && this._store.ready) {
+        addAction("Pick up", "mdi:phone", () => this._pickup(this._detailKey, call));
+      }
+      row.append(actions); e.detailsRows.append(row);
+    }
+  }
+
+  getGridOptions() { return { columns: 12, rows: 8, min_columns: 4, min_rows: 4 }; }
+  getCardSize() { return 8; }
+  static getConfigElement() { return document.createElement("voip-stack-dashboard-card-editor"); }
+  static getStubConfig() { return { device_id: "" }; }
+}
+
+if (!customElements.get("voip-stack-dashboard-card")) customElements.define("voip-stack-dashboard-card", VoipStackDashboardCard);
+window.customCards = window.customCards || [];
+if (!window.customCards.some((card) => card.type === "voip-stack-dashboard-card")) {
+  window.customCards.push({ type: "voip-stack-dashboard-card", name: "VoIP Dashboard", description: "Extension status, contacts and call controls for one phone", preview: true });
+}

@@ -1,48 +1,41 @@
-# Customize the notification service, phone, caller and dashboard path.
 alias: VoIP - Actionable doorbell notification
-mode: parallel
+mode: queued
 triggers:
 - trigger: voip_stack.call_received
+  id: ringing
   options:
-    destination: Casa
+    destination: Home phone
     caller: Front Door
+- trigger: voip_stack.call_ended
+  id: ended
 actions:
-- variables:
-    decline_action: '{{ ''VOIP_DECLINE_'' ~ context.id }}'
-    notification_tag: '{{ ''voip_'' ~ context.id }}'
-- action: notify.mobile_app_your_phone
-  data:
-    title: 🔔 Front door
-    message: Front Door is calling Casa
-    data:
-      tag: '{{ notification_tag }}'
-      channel: doorbell
-      importance: high
-      ttl: 0
-      priority: high
-      actions:
-      - action: URI
-        title: Answer
-        uri: /lovelace/phones?voip_answer=1&voip_endpoint={{ trigger.call.endpoint_id | urlencode
-          }}&voip_call_id={{ trigger.call.call_id | urlencode }}
-      - action: '{{ decline_action }}'
-        title: Decline
-- wait_for_trigger:
-  - trigger: event
-    event_type: mobile_app_notification_action
-    event_data:
-      action: '{{ decline_action }}'
-  timeout: 00:00:30
-- if:
-  - condition: template
-    value_template: '{{ wait.trigger is not none }}'
-  then:
-  - action: voip_stack.decline
-    data:
-      device_id: <casa_phone_device_id>
-    continue_on_error: true
-- action: notify.mobile_app_your_phone
-  data:
-    message: clear_notification
-    data:
-      tag: '{{ notification_tag }}'
+- choose:
+  - conditions:
+    - condition: trigger
+      id: ringing
+    sequence:
+    - action: notify.mobile_app_your_phone
+      data:
+        title: 🔔 Front door
+        message: Front Door is calling Home phone
+        data:
+          tag: "{{ 'voip_' ~ trigger.call.call_id }}"
+          channel: doorbell
+          importance: high
+          ttl: 0
+          priority: high
+          clickAction: /
+          url: /
+          actions:
+          - action: URI
+            title: Answer
+            uri: /?voip_answer=1
+  - conditions:
+    - condition: trigger
+      id: ended
+    sequence:
+    - action: notify.mobile_app_your_phone
+      data:
+        message: clear_notification
+        data:
+          tag: "{{ 'voip_' ~ trigger.call.call_id }}"

@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from ha_softphone_matrix import BareSip  # noqa: E402
+from browser_phone_matrix import BareSip  # noqa: E402
 from live_voip_qualification import DEFAULT_ESPS, EspApi, norm  # noqa: E402
 
 

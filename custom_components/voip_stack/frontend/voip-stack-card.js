@@ -2,7 +2,7 @@
  * VoIP Stack Card
  *
  * ESP cards mirror the ESPHome phone entities and send only button/contact
- * commands. HA softphone cards mirror backend-pushed SIP session state and own
+ * commands. SIP account cards mirror backend-pushed SIP session state and own
  * the browser/app audio websocket for that HA call.
  *
  * Public SIP states -> Card UI:
@@ -20,52 +20,46 @@ const VOIP_STACK_MODULE_VERSION = (() => {
     return "dev";
   }
 })();
-const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
 const VOIP_STACK_CARD_VERSION = VOIP_STACK_MODULE_VERSION.replace(/-\d+$/, "") || "dev";
-const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
-await import(`./voip-phonebook-card.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
-const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
-const {
-  audioModeLabel,
-  formatListFromMetadata,
-  formatCallDuration,
-  formatEndReason,
-  formatKnownReason,
-  formatVideoFailureReason,
-  normaliseAudioMode,
-  normaliseCardConfig,
-  normaliseTransport,
-  mirroredEndpointPeerLabel,
-  reasonKey,
-  softphoneSnapshotSupersedes,
-  targetFromRosterEntry,
-  terminalPeerLabel,
-} = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
-const {
-  buildMainCardSkeleton,
-  buildUnconfiguredCardSkeleton,
-} = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
-await import(`./voip-stack-card-editor.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
-const HANGUP_SERVICE_TIMEOUT_MS = 3000;
-
-function settleServiceWithin(promise, timeoutMs, timeoutMessage) {
-  let timer;
-  const schedule = globalThis.setTimeout || globalThis.window?.setTimeout;
-  const cancel = globalThis.clearTimeout || globalThis.window?.clearTimeout;
-  if (!schedule) return Promise.resolve(promise);
-  return Promise.race([
-    Promise.resolve(promise),
-    new Promise((_, reject) => {
-      timer = schedule(
-        () => reject(new Error(timeoutMessage)),
-        timeoutMs,
-      );
-    }),
-  ]).finally(() => {
-    if (timer && cancel) cancel(timer);
-  });
-}
-
+// Start independent dependencies together, but define the card only when all
+// required modules, including the phonebook custom element, are ready.
+const [
+  { VoipEntityIds },
+  { voipStackLanguage, voipStackTranslate },
+  { voipStackEngine },
+  {
+    LEGACY_ACCOUNT_DEVICE_MODEL,
+    audioModeLabel,
+    isPagingAutoAnswer,
+    isEstablishedCallState,
+    hasAttachableCallMedia,
+    phoneCallPresentation,
+    browserOutgoingVideoIntent,
+    formatListFromMetadata,
+    formatCallDuration,
+    formatDurationSeconds,
+    formatEndReason,
+    formatVideoFailureReason,
+    normaliseAudioMode,
+    normaliseCardConfig,
+    supportsHaClient,
+    normaliseTransport,
+    mirroredEndpointPeerLabel,
+    reasonKey,
+    targetFromRosterEntry,
+    publicDialTarget,
+    publicDisplayName,
+    terminalPeerLabel,
+  },
+  { buildMainCardSkeleton, buildUnconfiguredCardSkeleton },
+] = await Promise.all([
+  import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
+  import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
+  import(`./voip-stack-engine.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
+  import(`./voip-stack-card-model.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
+  import(`./voip-stack-card-view.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
+  import(`./voip-phonebook-card.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
+]);
 
 // Lazy gate for verbose logs. Errors and warnings always emit.
 // Enable in the browser console with localStorage.voip_debug = "1".
@@ -90,28 +84,30 @@ class VoipStackCard extends HTMLElement {
     this._starting = false;
     this._stopping = false;
     this._callOperationId = 0;
-    this._softphoneSnapshot = null;
+    this._accountSnapshot = null;
     this._mailboxOpen = false;
     this._mailboxMessages = [];
     this._mailboxBusy = false;
-    this._mailboxCallId = "";
+    this._mailboxPlaybackScope = null;
+    this._mailboxOperation = null;
     this._mailboxOffset = 0;
     this._mailboxTotal = 0;
     this._mailboxRequest = 0;
     this._activeSessionDeviceId = null;
-    this._softphoneDnd = false;
-    this._softphoneExtension = "";
-    this._softphoneGroups = { ring_group: "", conference_group: "", conference_ring: false };
-    this._softphoneTargetDeviceId = null;
-    this._softphoneKeypadOpen = false;
-    this._softphoneManualTarget = "";
+    this._accountDnd = false;
+    this._accountExtension = "";
+    this._accountGroups = { ring_group: "", conference_group: "", conference_ring: false };
+    this._accountDestination = "";
+    this._legacyAccountTargetId = "";
+    this._accountKeypadOpen = false;
+    this._accountManualTarget = "";
     this._mirrorKeypadOpen = false;
     this._mirrorManualTarget = "";
     this._lastKnownMirrorDestination = "";
     this._mirroredConnectedPeer = "";
-    this._softphoneStateLoaded = false;
-    this._softphoneStateLoading = false;
-    this._softphoneStateEpoch = 0;
+    this._accountStateLoaded = false;
+    this._accountStateLoading = false;
+    this._accountStateEpoch = 0;
     this._lifecycleGeneration = 0;
 
     this._cleanupTask = null;
@@ -131,7 +127,7 @@ class VoipStackCard extends HTMLElement {
     this._availableDevicesRetryTimer = null;
     this._rosterEntries = [];
     this._rosterSourceKey = null;
-    this._softphoneTargetOptionsKey = null;
+    this._accountTargetOptionsKey = null;
 
     // Entity IDs (discovered once)
     this._voipStateEntityId = null;
@@ -146,10 +142,7 @@ class VoipStackCard extends HTMLElement {
     this._autoAnswerSwitchEntityId = null;
     this._videoSendSwitchEntityId = null;
     this._dndSwitchEntityId = null;
-    this._ringGroupsTextEntityId = null;
-    this._conferenceGroupsTextEntityId = null;
     this._extensionTextEntityId = null;
-    this._conferenceRingSwitchEntityId = null;
     this._startCallService = "";
 
     // Persistent error message (survives _render() DOM rebuild)
@@ -159,12 +152,12 @@ class VoipStackCard extends HTMLElement {
     this._autoAnswer = false;
     this._autoAnswering = false;  // Prevents re-entry during auto-answer
     this._autoAnswerCallId = "";
-    this._autoAnswerMicReady = false;
     this._autoAnswerPermissionPending = false;
     this._autoAnswerPermissionGeneration = 0;
     this._ringtoneEnabled = false;
     this._micAntiAliasEnabled = true;
     this._settingsOpen = false;
+    this._videoCameraPending = null;
     this._mediaDeviceState = voipStackEngine.mediaDeviceState || {
       devices: { audioinput: [], audiooutput: [], videoinput: [] },
       selected: {},
@@ -175,16 +168,19 @@ class VoipStackCard extends HTMLElement {
     this._mediaDeviceStatus = "";
     this._ringtoneRequestKey = `voip-stack-card-${Math.random().toString(36).slice(2)}`;
     this._deepLinkAnswerConsumed = false;
+    this._deepLinkAnswerCallKey = "";
+    this._answerLinkListener = () => this.consumePhoneAnswerLink();
 
     // ESP mirror cards keep a short local display copy of the ESP terminal
-    // reason text sensor. HA softphone cards render terminal data directly
+    // reason text sensor. SIP account cards render terminal data directly
     // from the backend snapshot pushed on the event bus.
     this._lastEndInfo = null;          // {peer, reason, until_ms} | null
-    this._lastSoftphoneTerminalKey = "";
+    this._lastAccountTerminalKey = "";
     this._lastEndClearTimer = null;
     this._videoDurationTimer = null;
     this._unsubCallEvents = null;
-    this._unsubSoftphoneState = null;
+    this._unsubAccountState = null;
+    this._unsubDestinationStates = null;
 
     // Static skeleton: built once per mode, then mutated via textContent/
     // hidden/className. Eliminates innerHTML interpolation of untrusted
@@ -192,16 +188,17 @@ class VoipStackCard extends HTMLElement {
     this._els = null;
     this._skeletonMode = null;  // 'main' | 'unconfigured' | null
     this._engineListener = () => {
-      if (this._isSoftphoneController()) {
-        const snapshot = this._softphoneSnapshot || {};
-        this._ensureHaSoftphoneAudioPath(snapshot);
-        this._maybeAutoAnswer(snapshot);
+      if (this._isAccountController()) {
+        const snapshot = this._accountSnapshot || {};
+        this._ensureBrowserAudioPath(snapshot);
+        // A newly focused view follows the document's existing media session.
+        // Automatic answer is triggered by the shared document command owner.
       }
       this._render();
     };
     this._engineErrorListener = (event) => {
-      if (!this._isHaSoftphoneMode() || !this._isSoftphoneController()) return;
-      const endpointId = this._getSoftphoneEndpointId();
+      if (!this._isSipAccountMode() || !this._isAccountController()) return;
+      const endpointId = this._getAccountEndpointId();
       if (voipStackEngine.endpointId && voipStackEngine.endpointId !== endpointId) return;
       const detail = event?.detail;
       this._showError(
@@ -218,10 +215,17 @@ class VoipStackCard extends HTMLElement {
     this._audioLevelListener = (event) => {
       const detail = event?.detail || {};
       if (
-        !this._isHaSoftphoneMode() ||
-        detail.endpoint_id !== this._getSoftphoneEndpointId()
+        !this._isSipAccountMode() ||
+        detail.endpoint_id !== this._getAccountEndpointId() ||
+        detail.call_id !== this._sessionCallId()
       ) return;
       this._applyHangupAudioLevel(detail.level);
+    };
+    this._browserPreferencesListener = event => {
+      if (event.detail !== this._phonePreferenceStorageId()) return;
+      this._readBrowserPreferences();
+      this._syncRingtoneRequest(this._getEspState());
+      this._render();
     };
     this._resizeObserver = new ResizeObserver(() => this._measureLayout());
   }
@@ -232,32 +236,39 @@ class VoipStackCard extends HTMLElement {
 
   connectedCallback() {
     this._lifecycleGeneration++;
+    voipStackEngine.registerAccountView(this);
+    window.addEventListener("location-changed", this._answerLinkListener);
+    window.addEventListener("pageshow", this._answerLinkListener);
     voipStackEngine.addEventListener("state", this._engineListener);
     voipStackEngine.addEventListener("error", this._engineErrorListener);
     voipStackEngine.addEventListener("video-error", this._engineErrorListener);
     voipStackEngine.addEventListener("media-devices", this._mediaDevicesListener);
     voipStackEngine.addEventListener("audio-level", this._audioLevelListener);
+    voipStackEngine.addEventListener("phone-preferences", this._browserPreferencesListener);
     void voipStackEngine.refreshMediaDevices?.();
     this._observeLayout();
     if (this._hass) {
       this._subscribeBusEvents();
-      if (this._isHaSoftphoneMode() && !this._softphoneStateLoaded) {
-        this._loadSoftphoneState();
-      }
     }
     this._render();
   }
 
   disconnectedCallback() {
     this._lifecycleGeneration++;
+    voipStackEngine.unregisterAccountView(this);
+    this._videoCameraPending = null;
+    window.removeEventListener("location-changed", this._answerLinkListener);
+    window.removeEventListener("pageshow", this._answerLinkListener);
     this._resizeObserver.disconnect();
+    this._unsubDestinationStates?.();
+    this._unsubDestinationStates = null;
     if (this._unsubCallEvents) {
       this._unsubCallEvents();
       this._unsubCallEvents = null;
     }
-    if (this._unsubSoftphoneState) {
-      this._unsubSoftphoneState();
-      this._unsubSoftphoneState = null;
+    if (this._unsubAccountState) {
+      this._unsubAccountState();
+      this._unsubAccountState = null;
     }
     if (this._lastEndClearTimer) {
       clearTimeout(this._lastEndClearTimer);
@@ -284,18 +295,24 @@ class VoipStackCard extends HTMLElement {
     voipStackEngine.removeEventListener("video-error", this._engineErrorListener);
     voipStackEngine.removeEventListener("media-devices", this._mediaDevicesListener);
     voipStackEngine.removeEventListener("audio-level", this._audioLevelListener);
+    voipStackEngine.removeEventListener("phone-preferences", this._browserPreferencesListener);
     voipStackEngine.clearRingtoneRequest(this._ringtoneRequestKey);
     voipStackEngine.releaseVideoCanvas(this);
-    voipStackEngine.releaseSoftphoneController(this, this._softphoneRuntimeKey());
+    voipStackEngine.releaseAccountController(this, this._accountRuntimeKey());
     this._clearNativeCameraCard();
   }
 
   async _subscribeBusEvents() {
-    if (this._isHaSoftphoneMode()) {
-      if (!this._unsubSoftphoneState) {
-        this._unsubSoftphoneState = voipStackEngine.subscribeSoftphoneState(
-          (state) => this._onSoftphoneState(state),
-          this._softphoneSelector(),
+    if (!this._isPhonebookMode() && !this._unsubDestinationStates) {
+      this._unsubDestinationStates = voipStackEngine.subscribePhoneStates(() => {
+        if (this.isConnected) this._render();
+      });
+    }
+    if (this._isSipAccountMode()) {
+      if (!this._unsubAccountState) {
+        this._unsubAccountState = voipStackEngine.subscribeAccountState(
+          (state, context) => this._onAccountState(state, context),
+          this._accountSelector(),
         );
       }
     }
@@ -307,7 +324,7 @@ class VoipStackCard extends HTMLElement {
   _eventConcernsThisCard(payload) {
     const myId = this._activeDeviceInfo?.device_id || this._getConfigDeviceId();
     if (!myId || !payload) return false;
-    if (this._isHaSoftphoneMode()) return true;
+    if (this._isSipAccountMode()) return true;
     const nameMatches = (value) => this._samePeerName(value, this._cardPeerName());
     if (payload.local_name || payload.peer_name || payload.caller || payload.callee) {
       if (nameMatches(payload.local_name) ||
@@ -338,50 +355,41 @@ class VoipStackCard extends HTMLElement {
   }
 
   _cardPeerName() {
-    if (this._isHaSoftphoneMode()) return this._getHaName();
+    if (this._isSipAccountMode()) return this._getHaName();
     return this._activeDeviceInfo?.name || this.config?.name || "";
   }
 
   _onCallEvent(event) {
-    if (event?.event_type === "voip_stack.activity") {
-      this._phoneActivity = event.data;
-      this._render();
-      return;
-    }
     const scope = (event?.data?.scope || "").toLowerCase();
-    if (!this._isHaSoftphoneMode() && scope === "sip_bridge") {
+    if (!this._isSipAccountMode() && scope === "sip_bridge") {
       this._onMirroredBridgeStateEvent(event);
     }
   }
 
-  _onSoftphoneState(state) {
-    if (!this._isHaSoftphoneMode() || !state) return;
-    if (!this._softphoneSnapshotMatches(state)) return;
-    this._softphoneStateEpoch++;
-    if (!this._applySoftphoneSnapshot(state)) return;
-    this._ensureHaSoftphoneAudioPath(state);
+  _onAccountState(state, context = null) {
+    if (!this._isSipAccountMode() || !state) return;
+    if (!this._accountSnapshotMatches(state)) return;
+    this._accountStateEpoch++;
+    if (!this._applyAccountSnapshot(state, context)) return;
+    this._accountStateLoaded = true;
+    if (state.kind !== "closed") this._ensureBrowserAudioPath(state);
     this._render();
   }
 
   _onMirroredBridgeStateEvent(event) {
     const data = event?.data || {};
     if (!this._eventConcernsThisCard(data)) return;
+    this._syncMirroredCallIdentity();
+    const phone = this._mirroredPhoneState();
+    if (!phone) return;
+    const calls = phone.calls || [];
+    const current = calls.find(call => call.id === data.call_id &&
+      (!Number.isSafeInteger(data.generation) || call.generation === data.generation));
+    // The event bus supplies diagnostics. Only the ordered monitor projection
+    // supplies the call and peer selected by this view.
+    if (calls.length && !current) return;
     const state = String(data.state || data.sip_state || "").toLowerCase();
-    this._mirroredCallId = state === "in_call" ? String(data.call_id || "") : "";
-    if (state === "in_call" || state === "answering") {
-      this._mirroredConnectedPeer = mirroredEndpointPeerLabel(
-        data,
-        this._cardPeerName(),
-      ).trim();
-      this._render();
-      return;
-    }
-    if (["calling", "remote_ringing", "ringing", "incoming", "connecting"].includes(state)) {
-      this._mirroredConnectedPeer = "";
-      return;
-    }
     if (!["idle", "busy", "declined", "cancelled", "media_incompatible", "transport_unreachable", "auth_required_unsupported", "error"].includes(state)) return;
-    this._mirroredConnectedPeer = "";
     const reason = data.terminal_reason || data.reason || state;
     const peer = mirroredEndpointPeerLabel(data, this._cardPeerName());
     this._captureEndReason("terminal", reason, data.actor || "remote", peer);
@@ -391,108 +399,87 @@ class VoipStackCard extends HTMLElement {
   _hasBrowserAudioPath() {
     const id = this._sessionDeviceId();
     const callId = this._sessionCallId();
-    const endpointId = this._getSoftphoneEndpointId();
+    const endpointId = this._getAccountEndpointId();
     return voipStackEngine.active &&
       (!endpointId || voipStackEngine.endpointId === endpointId) &&
       (!id || voipStackEngine.deviceId === id) &&
       (!callId || voipStackEngine.callId === callId);
   }
 
-  _ownsSoftphoneMedia(snapshot = this._softphoneSnapshot || {}) {
-    if (!this._isHaSoftphoneMode()) return false;
-    if (!this._isSoftphoneController()) return false;
+  _hasLocalAccountMedia(snapshot = this._accountSnapshot || {}) {
+    if (!this._isSipAccountMode()) return false;
+    if (!this._isAccountController()) return false;
     const callId = String(snapshot.call_id || this._sessionCallId() || "");
-    return voipStackEngine.ownsSoftphoneSession(callId, this._getSoftphoneEndpointId());
+    const endpointId = this._getAccountEndpointId();
+    return voipStackEngine.documentMediaAuthorized(callId, endpointId) &&
+      voipStackEngine.hasLocalMedia(callId, endpointId);
   }
 
-  _softphoneSupportsVideo(snapshot = this._softphoneSnapshot || {}) {
+  _accountSupportsVideo(snapshot = this._accountSnapshot || {}) {
     return Array.isArray(snapshot?.capabilities) &&
       snapshot.capabilities.some((item) => String(item).toLowerCase() === "video");
   }
 
-  _targetSupportsVideo(target = {}) {
-    if (target?.manual || !Array.isArray(target?.capabilities)) return true;
-    return target.capabilities.some(
-      (item) => String(item).toLowerCase() === "video",
-    );
-  }
-
-  _otherPhoneOwnsBrowserMedia() {
-    if (!this._isHaSoftphoneMode()) return false;
-    const endpointId = this._getSoftphoneEndpointId();
-    if (typeof voipStackEngine.hasOwnedSoftphoneSessionForOtherEndpoint === "function") {
-      return voipStackEngine.hasOwnedSoftphoneSessionForOtherEndpoint(endpointId);
+  _otherPhoneHasLocalMedia() {
+    if (!this._isSipAccountMode()) return false;
+    const endpointId = this._getAccountEndpointId();
+    if (typeof voipStackEngine.hasLocalMediaForOtherEndpoint === "function") {
+      return voipStackEngine.hasLocalMediaForOtherEndpoint(endpointId);
     }
     return Boolean(
       voipStackEngine.active && endpointId && voipStackEngine.endpointId !== endpointId,
     );
   }
 
-  _isSoftphoneController() {
-    return this.isConnected && this._isHaSoftphoneMode() &&
-      voipStackEngine.claimSoftphoneController(this, this._softphoneRuntimeKey());
+  _isAccountController() {
+    return this.isConnected && this._isSipAccountMode() &&
+      voipStackEngine.claimAccountController(this, this._accountRuntimeKey());
   }
 
-  _maybeAutoAnswer(snapshot = {}) {
-    if (
-      !this._isSoftphoneController() ||
-      snapshot.state !== "ringing" ||
-      snapshot.direction !== "incoming" ||
-      !this._autoAnswer ||
-      !snapshot.call_id ||
-      this._autoAnswerCallId === snapshot.call_id ||
-      this._starting ||
-      this._otherPhoneOwnsBrowserMedia()
-    ) return;
-    this._autoAnswering = true;
-    this._autoAnswerCallId = snapshot.call_id;
-    this._tryAutoAnswer({ callId: snapshot.call_id });
+  // Camera preference belongs to this browser client, independently of its account.
+  _wantsAutoAnswerVideo(snapshot = this._accountSnapshot || {}) {
+    return Boolean(
+      this._accountSupportsVideo(snapshot) &&
+      snapshot.video_camera_send_enabled &&
+      voipStackEngine.cameraSendPreference()
+    );
   }
 
-  _markSoftphoneMediaOwner(callId) {
-    const endpointId = this._getSoftphoneEndpointId();
-    if (callId) voipStackEngine.claimSoftphoneSession(callId, endpointId);
-    else voipStackEngine.releaseSoftphoneSession("", endpointId);
+  // A failed check is otherwise silent until a call rings unanswered, so the
+  // card explains why Auto Answer won't work.
+  _autoAnswerMediaWarning() {
+    if (!this._isSipAccountMode() || !this._autoAnswer) return "";
+    const audio = voipStackEngine.autoAnswerMediaResult("audio");
+    if (audio && !audio.ready) {
+      return "Auto Answer is unavailable, the microphone could not be opened.";
+    }
+    const video = voipStackEngine.autoAnswerMediaResult("video");
+    if (video && !video.ready && this._wantsAutoAnswerVideo()) {
+      return "Auto Answer will not send video, the camera is not available.";
+    }
+    return "";
   }
+
 
   _cleanupAfterTerminalSession(snapshot = {}) {
-    if (!this._isSoftphoneController()) return;
     const terminalCallId = String(snapshot.call_id || "");
-    const endpointId = this._getSoftphoneEndpointId();
-    const ownedCallId = String(voipStackEngine.softphoneCallIdFor(endpointId) || "");
-    // A delayed initial-state read from a card that HA is replacing must not
-    // tear down a newer call owned by the page-level engine.
-    if (ownedCallId && terminalCallId && terminalCallId !== ownedCallId) {
-      const activelyAttached = voipStackEngine.active &&
-        voipStackEngine.endpointId === endpointId &&
-        voipStackEngine.callId === ownedCallId;
-      if (activelyAttached) return;
-      voipStackEngine.releaseSoftphoneSession("", endpointId);
-    }
     if (!this._autoAnswerCallId || this._autoAnswerCallId === terminalCallId) {
       this._autoAnswering = false;
       this._autoAnswerCallId = "";
     }
-    this._starting = false;
-    this._stopping = false;
-    voipStackEngine.releaseSoftphoneSession(terminalCallId, endpointId);
-    if (
-      !voipStackEngine.active ||
-      voipStackEngine.endpointId !== endpointId ||
-      (terminalCallId && voipStackEngine.callId !== terminalCallId) ||
-      this._cleanupTask
-    ) return;
-    this._cleanupTask = voipStackEngine.close("terminal")
-      .catch((err) => console.warn("voip-stack-card: softphone cleanup failed", err))
-      .finally(() => {
-        this._cleanupTask = null;
-        this._render();
-      });
+    if (terminalCallId) {
+      this._starting = false;
+      this._stopping = false;
+    }
+    // The document runtime owns exact-identity cleanup even if every view has
+    // been unmounted. An anonymous idle snapshot cannot cancel the presentation
+    // of a command that has not acquired a call identity yet.
+    this._ensureBrowserAudioPath(snapshot);
   }
 
-  _normaliseSoftphoneSnapshot(payload = {}) {
+  _normaliseAccountSnapshot(payload = {}) {
     const endpointId = String(
-      payload.endpoint_id || this._getSoftphoneEndpointId() || "",
+      payload.endpoint_id || this._getAccountEndpointId() || "",
     ).trim();
     const configuredDeviceId = String(this.config?.device_id || "").trim();
     const deviceId = String(
@@ -538,35 +525,58 @@ class VoipStackCard extends HTMLElement {
     };
   }
 
-  _applySoftphoneSnapshot(payload = {}) {
-    const snapshot = this._normaliseSoftphoneSnapshot(payload);
-    const current = this._softphoneSnapshot;
-    if (!softphoneSnapshotSupersedes(current, snapshot)) return false;
-    this._softphoneSnapshot = snapshot;
-    if (this._mailboxOpen && !this._mailboxBusy &&
-        (current?.voicemail?.new !== snapshot.voicemail?.new ||
-         current?.voicemail?.old !== snapshot.voicemail?.old)) void this._loadMailbox();
-    this._softphoneDnd = !!snapshot.dnd;
+  _applyAccountSnapshot(payload = {}, context = null) {
+    const accepted = voipStackEngine.accountStateFor(payload);
+    if (!accepted) return false;
+    const snapshot = this._normaliseAccountSnapshot(accepted);
+    const preferencesId = this._phonePreferenceStorageId();
+    const current = this._accountSnapshot;
+    this._accountSnapshot = snapshot;
+    if (preferencesId !== this._phonePreferenceStorageId()) {
+      this._readBrowserPreferences();
+    }
+    // HA owns elapsed call time. Continue it locally with a monotonic clock,
+    // independent of differences or adjustments to the browser's wall clock.
+    const elapsed = snapshot.connected_elapsed;
+    const established = ["in_call", "held", "transferring"].includes(snapshot.state);
+    if (established && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed >= 0) {
+      this._callDurationAnchor = { elapsed, monotonic: performance.now() };
+    } else if (!established || snapshot.call_id !== current?.call_id) {
+      this._callDurationAnchor = null;
+    }
+    const mailboxChanged = ["new", "old", "total"].some(
+      key => current?.voicemail?.[key] !== snapshot.voicemail?.[key],
+    );
+    if (mailboxChanged) this._mailboxRequest++; // Retire lists read before the MWI update.
+    if (snapshot.voicemail?.total === 0) {
+      this._mailboxOpen = false;
+      this._mailboxMessages = [];
+      this._mailboxOffset = this._mailboxTotal = 0;
+      this._renderMailbox();
+    } else if (this._mailboxOpen && !this._mailboxBusy && mailboxChanged) {
+      void this._loadMailbox();
+    }
+    this._accountDnd = !!snapshot.dnd;
     this._autoAnswer = !!snapshot.auto_answer;
-    this._softphoneExtension = snapshot.extension;
-    this._softphoneGroups = {
+    this._accountExtension = snapshot.extension;
+    this._accountGroups = {
       ring_group: String(snapshot.groups?.ring_group || "").trim(),
       conference_group: String(snapshot.groups?.conference_group || "").trim(),
       conference_ring: !!snapshot.groups?.conference_ring,
     };
     this._activeSessionDeviceId =
       snapshot.session_device_id || snapshot.device_id || this._activeSessionDeviceId || "";
-    const activePhoneState = ["calling", "remote_ringing", "ringing", "answering", "in_call", "connecting", "terminating"].includes(snapshot.state);
-    if (activePhoneState) {
-      this._lastSoftphoneTerminalKey = "";
+    const activePhoneState = ["calling", "remote_ringing", "ringing", "answering", "in_call", "held", "connecting", "terminating"].includes(snapshot.state);
+    if (activePhoneState || payload.kind === "closed") {
+      this._lastAccountTerminalKey = "";
       this._clearEndReason(false);
     } else {
       const terminalReason = String(snapshot.terminal_reason || "").trim();
       const terminalKey = terminalReason
         ? `${snapshot.call_id || "no-call"}|${snapshot.state}|${terminalReason}`
         : "";
-      if (terminalKey && terminalKey !== this._lastSoftphoneTerminalKey) {
-        this._lastSoftphoneTerminalKey = terminalKey;
+      if (terminalKey && terminalKey !== this._lastAccountTerminalKey) {
+        this._lastAccountTerminalKey = terminalKey;
         this._captureEndReason(
           snapshot.state,
           terminalReason,
@@ -576,57 +586,19 @@ class VoipStackCard extends HTMLElement {
       }
       this._cleanupAfterTerminalSession(snapshot);
     }
-    this._maybeAutoAnswer(snapshot);
-    if (this._isSoftphoneController()) this._maybeAnswerFromUrl();
+    // An explicit deep-link intention may request answer; automatic policy
+    // is executed by the document runtime independently of this view.
+    this.consumePhoneAnswerLink();
     return true;
   }
 
-  _ensureHaSoftphoneAudioPath(snapshot = {}) {
-    if (!this._isSoftphoneController()) return;
-    if (String(snapshot.state || "").toLowerCase() !== "in_call") return;
-    // Hangup deliberately closes the local media socket before the backend
-    // snapshot becomes idle. Engine cleanup emits synchronously, so without
-    // this gate the still-in-call snapshot can start a second audio attach
-    // while the first owner is being released (HTTP 409).
-    if (this._stopping || voipStackEngine.mediaCleanupPending) return;
-    const endpointId = this._getSoftphoneEndpointId();
-    const callId = String(snapshot.call_id || "");
-    if (!this._ownsSoftphoneMedia(snapshot) && !voipStackEngine.tryRecoverSoftphoneSession(
-      callId,
-      endpointId,
-    )) return;
-    // One browser tab has one microphone/output pipeline. Keep a concurrent
-    // call on another logical phone visible, but never let its card oscillate
-    // the shared media socket away from the endpoint already attached here.
-    if (voipStackEngine.active && endpointId && voipStackEngine.endpointId !== endpointId) return;
-    if (this._hasBrowserAudioPath()) {
-      void voipStackEngine.reconcileSession(snapshot).catch((err) => {
-        console.warn("voip-stack-card: failed to reconcile HA softphone media", err);
-      });
-      return;
-    }
-    if (this._starting || this._cleanupTask || this._audioAttachTask) return;
-    const sessionDeviceId = snapshot.session_device_id || snapshot.device_id || this._getConfigDeviceId();
-    const target = snapshot.target_device_id
-      ? this._availableDevices.find(d => d.device_id === snapshot.target_device_id)
-      : this._getSoftphoneTargetDevice();
-    this._audioAttachTask = voipStackEngine.resumeSession(
-      {
-        ...(target || {}),
-        device_id: sessionDeviceId,
-        endpoint_id: snapshot.endpoint_id || this._getSoftphoneEndpointId(),
-        audio_mode: snapshot.audio_mode || target?.audio_mode || "full_duplex",
-        microphone_anti_alias: this._microphoneAntiAliasEnabled(),
-        softphone: true,
-      },
-      sessionDeviceId,
-      snapshot,
-    ).catch((err) => {
-      console.warn("voip-stack-card: failed to attach HA softphone audio", err);
-      this._showError(err.message || String(err));
-    }).finally(() => {
-      this._audioAttachTask = null;
-      this._render();
+  _ensureBrowserAudioPath(snapshot = {}) {
+    if (!this._isSipAccountMode()) return;
+    void voipStackEngine.syncDocumentMedia({ ...snapshot, browser_client: true,
+      endpoint_id: snapshot.endpoint_id || this._getAccountEndpointId(),
+      device_id: snapshot.device_id || this._getConfigDeviceId(),
+      microphone_anti_alias: this._microphoneAntiAliasEnabled() }, snapshot).catch(error => {
+      if (this.isConnected) this._showError(error.message || String(error));
     });
   }
 
@@ -642,8 +614,9 @@ class VoipStackCard extends HTMLElement {
   }
 
   _syncVideoDurationTimer(active) {
+    active = active && this.isConnected;
     if (active && !this._videoDurationTimer) {
-      this._videoDurationTimer = setInterval(() => this._render(), 1000);
+      this._videoDurationTimer = setInterval(() => this._updateCallDuration(), 1000);
     } else if (!active && this._videoDurationTimer) {
       clearInterval(this._videoDurationTimer);
       this._videoDurationTimer = null;
@@ -651,7 +624,18 @@ class VoipStackCard extends HTMLElement {
   }
 
   _formatVideoCallDuration() {
-    return formatCallDuration(this._softphoneSnapshot?.connected_at);
+    if (this._callDurationAnchor) {
+      return formatDurationSeconds(this._callDurationAnchor.elapsed +
+        Math.max(0, performance.now() - this._callDurationAnchor.monotonic) / 1000);
+    }
+    return formatCallDuration(this._accountSnapshot?.connected_at);
+  }
+
+  _updateCallDuration() {
+    const duration = this._formatVideoCallDuration();
+    for (const element of [this._els?.audioCallDuration, this._els?.hangupDuration]) {
+      if (element) element.textContent = duration;
+    }
   }
 
   _clearEndReason(doRender = true) {
@@ -671,44 +655,102 @@ class VoipStackCard extends HTMLElement {
     return reasonKey(reason);
   }
 
-  _formatKnownReason(reason) {
-    return formatKnownReason(reason);
-  }
-
   _formatVideoFailureReason(reason) {
     return formatVideoFailureReason(reason);
+  }
+
+  // Presentation API shared with the dashboard. Call/media ownership stays
+  // in the existing card and page engine.
+  setDashboardMode(enabled) {
+    this._dashboardEmbedded = !!enabled;
+    this._render();
+  }
+
+  setIncomingPopupMode(enabled) {
+    this._incomingPopupMode = !!enabled;
+    this.toggleAttribute("data-receive-popup", this._incomingPopupMode);
+  }
+
+  consumePhoneAnswerLink() {
+    voipStackEngine.requestAnswerFromUrl();
+  }
+
+  focusPhoneView() {
+    if (!this._isSipAccountMode()) return true;
+    return voipStackEngine.focusAccountView(this, this._accountRuntimeKey(), this._getAccountEndpointId());
+  }
+
+  openPhoneOptions() {
+    this.focusPhoneView();
+    if (!this._settingsOpen) this._toggleSettings();
+  }
+
+  togglePhoneOptions() {
+    if (!this._els || this._els.settingsBtn.hidden) return;
+    this.focusPhoneView();
+    this._toggleSettings();
+  }
+
+  togglePhoneKeypad() {
+    if (!this._els || this._els.keypadBtn.hidden) return;
+    this.focusPhoneView();
+    // Options may cover an already-open keypad. Reveal that existing view
+    // rather than toggling its retained state closed behind the panel.
+    if (this._settingsOpen && this._keypadOpen()) {
+      this._settingsOpen = false;
+      this._render();
+    } else {
+      this._toggleKeypad();
+    }
+  }
+
+  async answerPhoneCall({ video = false } = {}) {
+    this.focusPhoneView();
+    await this._answer({ sendVideo: !!video });
+    if (this._errorMsg) throw new Error(this._errorMsg);
   }
 
   setConfig(config) {
     const oldSelector = this.config?.entity_id || this.config?.device_id || "";
     const oldMode = this.config?.mode || this.config?.card_mode || "esp_mirror";
-    const oldRuntimeKey = this._softphoneRuntimeKey();
+    const oldRuntimeKey = this._accountRuntimeKey();
     const normalised = normaliseCardConfig(config);
     this.config = normalised.config;
     const newSelector = this.config?.entity_id || this.config?.device_id || "";
     const newMode = this.config?.mode || this.config?.card_mode || "esp_mirror";
-    if (oldMode === "ha_softphone" && newMode !== "ha_softphone") {
-      this._lifecycleGeneration++;
-      this._callOperationId++;
-      if (this._unsubSoftphoneState) {
-        this._unsubSoftphoneState();
-        this._unsubSoftphoneState = null;
+    if (newMode === "phonebook") {
+      this._unsubDestinationStates?.();
+      this._unsubDestinationStates = null;
+    }
+    if (oldMode === "sip_account" && newMode !== "sip_account") {
+      if (this._unsubAccountState) {
+        this._unsubAccountState();
+        this._unsubAccountState = null;
       }
       voipStackEngine.releaseVideoCanvas(this);
-      voipStackEngine.releaseSoftphoneController(this, oldRuntimeKey);
+      voipStackEngine.releaseAccountController(this, oldRuntimeKey);
     }
     if (oldSelector !== newSelector || oldMode !== newMode) {
-      if (this._unsubSoftphoneState) {
-        this._unsubSoftphoneState();
-        this._unsubSoftphoneState = null;
+      // Retire only this view's old intentions. The document runtime owns
+      // accepted commands and media independently of the mounted selector.
+      this._lifecycleGeneration++;
+      this._callOperationId++;
+      this._starting = false;
+      this._stopping = false;
+      this._errorMsg = "";
+      if (this._unsubAccountState) {
+        this._unsubAccountState();
+        this._unsubAccountState = null;
       }
-      voipStackEngine.releaseSoftphoneController(this, oldRuntimeKey);
+      voipStackEngine.releaseAccountController(this, oldRuntimeKey);
       this._resetDeviceBindings();
-      this._softphoneStateLoaded = false;
-      this._softphoneSnapshot = null;
+      this._accountStateLoaded = false;
+      this._accountSnapshot = null;
       this._mailboxOpen = false;
       this._mailboxMessages = [];
-      this._mailboxCallId = "";
+      this._mailboxPlaybackScope = null;
+      this._mailboxOperation = null;
+      this._mailboxBusy = false;
       this._mailboxOffset = this._mailboxTotal = 0;
       this._mailboxRequest++;
       this._activeSessionDeviceId = null;
@@ -717,29 +759,22 @@ class VoipStackCard extends HTMLElement {
       this._render();
       return;
     }
-    this._softphoneTargetDeviceId =
-      this._loadSoftphoneTargetPreference() ||
-      this._softphoneTargetDeviceId;
+    this._loadAccountTargetPreference();
     // Ringtone and microphone filtering are browser preferences. Auto-answer
     // and camera intent come from the logical phone snapshot.
-    const deviceId = this._phonePreferenceStorageId();
-    if (deviceId) {
-      try {
-        this._ringtoneEnabled = localStorage.getItem(`voip_ringtone_${deviceId}`) === "true";
-        this._micAntiAliasEnabled =
-          localStorage.getItem(`voip_microphone_anti_alias_${deviceId}`) !==
-          "false";
-      } catch (_) {}
-    }
-    if (this._hass && this._isHaSoftphoneMode()) {
+    this._readBrowserPreferences();
+    if (this._hass && this._isSipAccountMode()) {
       if (this.isConnected) this._subscribeBusEvents();
-      if (this.isConnected) this._loadSoftphoneState();
     }
     else if (this._hass) this._findEntityIds();
     this._render();
   }
 
   _resetDeviceBindings() {
+    this._videoCameraPending = null;
+    this._mirroredCallId = "";
+    this._mirroredCallGeneration = 0;
+    this._mirroredConnectedPeer = "";
     this._activeDeviceInfo = null;
     this._resolvedDeviceId = null;
     if (this._deviceBindingsRetryTimer) {
@@ -750,9 +785,8 @@ class VoipStackCard extends HTMLElement {
       "_voipStateEntityId", "_transportEntityId", "_callerEntityId",
       "_destinationEntityId", "_lastReasonEntityId", "_previousButtonEntityId",
       "_nextButtonEntityId", "_callButtonEntityId", "_declineButtonEntityId",
-      "_autoAnswerSwitchEntityId", "_videoSendSwitchEntityId", "_dndSwitchEntityId", "_ringGroupsTextEntityId",
-      "_conferenceGroupsTextEntityId", "_extensionTextEntityId",
-      "_conferenceRingSwitchEntityId",
+      "_autoAnswerSwitchEntityId", "_videoSendSwitchEntityId", "_dndSwitchEntityId",
+      "_extensionTextEntityId",
     ]) this[key] = null;
     this._startCallService = "";
   }
@@ -783,12 +817,6 @@ class VoipStackCard extends HTMLElement {
     if (hass) {
       this._loadSharedRoster();
     }
-    if (
-      this.isConnected && hass && this._isHaSoftphoneMode() &&
-      !this._softphoneStateLoaded
-    ) {
-      this._loadSoftphoneState();
-    }
 
     // Discover entity IDs once
     if (hass && !this._voipStateEntityId) {
@@ -798,7 +826,7 @@ class VoipStackCard extends HTMLElement {
     // Subscribe to HA bus events once we have a hass.connection
     if (
       this.isConnected && hass && hass.connection &&
-      (this._isHaSoftphoneMode() ? !this._unsubSoftphoneState : !this._unsubCallEvents)
+      (this._isSipAccountMode() ? !this._unsubAccountState : !this._unsubCallEvents)
     ) {
       this._subscribeBusEvents();
     }
@@ -862,16 +890,13 @@ class VoipStackCard extends HTMLElement {
         this._autoAnswerSwitchEntityId,
         this._videoSendSwitchEntityId,
         this._dndSwitchEntityId,
-        this._ringGroupsTextEntityId,
-        this._conferenceGroupsTextEntityId,
-        this._conferenceRingSwitchEntityId,
       ]) {
         if (!entityId) continue;
         if (hass.states[entityId]?.state !== oldHass?.states?.[entityId]?.state) {
           needsRender = true;
         }
       }
-      if (!this._isHaSoftphoneMode() && this._autoAnswerSwitchEntityId) {
+      if (!this._isSipAccountMode() && this._autoAnswerSwitchEntityId) {
         this._autoAnswer = String(hass.states[this._autoAnswerSwitchEntityId]?.state || "").toLowerCase() === "on";
       }
 
@@ -908,11 +933,11 @@ class VoipStackCard extends HTMLElement {
       }
 
       // In ESP mirror mode, auto-answer mirrors the ESP smart Call button when
-      // the ESP itself is ringing. HA softphone auto-answer is handled from
+      // the ESP itself is ringing. Browser client auto-answer is handled from
       // HA session events.
       if (
         espStateChanged &&
-        !this._isHaSoftphoneMode() &&
+        !this._isSipAccountMode() &&
         this._autoAnswer &&
         !this._autoAnswering &&
         !this._starting &&
@@ -930,20 +955,19 @@ class VoipStackCard extends HTMLElement {
   }
 
   _shouldAnswerFromUrl() {
-    if (this._deepLinkAnswerConsumed) return false;
     try {
+      if (voipStackEngine.answerLinkTarget()?.view !== this) return false;
       const params = new URLSearchParams(window.location.search || "");
       const value = (params.get("voip_answer") || "").toLowerCase();
       if (!(value === "1" || value === "true" || value === "yes")) return false;
-      const endpointId = String(params.get("voip_endpoint") || "").trim();
       const callId = String(params.get("voip_call_id") || "").trim();
-      const currentEndpoint = this._getSoftphoneEndpointId();
-      // Links without a selector are scoped to the historical initial phone.
-      // Additional phones require an explicit endpoint so two ringing kiosk
-      // cards cannot race to consume one global URL parameter.
-      if (!endpointId && currentEndpoint !== "default") return false;
-      if (endpointId && endpointId !== currentEndpoint) return false;
-      if (callId && callId !== String(this._softphoneSnapshot?.call_id || "")) return false;
+      const currentEndpoint = this._getAccountEndpointId();
+      if (callId && callId !== String(this._accountSnapshot?.call_id || "")) return false;
+      // Bind even a selector-free intention to the observed call before any
+      // asynchronous permission work. A later notice can select a new call.
+      const observedCallId = callId || String(this._accountSnapshot?.call_id || "");
+      if (this._deepLinkAnswerConsumed &&
+          this._deepLinkAnswerCallKey === JSON.stringify([currentEndpoint, observedCallId])) return false;
       return true;
     } catch (_) {
       return false;
@@ -952,11 +976,7 @@ class VoipStackCard extends HTMLElement {
 
   _clearAnswerUrlParam() {
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("voip_answer");
-      url.searchParams.delete("voip_endpoint");
-      url.searchParams.delete("voip_call_id");
-      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+      voipStackEngine.clearAnswerLink();
     } catch (_) {
       // Best effort only. Leaving the parameter is harmless because the local
       // consumed flag prevents repeated answers in this card instance.
@@ -966,14 +986,13 @@ class VoipStackCard extends HTMLElement {
   _maybeAnswerFromUrl(espState) {
     if (!this._shouldAnswerFromUrl()) return;
     if (this._autoAnswering || this._starting) return;
-    if (!this._isHaSoftphoneMode()) return;
-    const state = (espState || this._getEspState()).toLowerCase();
-    if (state !== "ringing" && state !== "incoming") return;
-    const snap = this._softphoneSnapshot || {};
-    if (String(snap.direction || "").toLowerCase() !== "incoming") return;
+    if (!this._isSipAccountMode()) return;
+    const snap = this._accountSnapshot || {};
+    if (!phoneCallPresentation({ ...snap, state: espState || snap.state }).incoming) return;
     if (!snap.call_id) return;
 
     this._deepLinkAnswerConsumed = true;
+    this._deepLinkAnswerCallKey = JSON.stringify([this._getAccountEndpointId(), String(snap.call_id)]);
     this._clearAnswerUrlParam();
     this._autoAnswering = true;
     this._tryAutoAnswer({
@@ -983,8 +1002,8 @@ class VoipStackCard extends HTMLElement {
   }
 
   _getConfigDeviceId() {
-    if (this._isHaSoftphoneMode()) {
-      return this.config?.device_id || this._softphoneSnapshot?.device_id ||
+    if (this._isSipAccountMode()) {
+      return this.config?.device_id || this._accountSnapshot?.device_id ||
         this._activeSessionDeviceId || "";
     }
     return this._resolvedDeviceId || this._getConfigSelector();
@@ -994,31 +1013,31 @@ class VoipStackCard extends HTMLElement {
     return this.config?.entity_id || this.config?.device_id;
   }
 
-  _getSoftphoneEndpointId() {
-    if (!this._isHaSoftphoneMode()) return "";
-    return String(this._softphoneSnapshot?.endpoint_id || "").trim();
+  _getAccountEndpointId() {
+    if (!this._isSipAccountMode()) return "";
+    return String(this._accountSnapshot?.endpoint_id || "").trim();
   }
 
-  _softphoneSelector() {
+  _accountSelector() {
     const selector = {};
-    const endpointId = this._getSoftphoneEndpointId();
+    const endpointId = this._getAccountEndpointId();
     const deviceId = String(this.config?.device_id || "").trim();
     if (endpointId) selector.endpoint_id = endpointId;
     if (deviceId) selector.device_id = deviceId;
     return selector;
   }
 
-  _softphoneRuntimeKey() {
+  _accountRuntimeKey() {
     const configuredDevice = String(this.config?.device_id || "").trim();
     return configuredDevice
       ? `device:${configuredDevice}`
-      : this._getSoftphoneEndpointId()
-        ? `endpoint:${this._getSoftphoneEndpointId()}`
+      : this._getAccountEndpointId()
+        ? `endpoint:${this._getAccountEndpointId()}`
         : "preferred";
   }
 
-  _softphoneSnapshotMatches(payload = {}) {
-    const selector = this._softphoneSelector();
+  _accountSnapshotMatches(payload = {}) {
+    const selector = this._accountSelector();
     const endpointId = String(payload.endpoint_id || "").trim();
     const deviceId = String(payload.device_id || payload.endpoint_device_id || "").trim();
     if (selector.endpoint_id) {
@@ -1030,32 +1049,32 @@ class VoipStackCard extends HTMLElement {
     return !!endpointId && !!deviceId;
   }
 
-  _softphoneRequestScope() {
+  _accountRequestScope() {
     const scope = {};
-    const endpointId = this._getSoftphoneEndpointId();
-    const deviceId = String(this.config?.device_id || this._softphoneSnapshot?.device_id || "").trim();
+    const endpointId = this._getAccountEndpointId();
+    const deviceId = String(this.config?.device_id || this._accountSnapshot?.device_id || "").trim();
     if (endpointId) scope.endpoint_id = endpointId;
     if (deviceId) scope.device_id = deviceId;
     return scope;
   }
 
-  _softphoneServiceScope() {
+  _accountServiceScope() {
     // endpoint_id is an internal card/WebSocket correlation key. Public HA
     // actions deliberately select a phone only through device_id.
     const deviceId = String(this._getConfigDeviceId() || "").trim();
     return deviceId ? { device_id: deviceId } : {};
   }
 
-  _isHaSoftphoneMode() {
-    return (this.config?.mode || this.config?.card_mode || "esp_mirror") === "ha_softphone";
+  _isSipAccountMode() {
+    return (this.config?.mode || this.config?.card_mode || "esp_mirror") === "sip_account";
   }
 
   _microphoneAntiAliasEnabled() {
     return this._micAntiAliasEnabled;
   }
 
-  _canConfigureHaSoftphone() {
-    return !this._isHaSoftphoneMode() || this._hass?.user?.is_admin === true;
+  _canConfigureAccount() {
+    return !this._isSipAccountMode() || this._hass?.user?.is_admin === true;
   }
 
   _isPhonebookMode() {
@@ -1063,71 +1082,114 @@ class VoipStackCard extends HTMLElement {
   }
 
   _phonePreferenceStorageId() {
-    return this._isHaSoftphoneMode()
+    return this._isSipAccountMode()
       ? (
           String(this.config?.device_id || "").trim() ||
-          this._getSoftphoneEndpointId() ||
+          this._getAccountEndpointId() ||
           "preferred"
         )
       : (this.config?.entity_id || this.config?.device_id);
   }
 
-  _isIncomingSoftphoneRing(state) {
-    const st = String(state || "").toLowerCase();
-    return this._isHaSoftphoneMode() &&
-      (st === "ringing" || st === "incoming") &&
-      String(this._softphoneSnapshot?.direction || "").toLowerCase() === "incoming" &&
-      !!this._softphoneSnapshot?.call_id;
+  _isIncomingAccountRing(state) {
+    return this._isSipAccountMode() &&
+      phoneCallPresentation({ ...this._accountSnapshot, state }).incoming &&
+      !!this._accountSnapshot?.call_id;
   }
 
   _syncRingtoneRequest(state) {
     voipStackEngine.setRingtoneRequest(
       this._ringtoneRequestKey,
-      this._isIncomingSoftphoneRing(state),
+      this._isIncomingAccountRing(state),
       this._ringtoneEnabled,
     );
   }
 
-  _softphoneTargetStorageKey() {
-    return `voip_softphone_target_${this._phonePreferenceStorageId() || "default"}`;
+  _accountTargetStorageKey(prefix = "voip_softphone_destination") {
+    return `${prefix}_${this._phonePreferenceStorageId() || "default"}`;
   }
 
-  _loadSoftphoneTargetPreference() {
-    try { return localStorage.getItem(this._softphoneTargetStorageKey()) || ""; }
-    catch (_) { return ""; }
-  }
-
-  _saveSoftphoneTargetPreference(deviceId) {
+  _loadAccountTargetPreference() {
+    this._accountDestination = "";
+    this._legacyAccountTargetId = "";
     try {
-      if (deviceId) localStorage.setItem(this._softphoneTargetStorageKey(), deviceId);
-      else localStorage.removeItem(this._softphoneTargetStorageKey());
+      this._accountDestination = localStorage.getItem(this._accountTargetStorageKey()) || "";
+      if (!this._accountDestination) {
+        this._legacyAccountTargetId = localStorage.getItem(this._accountTargetStorageKey("voip_softphone_target")) || "";
+      }
+    } catch (_) {}
+    this._migrateAccountTargetPreference();
+  }
+
+  _migrateAccountTargetPreference() {
+    if (!this._legacyAccountTargetId) return;
+    const matches = this._rosterEntries.filter(entry =>
+      (entry.metadata?.device_id || entry.id || entry.name) === this._legacyAccountTargetId);
+    if (matches.length === 1 && publicDialTarget(matches[0])) {
+      this._saveAccountTargetPreference(publicDialTarget(matches[0]));
+    }
+  }
+
+  _saveAccountTargetPreference(destination) {
+    this._accountDestination = destination;
+    this._legacyAccountTargetId = "";
+    try {
+      if (destination) localStorage.setItem(this._accountTargetStorageKey(), destination);
+      else localStorage.removeItem(this._accountTargetStorageKey());
+      localStorage.removeItem(this._accountTargetStorageKey("voip_softphone_target"));
     } catch (_) {}
   }
 
   _sessionDeviceId() {
-    if (this._isHaSoftphoneMode()) {
-      return this._softphoneSnapshot?.session_device_id || this._getConfigDeviceId();
+    if (this._isSipAccountMode()) {
+      return this._accountSnapshot?.session_device_id || this._getConfigDeviceId();
     }
     return this._activeSessionDeviceId || this._activeDeviceInfo?.device_id || this._getConfigDeviceId();
   }
 
+  _mirroredPhoneState() {
+    const deviceId = this._getConfigDeviceId() || this._activeDeviceInfo?.device_id;
+    const phone = voipStackEngine.phoneStateFor?.("", deviceId);
+    return deviceId && phone?.device_id === deviceId ? phone : null;
+  }
+
+  _syncMirroredCallIdentity() {
+    if (this._isSipAccountMode()) return;
+    const phone = this._mirroredPhoneState();
+    // Revocation and reset remove the view's authority immediately. Physical
+    // device state and old bus events cannot preserve a call identity.
+    if (!phone) {
+      this._mirroredCallId = "";
+      this._mirroredCallGeneration = 0;
+      this._mirroredConnectedPeer = "";
+      return;
+    }
+    const calls = (phone.calls || []).filter(call => call.state === "confirmed");
+    const call = calls.length === 1 ? calls[0] : null;
+    this._mirroredCallId = String(call?.id || "");
+    this._mirroredCallGeneration = Number.isSafeInteger(call?.generation) ? call.generation : 0;
+    const peer = call || (phone.calls?.length === 1 ? phone.calls[0] : null);
+    this._mirroredConnectedPeer = String(peer?.peer_name || "");
+  }
+
   _sessionCallId() {
-    if (this._isHaSoftphoneMode()) return this._softphoneSnapshot?.call_id || "";
+    if (this._isSipAccountMode()) return this._accountSnapshot?.call_id || "";
+    this._syncMirroredCallIdentity();
     return this._mirroredCallId || "";
+  }
+
+  _sessionCallGeneration() {
+    if (this._isSipAccountMode()) return Number(this._accountSnapshot?.generation || 0);
+    this._syncMirroredCallIdentity();
+    return this._mirroredCallGeneration || 0;
   }
 
   // Get current ESP state from entity
   _getEspState() {
-    if (this._isHaSoftphoneMode()) return this._softphoneSnapshot?.state || "idle";
+    if (this._isSipAccountMode()) return phoneCallPresentation(this._accountSnapshot || { state: "idle" }).state;
     if (!this._hass || !this._voipStateEntityId) return "unknown";
     const entity = this._hass.states[this._voipStateEntityId];
     return entity?.state || "unknown";
-  }
-
-  _isConfiguredSoftphone() {
-    if (this._isHaSoftphoneMode()) return true;
-    const device = this._activeDeviceInfo || this._availableDevices.find(d => this._deviceMatchesConfig(d));
-    return !!device?.softphone;
   }
 
   _isEspUnavailable() {
@@ -1139,14 +1201,6 @@ class VoipStackCard extends HTMLElement {
       configuredDevice?.entities?.voip_state;
     if (stateEntityId) {
       const entity = this._hass.states[stateEntityId];
-      if (!entity) return true;
-      const state = String(entity.state || "").toLowerCase();
-      return state === "unknown" || state === "unavailable";
-    }
-
-    const endpointEntityId = configuredDevice?.entities?.voip_endpoint;
-    if (endpointEntityId) {
-      const entity = this._hass.states[endpointEntityId];
       if (!entity) return true;
       const state = String(entity.state || "").toLowerCase();
       return state === "unknown" || state === "unavailable";
@@ -1165,8 +1219,8 @@ class VoipStackCard extends HTMLElement {
 
   // Get caller name from entity
   _getCallerName() {
-    if (this._isHaSoftphoneMode()) {
-      const snap = this._softphoneSnapshot || {};
+    if (this._isSipAccountMode()) {
+      const snap = this._accountSnapshot || {};
       if (snap.direction === "incoming") return snap.caller || snap.peer_name || "";
       return snap.peer_name || snap.callee || "";
     }
@@ -1183,8 +1237,8 @@ class VoipStackCard extends HTMLElement {
   // ESP equals location_name. Compare against this everywhere instead of the
   // hardcoded "Home Assistant" string literal.
   _getHaName() {
-    if (this._isHaSoftphoneMode()) {
-      return this._softphoneSnapshot?.name || this.config?.name ||
+    if (this._isSipAccountMode()) {
+      return this._accountSnapshot?.name || this.config?.name ||
         this._hass?.config?.location_name || "Home Assistant";
     }
     return this._hass?.config?.location_name || "voip-stack";
@@ -1192,12 +1246,12 @@ class VoipStackCard extends HTMLElement {
 
   // Get destination from entity
   _getDestination() {
-    if (this._isHaSoftphoneMode()) {
-      const snap = this._softphoneSnapshot || {};
+    if (this._isSipAccountMode()) {
+      const snap = this._accountSnapshot || {};
       if (snap.state && snap.state !== "idle") {
         return terminalPeerLabel(snap) || "Unknown";
       }
-      return this._getSoftphoneTargetDevice()?.name || "No endpoint";
+      return this._getAccountTargetDevice()?.name || this._t("No endpoint");
     }
     if (!this._hass || !this._destinationEntityId) return this._getHaName();
     const entity = this._hass.states[this._destinationEntityId];
@@ -1205,62 +1259,52 @@ class VoipStackCard extends HTMLElement {
   }
 
   _contactCyclerDestination(destination) {
-    if (this._isHaSoftphoneMode()) return destination;
+    if (this._isSipAccountMode()) return destination;
     if (!this._lastEndInfo) this._lastKnownMirrorDestination = destination;
     return this._lastEndInfo ? this._lastKnownMirrorDestination || destination : destination;
   }
 
-  _softphoneTargets() {
+  _accountTargets() {
     const targets = [];
-    const ownEndpointId = this._getSoftphoneEndpointId();
+    const ownEndpointId = this._getAccountEndpointId();
+    const ownDeviceId = this._getConfigDeviceId();
     for (const entry of this._rosterEntries || []) {
       if (!entry || entry.enabled === false) continue;
-      const metadata = entry.metadata || {};
-      if (
-        String(metadata.endpoint_kind || "").trim().toLowerCase() === "sip_account" &&
-        metadata.registered !== true
-      ) continue;
-      const entryEndpointId = String(metadata.endpoint_id || "").trim();
-      if (
-        metadata.local_ha &&
-        !!entryEndpointId &&
-        entryEndpointId === ownEndpointId
-      ) continue;
       const target = this._targetFromRosterEntry(entry);
-      if (!target.device_id || !target.name) continue;
+      if (!target.name) continue;
+      if ((ownDeviceId && target.device_id === ownDeviceId) || (ownEndpointId && target.endpoint_id === ownEndpointId)) continue;
+      if (target.state === "unavailable" || ["offline", "unavailable"].includes(target.availability)) continue;
+      // Older phonebooks can lack availability until the first state snapshot.
+      if (target.endpoint_kind === "sip_account" && !target.availability &&
+          !entry.metadata?.registered && !entry.metadata?.ha_binding && !entry.metadata?.local_ha) continue;
       targets.push(target);
     }
     return targets;
   }
 
-  _availableSoftphoneGroups(groupType) {
-    const groups = [];
-    for (const entry of this._rosterEntries || []) {
-      if (!entry || entry.enabled === false) continue;
-      if (String(entry.metadata?.group_type || "") !== groupType) continue;
-      const name = entry.name || entry.id;
-      if (name) groups.push(name);
-    }
-    return groups;
-  }
-
-  _getSoftphoneTargetDevice() {
-    const targets = this._softphoneTargets();
+  _getAccountTargetDevice() {
+    const targets = this._accountTargets();
     if (targets.length === 0) return null;
-    const wanted = this._transferDraft?.targetDeviceId || this._softphoneTargetDeviceId;
-    return targets.find(d => d.device_id === wanted) || targets[0];
+    const wanted = this._transferDraft?.destination || this._accountDestination;
+    if (wanted) {
+      const addressed = targets.filter(target => publicDialTarget(target) === wanted);
+      if (addressed.length === 1) return addressed[0];
+      const legacy = targets.filter(target => target.name === wanted);
+      return legacy.length === 1 ? legacy[0] : null;
+    }
+    return this._legacyAccountTargetId ? null : targets[0];
   }
 
-  _activeSoftphonePeerDevice() {
-    if (!this._isHaSoftphoneMode()) return null;
-    const snapshot = this._softphoneSnapshot || {};
+  _activeAccountPeerDevice() {
+    if (!this._isSipAccountMode()) return null;
+    const snapshot = this._accountSnapshot || {};
     const targetDeviceId = String(snapshot.target_device_id || "").trim();
     if (targetDeviceId) {
       const target = this._availableDevices.find(
         (device) => String(device?.device_id || "") === targetDeviceId,
       );
       if (target) return target;
-      const rosterTarget = this._softphoneTargets().find(
+      const rosterTarget = this._accountTargets().find(
         (device) => String(device?.device_id || "") === targetDeviceId,
       );
       if (rosterTarget) return rosterTarget;
@@ -1270,7 +1314,7 @@ class VoipStackCard extends HTMLElement {
       terminalPeerLabel(snapshot),
     ).trim();
     if (peerName) {
-      const rosterTarget = this._softphoneTargets().find(
+      const rosterTarget = this._accountTargets().find(
         (device) => this._samePeerName(device?.name, peerName),
       );
       if (rosterTarget) return rosterTarget;
@@ -1279,15 +1323,15 @@ class VoipStackCard extends HTMLElement {
       );
       if (target) return target;
     }
-    return snapshot.state && snapshot.state !== "idle" ? null : this._getSoftphoneTargetDevice();
+    return snapshot.state && snapshot.state !== "idle" ? null : this._getAccountTargetDevice();
   }
 
   _activeNativeCameraEntityId(espState) {
     if (
-      !this._isHaSoftphoneMode() ||
-      String(espState || "").trim().toLowerCase() !== "in_call"
+      !this._isSipAccountMode() ||
+      !isEstablishedCallState(espState)
     ) return "";
-    const peer = this._activeSoftphonePeerDevice();
+    const peer = this._activeAccountPeerDevice();
     if (!peer) return "";
     const capabilities = this._formatListFromMetadata(peer.capabilities)
       .map((value) => value.toLowerCase());
@@ -1386,7 +1430,7 @@ class VoipStackCard extends HTMLElement {
     const sourceKey = `${raw}\u0000${phonebook}`;
     // Home Assistant assigns `hass` to every Lovelace card for every global
     // state update. Re-parsing the full shared roster on each assignment made
-    // bursts of SIP/ESP entity updates visibly stall softphone controls while
+    // bursts of SIP/ESP entity updates visibly stall accountMode controls while
     // an outbound call moved through calling/ringing. Only rebuild when the
     // actual phonebook payload changes.
     if (this._rosterSourceKey === sourceKey) return false;
@@ -1403,15 +1447,15 @@ class VoipStackCard extends HTMLElement {
     const rosterEntries = [];
     for (const entry of contacts) {
       if (!entry || typeof entry !== "object") continue;
-      const id = String(entry.id || entry.name || "").trim();
-      if (!id) continue;
+      const id = String(entry.id || "").trim();
+      if (!id && !publicDialTarget(entry)) continue;
       rosterEntries.push({
         id,
-        name: String(entry.name || entry.id || "").trim(),
+        name: String(entry.name || "").trim(),
         address: String(entry.address || entry.host || "").trim(),
         sip_uri: String(entry.sip_uri || "").trim(),
-        extension: String(entry.extension || "").trim(),
-        number: String(entry.number || "").trim(),
+        extension: String(entry.extension ?? "").trim(),
+        number: String(entry.number ?? "").trim(),
         port: Number(entry.port || 0),
         ha_bridge: !!entry.ha_bridge,
         enabled: entry.enabled !== false,
@@ -1419,8 +1463,9 @@ class VoipStackCard extends HTMLElement {
       });
     }
     this._rosterEntries = rosterEntries;
-    if (this._isHaSoftphoneMode() && !this._getSoftphoneTargetDevice()) {
-      this._softphoneTargetDeviceId = this._softphoneTargets()[0]?.device_id || null;
+    this._migrateAccountTargetPreference();
+    if (this._isSipAccountMode() && !this._accountDestination && !this._legacyAccountTargetId) {
+      this._accountDestination = publicDialTarget(this._accountTargets()[0]);
     }
     return true;
   }
@@ -1430,7 +1475,9 @@ class VoipStackCard extends HTMLElement {
   }
 
   _targetFromRosterEntry(entry) {
-    return targetFromRosterEntry(entry);
+    const target = targetFromRosterEntry(entry);
+    const phone = voipStackEngine.phoneStateFor(target.endpoint_id, target.device_id);
+    return { ...target, availability: phone?.availability || entry.metadata?.availability || "", state: phone?.state || "" };
   }
 
   _normaliseTransport(value) {
@@ -1477,12 +1524,8 @@ class VoipStackCard extends HTMLElement {
     return transport ? `${name} - ${transport}/${mode}` : `${name} - ${mode}`;
   }
 
-  _isHaName(name) {
-    return String(name || "").trim().toLowerCase() === String(this._getHaName() || "").trim().toLowerCase();
-  }
-
-  _isSoftphoneContext() {
-    return this._isHaSoftphoneMode();
+  _isAccountContext() {
+    return this._isSipAccountMode();
   }
 
   async _pressEspButton(entityId, label) {
@@ -1521,7 +1564,7 @@ class VoipStackCard extends HTMLElement {
     if (!reason) return;
     const reasonKey = this._reasonKey(reason);
     // Mirror mode shows the ESP terminal reason as-is. If the card is a
-    // HA/browser softphone, terminal direction comes from call_event instead.
+    // browser client, terminal direction comes from call_event instead.
     this._captureEndReason(
       "terminal",
       reason,
@@ -1531,14 +1574,14 @@ class VoipStackCard extends HTMLElement {
 
   async _findEntityIds() {
     if (!this._hass) return;
-    if (this._isHaSoftphoneMode()) return;
+    if (this._isSipAccountMode()) return;
     if (this._deviceBindingsLoading || this._deviceBindingsRetryTimer) return;
 
     const expectedSelector = this._getConfigSelector();
     this._deviceBindingsLoading = true;
     try {
       const deviceInfo = await this._getDeviceInfo();
-      if (this._isHaSoftphoneMode() || expectedSelector !== this._getConfigSelector()) return;
+      if (this._isSipAccountMode() || expectedSelector !== this._getConfigSelector()) return;
       const configDeviceId = this._getConfigDeviceId();
       const targetDeviceId = deviceInfo?.device_id || configDeviceId;
       if (!targetDeviceId) return;
@@ -1559,9 +1602,6 @@ class VoipStackCard extends HTMLElement {
         this._videoSendSwitchEntityId = e.video_send || null;
         this._dndSwitchEntityId = e.dnd || null;
         this._extensionTextEntityId = e.voip_extension || null;
-        this._ringGroupsTextEntityId = e.voip_ring_groups || null;
-        this._conferenceGroupsTextEntityId = e.voip_conference_groups || null;
-        this._conferenceRingSwitchEntityId = e.voip_conference_ring || null;
         this._startCallService = e.start_call_service || "";
         this._render();
         return;
@@ -1577,7 +1617,7 @@ class VoipStackCard extends HTMLElement {
           : registryResult?.entities;
         if (
           !Array.isArray(registry) ||
-          this._isHaSoftphoneMode() ||
+          this._isSipAccountMode() ||
           expectedSelector !== this._getConfigSelector()
         ) return;
 
@@ -1599,9 +1639,6 @@ class VoipStackCard extends HTMLElement {
           else if (id.startsWith("switch.") && (id.includes("video_send") || id.includes("send_video"))) this._videoSendSwitchEntityId = id;
           else if (id.startsWith("switch.") && (id.includes("do_not_disturb") || id.includes("_dnd"))) this._dndSwitchEntityId = id;
           else if (id.startsWith("text.") && id.includes("voip_extension")) this._extensionTextEntityId = id;
-          else if (id.startsWith("text.") && id.includes("voip_ring_groups")) this._ringGroupsTextEntityId = id;
-          else if (id.startsWith("text.") && id.includes("voip_conference_groups")) this._conferenceGroupsTextEntityId = id;
-          else if (id.startsWith("switch.") && id.includes("voip_conference_ring")) this._conferenceRingSwitchEntityId = id;
         }
         this._render();
       } catch (err) {
@@ -1612,7 +1649,7 @@ class VoipStackCard extends HTMLElement {
       if (
         this.isConnected &&
         !this._voipStateEntityId &&
-        !this._isHaSoftphoneMode() &&
+        !this._isSipAccountMode() &&
         expectedSelector === this._getConfigSelector()
       ) this._scheduleDeviceBindingsLoad();
     }
@@ -1690,13 +1727,29 @@ class VoipStackCard extends HTMLElement {
       this._skeletonMode = "main";
     }
     const els = this._els;
+    if (this._dashboardEmbedded) {
+      els.card.style.border = "0";
+      els.card.style.borderRadius = "0";
+      els.card.style.boxShadow = "none";
+    }
 
     const espState = this._getEspState();
-    if (this._transferDraft && (this._transferDraft.callId !== this._sessionCallId() || espState !== "in_call")) {
+    this._syncMirroredCallIdentity();
+    // A pending response cannot retain controls after its call scope retires.
+    const transfer = this._transferBusy;
+    if (transfer && (transfer.draft !== this._transferDraft || transfer.callId !== this._sessionCallId() ||
+        transfer.deviceId !== this._getConfigDeviceId() ||
+        transfer.generation !== this._sessionCallGeneration() || espState !== "in_call")) {
+      this._transferBusy = null;
+      if (this._transferDraft === transfer.draft) this._transferDraft = null;
+    }
+    if (this._transferDraft && (this._transferDraft.callId !== this._sessionCallId() || espState !== "in_call" ||
+        (this._transferDraft.generation != null && this._transferDraft.generation !== this._sessionCallGeneration()) ||
+        (this._transferDraft.deviceId != null && this._transferDraft.deviceId !== this._getConfigDeviceId()))) {
       this._transferDraft = null;
     }
     const transferring = !!this._transferDraft;
-    const destination = transferring ? this._getSoftphoneTargetDevice()?.name || "" : this._getDestination();
+    const destination = transferring ? this._getAccountTargetDevice()?.name || "" : this._getDestination();
     const caller = this._getCallerName();
 
     let statusText = "";
@@ -1705,9 +1758,10 @@ class VoipStackCard extends HTMLElement {
     let showAnswer = false;
     let showHangup = false;
     let showCall = false;
-    const buttonDisabled = this._starting || this._stopping;
-    const softphoneEnabled =
-      !this._isHaSoftphoneMode() || this._softphoneSnapshot?.enabled !== false;
+    const canControl = !this._isSipAccountMode() || this._accountSnapshot?.can_control !== false;
+    const buttonDisabled = !canControl || this._starting || this._stopping;
+    const accountEnabled =
+      !this._isSipAccountMode() || this._accountSnapshot?.enabled !== false;
 
     let espDeviceName = this._activeDeviceInfo?.name;
     if (!espDeviceName && deviceId) {
@@ -1719,14 +1773,17 @@ class VoipStackCard extends HTMLElement {
     const displayName = customName;
     espDeviceName = espDeviceName || displayName;
 
-    if (!this._isHaSoftphoneMode() && this._isEspUnavailable()) {
+    if (!this._isSipAccountMode() && this._isEspUnavailable()) {
       els.headerName.textContent = this._formatHeaderTitle(displayName);
-      els.header.hidden = !displayName;
+      els.header.hidden = this._dashboardEmbedded || !displayName;
       els.destRow.hidden = true;
       els.offlinePanel.hidden = false;
       els.answerBtn.hidden = true;
       els.declineBtn.hidden = true;
       els.hangupBtn.hidden = true;
+      els.audioCallSummary.hidden = true;
+      els.microphoneBtn.hidden = true;
+      this._syncVideoDurationTimer(false);
       els.callBtn.hidden = true;
       els.placeholderBtn.hidden = true;
       els.autoAnswerRow.hidden = true;
@@ -1744,22 +1801,22 @@ class VoipStackCard extends HTMLElement {
 
     switch (espState.toLowerCase()) {
       case "idle":
-        if (!softphoneEnabled) {
+        if (!accountEnabled) {
           statusText = "Phone unavailable";
           statusReason = "This logical phone is disabled or has been removed.";
           statusClass = "unavailable";
-        } else if (this._isHaSoftphoneMode() && this._softphoneDnd) {
+        } else if (this._isSipAccountMode() && this._accountDnd) {
           statusText = "Do Not Disturb";
           statusReason = "Incoming calls to Home Assistant are declined.";
           statusClass = "idle";
           showCall = true;
-        } else if (this._isHaSoftphoneMode() && this._lastEndInfo) {
+        } else if (this._isSipAccountMode() && this._lastEndInfo) {
           const peerLabel = this._lastEndInfo.peer ? ` with ${this._lastEndInfo.peer}` : "";
           statusText = `Call${peerLabel} ended.`;
           statusReason = `Reason: ${this._formatEndReason(this._lastEndInfo)}`;
           statusClass = "idle";
           showCall = true;
-        } else if (!this._isHaSoftphoneMode() && this._lastEndInfo) {
+        } else if (!this._isSipAccountMode() && this._lastEndInfo) {
           const reasonLabel = this._formatEndReason(this._lastEndInfo);
           const peerLabel = this._lastEndInfo.peer ? ` with ${this._lastEndInfo.peer}` : "";
           statusText = `Call${peerLabel} ended.`;
@@ -1797,8 +1854,9 @@ class VoipStackCard extends HTMLElement {
         statusClass = "transitioning";
         break;
       case "in_call":
-        statusText = `In Call: ${
-          (!this._isHaSoftphoneMode() && this._mirroredConnectedPeer) ||
+      case "held":
+        statusText = `${espState.toLowerCase() === "held" ? this._t("On hold") : this._t("In Call")}: ${
+          (!this._isSipAccountMode() && this._mirroredConnectedPeer) ||
           caller || destination || "Active"
         }`;
         statusClass = "in_call";
@@ -1818,14 +1876,14 @@ class VoipStackCard extends HTMLElement {
     }
     if (this._stopping) statusText = "Ending call...";
     const videoFailureReason = this._formatVideoFailureReason(
-      this._softphoneSnapshot?.video_failure_reason,
+      this._accountSnapshot?.video_failure_reason,
     );
     if (
       !statusReason &&
-      this._isHaSoftphoneMode() &&
+      this._isSipAccountMode() &&
       !!this.config?.show_extended_info &&
       ["degraded", "failed", "rejected"].includes(
-        String(this._softphoneSnapshot?.video_status || "").toLowerCase(),
+        String(this._accountSnapshot?.video_status || "").toLowerCase(),
       ) &&
       videoFailureReason
     ) {
@@ -1833,32 +1891,40 @@ class VoipStackCard extends HTMLElement {
     }
     this._syncRingtoneRequest(espState);
 
-    els.headerName.textContent = this._formatHeaderTitle(displayName);
-    els.header.hidden = !displayName;
-
     // ESP cards mirror the ESP contact cycler. The optional keypad keeps its
     // own manual buffer and calls the ESPHome start_call service directly.
-    const softphoneMode = this._isHaSoftphoneMode();
-    const ownsVideoCanvas = softphoneMode &&
-      espState.toLowerCase() === "in_call" &&
-      voipStackEngine.endpointId === this._getSoftphoneEndpointId() &&
-      this._isSoftphoneController()
-      ? voipStackEngine.claimVideoCanvas(this, els.videoCanvas, this._getSoftphoneEndpointId())
+    const accountMode = this._isSipAccountMode();
+    const ownsVideoCanvas = accountMode &&
+      isEstablishedCallState(espState) &&
+      voipStackEngine.endpointId === this._getAccountEndpointId() &&
+      this._isAccountController()
+      ? voipStackEngine.claimVideoCanvas(this, els.videoCanvas, this._getAccountEndpointId())
       : (voipStackEngine.releaseVideoCanvas(this), false);
     const videoVisible = !transferring && ownsVideoCanvas &&
-      espState.toLowerCase() === "in_call" &&
+      isEstablishedCallState(espState) &&
       voipStackEngine.videoVisible;
-    const nativeCameraVisible = !transferring && !videoVisible && this._syncNativeCameraCard(
-      this._activeNativeCameraEntityId(espState),
+    // Synchronize the retired view too: a hidden HA camera card still owns its
+    // live stream until it is removed, and an in-flight mount must be cancelled.
+    const nativeCameraVisible = this._syncNativeCameraCard(
+      !transferring && !videoVisible ? this._activeNativeCameraEntityId(espState) : "",
     );
     const visualMediaVisible = videoVisible || nativeCameraVisible;
+    els.headerName.textContent = this._formatHeaderTitle(displayName);
+    els.header.hidden = this._dashboardEmbedded || !displayName || (visualMediaVisible && !this._settingsOpen);
     els.card.classList.toggle("video-active", visualMediaVisible);
     els.videoCanvas.hidden = !videoVisible;
     els.videoShade.hidden = !visualMediaVisible;
-    this._syncVideoDurationTimer(visualMediaVisible);
+    const connectedAt = Number(this._accountSnapshot?.connected_at || 0);
+    const hasCallTime = connectedAt > 0 || !!this._callDurationAnchor;
+    this._syncVideoDurationTimer(showHangup && hasCallTime);
+    const activePeer = (!accountMode && this._mirroredConnectedPeer) || caller || destination || this._t("Active call");
+    const callDuration = this._formatVideoCallDuration();
+    const showCallTime = showHangup && !visualMediaVisible && hasCallTime && isEstablishedCallState(espState);
+    els.audioCallSummary.hidden = !showCallTime;
+    els.audioCallDuration.textContent = callDuration;
     if (els.hangupPeer) {
       const normalizedState = espState.toLowerCase();
-      els.hangupState.textContent = this._stopping
+      els.hangupState.textContent = this._t(this._stopping
         ? "Ending"
         : (this._starting || ["calling", "connecting"].includes(normalizedState))
           ? "Calling"
@@ -1868,33 +1934,38 @@ class VoipStackCard extends HTMLElement {
               ? "Answering"
               : normalizedState === "terminating"
                 ? "Ending"
-            : "In call";
-      els.hangupPeer.textContent = caller || destination || "Active call";
-      els.hangupDuration.textContent = this._formatVideoCallDuration();
+            : normalizedState === "held" ? "On hold" : "In call");
+      els.hangupPeer.textContent = activePeer;
+      els.hangupDuration.textContent = callDuration;
     }
     const keypadOpen = this._keypadOpen();
-    const inCallDtmf = !transferring && softphoneMode &&
+    const inCallDtmf = !transferring && accountMode &&
       espState.toLowerCase() === "in_call" && showHangup;
+    const dtmfAvailable = !inCallDtmf || voipStackEngine.canSendDtmf({
+      endpoint_id: this._getAccountEndpointId(),
+      call_id: this._sessionCallId(),
+      generation: this._sessionCallGeneration(),
+    });
     els.destRow.hidden = !(showCall || transferring) || keypadOpen;
     els.destValue.textContent = this._contactCyclerDestination(destination);
     if (els.destSelect) {
-      els.destSelect.hidden = !(softphoneMode || transferring) || keypadOpen;
-      els.destValueWrap.classList.toggle("selecting", (softphoneMode || transferring) && !keypadOpen);
-      this._renderSoftphoneDestinationSelect(els.destSelect);
+      els.destSelect.hidden = !(accountMode || transferring) || keypadOpen;
+      els.destValueWrap.classList.toggle("selecting", (accountMode || transferring) && !keypadOpen);
+      this._renderAccountDestinationSelect(els.destSelect);
     }
     if (els.keypadPanel) {
       els.keypadPanel.hidden = !((showCall || transferring || inCallDtmf) && keypadOpen);
       els.keypadInput.value = this._manualTarget();
       els.keypadInput.hidden = inCallDtmf;
       for (const btn of Object.values(els.keypadKeys || {})) {
-        btn.disabled = buttonDisabled;
+        btn.disabled = buttonDisabled || !dtmfAvailable;
       }
       if (inCallDtmf) {
         if (els.keypadKeys.Clear) els.keypadKeys.Clear.disabled = true;
         if (els.keypadKeys["⌫"]) els.keypadKeys["⌫"].disabled = true;
       }
     }
-    const hideContactCycler = softphoneMode || transferring || keypadOpen;
+    const hideContactCycler = accountMode || transferring || keypadOpen;
     els.prevBtn.disabled = buttonDisabled || hideContactCycler;
     els.nextBtn.disabled = buttonDisabled || hideContactCycler;
     els.prevBtn.hidden = hideContactCycler;
@@ -1902,9 +1973,16 @@ class VoipStackCard extends HTMLElement {
     els.prevBtn.style.display = hideContactCycler ? "none" : "";
     els.nextBtn.style.display = hideContactCycler ? "none" : "";
 
-    const browserMediaBusy = softphoneMode && this._otherPhoneOwnsBrowserMedia();
-    if (browserMediaBusy && (showAnswer || showCall) && !statusReason) {
+    const browserMediaBusy = accountMode && this._otherPhoneHasLocalMedia();
+    // A just-mounted popup has no account identity until its first snapshot.
+    // It may be showing the call already owned by another card in this document.
+    if (browserMediaBusy && this._getAccountEndpointId() && (showAnswer || showCall) && !statusReason) {
       statusReason = "This browser is already handling another phone call.";
+    }
+    // Lowest priority: an Auto Answer media problem, shown only when nothing
+    // more important is on the status line. Empty when Auto Answer is fine.
+    if ((showAnswer || showCall) && !statusReason) {
+      statusReason = this._autoAnswerMediaWarning();
     }
 
     // Action buttons: exactly one set visible at a time.
@@ -1918,17 +1996,21 @@ class VoipStackCard extends HTMLElement {
     // Cancelling an outbound INVITE has priority over the still-pending start
     // request. In particular, a trunk call may remain in CALLING until SIP
     // timer B expires, so `_starting` must never lock out Hangup.
-    els.hangupBtn.disabled = this._stopping;
-    els.callBtn.disabled = buttonDisabled || browserMediaBusy || !!this._transferBusy;
+    els.hangupBtn.disabled = !canControl || this._stopping;
+    els.callBtn.disabled = buttonDisabled || browserMediaBusy || !!this._transferBusy ||
+      (accountMode && !keypadOpen && !this._getAccountTargetDevice());
     els.callBtn.textContent = this._t(transferring ? "Transfer" : "Call");
+    els.callBtn.setAttribute("aria-label", this._t(transferring ? "Transfer" : "Call"));
+    els.callBtn.title = this._t(transferring ? "Transfer" : "Call");
     if (els.transferBtn) {
       els.transferBtn.hidden = espState !== "in_call" || !this._sessionCallId();
-      els.transferBtn.disabled = !!this._transferBusy || this._stopping;
+      els.transferBtn.disabled = !canControl || !!this._transferBusy || this._stopping;
       els.transferBtn.setAttribute("aria-pressed", String(transferring));
       els.transferBtn.title = this._t(transferring ? "Cancel transfer" : "Transfer call");
       els.transferBtn.setAttribute("aria-label", els.transferBtn.title);
+      if (els.transferLabel) els.transferLabel.textContent = els.transferBtn.title;
       els.transferHangupBtn.hidden = !transferring;
-      els.transferHangupBtn.disabled = this._stopping;
+      els.transferHangupBtn.disabled = !canControl || this._stopping;
     }
 
     // Status
@@ -1939,19 +2021,36 @@ class VoipStackCard extends HTMLElement {
 
     // Reuse the normal Options surface during calls. The same control moves
     // into the video call bar, while the panel remains a real card view.
-    const parking = softphoneMode ? this._softphoneSnapshot?.parking :
+    const parking = accountMode ? this._accountSnapshot?.parking :
       this._availableDevices.find((device) => this._deviceMatchesConfig(device))?.parking;
-    const inCallOptions = !this._stopping && (softphoneMode
+    const inCallOptions = !this._stopping && (accountMode
       ? (showAnswer || showHangup)
       : (!!this._videoSendSwitchEntityId || !!parking?.enabled || !!this._sessionCallId()) && espState === "in_call");
     const showRuntimeOptions = (showCall && !this._starting && !this._stopping) || inCallOptions;
     const showSettingsPanel = showRuntimeOptions && this._settingsOpen;
     els.card.classList.toggle("settings-open", showSettingsPanel);
-    const canUseKeypad = transferring || softphoneMode || !!this._startCallService;
+    els.card.classList.toggle("dashboard-inline-options", !!this._dashboardEmbedded && showSettingsPanel);
+    const activeControls = showRuntimeOptions && ["in_call", "held"].includes(espState);
+    els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && !this._incomingPopupMode && activeControls &&
+      !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
+    const canUseKeypad = transferring || accountMode || !!this._startCallService;
     els.runtimeControls.hidden = !showRuntimeOptions;
+    const canMuteMicrophone = accountMode && voipStackEngine.canMuteMicrophone(
+      this._sessionCallId(), this._getAccountEndpointId(),
+    );
+    const microphoneMuted = canMuteMicrophone && voipStackEngine.microphoneMuted;
+    const microphoneLabel = this._t(microphoneMuted ? "Unmute microphone" : "Mute microphone");
+    els.microphoneBtn.hidden = !canMuteMicrophone || espState !== "in_call";
+    els.microphoneBtn.disabled = !canControl || this._stopping;
+    els.microphoneBtn.setAttribute("aria-pressed", String(microphoneMuted));
+    els.microphoneBtn.setAttribute("aria-label", microphoneLabel);
+    els.microphoneBtn.title = microphoneLabel;
+    els.microphoneLabel.textContent = microphoneLabel;
+    els.microphoneIcon.setAttribute("icon", microphoneMuted ? "mdi:microphone-off" : "mdi:microphone");
     els.keypadBtn.hidden = !(
       (showCall || transferring || inCallDtmf) && showRuntimeOptions && canUseKeypad
     );
+    els.keypadBtn.disabled = buttonDisabled || !dtmfAvailable;
     const keypadLabel = this._t(keypadOpen ? "Contacts" : "Keypad");
     els.keypadLabel.textContent = keypadLabel;
     els.keypadIcon?.setAttribute("icon", keypadOpen ? "mdi:contacts" : "mdi:dialpad");
@@ -1969,77 +2068,84 @@ class VoipStackCard extends HTMLElement {
       els.mailboxCheckbox.disabled = !!this._mailboxSettingsBusy;
     }
     if (els.voicemailBtn) {
-      els.voicemailBtn.hidden = !softphoneMode || !showCall || this._starting || this._stopping ||
-        !this._softphoneSnapshot?.voicemail?.enabled ||
-        !(this._softphoneSnapshot.voicemail.total > 0 || this._mailboxOpen);
+      els.voicemailBtn.hidden = !accountMode || !showCall || this._starting || this._stopping ||
+        !this._accountSnapshot?.voicemail?.enabled ||
+        !(this._accountSnapshot.voicemail.total > 0);
       els.voicemailBtn.setAttribute("aria-expanded", String(this._mailboxOpen));
-      els.voicemailPanel.hidden = !this._mailboxOpen || !this._softphoneSnapshot?.voicemail?.enabled;
+      els.voicemailPanel.hidden = !this._mailboxOpen || !this._accountSnapshot?.voicemail?.enabled;
     }
     if (els.parkBtn) {
-      const established = softphoneMode ? this._softphoneSnapshot?.state === "in_call" : espState === "in_call";
+      const established = accountMode ? this._accountSnapshot?.state === "in_call" : espState === "in_call";
       const parkingNeedsConfiguration = !!parking?.unavailable_reason;
       els.parkBtn.hidden = transferring || (!parking?.enabled && !parkingNeedsConfiguration) || !established;
-      const parkingVideoUnsupported = softphoneMode && !!this._softphoneSnapshot?.video_active;
-      els.parkBtn.disabled = !!this._parkingBusy || parkingVideoUnsupported || parkingNeedsConfiguration;
+      const parkingVideoUnsupported = accountMode && !!this._accountSnapshot?.video_active && !parking?.video_supported;
+      els.parkBtn.disabled = !!this._parkingBusy || !this._sessionCallId() ||
+        (accountMode && this._accountSnapshot?.can_control === false) ||
+        parkingVideoUnsupported || parkingNeedsConfiguration;
       els.parkBtn.title = this._t(parkingNeedsConfiguration ? "Configure parking in VoIP Stack settings" :
         parkingVideoUnsupported ? "Parking requires an audio-only call" : "Park call");
     }
     if (els.recordBtn) {
-      const recording = this._softphoneSnapshot?.recording;
-      els.recordBtn.hidden = !softphoneMode || !this.config?.show_recording_controls || this._softphoneSnapshot?.state !== "in_call";
+      const recording = this._accountSnapshot?.recording;
+      els.recordBtn.hidden = !accountMode || !this.config?.show_recording_controls ||
+        this._accountSnapshot?.state !== "in_call" || !this._hasLocalAccountMedia();
       els.recordBtn.disabled = !!this._recordingBusy || !!recording?.finishing || (!!recording?.active && !recording?.owned);
       els.recordBtn.textContent = this._t(recording?.finishing ? "Finishing recording" : recording?.active ? "Stop recording" : "Record call");
       els.recordBtn.setAttribute("aria-pressed", String(!!recording?.active));
     }
-    const autoAnswerAvailable = softphoneMode || !!this._autoAnswerSwitchEntityId;
+    const autoAnswerAvailable = accountMode || !!this._autoAnswerSwitchEntityId;
     els.autoAnswerRow.hidden = !(showSettingsPanel && autoAnswerAvailable);
-    els.autoAnswerCheckbox.checked = softphoneMode
+    els.autoAnswerCheckbox.checked = accountMode
       ? !!this._autoAnswer
       : this._entityState(this._autoAnswerSwitchEntityId).toLowerCase() === "on";
     if (els.ringtoneRow) {
-      els.ringtoneRow.hidden = !(showSettingsPanel && this._isHaSoftphoneMode());
+      els.ringtoneRow.hidden = !(showSettingsPanel && this._isSipAccountMode());
       els.ringtoneCheckbox.checked = !!this._ringtoneEnabled;
+    }
+    if (els.popupSettings) {
+      els.popupSettings.hidden = !accountMode;
+      els.popupSettings.href = `/voip-stack-popup?endpoint_id=${encodeURIComponent(this._getAccountEndpointId())}`;
     }
     if (els.microphoneAntiAliasRow) {
       els.microphoneAntiAliasRow.hidden =
-        !(showSettingsPanel && this._isHaSoftphoneMode());
+        !(showSettingsPanel && this._isSipAccountMode());
       els.microphoneAntiAliasCheckbox.checked = this._micAntiAliasEnabled;
     }
     if (els.videoCameraRow) {
-      const cameraAvailable = softphoneMode
-        ? this._softphoneSupportsVideo() &&
-          !!this._softphoneSnapshot?.video_camera_send_enabled
+      const cameraAvailable = accountMode
+        ? this._accountSupportsVideo() &&
+          !!this._accountSnapshot?.video_camera_send_enabled
         : !!this._videoSendSwitchEntityId;
       els.videoCameraRow.hidden = !(showSettingsPanel && cameraAvailable);
-      els.videoCameraCheckbox.checked = softphoneMode
-        ? !!this._softphoneSnapshot?.send_video
+      const camera = accountMode ? this._videoCameraControlState() : null;
+      els.videoCameraCheckbox.checked = accountMode ? camera.value
         : this._entityState(this._videoSendSwitchEntityId).toLowerCase() === "on";
+      els.videoCameraCheckbox.disabled = !!camera?.pending;
+      els.videoCameraCheckbox.setAttribute("aria-busy", String(!!camera?.pending));
     }
     if (els.dndRow) {
-      const dndAvailable = softphoneMode || !!this._dndSwitchEntityId;
+      const dndAvailable = accountMode || !!this._dndSwitchEntityId;
       els.dndRow.hidden = !(showSettingsPanel && dndAvailable);
-      els.dndCheckbox.checked = softphoneMode
-        ? !!this._softphoneDnd
+      els.dndCheckbox.checked = accountMode
+        ? !!this._accountDnd
         : this._entityState(this._dndSwitchEntityId).toLowerCase() === "on";
     }
-    if (els.softphoneGroupsPanel) {
-      const showGroups = showSettingsPanel && this._canConfigureHaSoftphone() && (
-        softphoneMode ||
-        !!this._ringGroupsTextEntityId ||
-        !!this._conferenceGroupsTextEntityId ||
-        !!this._conferenceRingSwitchEntityId
+    if (els.accountGroupsPanel) {
+      const showGroups = showSettingsPanel && this._canConfigureAccount() && (
+        accountMode ||
+        !!this._membershipSnapshot()
       );
-      els.softphoneGroupsPanel.hidden = !showGroups;
+      els.accountGroupsPanel.hidden = !showGroups;
       if (showGroups) this._renderGroupControls();
     }
     const idleMediaView = els.mediaDeviceViews?.[0];
     if (idleMediaView) {
-      idleMediaView.root.hidden = !(showSettingsPanel && softphoneMode);
+      idleMediaView.root.hidden = !(showSettingsPanel && accountMode);
     }
     this._renderMediaDeviceViews();
     this._renderRoutingControls(showSettingsPanel);
     this._applyHangupAudioLevel(
-      softphoneMode && showHangup && this._hasBrowserAudioPath()
+      accountMode && showHangup && this._hasBrowserAudioPath()
         ? voipStackEngine.audioLevel
         : 0,
     );
@@ -2047,8 +2153,8 @@ class VoipStackCard extends HTMLElement {
     // Stats line: diagnostics stay out of the video plane. In video mode they are a
     // compact, single-line item in the bottom call bar and only appear when
     // the card explicitly opted into Extended information.
-    const debugMode = !!this._softphoneSnapshot?.debug_mode;
-    const statsText = this._isHaSoftphoneMode() &&
+    const debugMode = !!this._accountSnapshot?.debug_mode;
+    const statsText = this._isSipAccountMode() &&
       this._hasBrowserAudioPath() && debugMode
       ? voipStackEngine.statsText()
       : "";
@@ -2070,19 +2176,33 @@ class VoipStackCard extends HTMLElement {
 
     // Error
     els.err.textContent = this._t(this._errorMsg);
+    if (this._dashboardEmbedded) {
+      const presentation = {
+        video: visualMediaVisible, settings: showSettingsPanel, transfer: transferring, controls: activeControls,
+        keypad: !showSettingsPanel && !els.keypadPanel.hidden,
+        keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,
+      };
+      const key = JSON.stringify(presentation);
+      if (key !== this._dashboardPresentationKey) {
+        this._dashboardPresentationKey = key;
+        this.dispatchEvent(new CustomEvent("voip-presentation-changed", {
+          detail: presentation, bubbles: true, composed: true,
+        }));
+      }
+    }
   }
 
   _renderPhoneActivity(hidden) {
-    const ownId = this._getSoftphoneEndpointId() || this._activeDeviceInfo?.endpoint_id;
+    const ownId = this._getAccountEndpointId() || this._activeDeviceInfo?.endpoint_id;
     const deviceId = this._getConfigDeviceId();
-    const activity = this._phoneActivity || {};
-    const active = ["calling", "connecting", "remote_ringing", "ringing", "incoming", "answering", "in_call", "terminating"]
+    const activity = voipStackEngine.phoneStateSnapshot().activity || {};
+    const active = ["calling", "connecting", "remote_ringing", "ringing", "incoming", "answering", "in_call", "held", "terminating"]
       .includes(this._getEspState().toLowerCase());
-    const peer = active ? this._activeSoftphonePeerDevice() : null;
+    const peer = active ? this._activeAccountPeerDevice() : null;
     // Mirrors have ESP entity state, not a browser session snapshot. The shared
     // activity projection already identifies their calls, even before answer or
     // when this card was opened after the bridge event.
-    const ownActivity = active && !this._isHaSoftphoneMode()
+    const ownActivity = active && !this._isSipAccountMode()
       ? (activity.phones || []).find(phone =>
         (ownId && phone.endpoint_id === ownId) || (deviceId && phone.device_id === deviceId))
       : null;
@@ -2124,13 +2244,15 @@ class VoipStackCard extends HTMLElement {
       .filter(box => box.width && box.height);
     if (!buttons.length) return;
     const card = e.card.getBoundingClientRect();
+    const viewportLeft = card.left + e.card.clientLeft;
+    const viewportRight = viewportLeft + e.card.clientWidth;
     const top = Math.min(...buttons.map(box => box.top));
     const bottom = Math.max(...buttons.map(box => box.bottom));
     const left = Math.min(...buttons.map(box => box.left));
     const right = Math.max(...buttons.map(box => box.right));
     for (const [list, width] of [
-      [e.parkingNotice, left - card.left - 2 * gap],
-      [e.phoneActivity, card.right - right - 2 * gap],
+      [e.parkingNotice, left - viewportLeft - 2 * gap],
+      [e.phoneActivity, viewportRight - right - 2 * gap],
     ]) {
       if (!list || list.hidden) continue;
       list.style.top = `${top - card.top + e.card.scrollTop}px`;
@@ -2154,6 +2276,8 @@ class VoipStackCard extends HTMLElement {
     if (!card) return;
     this._resizeObserver.disconnect();
     this._resizeObserver.observe(card);
+    const callBar = this._els?.hangupBtn?.parentElement;
+    if (callBar) this._resizeObserver.observe(callBar);
     if (this._els?.keypadPanel) this._resizeObserver.observe(this._els.keypadPanel);
     if (this._els?.runtimeControls) this._resizeObserver.observe(this._els.runtimeControls);
     this._measureLayout();
@@ -2166,11 +2290,18 @@ class VoipStackCard extends HTMLElement {
     const height = card.clientHeight;
     card.style.setProperty("--voip-video-control-size", `${Math.max(24, Math.min(36, width / 12))}px`);
     const controls = this._els?.runtimeControls;
+    const callBar = this._els?.hangupBtn?.parentElement;
+    const callBarHeight = card.classList.contains("video-active") && !this._settingsOpen
+      ? callBar?.getBoundingClientRect().height || 0 : 0;
+    card.style.setProperty("--voip-video-controls-height", `${callBarHeight}px`);
+    card.style.setProperty("--voip-video-actions-space", "0px");
     if (controls && card.classList.contains("video-active") && !this._settingsOpen) {
       const bounds = controls.getBoundingClientRect();
-      const right = card.getBoundingClientRect().right - bounds.left;
-      const gap = parseFloat(getComputedStyle(this._els.hangupBtn).columnGap) || 0;
-      card.style.setProperty("--voip-video-actions-space", `${Math.ceil(right + gap)}px`);
+      if (bounds.width > 0 && bounds.height > 0) {
+        const right = card.getBoundingClientRect().right - bounds.left;
+        const gap = parseFloat(getComputedStyle(this._els.hangupBtn.parentElement).columnGap) || 0;
+        card.style.setProperty("--voip-video-actions-space", `${Math.ceil(right + gap)}px`);
+      }
       const keypad = this._els.keypadPanel;
       if (keypad && !keypad.hidden) {
         const available = this._els.hangupBtn.parentElement.offsetTop - keypad.offsetTop;
@@ -2185,6 +2316,12 @@ class VoipStackCard extends HTMLElement {
     card.classList.toggle("layout-narrow", width < 350);
     card.classList.toggle("layout-compact", height < 360);
     card.classList.toggle("layout-short", height < 285);
+    // Size containment preserves the auto-row fallback without making a
+    // constrained video surface taller than its allocated Lovelace slot.
+    const cardStyle = getComputedStyle(card);
+    const verticalInsets = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
+      .reduce((total, key) => total + (parseFloat(cardStyle[key]) || 0), 0);
+    card.style.setProperty("--voip-video-intrinsic-height", `${Math.max(0, 280 - verticalInsets)}px`);
     this._layoutPhoneActivity();
   }
 
@@ -2225,6 +2362,10 @@ class VoipStackCard extends HTMLElement {
     if (els.transferBtn) els.transferBtn.onclick = () => this._toggleTransfer();
     if (els.transferHangupBtn) els.transferHangupBtn.onclick = () => this._hangup();
     if (els.parkBtn) els.parkBtn.onclick = () => this._parkCall();
+    els.microphoneBtn.onclick = () => voipStackEngine.setMicrophoneMuted(
+      !voipStackEngine.microphoneMuted,
+      { call_id: this._sessionCallId(), endpoint_id: this._getAccountEndpointId() },
+    );
     if (els.recordBtn) els.recordBtn.onclick = () => this._toggleRecording();
     if (els.voicemailBtn) els.voicemailBtn.onclick = async () => {
       this._mailboxOpen = !this._mailboxOpen;
@@ -2278,33 +2419,39 @@ class VoipStackCard extends HTMLElement {
         }
       };
     }
-    if (els.ringGroupInput) els.ringGroupInput.onchange = (event) => this._setGroupSetting("ring_group", event.target.value);
-    if (els.conferenceGroupInput) els.conferenceGroupInput.onchange = (event) => this._setGroupSetting("conference_group", event.target.value);
+    for (const [field, controls] of Object.entries(els.membershipControls || {})) {
+      controls.options.onclick = event => {
+        if (this._routingSettingsBusy) event.preventDefault();
+      };
+      controls.options.onchange = () => this._setGroupSetting(field,
+        Array.from(controls.options.querySelectorAll("input:checked"), input => input.value));
+    }
     if (els.conferenceRingCheckbox) els.conferenceRingCheckbox.onchange = (event) => this._setGroupSetting("conference_ring", event.target.checked);
-    els.callBtn.onclick = () => this._transferDraft ? this._submitTransfer() : this._startCall();
+    els.callBtn.onclick = () => this._transferDraft ? this._submitTransfer()
+      : this._startCall();
     els.hangupBtn.onclick = () => this._hangup();
     els.answerBtn.onclick = () => this._answer();
     els.declineBtn.onclick = () => this._decline();
     els.prevBtn.onclick = () => this._prevContact();
     els.nextBtn.onclick = () => this._nextContact();
     if (els.destSelect) {
-      els.destSelect.onchange = (event) => this._setSoftphoneTarget(event.target.value);
+      els.destSelect.onchange = (event) => this._setAccountTarget(event.target.value);
     }
   }
 
-  _renderSoftphoneDestinationSelect(select) {
-    const targets = this._softphoneTargets();
-    const current = this._getSoftphoneTargetDevice();
+  _renderAccountDestinationSelect(select) {
+    const targets = this._accountTargets();
+    const current = this._getAccountTargetDevice();
     const optionsKey = JSON.stringify({
-      selected: current?.device_id || "",
-      targets: targets.map((device) => [device.device_id, device.name || device.device_id]),
+      selected: publicDialTarget(current),
+      targets: targets.map(target => [publicDialTarget(target), target.name]),
     });
     select.disabled = this._starting || this._stopping || targets.length === 0;
     // Active SIP state transitions may render several times in a fraction of
     // a second. The destination list is hidden then and normally unchanged;
     // rebuilding all <option> nodes needlessly invalidates Lovelace layout.
-    if (this._softphoneTargetOptionsKey === optionsKey) return;
-    this._softphoneTargetOptionsKey = optionsKey;
+    if (this._accountTargetOptionsKey === optionsKey) return;
+    this._accountTargetOptionsKey = optionsKey;
     const options = [];
     if (targets.length === 0) {
       const opt = document.createElement("option");
@@ -2312,42 +2459,49 @@ class VoipStackCard extends HTMLElement {
       opt.textContent = this._t("No endpoints");
       options.push(opt);
     } else {
-      for (const device of targets) {
+      if (!current) {
+        const prompt = document.createElement("option");
+        prompt.value = "";
+        prompt.textContent = this._t("Destination");
+        prompt.disabled = true;
+        prompt.selected = true;
+        options.push(prompt);
+      }
+      for (const target of targets) {
         const opt = document.createElement("option");
-        opt.value = device.device_id;
-        opt.textContent = device.name || device.device_id;
-        if (device.device_id === current?.device_id) opt.selected = true;
+        opt.value = publicDialTarget(target);
+        opt.textContent = target.name;
+        if (publicDialTarget(target) === publicDialTarget(current)) opt.selected = true;
         options.push(opt);
       }
     }
     select.replaceChildren(...options);
   }
 
-  _setSoftphoneTarget(deviceId) {
+  _setAccountTarget(destination) {
     if (this._transferDraft) {
-      this._transferDraft.targetDeviceId = deviceId;
+      this._transferDraft.destination = destination;
       this._render();
       return;
     }
-    this._softphoneTargetDeviceId = deviceId || null;
-    this._saveSoftphoneTargetPreference(this._softphoneTargetDeviceId);
+    this._saveAccountTargetPreference(destination);
     this._render();
   }
 
   _keypadOpen() {
     if (this._transferDraft) return this._transferDraft.keypad;
-    return this._isHaSoftphoneMode() ? this._softphoneKeypadOpen : this._mirrorKeypadOpen;
+    return this._isSipAccountMode() ? this._accountKeypadOpen : this._mirrorKeypadOpen;
   }
 
   _manualTarget() {
     if (this._transferDraft) return this._transferDraft.manual;
-    return this._isHaSoftphoneMode() ? this._softphoneManualTarget : this._mirrorManualTarget;
+    return this._isSipAccountMode() ? this._accountManualTarget : this._mirrorManualTarget;
   }
 
   _setManualTarget(value) {
     const clean = String(value || "").replace(/[\r\n]/g, "").trimStart();
     if (this._transferDraft) this._transferDraft.manual = clean;
-    else if (this._isHaSoftphoneMode()) this._softphoneManualTarget = clean;
+    else if (this._isSipAccountMode()) this._accountManualTarget = clean;
     else this._mirrorManualTarget = clean;
   }
 
@@ -2359,9 +2513,9 @@ class VoipStackCard extends HTMLElement {
       if (this._transferDraft.keypad) this._els?.keypadInput?.focus();
       return;
     }
-    if (!this._isHaSoftphoneMode() && !this._startCallService) return;
-    if (this._isHaSoftphoneMode()) {
-      this._softphoneKeypadOpen = !this._softphoneKeypadOpen;
+    if (!this._isSipAccountMode() && !this._startCallService) return;
+    if (this._isSipAccountMode()) {
+      this._accountKeypadOpen = !this._accountKeypadOpen;
     } else {
       this._mirrorKeypadOpen = !this._mirrorKeypadOpen;
       if (this._mirrorKeypadOpen) this._mirrorManualTarget = "";
@@ -2374,10 +2528,15 @@ class VoipStackCard extends HTMLElement {
   }
 
   _pressKeypadKey(key) {
-    const inCallDtmf = !this._transferDraft && this._isHaSoftphoneMode() &&
-      String(this._softphoneSnapshot?.state || "").toLowerCase() === "in_call";
+    const inCallDtmf = !this._transferDraft && this._isSipAccountMode() &&
+      String(this._accountSnapshot?.state || "").toLowerCase() === "in_call";
     if (inCallDtmf) {
-      if (key !== "Clear" && key !== "⌫" && !voipStackEngine.sendDtmf(key)) {
+      const scope = {
+        endpoint_id: this._getAccountEndpointId(),
+        call_id: this._sessionCallId(),
+        generation: this._sessionCallGeneration(),
+      };
+      if (key !== "Clear" && key !== "⌫" && !voipStackEngine.sendDtmf(key, scope)) {
         this._showError("DTMF is unavailable for this call.");
       }
       return;
@@ -2391,12 +2550,11 @@ class VoipStackCard extends HTMLElement {
     }
     if (this._els?.keypadInput) {
       this._els.keypadInput.value = this._manualTarget();
-      this._els.keypadInput.focus();
     }
   }
 
   async _prevContact() {
-    if (this._isHaSoftphoneMode()) {
+    if (this._isSipAccountMode()) {
       return;
     }
     if (this._previousButtonEntityId) {
@@ -2405,7 +2563,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _nextContact() {
-    if (this._isHaSoftphoneMode()) {
+    if (this._isSipAccountMode()) {
       return;
     }
     if (this._nextButtonEntityId) {
@@ -2413,40 +2571,32 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
-  async _startCall(destination = "") {
+  async _startCall(destination = "", options = {}) {
+    if (this._isSipAccountMode() && this._accountSnapshot?.can_control === false) return;
     if (this._starting || this._stopping) return;
-    const softphoneAction = this._isHaSoftphoneMode();
-    const mediaIntentToken = softphoneAction ? {} : null;
-    if (
-      softphoneAction &&
-      (
-        this._otherPhoneOwnsBrowserMedia() ||
-        !voipStackEngine.tryAcquireMediaIntent(
-          this._getSoftphoneEndpointId(),
-          mediaIntentToken,
-        ) ||
-        !voipStackEngine.activateSoftphoneController(this, this._softphoneRuntimeKey(), this._getSoftphoneEndpointId())
-      )
-    ) {
-      voipStackEngine.releaseMediaIntent(mediaIntentToken);
-      this._showError("This browser is already handling another phone call.");
-      return;
-    }
+    const accountAction = this._isSipAccountMode();
+    const lifecycle = this._lifecycleGeneration;
     const operationId = ++this._callOperationId;
+    const current = () => lifecycle === this._lifecycleGeneration &&
+      operationId === this._callOperationId;
     this._starting = true;
     this._errorMsg = "";
     this._render();
 
     try {
       const deviceInfo = await this._getDeviceInfo();
-      if (operationId !== this._callOperationId) return;
-      if (softphoneAction) {
-        return await this._startHaSoftphoneCall(deviceInfo, operationId, destination);
+      if (!current()) return;
+      if (accountAction) {
+        return await this._startAccountCall(deviceInfo, operationId, destination, options);
       }
-      if (deviceInfo?.softphone) {
-        throw new Error("Set card mode to Home Assistant softphone to call from HA");
+      // A native ESP can share a browser-capable SIP account. Its resolved
+      // controls belong to the selected hardware, not to browser media.
+      const nativeDevice = !!deviceInfo?.entities?.call && !!deviceInfo.device_id &&
+        (!this.config?.device_id || deviceInfo.device_id === this.config.device_id);
+      if (supportsHaClient(deviceInfo) && !nativeDevice) {
+        throw new Error("Select a physical ESP phone for ESP mirror mode");
       }
-      if (!deviceInfo?.host) throw new Error("Device not available");
+      if (!nativeDevice && !deviceInfo?.host) throw new Error("Device not available");
       this._activeDeviceInfo = deviceInfo;
       if (this._mirrorKeypadOpen) {
         const manualTarget = this._mirrorManualTarget.trim();
@@ -2455,83 +2605,45 @@ class VoipStackCard extends HTMLElement {
         const [domain, service] = this._startCallService.split(".", 2);
         if (!domain || !service) throw new Error("Invalid ESP start_call service");
         await this._hass.callService(domain, service, { dest: manualTarget });
+        if (!current()) return;
         this._mirrorKeypadOpen = false;
       } else {
         await this._pressEspButton(this._callButtonEntityId, "Call");
       }
     } catch (err) {
-      if (operationId !== this._callOperationId) return;
+      if (!current()) return;
       this._showError(err.message || String(err));
-      if (
-        softphoneAction &&
-        voipStackEngine.endpointId === this._getSoftphoneEndpointId() &&
-        (!voipStackEngine.callId || voipStackEngine.callId === this._sessionCallId())
-      ) await voipStackEngine.close("start_error");
-      else await this._cleanup();
+      // An ESP command owns no browser capture or attachment to retire.
+      if (!accountAction) this._activeDeviceInfo = null;
     } finally {
-      if (mediaIntentToken) voipStackEngine.releaseMediaIntent(mediaIntentToken);
       if (operationId === this._callOperationId) {
         this._starting = false;
-        this._ensureHaSoftphoneAudioPath(this._softphoneSnapshot || {});
-        this._render();
+        if (current()) {
+          this._ensureBrowserAudioPath(this._accountSnapshot || {});
+          this._render();
+        }
       }
     }
   }
 
-  async _startHaSoftphoneCall(softphoneInfo, operationId, destination = "") {
-    const manualTarget = destination || (this._softphoneKeypadOpen ? this._softphoneManualTarget.trim() : "");
-    const target = manualTarget
-      ? {
-          device_id: `manual:${manualTarget}`,
-          name: manualTarget,
-          audio_mode: "full_duplex",
-          manual: true,
-        }
-      : this._getSoftphoneTargetDevice();
-    if (!target?.name && !target?.device_id) {
-      throw new Error("No endpoint available");
-    }
-    const callee = manualTarget || target.name || this._getDestination();
-    this._softphoneKeypadOpen = false;
+  async _startAccountCall(browserInfo, operationId, destination = "", options = {}) {
+    const manualTarget = String(destination || (this._accountKeypadOpen ? this._accountManualTarget : "")).trim();
+    if (this._accountKeypadOpen && !manualTarget) throw new Error("No destination entered");
+    const target = manualTarget ? {name: manualTarget, manual: true} : this._getAccountTargetDevice();
+    if (!publicDialTarget(target)) throw new Error("No endpoint available");
+    this._accountKeypadOpen = false;
     this._render();
-
-    const scope = this._softphoneRequestScope();
-    const sessionInfo = {
-      ...(softphoneInfo || {}),
-      ...scope,
-      device_id: scope.device_id || "",
-      name: this._getHaName(),
-      audio_mode: target.audio_mode || "full_duplex",
-      microphone_anti_alias: this._microphoneAntiAliasEnabled(),
-      softphone: true,
-    };
-    this._activeDeviceInfo = sessionInfo;
-    await voipStackEngine.prepareAudioCall({ needsMicrophone: true });
-    if (operationId !== this._callOperationId) return;
-    let sendVideo = Boolean(
-      this._softphoneSupportsVideo() &&
-      this._targetSupportsVideo(target) &&
-      this._softphoneSnapshot?.video_camera_send_enabled &&
-      this._softphoneSnapshot?.send_video
-    );
-    if (sendVideo) {
-      sendVideo = await voipStackEngine.prepareVideoCameraPermission({
-        endpointId: this._getSoftphoneEndpointId(),
-      });
-    }
-    if (operationId !== this._callOperationId) return;
-    const reply = await voipStackEngine.startHaSoftphone(target, sessionInfo, {
-      ...scope,
-      callee,
-      sendVideo,
-      // Card recreation and dashboard navigation do not cancel a SIP call:
-      // media ownership lives in the page-level engine.  Only a newer user
-      // operation on this card may supersede the start transaction.
-      shouldAbort: () => operationId !== this._callOperationId,
+    const owner = { ...browserInfo, ...this._accountRequestScope(),
+      device_id: this._getConfigDeviceId() || browserInfo?.device_id,
+      endpoint_id: this._getAccountEndpointId() || browserInfo?.endpoint_id,
+      name: this._getHaName(), browser_client: true,
+      microphone_anti_alias: this._microphoneAntiAliasEnabled() };
+    this._activeDeviceInfo = owner;
+    const reply = await voipStackEngine.originatePhone(owner, target, {
+      ...options, shouldAbort: () => operationId !== this._callOperationId,
     });
     if (reply && !reply.superseded && operationId === this._callOperationId) {
-      if (reply.schema_version === 2) await this._loadSoftphoneState();
-      else this._applySoftphoneSnapshot(reply);
+      await this._loadAccountState();
     }
     return reply;
   }
@@ -2539,10 +2651,10 @@ class VoipStackCard extends HTMLElement {
   async _loadMailbox(more = false) {
     const request = ++this._mailboxRequest;
     try {
-      const endpointId = this._getSoftphoneEndpointId();
+      const endpointId = this._getAccountEndpointId();
       const offset = more ? this._mailboxOffset : 0;
       const result = await this._hass.callWS({ type: "voip_stack/voicemail/list", endpoint_id: endpointId, offset });
-      if (request !== this._mailboxRequest || endpointId !== this._getSoftphoneEndpointId()) return;
+      if (request !== this._mailboxRequest || endpointId !== this._getAccountEndpointId()) return;
       const messages = result.messages || [];
       this._mailboxMessages = [...new Map([...(more ? this._mailboxMessages : []), ...messages]
         .map((message) => [message.id, message])).values()];
@@ -2565,18 +2677,21 @@ class VoipStackCard extends HTMLElement {
     for (const message of this._mailboxMessages) {
       const row = document.createElement("div");
       row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 0";
+      const createdAt = new Date(message.created_at * 1000).toLocaleString(this._hass?.language);
+      const messageLabel = `${message.caller}, ${createdAt}`;
       const play = document.createElement("button");
       play.type = "button";
       play.className = "settings-btn";
       play.style.cssText = "flex:1;min-width:0;white-space:normal;text-align:left";
-      play.textContent = `${message.read ? "" : "● "}${message.caller} · ${new Date(message.created_at * 1000).toLocaleString(this._hass?.language)}`;
-      play.setAttribute("aria-label", `${this._t("Listen")}: ${message.caller}`);
+      play.textContent = `${message.read ? "" : "● "}${message.caller} · ${createdAt}`;
+      play.setAttribute("aria-label", `${this._t("Listen")}: ${messageLabel}`);
       play.disabled = this._mailboxBusy;
       play.onclick = () => this._mailboxMessage(message.id, false);
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "settings-btn";
       remove.textContent = this._t("Delete");
+      remove.setAttribute("aria-label", `${this._t("Delete")}: ${messageLabel}`);
       remove.disabled = this._mailboxBusy;
       remove.onclick = () => this._mailboxMessage(message.id, true);
       row.append(play, remove);
@@ -2594,29 +2709,55 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _mailboxMessage(messageId, remove) {
-    if (this._mailboxBusy || !this._isHaSoftphoneMode()) return;
-    const endpointId = this._getSoftphoneEndpointId();
-    const active = ["calling", "remote_ringing", "ringing", "answering", "in_call", "connecting", "terminating"]
-      .includes(this._softphoneSnapshot?.state);
+    if (this._mailboxBusy || !this._isSipAccountMode()) return;
+    const endpointId = this._getAccountEndpointId();
+    const deviceId = this._getConfigDeviceId();
+    const lifecycle = this._lifecycleGeneration;
+    const sameView = () => this._isSipAccountMode() && this._lifecycleGeneration === lifecycle &&
+      this._getAccountEndpointId() === endpointId && this._getConfigDeviceId() === deviceId;
+    const sameOccurrence = scope => !!scope && sameView() &&
+      this._sessionCallId() === scope.call_id && this._sessionCallGeneration() === scope.generation;
+    const activeCall = () => ["calling", "remote_ringing", "ringing", "answering", "in_call", "held", "connecting", "terminating"]
+      .includes(this._accountSnapshot?.state);
+    const mayControl = scope => sameOccurrence(scope) && this._accountSnapshot?.can_control === true && activeCall();
+    const active = activeCall();
     let callId = active ? this._sessionCallId() : "";
-    if (callId && callId !== this._mailboxCallId) {
+    let scope = callId ? {endpoint_id: endpointId, call_id: callId,
+      generation: this._sessionCallGeneration()} : null;
+    const playback = this._mailboxPlaybackScope;
+    if (scope && (!Number.isSafeInteger(scope.generation) || scope.generation <= 0 ||
+        playback?.endpoint_id !== endpointId || playback?.call_id !== callId ||
+        playback?.generation !== scope.generation)) {
       this._showError("End the current call before opening voicemail.");
       return;
     }
+    const operation = {};
+    this._mailboxOperation = operation;
     this._mailboxBusy = true;
     this._renderMailbox();
     let unsubscribe = null;
     let timer = null;
     try {
       if (!callId) {
-        const reply = await this._startCall("*97");
+        // Mailbox playback and DTMF are an audio application. Override this
+        // call's intent before camera permission/preparation, never the phone preference.
+        const reply = await this._startCall("*97", { sendVideo: false });
+        if (!sameView() || this._mailboxOperation !== operation) return;
         callId = reply?.call_id || "";
-        if (!callId || reply?.superseded) throw new Error("The voicemail call could not start.");
-        this._mailboxCallId = callId;
+        if (!callId || reply?.superseded || !Number.isSafeInteger(reply.generation) || reply.generation <= 0) {
+          throw new Error("The voicemail call could not start.");
+        }
+        scope = Object.freeze({endpoint_id: endpointId, call_id: callId, generation: reply.generation});
+        if (!mayControl(scope)) return;
+        // This records the intention's occurrence, not ownership of a Call.
+        // Every later action still requires the current server projection.
+        this._mailboxPlaybackScope = scope;
       }
+      if (!mayControl(scope)) return;
       const snapshot = await this._hass.callWS({
         type: "voip_stack/voicemail/list", endpoint_id: endpointId, call_id: callId, message_id: messageId,
       });
+      if (!mayControl(scope)) return;
       const digits = snapshot.selections?.[messageId];
       if (!digits || !snapshot.messages.some((item) => item.id === messageId)) {
         throw new Error("That message is no longer available in this call.");
@@ -2627,170 +2768,95 @@ class VoipStackCard extends HTMLElement {
         confirmation = new Promise((resolve) => { confirm = resolve; });
         unsubscribe = await this._hass.connection.subscribeEvents((event) => {
           const data = event.data || {};
-          if (data.call_id === callId && data.mailbox_id === endpointId &&
+          if (data.call_id === callId && data.generation === scope.generation && data.mailbox_id === endpointId &&
               data.message_id === messageId && data.operation === "deleted") confirm(true);
         }, "voip_stack_voicemail_operation");
+        if (!mayControl(scope)) return;
         timer = setTimeout(() => confirm(false), 10000);
       }
       for (const digit of digits + (remove ? "2" : "")) {
-        if (this._getSoftphoneEndpointId() !== endpointId || voipStackEngine.callId !== callId ||
-            !voipStackEngine.sendDtmf(digit)) throw new Error("The voicemail call has ended.");
+        if (!mayControl(scope) || !voipStackEngine.sendDtmf(digit, scope)) {
+          throw new Error("The voicemail call has ended.");
+        }
       }
       if (confirmation) {
-        if (!await confirmation) throw new Error("Voicemail deletion was not confirmed.");
-        if (this._sessionCallId() === callId) await this._hangup();
+        const confirmed = await confirmation;
+        if (!mayControl(scope)) return;
+        if (!confirmed) throw new Error("Voicemail deletion was not confirmed.");
+        await this._hangup();
       }
     } catch (err) {
-      if (this._getSoftphoneEndpointId() === endpointId) {
-        this._showError(err.message || String(err));
-        if (callId && this._sessionCallId() === callId && this._mailboxCallId === callId) await this._hangup();
+      if (sameView() && (!scope || sameOccurrence(scope))) {
+        const failure = err.message || String(err);
+        let cleanupFailure = "";
+        if (mayControl(scope)) {
+          await this._hangup();
+          cleanupFailure = this._errorMsg;
+        }
+        if (sameView() && (!scope || sameOccurrence(scope))) {
+          this._showError(cleanupFailure && cleanupFailure !== failure ? `${failure} ${cleanupFailure}` : failure);
+        }
       }
     } finally {
       if (timer) clearTimeout(timer);
       if (unsubscribe) unsubscribe();
-      this._mailboxBusy = false;
-      await this._loadMailbox();
-      this._render();
+      if (this._mailboxOperation === operation) {
+        this._mailboxOperation = null;
+        this._mailboxBusy = false;
+        if (sameView()) {
+          await this._loadMailbox();
+          if (sameView()) this._render();
+        }
+      }
     }
   }
 
   async _answer(options = {}) {
     if (this._starting || this._stopping) return;
-    const softphoneAction = this._isHaSoftphoneMode();
-    const callId = softphoneAction
-      ? String(options.callId || this._sessionCallId() || "")
-      : "";
-    if (softphoneAction && !callId) return;
-    const mediaIntentToken = softphoneAction ? {} : null;
-    if (
-      softphoneAction &&
-      (
-        this._otherPhoneOwnsBrowserMedia() ||
-        !voipStackEngine.tryAcquireMediaIntent(
-          this._getSoftphoneEndpointId(),
-          mediaIntentToken,
-        ) ||
-        !voipStackEngine.activateSoftphoneController(this, this._softphoneRuntimeKey(), this._getSoftphoneEndpointId())
-      )
-    ) {
-      voipStackEngine.releaseMediaIntent(mediaIntentToken);
-      this._showError("This browser is already handling another phone call.");
-      return;
-    }
+    const accountMode = this._isSipAccountMode();
+    const requestedSnapshot = this._accountSnapshot;
+    const requestedCallId = String(options.callId || requestedSnapshot?.call_id || "");
+    const endpointId = this._getAccountEndpointId();
+    const deviceId = this._getConfigDeviceId();
+    const lifecycle = this._lifecycleGeneration;
     const operationId = ++this._callOperationId;
     this._starting = true;
-    this._softphoneKeypadOpen = false;
+    this._accountKeypadOpen = false;
     this._mirrorKeypadOpen = false;
     this._errorMsg = "";
     this._render();
-    let claimedSoftphoneMedia = false;
-
     try {
+      if (!accountMode) return await this._pressEspButton(this._callButtonEntityId, "Call");
       const deviceInfo = await this._getDeviceInfo();
-      if (operationId !== this._callOperationId) return;
-      if (!deviceInfo?.device_id) throw new Error("Device not found");
-      this._activeDeviceInfo = deviceInfo;
-      if (softphoneAction) {
-        const snapshotState = String(this._softphoneSnapshot?.state || "").toLowerCase();
-        if (
-          this._sessionCallId() !== callId ||
-          !["ringing", "incoming"].includes(snapshotState)
-        ) return;
-        const wantsVideo = Boolean(
-          this._softphoneSupportsVideo() &&
-          this._softphoneSnapshot?.video_camera_send_enabled &&
-          this._softphoneSnapshot?.send_video
-        );
-        const audioDirection = String(
-          this._softphoneSnapshot?.audio_direction || "sendrecv"
-        ).toLowerCase();
-        await voipStackEngine.prepareAudioCall({
-          needsMicrophone: ["sendonly", "sendrecv"].includes(audioDirection),
-        });
-        if (
-          operationId !== this._callOperationId ||
-          this._sessionCallId() !== callId
-        ) return;
-        // A peer such as Wildix commonly establishes audio first and adds
-        // video with an in-dialog re-INVITE.  A manual answer must preserve
-        // the user's existing Send Camera choice for that later offer; auto
-        // answer still supplies its separately preflighted permission.
-        const sendVideo = wantsVideo
-          ? typeof options.videoPermission === "boolean"
-            ? options.videoPermission
-            : await voipStackEngine.prepareVideoCameraPermission({
-                endpointId: this._getSoftphoneEndpointId(),
-              })
-          : false;
-        if (
-          operationId !== this._callOperationId ||
-          this._sessionCallId() !== callId ||
-          !["ringing", "incoming"].includes(
-            String(this._softphoneSnapshot?.state || "").toLowerCase()
-          )
-        ) return;
-        this._activeDeviceInfo = {
-          ...(deviceInfo || {}),
-          ...this._softphoneRequestScope(),
-          device_id: this._getConfigDeviceId(),
-          softphone: true,
-        };
-        const alreadyOwned = voipStackEngine.ownsSoftphoneSession(
-          callId,
-          this._getSoftphoneEndpointId(),
-        );
-        this._markSoftphoneMediaOwner(callId);
-        claimedSoftphoneMedia = !alreadyOwned;
-        await this._hass.callService("voip_stack", "answer", {
-          ...this._softphoneServiceScope(),
-          call_id: callId,
-          send_video: sendVideo,
-          media_client_id: voipStackEngine.mediaClientId,
-        });
-        // The backend can commit a local or SIP answer and publish in_call
-        // before the service promise resolves. While this operation owns the
-        // start gate those events deliberately cannot attach media, so refresh
-        // the authoritative snapshot once and let the finally block reconcile
-        // the selected media path.
-        await this._loadSoftphoneState();
-        // The page-level engine, not this transient Lovelace element, owns
-        // the media session.  If HA recreates the card while the service call
-        // is in flight, the replacement adopts the authoritative backend
-        // state; the detached element must never compensate with a hangup.
-        return;
+      if (lifecycle !== this._lifecycleGeneration || operationId !== this._callOperationId) return;
+      const owner = { ...deviceInfo, ...this._accountRequestScope(),
+        device_id: deviceId, endpoint_id: endpointId,
+        microphone_anti_alias: this._microphoneAntiAliasEnabled(), browser_client: true };
+      this._activeDeviceInfo = owner;
+      const result = await voipStackEngine.answerPhone(owner, requestedSnapshot, options);
+      if (lifecycle === this._lifecycleGeneration && operationId === this._callOperationId &&
+          this._sessionCallId() === requestedCallId && result) {
+        this._applyAccountSnapshot(result);
       }
-
-      await this._pressEspButton(this._callButtonEntityId, "Call");
-    } catch (err) {
-      if (operationId !== this._callOperationId) return;
-      this._showError(err.message || String(err));
-      const endpointId = this._getSoftphoneEndpointId();
-      if (
-        claimedSoftphoneMedia &&
-        voipStackEngine.ownsSoftphoneSession(callId, endpointId) &&
-        !(
-          voipStackEngine.active &&
-          voipStackEngine.endpointId === endpointId &&
-          voipStackEngine.callId === callId
-        )
-      ) {
-        voipStackEngine.releaseSoftphoneSession(callId, endpointId);
+      return result;
+    } catch (error) {
+      if (lifecycle === this._lifecycleGeneration && operationId === this._callOperationId &&
+          this._sessionCallId() === requestedCallId) {
+        this._showError(error.message || String(error));
       }
     } finally {
-      if (mediaIntentToken) voipStackEngine.releaseMediaIntent(mediaIntentToken);
-      if (operationId === this._callOperationId) {
-        this._starting = false;
-        this._ensureHaSoftphoneAudioPath(this._softphoneSnapshot || {});
-        this._render();
-      }
+      if (operationId === this._callOperationId) { this._starting = false; this._render(); }
     }
   }
 
   async _decline() {
     if (this._stopping) return;
-    const softphoneAction = this._isHaSoftphoneMode();
-    const callId = softphoneAction ? String(this._sessionCallId() || "") : "";
-    if (softphoneAction && !callId) return;
+    const accountAction = this._isSipAccountMode();
+    if (accountAction && !phoneCallPresentation(this._accountSnapshot).incoming) return;
+    const callId = accountAction ? String(this._sessionCallId() || "") : "";
+    const generation = this._accountSnapshot?.generation;
+    const dialId = this._accountSnapshot?.dial_id;
+    if (accountAction && !callId) return;
     const operationId = ++this._callOperationId;
     this._starting = false;
     this._stopping = true;
@@ -2798,12 +2864,14 @@ class VoipStackCard extends HTMLElement {
     this._render();
 
     try {
-      if (softphoneAction) {
+      if (accountAction) {
         if (this._sessionCallId() !== callId) return;
-        await voipStackEngine.terminateSoftphoneCall("decline", {
-          ...this._softphoneServiceScope(),
-          endpoint_id: this._getSoftphoneEndpointId(),
+        await voipStackEngine.terminateAccountCall("decline", {
+          ...this._accountServiceScope(),
+          endpoint_id: this._getAccountEndpointId(),
           call_id: callId,
+          ...(Number.isSafeInteger(generation) && generation > 0 ? {expected_generation: generation} : {}),
+          ...(Number.isSafeInteger(dialId) && dialId > 0 ? {dial_id: dialId} : {}),
           status: 603,
           reason: "Decline",
           decline_reason: "declined",
@@ -2817,7 +2885,7 @@ class VoipStackCard extends HTMLElement {
     } finally {
       if (operationId === this._callOperationId) {
         this._stopping = false;
-        if (softphoneAction) await this._loadSoftphoneState();
+        if (accountAction) await this._loadAccountState();
         this._render();
       }
     }
@@ -2825,31 +2893,33 @@ class VoipStackCard extends HTMLElement {
 
   async _hangup() {
     if (this._stopping) return;
-    const wasSoftphone = this._isSoftphoneContext();
+    const wasAccount = this._isAccountContext();
     const operationId = ++this._callOperationId;
-    const callId = wasSoftphone ? String(this._sessionCallId() || "") : "";
+    const callId = wasAccount ? String(this._sessionCallId() || "") : "";
+    const generation = this._accountSnapshot?.generation;
     this._starting = false;
     this._stopping = true;
     this._errorMsg = "";
-    if (wasSoftphone && callId) {
+    if (wasAccount && callId) {
       // Shed camera/decode/WebSocket work before waiting on HA call control.
       // The engine keeps the SIP/audio claim, so a rejected request remains
       // visible and Hangup can be retried.
       void voipStackEngine.suspendVideoForHangup(
         callId,
-        this._getSoftphoneEndpointId(),
+        this._getAccountEndpointId(),
       );
     }
     this._render();
 
     try {
-      if (wasSoftphone && callId) {
-        await voipStackEngine.terminateSoftphoneCall("hangup", {
-          ...this._softphoneServiceScope(),
-          endpoint_id: this._getSoftphoneEndpointId(),
+      if (wasAccount && callId) {
+        await voipStackEngine.terminateAccountCall("hangup", {
+          ...this._accountServiceScope(),
+          endpoint_id: this._getAccountEndpointId(),
           call_id: callId,
+          ...(Number.isSafeInteger(generation) && generation > 0 ? {expected_generation: generation} : {}),
         });
-      } else if (!wasSoftphone) {
+      } else if (!wasAccount) {
         // Mirror mode: Hangup is the ESP's Decline button. Firmware maps
         // decline during in_call to stop(), and idle is a no-op.
         await this._pressEspButton(this._declineButtonEntityId, "Decline");
@@ -2859,8 +2929,8 @@ class VoipStackCard extends HTMLElement {
       this._showError(err.message || String(err));
     }
 
-    if (wasSoftphone && operationId === this._callOperationId) {
-      await this._loadSoftphoneState();
+    if (wasAccount && operationId === this._callOperationId) {
+      await this._loadAccountState();
     }
 
     if (operationId === this._callOperationId) {
@@ -2869,103 +2939,14 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
-  async _cleanup() {
-    const wasSoftphone = this._isSoftphoneContext();
-    const callId = wasSoftphone ? String(this._sessionCallId() || "") : "";
-    const endpointId = wasSoftphone ? this._getSoftphoneEndpointId() : "";
-    if (
-      callId &&
-      (
-        (voipStackEngine.endpointId === endpointId && voipStackEngine.callId === callId) ||
-        voipStackEngine.ownsSoftphoneSession(callId, endpointId)
-      )
-    ) {
-      voipStackEngine.releaseSoftphoneSession(callId, endpointId);
-      if (voipStackEngine.endpointId === endpointId && voipStackEngine.callId === callId) {
-        await voipStackEngine.close("card_cleanup");
-      }
-    }
-    this._activeDeviceInfo = null;
-    if (wasSoftphone) {
-      this._softphoneSnapshot = null;
-      this._activeSessionDeviceId = null;
-    }
-  }
-
   async _tryAutoAnswer(options = {}) {
-    const requirePersistentPermission = options.requirePersistentPermission !== false;
-    const softphoneAction = this._isHaSoftphoneMode();
-    const lifecycleGeneration = this._lifecycleGeneration;
-    const callId = softphoneAction
-      ? String(options.callId || this._sessionCallId() || "")
-      : "";
-    // Check if browser has persistent mic permission
-    try {
-      const audioDirection = String(
-        this._softphoneSnapshot?.audio_direction || "sendrecv"
-      ).toLowerCase();
-      const needsMicrophone = !softphoneAction ||
-        ["sendonly", "sendrecv"].includes(audioDirection);
-      if (
-        requirePersistentPermission &&
-        needsMicrophone &&
-        !this._autoAnswerMicReady
-      ) {
-        if (!navigator.permissions?.query) {
-          _voip_log.info("voip: auto-answer skipped, persistent mic permission unavailable");
-          return;
-        }
-        const perm = await navigator.permissions.query({ name: "microphone" });
-        if (lifecycleGeneration !== this._lifecycleGeneration) return;
-        if (perm.state !== "granted") {
-          _voip_log.info("voip: auto-answer skipped, mic permission not persistent");
-          return;
-        }
-        this._autoAnswerMicReady = true;
-      }
-      let videoPermission;
-      if (
-        softphoneAction &&
-        this._softphoneSupportsVideo() &&
-        this._softphoneSnapshot?.video_offered &&
-        this._softphoneSnapshot?.video_camera_send_enabled &&
-        this._softphoneSnapshot?.send_video
-      ) {
-        videoPermission = await voipStackEngine.prepareVideoCameraPermission({
-          persistentOnly: true,
-          endpointId: this._getSoftphoneEndpointId(),
-        });
-        if (lifecycleGeneration !== this._lifecycleGeneration) return;
-      }
-      if (softphoneAction) {
-        if (
-          lifecycleGeneration !== this._lifecycleGeneration ||
-          !this._isSoftphoneController()
-        ) return;
-        const state = String(this._softphoneSnapshot?.state || "").toLowerCase();
-        if (
-          !callId ||
-          this._sessionCallId() !== callId ||
-          !["ringing", "incoming"].includes(state)
-        ) return;
-      }
-      // permissions.query not available or permission granted: try answering
-      _voip_log.info("voip: auto-answering call");
-      await this._answer({ callId, videoPermission });
-    } catch (e) {
-      console.warn("voip: auto-answer failed", e);
-    } finally {
-      if (!softphoneAction || !callId || this._autoAnswerCallId === callId) {
-        this._autoAnswering = false;
-        this._autoAnswerCallId = "";
-      }
-      if (this.isConnected) this._render();
-    }
+    try { return await this._answer(options); }
+    finally { this._autoAnswering = false; if (this.isConnected) this._render(); }
   }
 
   async _toggleAutoAnswer() {
     this._settingsOpen = true;
-    if (!this._isHaSoftphoneMode() && this._autoAnswerSwitchEntityId) {
+    if (!this._isSipAccountMode() && this._autoAnswerSwitchEntityId) {
       const next = this._entityState(this._autoAnswerSwitchEntityId).toLowerCase() !== "on";
       this._autoAnswer = next;
       this._render();
@@ -2981,13 +2962,12 @@ class VoipStackCard extends HTMLElement {
     const permissionGeneration = ++this._autoAnswerPermissionGeneration;
     if (this._autoAnswer || this._autoAnswerPermissionPending) {
       this._autoAnswerPermissionPending = false;
-      this._autoAnswerMicReady = false;
       const previous = this._autoAnswer;
       this._autoAnswer = false;
       this._render();
       try {
         await this._hass.callService("voip_stack", "set_auto_answer", {
-          ...this._softphoneServiceScope(),
+          ...this._accountServiceScope(),
           auto_answer: false,
         });
       } catch (err) {
@@ -3002,7 +2982,7 @@ class VoipStackCard extends HTMLElement {
     // release the microphone while this user gesture is active, then enable
     // Auto Answer only after the browser proved that future media attachment
     // can succeed. The remote phone selected in the dialer is irrelevant.
-    if (this._isHaSoftphoneMode()) {
+    if (this._isSipAccountMode()) {
       if (!navigator.mediaDevices?.getUserMedia) {
         this._showError("Auto Answer requires browser microphone access.");
         this._render();
@@ -3018,16 +2998,17 @@ class VoipStackCard extends HTMLElement {
         if (!microphoneReady) {
           throw new Error("The browser did not provide a microphone track.");
         }
-        this._autoAnswerMicReady = true;
+        // Save the microphone availability for auto-answer page-wide, so each
+        // card doesn't need to check the microphone again.
+        voipStackEngine.recordAutoAnswerMedia("audio", true);
         await this._hass.callService("voip_stack", "set_auto_answer", {
-          ...this._softphoneServiceScope(),
+          ...this._accountServiceScope(),
           auto_answer: true,
         });
         if (permissionGeneration !== this._autoAnswerPermissionGeneration) return;
         this._autoAnswer = true;
         _voip_log.info("voip: mic permission granted for auto-answer");
       } catch (err) {
-        this._autoAnswerMicReady = false;
         this._autoAnswer = false;
         this._showError(
           `Auto Answer was not enabled: ${err?.message || String(err)}`,
@@ -3039,7 +3020,6 @@ class VoipStackCard extends HTMLElement {
         }
       }
       if (this._autoAnswer) {
-        this._maybeAutoAnswer(this._softphoneSnapshot || {});
       }
       this._render();
       return;
@@ -3050,10 +3030,12 @@ class VoipStackCard extends HTMLElement {
   }
 
   _applyHangupAudioLevel(level) {
-    const card = this._els?.card;
-    if (!card) return;
-    const scale = 1 + Math.max(0, Math.min(1, Number(level) || 0)) * 0.08;
-    card.style.setProperty("--voip-hangup-scale", scale.toFixed(4));
+    const button = this._els?.hangupBtn;
+    if (!button) return;
+    // Make quiet received speech visible without changing the media level.
+    // The inner circle reserves room for the full 24 percent expansion.
+    const scale = 1 + Math.sqrt(Math.max(0, Math.min(1, Number(level) || 0))) * 0.24;
+    button.style.setProperty("--voip-hangup-scale", scale.toFixed(4));
   }
 
   _renderMediaDeviceViews() {
@@ -3066,20 +3048,20 @@ class VoipStackCard extends HTMLElement {
         const select = view.rows[kind].select;
         const available = devices[kind] || [];
         const wanted = String(selected[kind] || "");
-        const key = JSON.stringify([available, wanted, active[kind] || ""]);
+        const key = JSON.stringify([available, wanted, active[kind] || "", voipStackLanguage(this._hass)]);
         if (select.dataset.options !== key) {
           const defaultOption = document.createElement("option");
           defaultOption.value = "";
-          defaultOption.textContent = kind === "audiooutput"
+          defaultOption.textContent = this._t(kind === "audiooutput"
             ? "System default"
-            : "Browser default";
-          if (!active[kind]) defaultOption.textContent += " - active";
+            : "Browser default");
+          if (!active[kind]) defaultOption.textContent += " - " + this._t("active");
           const options = [defaultOption];
           for (const device of available) {
             const option = document.createElement("option");
             option.value = device.deviceId;
-            option.textContent = device.label +
-              (device.deviceId === active[kind] ? " - active" : "");
+            option.textContent = this._t(device.label) +
+              (device.deviceId === active[kind] ? " - " + this._t("active") : "");
             options.push(option);
           }
           if (wanted && !available.some((device) => device.deviceId === wanted)) {
@@ -3159,7 +3141,7 @@ class VoipStackCard extends HTMLElement {
   _toggleSettings() {
     this._settingsOpen = !this._settingsOpen;
     this._render();
-    if (this._settingsOpen && this._isHaSoftphoneMode()) {
+    if (this._settingsOpen && this._isSipAccountMode()) {
       void this._refreshMediaDeviceOptions();
     } else if (this._settingsOpen && this._hass?.connection?.sendMessagePromise) {
       void this._loadAvailableDevices();
@@ -3168,15 +3150,15 @@ class VoipStackCard extends HTMLElement {
 
   async _toggleRecording() {
     if (this._recordingBusy) return;
-    const deviceId = this._getConfigDeviceId() || this._softphoneSnapshot?.device_id;
-    const callId = this._softphoneSnapshot?.call_id;
-    if (!deviceId || !callId || this._softphoneSnapshot?.state !== "in_call") return;
-    const service = this._softphoneSnapshot?.recording?.active ? "stop_recording" : "start_recording";
+    const deviceId = this._getConfigDeviceId() || this._accountSnapshot?.device_id;
+    const callId = this._accountSnapshot?.call_id;
+    if (!deviceId || !callId || this._accountSnapshot?.state !== "in_call") return;
+    const service = this._accountSnapshot?.recording?.active ? "stop_recording" : "start_recording";
     this._recordingBusy = true;
     this._render();
     try {
       await this._hass.callService("voip_stack", service, {device_id: deviceId, call_id: callId});
-      await this._loadSoftphoneState();
+      await this._loadAccountState();
     } catch (err) {
       this._showError(err.message || String(err));
     } finally {
@@ -3189,7 +3171,8 @@ class VoipStackCard extends HTMLElement {
     if (this._transferBusy) return;
     if (this._transferDraft) this._transferDraft = null;
     else if (this._getEspState() === "in_call" && this._sessionCallId()) {
-      this._transferDraft = {callId: this._sessionCallId(), targetDeviceId: null, manual: "", keypad: false};
+      this._transferDraft = {callId: this._sessionCallId(), deviceId: this._getConfigDeviceId(),
+        generation: this._sessionCallGeneration(), destination: "", manual: "", keypad: false};
       this._settingsOpen = false;
     }
     this._render();
@@ -3198,40 +3181,62 @@ class VoipStackCard extends HTMLElement {
   async _submitTransfer() {
     const draft = this._transferDraft;
     if (!draft || this._transferBusy || draft.callId !== this._sessionCallId() || this._getEspState() !== "in_call") return;
-    const destination = draft.keypad ? draft.manual.trim() : this._getSoftphoneTargetDevice()?.name;
+    if ((draft.deviceId != null && draft.deviceId !== this._getConfigDeviceId()) ||
+        (draft.generation != null && draft.generation !== this._sessionCallGeneration())) return;
+    const destination = draft.keypad ? draft.manual.trim() : publicDialTarget(this._getAccountTargetDevice());
     if (!destination) { this._showError("No destination entered"); return; }
-    this._transferBusy = true;
+    const operation = {draft, callId: draft.callId, deviceId: this._getConfigDeviceId(),
+      generation: this._sessionCallGeneration()};
+    this._transferBusy = operation;
     this._errorMsg = "";
     this._render();
     try {
       const result = await this._hass.callWS({
         type: "call_service", domain: "voip_stack", service: "transfer", return_response: true,
-        service_data: {device_id: this._getConfigDeviceId(), call_id: draft.callId, destination},
+        service_data: {device_id: operation.deviceId, call_id: draft.callId, destination,
+          ...(operation.generation > 0 ? {expected_generation: operation.generation} : {})},
       });
-      if (this._transferDraft !== draft || this._sessionCallId() !== draft.callId) return;
-      if (!result?.response?.success) throw new Error(this._t("Transfer failed") + (result?.response?.status ? ` (${result.response.status})` : ""));
+      if (this._transferBusy !== operation || this._transferDraft !== draft ||
+          this._sessionCallId() !== draft.callId || this._sessionCallGeneration() !== operation.generation) return;
+      const cancelled = Number(result?.response?.status) === 487 && result?.response?.state === "cancelled";
+      if (!result?.response?.success && !cancelled) throw new Error(this._t("Transfer failed") + (result?.response?.status ? ` (${result.response.status})` : ""));
       this._transferDraft = null;
     } catch (err) {
-      if (this._transferDraft === draft && this._sessionCallId() === draft.callId) this._showError(err.message || String(err));
+      if (this._transferBusy === operation && this._transferDraft === draft &&
+          this._sessionCallId() === draft.callId && this._sessionCallGeneration() === operation.generation) {
+        this._showError(err.message || String(err));
+      }
     } finally {
-      this._transferBusy = false;
-      this._render();
+      if (this._transferBusy === operation) {
+        this._transferBusy = null;
+        this._render();
+      }
     }
   }
 
   async _parkCall() {
-    if (this._parkingBusy) return;
-    const deviceId = this._getConfigDeviceId() || this._softphoneSnapshot?.device_id;
-    if (!deviceId) return;
+    if (this._parkingBusy || this._getEspState() !== "in_call") return;
+    const accountMode = this._isSipAccountMode();
+    if (accountMode && this._accountSnapshot?.can_control === false) return;
+    const deviceId = this._getConfigDeviceId() || this._accountSnapshot?.device_id;
+    const callId = this._sessionCallId();
+    if (!deviceId || !callId) return;
+    const callGeneration = () => Number(accountMode
+      ? this._accountSnapshot?.generation : this._mirroredCallGeneration) || 0;
+    const generation = callGeneration();
+    const current = () => (this._getConfigDeviceId() || this._accountSnapshot?.device_id) === deviceId &&
+      this._sessionCallId() === callId && callGeneration() === generation && this._getEspState() === "in_call";
     this._parkingBusy = true;
     this._render();
     try {
       await this._hass.callWS({
         type: "call_service", domain: "voip_stack", service: "park",
-        service_data: {device_id: deviceId}, return_response: true,
+        service_data: {device_id: deviceId, call_id: callId,
+          ...(Number.isSafeInteger(generation) && generation > 0 ? {expected_generation: generation} : {})},
+        return_response: true,
       });
     } catch (err) {
-      this._showError(err.message || String(err));
+      if (current()) this._showError(err.message || String(err));
     } finally {
       this._parkingBusy = false;
       this._render();
@@ -3239,26 +3244,38 @@ class VoipStackCard extends HTMLElement {
   }
 
   _phoneMailbox() {
-    if (this._isHaSoftphoneMode()) return this._softphoneSnapshot?.voicemail || {};
+    if (this._isSipAccountMode()) return this._accountSnapshot?.voicemail || {};
     return this._availableDevices.find((device) => this._deviceMatchesConfig(device))?.voicemail || {};
   }
 
   async _setMailboxEnabled(enabled) {
     if (this._mailboxSettingsBusy) return;
-    const deviceId = this._getConfigDeviceId() || this._softphoneSnapshot?.device_id;
+    const deviceId = this._getConfigDeviceId() || this._accountSnapshot?.device_id;
     if (!deviceId) return;
     this._mailboxEnabledPending = enabled;
     this._mailboxSettingsBusy = true;
     this._render();
     try {
       await this._hass.callService("voip_stack", "set_voicemail_settings", {device_id: deviceId, enabled});
-      if (this._isHaSoftphoneMode()) await this._loadSoftphoneState();
+      if (this._isSipAccountMode()) await this._loadAccountState();
       else await this._loadAvailableDevices();
     } catch (err) {
       this._showError(err.message || String(err));
     } finally {
       this._mailboxSettingsBusy = false;
       this._render();
+    }
+  }
+
+  _readBrowserPreferences() {
+    const deviceId = this._phonePreferenceStorageId();
+    if (deviceId) {
+      try {
+        this._ringtoneEnabled = localStorage.getItem(`voip_ringtone_${deviceId}`) === "true";
+        this._micAntiAliasEnabled =
+          localStorage.getItem(`voip_microphone_anti_alias_${deviceId}`) !==
+          "false";
+      } catch (_) {}
     }
   }
 
@@ -3271,6 +3288,7 @@ class VoipStackCard extends HTMLElement {
         localStorage.setItem(`voip_ringtone_${deviceId}`, this._ringtoneEnabled.toString());
       } catch (_) {}
     }
+    voipStackEngine.dispatchEvent?.(new CustomEvent("phone-preferences", {detail:deviceId}));
     if (this._ringtoneEnabled) voipStackEngine.unlockRingtone();
     this._syncRingtoneRequest(this._getEspState());
     this._render();
@@ -3288,13 +3306,48 @@ class VoipStackCard extends HTMLElement {
         );
       } catch (_) {}
     }
+    voipStackEngine.dispatchEvent?.(new CustomEvent("phone-preferences", {detail:deviceId}));
     this._render();
+  }
+
+  _videoCameraPendingMatches(pending) {
+    const snapshot = this._accountSnapshot || {};
+    return this._isSipAccountMode() && pending.lifecycle === this._lifecycleGeneration &&
+      pending.deviceId === this._accountServiceScope().device_id &&
+      pending.endpointId === this._getAccountEndpointId() &&
+      pending.callId === this._sessionCallId() && pending.generation === Number(snapshot.generation || 0) &&
+      (!pending.established || isEstablishedCallState(snapshot.state));
+  }
+
+  _videoCameraControlState() {
+    const snapshot = this._accountSnapshot || {};
+    const mediaEffective = ["idle", "unavailable"].includes(snapshot.state) ? null
+      : voipStackEngine.videoCameraEnabledFor?.(this._getAccountEndpointId(), this._sessionCallId());
+    const effective = mediaEffective ?? voipStackEngine.cameraSendPreference();
+    const pending = this._videoCameraPending;
+    if (pending) {
+      if (!this._videoCameraPendingMatches(pending)) this._videoCameraPending = null;
+      else {
+        // A later controller can supersede this UI request. Same-state
+        // camera updates deliberately do not advance call sequence/revision.
+        if (pending.confirmed && this._accountStateEpoch > pending.confirmationEpoch &&
+            snapshot.video_requested !== pending.next) {
+          pending.superseded = true;
+        }
+        const acknowledged = pending.appliesToCall
+          ? pending.rejected || pending.superseded || mediaEffective === pending.next ||
+            (pending.confirmed && !pending.next && !snapshot.video_active && mediaEffective == null)
+          : pending.superseded || voipStackEngine.cameraSendPreference() === pending.next;
+        if (pending.settled && acknowledged) this._videoCameraPending = null;
+      }
+    }
+    return {pending: this._videoCameraPending, value: this._videoCameraPending?.next ?? effective};
   }
 
   async _toggleVideoCamera(enabled) {
     this._settingsOpen = true;
     const next = Boolean(enabled);
-    if (!this._isHaSoftphoneMode()) {
+    if (!this._isSipAccountMode()) {
       if (!this._videoSendSwitchEntityId) return;
       this._render();
       try {
@@ -3305,33 +3358,84 @@ class VoipStackCard extends HTMLElement {
       this._render();
       return;
     }
-    const previous = !!this._softphoneSnapshot?.send_video;
-    if (this._softphoneSnapshot) this._softphoneSnapshot.send_video = next;
+    if (this._videoCameraControlState().pending) return;
+    const scope = this._accountServiceScope();
+    if (!scope.device_id) return;
+    const snapshot = this._accountSnapshot || {};
+    const requestScope = this._accountRequestScope();
+    const pending = this._videoCameraPending = {
+      next, deviceId: scope.device_id, endpointId: this._getAccountEndpointId(),
+      callId: this._sessionCallId(), generation: Number(snapshot.generation || 0),
+      lifecycle: this._lifecycleGeneration, established: isEstablishedCallState(snapshot.state),
+      appliesToCall: snapshot.state === "in_call" && snapshot.media_owner !== "other", settled: false,
+    };
+    const current = () => this._videoCameraPending === pending && this._videoCameraPendingMatches(pending);
     this._render();
     try {
       if (next) {
-        const permitted = await voipStackEngine.prepareVideoCameraPermission({
-          endpointId: this._getSoftphoneEndpointId(),
-        });
+        const permitted = await voipStackEngine.prepareVideoCameraPermission({endpointId: pending.endpointId});
+        if (!current()) return;
         if (!permitted) throw new Error("Browser camera access was not granted.");
+        // Save availability page-wide for the existing auto-answer preflight.
+        voipStackEngine.recordAutoAnswerMedia("video", true);
+      }
+      if (!current()) return;
+      if (!pending.appliesToCall) {
+        voipStackEngine.setCameraSendPreference(next);
+        this._videoCameraPending = null;
+        return;
       }
       await this._hass.callService("voip_stack", "set_send_video", {
-        ...this._softphoneServiceScope(),
-        send_video: next,
+        ...scope, send_video: next, media_client_id: voipStackEngine.mediaClientId,
+        ...(pending.appliesToCall ? {call_id: pending.callId,
+          ...(pending.generation > 0 ? {expected_generation: pending.generation} : {})} : {}),
       });
+      if (!current()) return;
+      pending.settled = true;
+      const acknowledged = pending.appliesToCall
+        ? voipStackEngine.videoCameraEnabledFor?.(pending.endpointId, pending.callId) === next
+        : voipStackEngine.cameraSendPreference() === next;
+      if (!acknowledged) {
+        // One read after our RPC correlates negative outcomes, including an
+        // identical retry rejection. Preference pushes and old rejections
+        // while the RPC is running cannot acknowledge this operation.
+        const epoch = this._accountStateEpoch;
+        const result = await voipStackEngine.readAccountState(requestScope);
+        if (!current()) return;
+        pending.confirmed = true;
+        pending.confirmationEpoch = this._accountStateEpoch;
+        const sameCall = this._accountSnapshotMatches(result) && result.call_id === pending.callId &&
+          Number(result.generation || 0) === pending.generation;
+        pending.superseded = !sameCall ||
+          (pending.appliesToCall && result.video_requested !== next);
+        if (sameCall) {
+          pending.rejected = !!result.video_failure_reason || ["rejected", "degraded"].includes(result.video_status) ||
+            (next && (!result.video_negotiated || !["sendonly", "sendrecv"].includes(result.video_direction)));
+          if (epoch === this._accountStateEpoch) {
+            this._applyAccountSnapshot(result);
+          }
+        }
+      }
+      if (current() && !pending.rejected && !pending.superseded) {
+        voipStackEngine.setCameraSendPreference(next);
+      }
     } catch (err) {
-      if (this._softphoneSnapshot) this._softphoneSnapshot.send_video = previous;
-      this._showError(err.message || String(err));
+      if (current()) {
+        this._videoCameraPending = null;
+        this._showError(err.message || String(err));
+      }
+    } finally {
+      if (this._videoCameraPending === pending && !current()) this._videoCameraPending = null;
+      this._render();
     }
-    this._render();
   }
 
   async _toggleDnd() {
     this._settingsOpen = true;
-    const espMode = !this._isHaSoftphoneMode();
+    const espMode = !this._isSipAccountMode();
     const next = espMode
       ? this._entityState(this._dndSwitchEntityId).toLowerCase() !== "on"
-      : !this._softphoneDnd;
+      : !this._accountDnd;
     if (espMode) {
       this._render();
       try {
@@ -3342,16 +3446,16 @@ class VoipStackCard extends HTMLElement {
       this._render();
       return;
     }
-    this._softphoneDnd = next;
+    this._accountDnd = next;
     this._render();
     try {
       await this._hass.callService("voip_stack", "set_dnd", {
-        ...this._softphoneServiceScope(),
+        ...this._accountServiceScope(),
         dnd: next,
       });
-      await this._loadSoftphoneState();
+      await this._loadAccountState();
     } catch (err) {
-      this._softphoneDnd = !next;
+      this._accountDnd = !next;
       this._showError(err.message || String(err));
     }
     this._render();
@@ -3379,7 +3483,7 @@ class VoipStackCard extends HTMLElement {
   _renderRoutingControls(showSettingsPanel) {
     const panel = this._els?.routingPanel;
     if (!panel) return;
-    const deviceId = this._getConfigDeviceId() || this._softphoneSnapshot?.device_id;
+    const deviceId = this._getConfigDeviceId() || this._accountSnapshot?.device_id;
     panel.hidden = !(showSettingsPanel && deviceId &&
       this._hass?.services?.voip_stack?.set_phone_settings);
     if (panel.hidden) return;
@@ -3387,7 +3491,7 @@ class VoipStackCard extends HTMLElement {
     const self = entries.find((entry) => entry.metadata?.device_id === deviceId);
     const policy = self?.metadata?.call_policy || {};
     const names = entries.filter((entry) => entry.enabled !== false && entry !== self)
-      .map((entry) => entry.name || entry.id);
+      .map(publicDialTarget).filter(Boolean);
     for (const [field, slot] of [
       ["forward_to", "always"], ["busy_to", "busy"], ["unavailable_to", "unavailable"],
     ]) {
@@ -3456,15 +3560,16 @@ class VoipStackCard extends HTMLElement {
     if (saved && this._ringingDraft === saved) {
       const self = entries.find((entry) => entry.metadata?.device_id === deviceId);
       const requested = String(saved.destination || "").trim();
-      const sameTarget = saved.action === "hangup" ||
+      const sameTarget = ["none", "hangup"].includes(saved.action) ||
         (saved.action === "voicemail" && !requested
           ? target === self?.metadata?.endpoint_id
           : requested === target || [destination?.name, destination?.id, destination?.extension,
             destination?.metadata?.extension].some(value => value && this._samePeerName(value, requested)));
-      const confirmed = saved.enabled
-        ? Number(policy.ringing_timeout) === Number(saved.seconds) &&
-          policy.no_answer?.kind === (saved.action === "forward" ? "contact" : saved.action) && sameTarget
-        : policy.ringing_timeout == null;
+      const sameAction = saved.action === "none" ? !policy.no_answer :
+        policy.no_answer?.kind === (saved.action === "forward" ? "contact" : saved.action);
+      const confirmed = (saved.enabled
+        ? policy.ringing_timeout != null && Number(policy.ringing_timeout) === Number(saved.seconds)
+        : policy.ringing_timeout == null) && sameAction && sameTarget;
       if (confirmed) {
         this._ringingDraft = null;
         this._savedRingingDraft = null;
@@ -3473,7 +3578,7 @@ class VoipStackCard extends HTMLElement {
     const draft = this._ringingDraft || {
       enabled: policy.ringing_timeout != null,
       seconds: policy.ringing_timeout ?? "",
-      action: policy.no_answer?.kind === "contact" ? "forward" : (policy.no_answer?.kind || ""),
+      action: policy.no_answer?.kind === "contact" ? "forward" : (policy.no_answer?.kind || "none"),
       destination: destination?.name || target,
     };
     controls.enabled.checked = draft.enabled;
@@ -3483,8 +3588,8 @@ class VoipStackCard extends HTMLElement {
     if (mailboxOption) mailboxOption.disabled = !this._phoneMailbox().available;
     controls.destination.value = draft.destination;
     controls.secondsRow.hidden = !draft.enabled;
-    controls.actionRow.hidden = !draft.enabled;
-    controls.destinationRow.hidden = !draft.enabled || !["forward", "voicemail"].includes(draft.action);
+    controls.actionRow.hidden = false;
+    controls.destinationRow.hidden = !["forward", "voicemail"].includes(draft.action);
     if (controls.actionRow.firstElementChild) {
       controls.actionRow.firstElementChild.textContent = this._t("After timeout");
     }
@@ -3502,7 +3607,7 @@ class VoipStackCard extends HTMLElement {
     const controls = this._els?.ringingControls;
     if (!controls) return;
     this._ringingDraft = {
-      deviceId: this._getConfigDeviceId() || this._softphoneSnapshot?.device_id,
+      deviceId: this._getConfigDeviceId() || this._accountSnapshot?.device_id,
       enabled: controls.enabled.checked,
       seconds: controls.seconds.value,
       action: controls.action.value,
@@ -3514,22 +3619,25 @@ class VoipStackCard extends HTMLElement {
   async _saveRingingPolicy() {
     const draft = this._ringingDraft;
     if (!draft?.deviceId || this._routingSettingsBusy) return;
-    const data = { device_id: draft.deviceId, ringing_timeout: 0 };
+    const data = { device_id: draft.deviceId, ringing_timeout: null };
     if (draft.enabled) {
       const seconds = Number(draft.seconds);
-      if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600 ||
-          !["hangup", "forward", "voicemail"].includes(draft.action)) {
-        this._showError("Choose a ringing duration and a no-answer action.");
+      if (draft.seconds === "" || !Number.isFinite(seconds) || seconds < 0 || seconds > 3600) {
+        this._showError("Choose a ringing duration. Zero means unlimited.");
         return;
       }
       data.ringing_timeout = seconds;
-      data.no_answer_action = draft.action;
-      if (["forward", "voicemail"].includes(draft.action)) {
-        data.no_answer_to = String(draft.destination || "").trim();
-        if (!data.no_answer_to && draft.action === "forward") {
-          this._showError("Select a no-answer destination.");
-          return;
-        }
+    }
+    if (!["none", "hangup", "forward", "voicemail"].includes(draft.action)) {
+      this._showError("Choose a no-answer action.");
+      return;
+    }
+    data.no_answer_action = draft.action;
+    if (["forward", "voicemail"].includes(draft.action)) {
+      data.no_answer_to = String(draft.destination || "").trim();
+      if (!data.no_answer_to && draft.action === "forward") {
+        this._showError("Select a no-answer destination.");
+        return;
       }
     }
     this._routingSettingsBusy = true;
@@ -3547,7 +3655,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _setPhoneRouting(field, value) {
-    const deviceId = this._getConfigDeviceId() || this._softphoneSnapshot?.device_id;
+    const deviceId = this._getConfigDeviceId() || this._accountSnapshot?.device_id;
     if (!deviceId || this._routingSettingsBusy) return;
     this._routingSettingsBusy = true;
     this._render();
@@ -3565,57 +3673,156 @@ class VoipStackCard extends HTMLElement {
 
   _renderGroupControls() {
     const els = this._els || {};
-    const ringGroups = this._availableSoftphoneGroups("ring");
-    const conferenceGroups = this._availableSoftphoneGroups("conference");
-    const softphoneMode = this._isHaSoftphoneMode();
-    const extension = softphoneMode ? this._softphoneExtension : this._entityState(this._extensionTextEntityId);
-    const ringGroup = softphoneMode ? this._softphoneGroups.ring_group : this._entityState(this._ringGroupsTextEntityId);
-    const conferenceGroup = softphoneMode ? this._softphoneGroups.conference_group : this._entityState(this._conferenceGroupsTextEntityId);
-    const conferenceRing = softphoneMode
-      ? !!this._softphoneGroups.conference_ring
-      : this._entityState(this._conferenceRingSwitchEntityId).toLowerCase() === "on";
-    if (els.extensionRow) els.extensionRow.hidden = !softphoneMode && !this._extensionTextEntityId;
+    const accountMode = this._isSipAccountMode();
+    const extension = accountMode ? this._accountExtension : this._entityState(this._extensionTextEntityId);
+    const membership = this._membershipSnapshot();
+    const groups = membership?.groups || membership || {};
+    const conferenceGroup = groups.conference_group || "";
+    const conferenceRing = !!groups.conference_ring;
+    if (els.extensionRow) els.extensionRow.hidden = !accountMode && !this._extensionTextEntityId;
     if (els.extensionInput) {
-      els.extensionInput.disabled = !softphoneMode && !this._extensionTextEntityId;
+      els.extensionInput.disabled = !accountMode && !this._extensionTextEntityId;
       if (els.extensionInput.value !== extension) els.extensionInput.value = extension;
     }
-    if (els.ringGroupInput) els.ringGroupInput.disabled = !softphoneMode && !this._ringGroupsTextEntityId;
-    if (els.conferenceGroupInput) els.conferenceGroupInput.disabled = !softphoneMode && !this._conferenceGroupsTextEntityId;
-    this._populateGroupSuggestions(els.ringGroupInput, els.ringGroupOptions, ringGroups, ringGroup);
-    this._populateGroupSuggestions(els.conferenceGroupInput, els.conferenceGroupOptions, conferenceGroups, conferenceGroup);
+    this._renderQueueStates();
+    this._renderMembershipChoices();
     if (els.conferenceRingCheckbox) {
       els.conferenceRingCheckbox.checked = conferenceRing;
-      els.conferenceRingCheckbox.disabled =
-        !conferenceGroup || (!softphoneMode && !this._conferenceRingSwitchEntityId);
+      els.conferenceRingCheckbox.disabled = !conferenceGroup || this._routingSettingsBusy
+        || !this._hass?.services?.voip_stack?.set_account_settings;
     }
+  }
+
+  _membershipSnapshot() {
+    return this._isSipAccountMode() ? this._accountSnapshot
+      : voipStackEngine.phoneStateFor("", this._getConfigDeviceId());
+  }
+
+  _renderMembershipChoices() {
+    const snapshot = this._membershipSnapshot();
+    for (const [field, controls] of Object.entries(this._els?.membershipControls || {})) {
+      const paging = field === "paging_groups";
+      const service = field === "queues" ? "set_phone_queues" : "set_phone_memberships";
+      controls.row.hidden = !snapshot || !this._hass?.services?.voip_stack?.[service]
+        || (paging && this._hass?.user?.is_admin !== true);
+      if (controls.row.hidden) continue;
+      const value = ["ring_group", "conference_group"].includes(field)
+        ? snapshot.groups?.[field] ?? snapshot[field] : snapshot[field];
+      const saved = Array.isArray(value) ? value : String(value || "").split(",").map(name => name.trim()).filter(Boolean);
+      const choices = new Map();
+      for (const entry of this._rosterEntries || []) {
+        const metadata = entry.metadata || {};
+        if (paging ? metadata.virtual_endpoint !== "paging" || !metadata.paging_group_id
+          : field === "queues" ? metadata.virtual_endpoint !== "queue" && metadata.group_type !== "queue"
+            : metadata.group_type !== (field === "conference_group" ? "conference" : "ring")) continue;
+        const name = publicDisplayName(entry);
+        const id = paging ? String(metadata.paging_group_id)
+          : ["ring_group", "conference_group"].includes(field) && metadata.group_id ? String(metadata.group_id) : name;
+        if (id) choices.set(id, { id, name });
+      }
+      const byName = new Map();
+      for (const choice of choices.values()) {
+        byName.set(choice.name, byName.has(choice.name) && byName.get(choice.name) !== choice.id ? null : choice.id);
+      }
+      const selected = new Set(saved.map(value => choices.has(value) ? value : byName.get(value) || value));
+      const sorted = [...choices.values()].sort((a, b) => a.name.localeCompare(b.name));
+      const signature = JSON.stringify(sorted);
+      if (controls.options.dataset.options !== signature) {
+        controls.options.replaceChildren(...sorted.map(choice => {
+          const label = document.createElement("label");
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.value = choice.id;
+          label.append(checkbox, document.createTextNode(choice.name));
+          return label;
+        }));
+        controls.options.dataset.options = signature;
+      }
+      for (const checkbox of controls.options.querySelectorAll("input")) {
+        if (!this._routingSettingsBusy) checkbox.checked = selected.has(checkbox.value);
+      }
+      controls.root.setAttribute("aria-busy", this._routingSettingsBusy ? "true" : "false");
+      controls.summary.textContent = sorted.filter(choice => selected.has(choice.id)).map(choice => choice.name).join(", ")
+        || this._t("Choose groups");
+    }
+  }
+
+  _renderQueueStates() {
+    const container = this._els?.queueStates;
+    if (!container) return;
+    const snapshot = this._isSipAccountMode() ? this._accountSnapshot
+      : voipStackEngine.phoneStateFor("", this._getConfigDeviceId());
+    const states = Array.isArray(snapshot?.queue_states) ? snapshot.queue_states : [];
+    container.hidden = !states.length;
+    if (container.contains?.(document.activeElement)) return;
+    container.replaceChildren();
+    for (const queue of states) {
+      const row = document.createElement("div");
+      row.className = "account-group-row";
+      const label = document.createElement("span");
+      label.textContent = String(queue.name || "");
+      const reasons = Array.isArray(queue.unavailable_reasons) ? queue.unavailable_reasons : [];
+      const reasonLabels = {queue_disabled: "Disabled", paused: "Paused", logged_out: "Logged out",
+        offline: "Offline", dnd: "Do not disturb", busy: "Busy", reserved: "Reserved", wrap_up: "Wrap-up"};
+      if (reasons.length) label.textContent += ` · ${this._t(reasonLabels[reasons[0]] || reasons[0])}`;
+      label.title = [reasons.join(", "), queue.pause_reason,
+        queue.wrap_up_remaining > 0 ? `${this._t("Wrap-up")}: ${Math.ceil(queue.wrap_up_remaining)}s` : "",
+        queue.reserved_queue_id ? `${this._t("Reserved")}: ${queue.reserved_queue_id}` : "",
+        queue.consecutive_misses > 0 ? `${this._t("Unanswered")}: ${queue.consecutive_misses}` : ""].filter(Boolean).join(" · ");
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", String(queue.name || ""));
+      for (const [state, text] of [["available", "Available"], ["paused", "Paused"], ["logged_out", "Logged out"]]) {
+        const option = document.createElement("option");
+        option.value = state;
+        option.textContent = this._t(text);
+        select.appendChild(option);
+      }
+      select.value = queue.state;
+      select.disabled = !!this._routingSettingsBusy;
+      select.onchange = () => this._setQueueAgentState(queue.queue_id, select.value);
+      row.append(label, select);
+      container.appendChild(row);
+    }
+  }
+
+  async _setQueueAgentState(queue, state) {
+    const phone = this._isSipAccountMode() ? this._getAccountEndpointId() : this._getConfigDeviceId();
+    if (!phone || this._routingSettingsBusy) return;
+    this._routingSettingsBusy = true;
+    this._render();
+    try {
+      await this._hass.callService("voip_stack", "set_queue_agent_state", { queue, phone, state });
+      if (this._isSipAccountMode()) await this._loadAccountState();
+    } catch (err) { this._showError(err.message || String(err)); }
+    finally { this._routingSettingsBusy = false; this._render(); }
   }
 
   async _setGroupSetting(key, value) {
-    if (this._isHaSoftphoneMode()) {
-      await this._setHaSoftphoneSettings({ [key]: value });
-      return;
-    }
+    if (!["queues", "ring_group", "conference_group", "paging_groups", "conference_ring"].includes(key)) return;
+    if (this._routingSettingsBusy || (key === "paging_groups" &&
+        (this._hass?.user?.is_admin !== true || !this._membershipSnapshot()))) return;
+    const phone = this._isSipAccountMode() ? this._getAccountEndpointId() : this._getConfigDeviceId();
+    if (!phone) return;
+    this._routingSettingsBusy = true;
     this._settingsOpen = true;
-    try {
-      if (key === "ring_group") {
-        await this._setTextEntity(this._ringGroupsTextEntityId, value);
-      } else if (key === "conference_group") {
-        await this._setTextEntity(this._conferenceGroupsTextEntityId, value);
-        if (!String(value || "").trim() && this._conferenceRingSwitchEntityId) {
-          await this._setSwitchEntity(this._conferenceRingSwitchEntityId, false);
-        }
-      } else if (key === "conference_ring") {
-        await this._setSwitchEntity(this._conferenceRingSwitchEntityId, !!value);
-      }
-    } catch (err) {
-      this._showError(err.message || String(err));
-    }
     this._render();
+    try {
+      if (key === "conference_ring") {
+        await this._hass.callService("voip_stack", "set_account_settings", {
+          ...this._accountServiceScope(), conference_ring: !!value,
+        });
+      } else {
+        await this._hass.callService("voip_stack", key === "queues" ? "set_phone_queues" : "set_phone_memberships",
+          key === "queues" ? { phone, queues: value } : { phone, field: key, value });
+      }
+      if (this._isSipAccountMode()) await this._loadAccountState();
+    } catch (err) { this._showError(err.message || String(err)); }
+    finally { this._routingSettingsBusy = false; this._render(); }
   }
 
   async _setExtensionSetting(value) {
-    if (this._isHaSoftphoneMode()) {
-      await this._setHaSoftphoneSettings({ extension: value });
+    if (this._isSipAccountMode()) {
+      await this._setAccountSettings({ extension: value });
       return;
     }
     this._settingsOpen = true;
@@ -3627,93 +3834,75 @@ class VoipStackCard extends HTMLElement {
     this._render();
   }
 
-  async _setHaSoftphoneSettings(patch) {
-    if (!this._isHaSoftphoneMode() || !this._hass?.connection) return;
-    if (!this._canConfigureHaSoftphone()) {
+  async _setAccountSettings(patch) {
+    if (!this._isSipAccountMode() || !this._hass?.connection) return;
+    if (!this._canConfigureAccount()) {
       this._showError("Administrator privileges are required to configure this phone.");
       return;
     }
     this._settingsOpen = true;
-    const previousExtension = this._softphoneExtension;
-    const previousGroups = { ...this._softphoneGroups };
+    const previousExtension = this._accountExtension;
+    const previousGroups = { ...this._accountGroups };
     if (Object.prototype.hasOwnProperty.call(patch, "extension")) {
-      this._softphoneExtension = String(patch.extension || "").trim();
+      this._accountExtension = String(patch.extension || "").trim();
     }
     const { extension: _extension, ...groupPatch } = patch;
-    this._softphoneGroups = { ...previousGroups, ...groupPatch };
-    if (!this._softphoneGroups.conference_group) this._softphoneGroups.conference_ring = false;
+    this._accountGroups = { ...previousGroups, ...groupPatch };
+    if (!this._accountGroups.conference_group) this._accountGroups.conference_ring = false;
     this._render();
     try {
-      await this._hass.callService("voip_stack", "set_ha_softphone_settings", {
-        ...this._softphoneServiceScope(),
-        extension: this._softphoneExtension,
-        ring_group: this._softphoneGroups.ring_group,
-        conference_group: this._softphoneGroups.conference_group,
-        conference_ring: !!this._softphoneGroups.conference_ring,
+      await this._hass.callService("voip_stack", "set_account_settings", {
+        ...this._accountServiceScope(),
+        ...patch,
       });
-      await this._loadSoftphoneState();
+      await this._loadAccountState();
     } catch (err) {
-      this._softphoneExtension = previousExtension;
-      this._softphoneGroups = previousGroups;
+      this._accountExtension = previousExtension;
+      this._accountGroups = previousGroups;
       this._showError(err.message || String(err));
     }
     this._render();
   }
 
-  async _loadSoftphoneState() {
-    if (!this._hass?.connection || this._softphoneStateLoading) return;
+  async _loadAccountState() {
+    if (!this._hass?.connection || this._accountStateLoading) return;
     const connection = this._hass.connection;
-    const requestEpoch = this._softphoneStateEpoch;
+    const requestEpoch = this._accountStateEpoch;
     const lifecycleGeneration = this._lifecycleGeneration;
-    this._softphoneStateLoading = true;
+    this._accountStateLoading = true;
     try {
-      const request = {
-        type: "voip_stack/ha_softphone_state",
-        ...this._softphoneRequestScope(),
-      };
-      const result = await settleServiceWithin(
-        connection.sendMessagePromise(request), HANGUP_SERVICE_TIMEOUT_MS,
-        "Home Assistant did not respond to the call-state request.",
-      );
-      if (!this._isHaSoftphoneMode() || this._hass?.connection !== connection) return;
+      const result = await voipStackEngine.readAccountState(this._accountRequestScope());
+      if (!this._isSipAccountMode() || this._hass?.connection !== connection) return;
       if (lifecycleGeneration !== this._lifecycleGeneration) return;
-      if (this._softphoneStateEpoch !== requestEpoch) return;
+      if (this._accountStateEpoch !== requestEpoch) return;
       const snapshot = result || { state: "idle" };
-      if (!this._softphoneSnapshotMatches(snapshot)) return;
-      if (!this._applySoftphoneSnapshot(snapshot)) return;
+      if (!this._accountSnapshotMatches(snapshot)) return;
+      if (!this._applyAccountSnapshot(snapshot)) return;
+      // The query can finish before the subscription's first event. The page
+      // owner needs the same resolved identity while setup outlives this view.
       // The WebSocket subscription can publish its initial state before HA
       // recreates this card. A direct state load must therefore drive the same
       // media attachment path, especially after an in-call page reload.
-      this._ensureHaSoftphoneAudioPath(this._softphoneSnapshot || snapshot);
-      this._softphoneStateLoaded = true;
+      this._ensureBrowserAudioPath(this._accountSnapshot || snapshot);
+      this._accountStateLoaded = true;
     } catch (err) {
-      if (!this._isUnknownCommandError(err)) console.warn("voip: failed loading HA softphone state", err);
+      if (!this._isUnknownCommandError(err)) console.warn("voip: failed loading account state", err);
     } finally {
-      this._softphoneStateLoading = false;
+      this._accountStateLoading = false;
       this._render();
     }
   }
 
-  _cycleSoftphoneTarget(delta) {
-    const targets = this._softphoneTargets();
-    if (targets.length === 0) return;
-    const current = this._getSoftphoneTargetDevice();
-    const idx = Math.max(0, targets.findIndex(d => d.device_id === current?.device_id));
-    const next = targets[(idx + delta + targets.length) % targets.length];
-    this._softphoneTargetDeviceId = next.device_id;
-    this._render();
-  }
-
   async _getDeviceInfo() {
     try {
-      if (this._isHaSoftphoneMode()) {
-        const scope = this._softphoneRequestScope();
+      if (this._isSipAccountMode()) {
+        const scope = this._accountRequestScope();
         return {
           ...scope,
           device_id: scope.device_id || "",
           name: this._getHaName(),
           audio_mode: "full_duplex",
-          softphone: true,
+          browser_client: true,
         };
       }
       const expectedSelector = this._getConfigSelector();
@@ -3721,7 +3910,7 @@ class VoipStackCard extends HTMLElement {
         type: "voip_stack/resolve_device",
         device_id: expectedSelector,
       });
-      if (this._isHaSoftphoneMode() || expectedSelector !== this._getConfigSelector()) return null;
+      if (this._isSipAccountMode() || expectedSelector !== this._getConfigSelector()) return null;
       if (result?.device?.device_id) this._resolvedDeviceId = result.device.device_id;
       return result?.device || null;
     } catch (err) {
@@ -3743,7 +3932,8 @@ class VoipStackCard extends HTMLElement {
 
   getCardSize() { return 7; }
 
-  static getConfigElement() {
+  static async getConfigElement() {
+    await import(`./voip-stack-card-editor.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
     return document.createElement("voip-stack-card-editor");
   }
 
@@ -3758,12 +3948,18 @@ if (!customElements.get("voip-stack-card")) {
   console.info(`VOIP STACK CARD ${VOIP_STACK_CARD_VERSION} (build ${VOIP_STACK_MODULE_VERSION})`);
 }
 
+// The dashboard remains available from this resource, but its optional editor
+// must not hold an incoming-call card behind another network/module chain.
+(async () => {
+  await import(`./voip-stack-dashboard-card.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
+})().catch((error) => _voip_log.error("VoIP Stack dashboard card could not load", error));
+
 window.customCards = window.customCards || [];
 if (!window.customCards.some(card => card.type === "voip-stack-card")) {
   window.customCards.push({
     type: "voip-stack-card",
     name: "VoIP Stack Card",
-    description: "ESP SIP phone mirror and HA SIP softphone controls",
+    description: "ESP SIP phone mirror and SIP account controls",
     preview: true,
     getEntitySuggestion: (hass, entityId) => {
       const registryEntry = hass?.entities?.[entityId];
@@ -3784,7 +3980,7 @@ if (!window.customCards.some(card => card.type === "voip-stack-card")) {
         !registryEntry?.translation_key &&
         endpointKind === "browser" &&
         !!endpointId &&
-        deviceModel === "home assistant softphone";
+        deviceModel === LEGACY_ACCOUNT_DEVICE_MODEL;
       if (
         !String(entityId || "").startsWith("sensor.") ||
         registryEntry?.platform !== "voip_stack" ||
@@ -3796,7 +3992,7 @@ if (!window.customCards.some(card => card.type === "voip-stack-card")) {
       // opened. Infer only device models whose meaning is unambiguous; never
       // perform a WebSocket lookup from this synchronous picker callback.
       if (!endpointKind) {
-        if (deviceModel === "home assistant softphone") endpointKind = "browser";
+        if (deviceModel === LEGACY_ACCOUNT_DEVICE_MODEL) endpointKind = "browser";
         else if (deviceModel === "sip account") endpointKind = "sip_account";
         else if (deviceModel) endpointKind = "esphome";
       }
@@ -3804,7 +4000,7 @@ if (!window.customCards.some(card => card.type === "voip-stack-card")) {
       return {
         config: {
           type: "custom:voip-stack-card",
-          mode: endpointKind === "browser" ? "ha_softphone" : "esp_mirror",
+          mode: endpointKind === "browser" ? "sip_account": "esp_mirror",
           device_id: deviceId,
         },
       };

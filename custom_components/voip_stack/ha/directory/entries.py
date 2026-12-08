@@ -1,0 +1,143 @@
+"""Build the HA directory rows from native peers, current registrations and configured services."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from ...pbx.plan.directory import DirectoryService, GroupDestination, GroupKind, ServiceDestination
+from ...pbx.plan.peer_media_profile import peer_video_codec
+from ..configuration.config import assist_config
+from ..configuration.store import manual_roster_entries
+from ..runtime.entry import endpoint_directory, sip_registrar
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from ...pbx.plan.peer import Peer
+    from ...pbx.plan.roster import RosterEntry
+
+
+def registered_roster_entries(hass: HomeAssistant) -> list[RosterEntry]:
+    """Return local SIP account roster entries with active Contact bindings."""
+
+    registrar = sip_registrar(hass)
+    return list(registrar.registered_roster_entries()) if registrar is not None and registrar.enabled else []
+
+
+def merge_registered_entries(entries, registered_entries, endpoint_registry):
+    """Overlay current registrar Contacts without making a second phone."""
+    entries = list(entries)
+    for registered in registered_entries:
+        endpoint = endpoint_registry.by_username(registered.id)
+        reference = registered.reference
+        metadata = dict(registered.metadata or {})
+        if endpoint is not None:
+            registered = replace(registered, name=endpoint.name, extension=endpoint.extension)
+            declared = next((entry for entry in entries
+                             if entry.reference.endpoint_id == endpoint.endpoint_id), None)
+            if declared is not None:
+                metadata.setdefault("sip_video_codec", peer_video_codec(None, declared))
+            reference = replace(reference, endpoint_id=endpoint.endpoint_id,
+                                endpoint_kind=endpoint.kind.value, device_id=endpoint.device_id or "")
+            metadata.update(
+                {
+                    "device_id": endpoint.device_id,
+                    "capabilities": sorted(endpoint.capabilities),
+                    "registered": True,
+                }
+            )
+        if endpoint is not None:
+            # The Contact is the transport of the existing physical identity.
+            # It must not create a second phone alongside ESP discovery.
+            entries = [entry for entry in entries
+                       if entry.reference.endpoint_id != endpoint.endpoint_id]
+        entries.append(replace(registered, metadata=metadata, reference=reference, account_username=registered.id))
+    return entries
+
+
+def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:
+    from ..configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
+    from ...pbx.plan.groups import collect_groups
+    from ...pbx.plan.roster import RosterEntry, merge_roster_overrides
+
+    entries: list[RosterEntry] = []
+    for peer in peers:
+        contacts = (peer.device or {}).get("sip_contacts")
+        if contacts is not None and not isinstance(contacts, Iterable):
+            raise TypeError("SIP contacts must be iterable")
+        entries.append(
+            RosterEntry(
+                id=peer.sip_uri_user or peer.name,
+                account_username=peer.sip_uri_user or peer.name,
+                name=peer.name,
+                sip_uri=peer.contact_uri,
+                address=peer.host,
+                extension=peer.extension,
+                port=int(peer.sip_port or 0),
+                metadata={
+                    "local_ha": bool(peer.is_ha),
+                    "endpoint_id": peer.endpoint_id,
+                    "endpoint_kind": peer.endpoint_kind,
+                    "device_id": peer.device_id or "",
+                    "capabilities": list(peer.capabilities),
+                    "camera_entity_id": str(
+                        (peer.device or {}).get("camera_entity_id") or ""
+                    ),
+                    "sip_transport": (
+                        str((peer.device or {}).get("sip_transport") or "tcp").lower()
+                        if peer.is_ha or peer.device is not None
+                        else ""
+                    ),
+                    "sip_port": peer.sip_port,
+                    "rtp_port": peer.rtp_port,
+                    "registered": bool((peer.device or {}).get("registered")),
+                    **({"sip_contacts": list(contacts)} if contacts is not None else {}),
+
+                    "conference_group": peer.conference_group,
+                    "conference_ring": bool(peer.conference_ring),
+                    "ring_group": peer.ring_group,
+                },
+            )
+        )
+    manual_entries = manual_roster_entries(hass)
+    entries = merge_roster_overrides(entries, manual_entries)
+    endpoint_registry = endpoint_directory(hass)
+    entries = merge_registered_entries(entries, registered_entries, endpoint_registry)
+    assist = assist_config(hass)
+    if assist.get(CONF_ASSIST_ENDPOINT_ENABLED) and assist.get(CONF_ASSIST_EXTENSION):
+        extension = assist[CONF_ASSIST_EXTENSION]
+        name = str(assist.get("name") or "Assist").strip() or "Assist"
+        entries.append(
+            RosterEntry(
+                id=name,
+                name=name,
+                extension=extension,
+                ha_bridge=True,
+                service=ServiceDestination(DirectoryService.ASSIST, name),
+            )
+        )
+    groups = collect_groups(peers, manual_entries, registered_entries, existing_entries=entries)
+    for group in groups.values():
+        entries.append(
+            RosterEntry(
+                id=group.name,
+                name=group.name,
+                ha_bridge=True,
+                enabled=bool(group.members),
+                group=GroupDestination(GroupKind(group.group_type), tuple(group.members), tuple(group.ring_members)),
+                metadata={"auto": bool(group.auto)},
+            )
+        )
+    # Endpoint policies require HA to see the call before the target rings.
+    # Keep physical addressing intact for negotiation; only set the existing
+    # routing hint consumed by ESP phonebooks.
+    for index, entry in enumerate(entries):
+        endpoint = endpoint_registry.get((entry.metadata or {}).get("endpoint_id", ""))
+        if endpoint is not None:
+            entries[index] = replace(
+                entry,
+                ha_bridge=entry.ha_bridge or endpoint.policy.requires_ha_routing,
+                metadata={**entry.metadata, "call_policy": endpoint.policy.as_data()},
+            )
+    return entries

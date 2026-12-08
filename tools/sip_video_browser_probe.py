@@ -34,6 +34,16 @@ except ModuleNotFoundError:  # Direct execution adds tools/, not the repo root.
 LOCAL_SECRET_ROOT = Path.home() / ".secrets/esphome-intercom"
 
 
+def _audio_capture_max_bytes(value: str) -> int:
+    try:
+        budget = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("audio capture budget must be an integer byte count") from error
+    if not 1024 * 1024 <= budget <= 64 * 1024 * 1024:
+        raise argparse.ArgumentTypeError("audio capture budget must be between 1 and 64 MiB")
+    return budget
+
+
 def _local_default(environment_name: str, filename: str) -> str:
     configured = os.environ.get(environment_name, "")
     if configured:
@@ -63,6 +73,30 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 class _ProbeComplete(Exception):
     """Internal successful short-circuit for a pre-answer cancellation test."""
+
+
+def _require_send_only_video(active: dict) -> None:
+    """Require negotiated browser TX and independent backend RTP evidence."""
+    backend = active.get("backend_state") or {}
+    stats = active.get("engine_stats") or {}
+    video = stats.get("video") or {}
+    if (
+        active.get("card_state") != "in_call"
+        or active.get("video_direction") != "sendonly"
+        or not active.get("video_active")
+        or not active.get("engine_video_active")
+        or backend.get("state") != "in_call"
+        or backend.get("video_direction") != "sendonly"
+        or not backend.get("video_negotiated")
+        or not backend.get("video_active")
+    ):
+        raise RuntimeError("send-only video was not negotiated and attached to the active call")
+    if stats.get("sent", 0) <= 0 or stats.get("received", 0) <= 0:
+        raise RuntimeError("send-only video call did not retain duplex browser audio")
+    if video.get("sent", 0) <= 0:
+        raise RuntimeError("send-only video call produced no browser video frames")
+    if backend.get("video_rtp_tx_packets", 0) <= 0 or backend.get("video_access_units_tx", 0) <= 0:
+        raise RuntimeError("send-only video call produced no backend video RTP/access units")
 
 
 _SIGNED_QUERY_RE = re.compile(r"(?i)(authSig|access_token)=[^&'\"\s]+")
@@ -122,7 +156,7 @@ DEEP_CARD = r"""
   };
   const configured = (card) => Boolean(
     card?.isConnected
-    && (card.config?.mode || card.config?.card_mode || "") === "ha_softphone"
+    && (card.config?.mode || card.config?.card_mode || "") === "sip_account"
   );
   const visible = (card) => Boolean(
     configured(card) && card.getClientRects().length > 0
@@ -135,7 +169,7 @@ DEEP_CARD = r"""
         || ""
     );
     const attachedDeviceId = String(
-      current?._softphoneSnapshot?.device_id || current?.config?.device_id || ""
+      current?._accountSnapshot?.device_id || current?.config?.device_id || ""
     );
     const currentDeviceId = persistedDeviceId || attachedDeviceId;
     if (currentDeviceId) {
@@ -147,13 +181,13 @@ DEEP_CARD = r"""
       && (!currentDeviceId || attachedDeviceId === currentDeviceId)
     ) return current;
     const cards = deep("voip-stack-card, intercom-card")
-      .filter((card) => (card.config?.mode || card.config?.card_mode || "") === "ha_softphone");
+      .filter((card) => (card.config?.mode || card.config?.card_mode || "") === "sip_account");
     // Lovelace can briefly detach/recreate the card while the same global
     // media engine keeps a call alive. Do not erase the last controller during
     // that handoff; prefer a visible replacement as soon as it exists.
     const samePhone = (card) => {
       const deviceId = String(
-        card?._softphoneSnapshot?.device_id || card?.config?.device_id || ""
+        card?._accountSnapshot?.device_id || card?.config?.device_id || ""
       );
       return Boolean(currentDeviceId && deviceId === currentDeviceId);
     };
@@ -166,7 +200,7 @@ DEEP_CARD = r"""
       || null;
     globalThis.__voipStackProbeCard = next;
     const deviceId = String(next?.config?.device_id || "");
-    const resolvedDeviceId = String(next?._softphoneSnapshot?.device_id || deviceId);
+    const resolvedDeviceId = String(next?._accountSnapshot?.device_id || deviceId);
     if (resolvedDeviceId) {
       globalThis.__voipStackProbeDeviceId = resolvedDeviceId;
       sessionStorage.setItem("voip-stack-probe-device-id", resolvedDeviceId);
@@ -188,7 +222,7 @@ async () => {
     card?.config?.device_id || globalThis.__voipStackProbeDeviceId || ""
   );
   return await hass.connection.sendMessagePromise({
-    type: "voip_stack/ha_softphone_state",
+    type: "voip_stack/account_state",
     ...(deviceId ? { device_id: deviceId } : {}),
   });
 }
@@ -200,7 +234,7 @@ LIGHT_CARD_STATE = r"""
     || globalThis.__voipStackProbeFindCard?.()
     || null;
   if (!card) return null;
-  const snapshot = card._softphoneSnapshot || {};
+  const snapshot = card._accountSnapshot || {};
   const engine = globalThis.__voipStackEngine;
   const els = card._els || {};
   const surface = els.card || null;
@@ -216,7 +250,7 @@ LIGHT_CARD_STATE = r"""
   };
   const surfaceRect = rect(surface);
   const canvasRect = rect(els.videoCanvas, surface);
-  const hangupRect = rect(els.hangupBtn, surface);
+  const hangupRect = els.hangupBtn && !els.hangupBtn.hidden ? rect(els.hangupBtn.parentElement, surface) : null;
   const headerRect = rect(els.header, surface);
   return {
     card_state: String(snapshot.state || ""),
@@ -231,7 +265,7 @@ LIGHT_CARD_STATE = r"""
     engine_call_id: String(engine?.callId || ""),
     engine_video_active: Boolean(engine?.videoActive),
     engine_video_visible: Boolean(engine?.videoVisible),
-    owns_current_call: Boolean(engine?.ownsSoftphoneSession?.(snapshot.call_id)),
+    owns_current_call: Boolean(engine?.ownsAccountSession?.(snapshot.call_id, snapshot.endpoint_id)),
     starting: Boolean(card._starting),
     stopping: Boolean(card._stopping),
     has_audio_attach_task: Boolean(card._audioAttachTask),
@@ -267,7 +301,7 @@ CARD_SAMPLE = r"""
   };
   const card = globalThis.__voipStackProbeFindCard?.() || null;
   if (!card) return null;
-  const snapshot = card._softphoneSnapshot || {};
+  const snapshot = card._accountSnapshot || {};
   const root = card.shadowRoot || card;
   const surface = deep("ha-card.card", root)[0] || null;
   const canvas = deep("canvas.video-canvas", card.shadowRoot || card)[0] || null;
@@ -294,7 +328,7 @@ CARD_SAMPLE = r"""
   };
   const surfaceRect = rect(surface);
   const canvasRect = rect(canvas, surface);
-  const hangupRect = rect(hangup, surface);
+  const hangupRect = hangup && !hangup.hidden ? rect(hangup.parentElement, surface) : null;
   const headerRect = rect(header, surface);
   const statsRect = rect(stats, surface);
   const overlaps = (left, right) => Boolean(
@@ -331,7 +365,7 @@ CARD_SAMPLE = r"""
     engine_call_id: String(globalThis.__voipStackEngine?.callId || ""),
     engine_video_active: Boolean(globalThis.__voipStackEngine?.videoActive),
     engine_video_visible: Boolean(globalThis.__voipStackEngine?.videoVisible),
-    owns_current_call: Boolean(globalThis.__voipStackEngine?.ownsSoftphoneSession?.(snapshot.call_id)),
+    owns_current_call: Boolean(globalThis.__voipStackEngine?.ownsAccountSession?.(snapshot.call_id, snapshot.endpoint_id)),
     starting: Boolean(card._starting),
     stopping: Boolean(card._stopping),
     has_audio_attach_task: Boolean(card._audioAttachTask),
@@ -456,7 +490,7 @@ INSTALL_RESPONSIVENESS_MONITOR = r"""
         card?.config?.device_id || globalThis.__voipStackProbeDeviceId || ""
       );
       await hass.connection.sendMessagePromise({
-        type: "voip_stack/ha_softphone_state",
+        type: "voip_stack/account_state",
         ...(deviceId ? { device_id: deviceId } : {}),
       });
       settled = true;
@@ -580,7 +614,7 @@ async (enabled = true) => {
     }
     root = card.shadowRoot || card;
   }
-  const checkbox = deep("#ha-softphone-video-camera-cb", root)[0];
+  const checkbox = deep("#browser-phone-video-camera-cb", root)[0];
   if (!checkbox || checkbox.closest("[hidden]")) return false;
   if (checkbox.checked !== enabled) {
     checkbox.click();
@@ -603,8 +637,8 @@ START_OUTBOUND = r"""
 async (destination) => {
   const card = globalThis.__voipStackProbeFindCard?.() || null;
   if (!card) return false;
-  card._softphoneKeypadOpen = true;
-  card._softphoneManualTarget = String(destination || "");
+  card._accountKeypadOpen = true;
+  card._accountManualTarget = String(destination || "");
   // A real click does not await the whole asynchronous call operation. Keep
   // the probe equivalent so a delayed HA service response cannot pin this
   // page.evaluate() call and hide the still-usable Hang up control.
@@ -616,6 +650,35 @@ async (destination) => {
   return true;
 }
 """
+
+
+def _camera_phase_plan(send_camera: bool, camera_send: str | None, implicit_source: bool) -> dict:
+    if send_camera and camera_send == "on":
+        raise ValueError("--send-camera is late enable; --camera-send on is an ambiguous initial state")
+    return {"late": bool(send_camera),
+            "configure_initial": bool(send_camera or camera_send is not None or implicit_source),
+            "initial": False if send_camera else camera_send != "off"}
+
+
+def _enable_camera_after_audio(page, sample, timeout: float) -> None:
+    page.wait_for_function(
+        f"() => {{ const x = ({LIGHT_CARD_STATE})(); const s = x?.engine_stats || {{}}; const p = globalThis.__voipStackProbeFindCard?.(); return x?.card_state === 'in_call' && s.sent > 0 && s.received > 0 && p?._accountSnapshot?.send_video === false && Number(s.video?.sent || 0) === 0; }}",
+        timeout=int(timeout * 1000), polling=100,
+    )
+    before = sample("audio_before_camera_toggle")
+    page.wait_for_timeout(3000)
+    stable = sample("audio_before_camera_toggle_after_3s")
+    old, new = before.get("engine_stats") or {}, stable.get("engine_stats") or {}
+    if (stable.get("card_state") != "in_call" or (stable.get("backend_state") or {}).get("send_video") is not False or (new.get("video") or {}).get("sent", 0) != 0
+            or new.get("sent", 0) <= old.get("sent", 0) or new.get("received", 0) <= old.get("received", 0)):
+        raise RuntimeError("Audio/TX-off state did not remain valid for3s before late camera enable")
+    if not page.evaluate(CLICK_CAMERA_SEND, True):
+        raise RuntimeError("Send Camera control did not enable video after audio establishment")
+    page.wait_for_function(
+        f"() => (({DEEP_CARD})()?._accountSnapshot?.send_video) === true",
+        timeout=10_000, polling=100,
+    )
+    sample("camera_enabled_after_audio")
 
 
 def main() -> int:
@@ -705,6 +768,14 @@ def main() -> int:
         help="require a working browser audio call with no active video path",
     )
     parser.add_argument(
+        "--expect-video-send-only",
+        action="store_true",
+        help=(
+            "require negotiated browser-to-peer video, browser frames/backend RTP "
+            "and duplex audio, without a received-video canvas"
+        ),
+    )
+    parser.add_argument(
         "--expect-native-camera",
         action="store_true",
         help=(
@@ -761,31 +832,39 @@ def main() -> int:
     )
     parser.add_argument("--fake-audio-file", type=Path)
     parser.add_argument("--audio-capture-dir", type=Path)
+    parser.add_argument("--audio-capture-max-bytes", type=_audio_capture_max_bytes,
+                        default=10 * 1024 * 1024,
+                        help="Bounded host PCM observation budget in bytes (1..64 MiB; default10 MiB)")
     parser.add_argument("--camera-send", choices=("on", "off"))
     parser.add_argument("--verify-keypad", action="store_true")
     parser.add_argument("--dtmf-digit", choices=tuple("0123456789*#ABCD"))
     args = parser.parse_args()
+    try:
+        camera_plan = _camera_phase_plan(args.send_camera, args.camera_send, bool(args.fake_video_file or args.deny_camera))
+    except ValueError as error:
+        parser.error(str(error))
+    if camera_plan["late"]:
+        args.expect_video_reinvite = True
     if args.dtmf_digit:
         args.verify_keypad = True
     if args.fake_audio_file is not None and not args.fake_audio_file.is_file():
         parser.error("--fake-audio-file must be an existing PCM WAV file")
     if args.expect_audio_only and (args.send_camera or args.deny_camera):
         parser.error("--expect-audio-only cannot be combined with camera options")
+    if args.expect_video_send_only and (args.expect_audio_only or args.deny_camera or (args.camera_send == "off" and not camera_plan["late"])):
+        parser.error("--expect-video-send-only requires video transmission and cannot disable camera/audio-video")
     if args.expect_native_camera and not args.expect_audio_only:
         parser.error("--expect-native-camera requires --expect-audio-only")
     if args.expect_remote_hangup and args.no_hangup:
         parser.error("--expect-remote-hangup cannot be combined with --no-hangup")
     if args.cancel_during_ring and not args.outbound:
         parser.error("--cancel-during-ring requires --outbound")
-    if args.deny_camera:
-        args.send_camera = True
     if args.fake_video_file:
         args.fake_video_file = args.fake_video_file.expanduser()
         if not args.fake_video_file.is_file():
             parser.error(f"fake video file does not exist: {args.fake_video_file}")
         if args.fake_video_file.suffix.lower() != ".y4m":
             parser.error("--fake-video-file requires a Y4M input")
-        args.send_camera = True
     storage_state = (
         Path(args.storage_state).expanduser() if args.storage_state else None
     )
@@ -847,7 +926,7 @@ def main() -> int:
     }
     failure: BaseException | None = None
     from ha_voip_lab.browser_audio_capture import BrowserAudioCapture
-    audio_capture = BrowserAudioCapture() if args.audio_capture_dir else None
+    audio_capture = BrowserAudioCapture(max_bytes=args.audio_capture_max_bytes) if args.audio_capture_dir else None
     with sync_playwright() as playwright:
         launch_options = {
             "headless": True,
@@ -1186,17 +1265,17 @@ def main() -> int:
 
         try:
             reload_rendered = 0
-            if args.send_camera or args.camera_send is not None:
+            if camera_plan["configure_initial"]:
                 page.wait_for_function(
-                    f"() => Boolean(({DEEP_CARD})()?._softphoneSnapshot?.video_camera_send_enabled)",
+                    f"() => Boolean(({DEEP_CARD})()?._accountSnapshot?.video_camera_send_enabled)",
                     timeout=10_000,
                     polling=100,
                 )
-                desired_camera = args.camera_send != "off"
+                desired_camera = camera_plan["initial"]
                 if not page.evaluate(CLICK_CAMERA_SEND, desired_camera):
                     raise RuntimeError("Send Camera option was not available before the video call")
                 page.wait_for_function(
-                    f"() => (({DEEP_CARD})()?._softphoneSnapshot?.send_video) === {str(desired_camera).lower()}",
+                    f"() => (({DEEP_CARD})()?._accountSnapshot?.send_video) === {str(desired_camera).lower()}",
                     timeout=10_000,
                     polling=100,
                 )
@@ -1204,7 +1283,7 @@ def main() -> int:
             if args.outbound:
                 print(f"PLACING_VIDEO_CALL {args.outbound}", flush=True)
                 if not page.evaluate(START_OUTBOUND, args.outbound):
-                    raise RuntimeError("HA softphone card could not start the outbound call")
+                    raise RuntimeError("Browser phone card could not start the outbound call")
                 outbound_states = (
                     "['remote_ringing']"
                     if args.cancel_during_ring
@@ -1255,7 +1334,7 @@ def main() -> int:
                     raise RuntimeError(
                         f"incoming call did not offer video: {incoming}"
                     )
-                # An enabled HA softphone auto-answer may cross ringing and
+                # An enabled Browser phone auto-answer may cross ringing and
                 # reach in_call between two 100 ms observations. That is a
                 # valid completed answer, not a missing Answer button.
                 if str(incoming.get("card_state") or "").lower() == "ringing":
@@ -1286,6 +1365,8 @@ def main() -> int:
                     f"reason={connected.get('terminal_reason')!r} "
                     f"error={connected.get('card_error')!r}"
                 )
+            if camera_plan["late"]:
+                _enable_camera_after_audio(page, sample, args.video_timeout)
             if args.verify_keypad:
                 result["keypad"] = page.evaluate("""async (digit) => {
                   const card = globalThis.__voipStackProbeFindCard?.();
@@ -1299,7 +1380,7 @@ def main() -> int:
                   const hiddenDialTarget = card._els.keypadInput.hidden;
                   const diagnostics = {visible, hiddenDialTarget, panelHidden: panel.hidden,
                     height: panel.getBoundingClientRect().height, open: card._keypadOpen(),
-                    state: card._getEspState(), snapshotState: card._softphoneSnapshot?.state};
+                    state: card._getEspState(), snapshotState: card._accountSnapshot?.state};
                   if (digit && visible) {
                     card._els.keypadKeys[digit].click();
                     diagnostics.dtmfAttempted = digit;
@@ -1354,10 +1435,11 @@ def main() -> int:
                     )
             else:
                 page.wait_for_function(
-                    f"() => {{ const x = ({LIGHT_CARD_STATE})(); const d = String(x?.video_direction || 'sendrecv'); const v = x?.engine_stats?.video || {{}}; const rx = !['recvonly','sendrecv'].includes(d) || (v.received > 0 && (v.rendered > 0 || x?.engine_video_visible)); const tx = {str(args.deny_camera).lower()} || !['sendonly','sendrecv'].includes(d) || v.sent > 0; return x?.engine_video_active && rx && tx; }}",
+                    f"() => {{ const x = ({LIGHT_CARD_STATE})(); const d = String(x?.video_direction || 'sendrecv'); const v = x?.engine_stats?.video || {{}}; const rx = !['recvonly','sendrecv'].includes(d) || (v.received > 0 && (v.rendered > 0 || x?.engine_video_visible)); const tx = {str(args.deny_camera).lower()} || !['sendonly','sendrecv'].includes(d) || v.sent > 0; return x?.engine_video_active && rx && tx && (!{str(args.expect_video_send_only).lower()} || d === 'sendonly'); }}",
                     timeout=int(args.video_timeout * 1000),
                     polling=100,
                 )
+            if not args.expect_audio_only and not args.expect_video_send_only:
                 page.wait_for_function(
                     f"""() => {{
                       const x = ({LIGHT_CARD_STATE})();
@@ -1373,7 +1455,7 @@ def main() -> int:
                         && !l.header_stats_overlap
                         && !l.stats_outside_hangup
                         && Math.abs(Number(c.width || 0) - sw) <= 2
-                        && Math.abs(Number(c.height || 0) - sh) <= 2
+                        && Math.abs(Number(c.height || 0) - (sh - Number(h.height || 0))) <= 2
                         && Math.abs(Number(h.bottom || 0) - sh) <= 2
                         && Math.abs(Number(h.width || 0) - sw) <= 2
                         && Number(h.height || 0) >= 48
@@ -1401,6 +1483,8 @@ def main() -> int:
             )
             engine_stats = active.get("engine_stats") or {}
             video_stats = engine_stats.get("video") or {}
+            if args.expect_video_send_only:
+                _require_send_only_video(after_hold)
             if engine_stats.get("tx_dropped", 0) != 0:
                 raise RuntimeError(f"browser audio TX dropped frames: {active}")
             if engine_stats.get("frames_drop", 0) != 0:
@@ -1456,7 +1540,7 @@ def main() -> int:
                 and not (active.get("canvas") or {}).get("non_black")
             ):
                 raise RuntimeError(f"decoded canvas has no non-black sample: {active}")
-            if not args.expect_audio_only:
+            if not args.expect_audio_only and not args.expect_video_send_only:
                 layout = flowing.get("layout") or {}
                 surface = layout.get("surface") or {}
                 canvas_layout = layout.get("canvas") or {}
@@ -1469,8 +1553,8 @@ def main() -> int:
                     raise RuntimeError(f"video diagnostics escape the hangup bar: {flowing}")
                 if abs(float(canvas_layout.get("width", 0)) - float(surface.get("width", 0))) > 2:
                     raise RuntimeError(f"video canvas does not fill card width: {flowing}")
-                if abs(float(canvas_layout.get("height", 0)) - float(surface.get("height", 0))) > 2:
-                    raise RuntimeError(f"video canvas does not fill card height: {flowing}")
+                if abs(float(canvas_layout.get("height", 0)) - (float(surface.get("height", 0)) - float(hangup_layout.get("height", 0)))) > 2:
+                    raise RuntimeError(f"video canvas does not fill the area above call controls: {flowing}")
                 if abs(float(hangup_layout.get("bottom", 0)) - float(surface.get("height", 0))) > 2:
                     raise RuntimeError(f"video hangup bar is not bottom-aligned: {flowing}")
                 if abs(float(hangup_layout.get("width", 0)) - float(surface.get("width", 0))) > 2:
@@ -1523,7 +1607,8 @@ def main() -> int:
                 )
             if audio_capture is not None:
                 audio_report = audio_capture.save(args.audio_capture_dir)
-                result["audio_capture"] = {"errors": audio_report["errors"], "streams": len(audio_report["streams"])}
+                result["audio_capture"] = {"errors": audio_report["errors"], "streams": len(audio_report["streams"]),
+                                           "max_bytes": audio_capture.max_bytes, "total_bytes": audio_capture.total_bytes}
                 if audio_report['errors']:
                     failure = failure or RuntimeError('Browser audio capture failed')
                     result['ok'] = False

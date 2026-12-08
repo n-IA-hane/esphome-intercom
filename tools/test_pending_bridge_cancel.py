@@ -51,7 +51,7 @@ async def service(name, data):
 
 
 async def state():
-    r = await request("lab", {"type": "voip_stack/ha_softphone_state"})
+    r = await request("lab", {"type": "voip_stack/account_state"})
 
     def find(x):
         if isinstance(x, dict):

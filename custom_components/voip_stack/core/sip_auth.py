@@ -106,12 +106,6 @@ def _digest(value: str | bytes, algorithm: str) -> str:
     return hashlib.new(name, data, usedforsecurity=False).hexdigest()
 
 
-def sip_digest_md5(value: str) -> str:
-    """Return the legacy MD5 hex used by existing registrar callers."""
-
-    return _digest(value, "MD5")
-
-
 def parse_digest_challenge(value: str) -> dict[str, str]:
     raw = (value or "").strip()
     if raw.lower().startswith("digest "):
@@ -120,7 +114,7 @@ def parse_digest_challenge(value: str) -> dict[str, str]:
     for match in _PARAM_RE.finditer(raw):
         key = match.group(1).lower()
         val = match.group(3) if match.group(3) is not None else match.group(2)
-        out[key] = val.replace('\\"', '"') if val is not None else ""
+        out[key] = re.sub(r"\\(.)", r"\1", val) if match.group(3) is not None else val
     return out
 
 
@@ -215,7 +209,8 @@ def build_digest_authorization(
         if key in {"algorithm", "qop", "nc"}:
             rendered.append(f"{key}={val}")
         else:
-            rendered.append(f'{key}="{str(val).replace(chr(34), "")}"')
+            escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+            rendered.append(f'{key}="{escaped}"')
     return "Digest " + ", ".join(rendered)
 
 
@@ -229,12 +224,18 @@ def verify_digest_authorization(
     realm: str,
     nonce: str,
     body: str | bytes = b"",
+    offered_algorithms: frozenset[str] | None = None,
+    offered_qops: frozenset[str] | None = None,
 ) -> tuple[str, str, int]:
     """Verify one Digest response and return algorithm, cnonce and nonce-count."""
 
     params = parse_digest_challenge(authorization_header)
     algorithm = (params.get("algorithm") or "MD5").upper()
     qop = params.get("qop", "").lower()
+    if offered_algorithms is not None and algorithm not in offered_algorithms:
+        raise ValueError("SIP Digest algorithm was not offered")
+    if offered_qops is not None and qop not in offered_qops:
+        raise ValueError("SIP Digest qop was not offered")
     cnonce = params.get("cnonce", "")
     nc = params.get("nc", "")
     if (

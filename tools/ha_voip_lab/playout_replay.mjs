@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
+import workletSource from './worklet_source.cjs';
 
 const [sourcePath, tracePath, reportPath, rateArg] = process.argv.slice(2);
 const contextRate = Number(rateArg || 48000);
@@ -11,10 +12,10 @@ class Worklet {
   constructor() { this.port = {onmessage: null, postMessage: item => stats.push({time: now - 1, ...item})}; }
 }
 const context = vm.createContext({AudioWorkletProcessor: Worklet, sampleRate: contextRate,
-  registerProcessor: (_, value) => { Processor = value; }, ArrayBuffer, DataView,
+  registerProcessor: (_, value) => { Processor = workletSource.pcmProcessorClass(value); }, ArrayBuffer, DataView,
   Float32Array, Math, Number, Object, Error});
 Object.defineProperty(context, 'currentTime', {get: () => now});
-vm.runInContext(fs.readFileSync(sourcePath, 'utf8'), context);
+vm.runInContext(workletSource.readPcmWorklet(sourcePath), context);
 const [rate, pcm, channels, frameMs] = trace.format.split(':');
 const format = {sampleRate: Number(rate), pcmFormat: pcm, channels: Number(channels), frameMs: Number(frameMs)};
 const processor = new Processor({processorOptions: {format}});
@@ -36,7 +37,7 @@ for (let elapsed = 0; elapsed <= trace.times.at(-1) + 128 / contextRate; elapsed
         view.setInt16((i * format.channels + ch) * 2, Math.round(10000 / (ch + 1) * Math.sin(2 * Math.PI * 440 * phase / format.sampleRate + ch * Math.PI / 2)), true);
       }
     }
-    processor.port.onmessage({data: {type: 'audio', buffer: data}});
+    processor.pcmPort.onmessage({data: {type: 'audio', buffer: data}});
     next++;
   }
   began ||= processor._started;

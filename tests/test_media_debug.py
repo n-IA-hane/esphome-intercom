@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "media_debug.py"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/diagnostics/media_debug.py"
 
 
 def _load_module():

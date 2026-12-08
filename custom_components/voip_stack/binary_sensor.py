@@ -12,13 +12,12 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .endpoint_device import (
-    async_link_endpoint_entity,
-    endpoint_device_info,
+from .ha.entities.endpoint_device import (
     endpoint_public_attributes,
     enum_value,
 )
-from .endpoint_entity_manager import (
+from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     register_endpoint_entity_manager,
 )
@@ -42,7 +41,7 @@ async def async_setup_entry(
     register_endpoint_entity_manager(
         entry, "endpoint_connectivity_entity_manager", manager
     )
-    from .trunk_config import TRUNK_UPDATE_SIGNAL, trunk_subentries
+    from .ha.configuration.trunk_config import TRUNK_UPDATE_SIGNAL, trunk_subentries
 
     trunk_entities = {}
 
@@ -72,8 +71,8 @@ class TrunkReadyBinarySensor(BinarySensorEntity):
     _attr_translation_key = "trunk_ready"
 
     def __init__(self, hass, identity, name):
-        from .const import DOMAIN
-        from .trunk_config import TRUNK_DEVICE_MODEL
+        from .ha.configuration.const import DOMAIN
+        from .ha.configuration.trunk_config import TRUNK_DEVICE_MODEL
 
         self._runtime_hass = hass
         self.identity = identity
@@ -84,7 +83,7 @@ class TrunkReadyBinarySensor(BinarySensorEntity):
 
     @callback
     def refresh_state(self):
-        from .runtime_data import runtime_data, sip_trunk
+        from .ha.runtime.entry import runtime_data, sip_trunk
 
         runtime = runtime_data(self._runtime_hass)
         config = runtime.trunk_configs.get(self.identity) if runtime is not None else None
@@ -103,7 +102,7 @@ class TrunkReadyBinarySensor(BinarySensorEntity):
             self.async_write_ha_state()
 
 
-class PhoneEndpointConnectivityBinarySensor(BinarySensorEntity):
+class PhoneEndpointConnectivityBinarySensor(PhoneEndpointEntity, BinarySensorEntity):
     """Whether the endpoint currently has a usable contact/card connection."""
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
@@ -113,29 +112,9 @@ class PhoneEndpointConnectivityBinarySensor(BinarySensorEntity):
     _attr_translation_key = "phone_endpoint_connectivity"
 
     def __init__(self, hass, endpoint, registry) -> None:
-        self.endpoint = endpoint
-        self.registry = registry
-        self._attr_unique_id = f"phone_endpoint_{endpoint.endpoint_id}_connectivity"
-        self._attr_device_info = endpoint_device_info(endpoint)
+        super().__init__(endpoint, registry, key="connectivity")
         self._attr_is_on = self._connected(endpoint)
         self._attr_extra_state_attributes = endpoint_public_attributes(endpoint)
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Keep phone lookup and permissions attached to the renamed entity."""
-        super().async_entity_id_changed(old_entity_id)
-        async_link_endpoint_entity(
-            self.registry, self.endpoint.endpoint_id, self.entity_id, old_entity_id
-        )
-        self._linked_entity_id = self.entity_id
-
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        async_link_endpoint_entity(
-            self.registry, self.endpoint.endpoint_id, self.entity_id,
-            getattr(self, "_linked_entity_id", None),
-        )
-        self._linked_entity_id = self.entity_id
 
     @staticmethod
     def _connected(endpoint) -> bool:
@@ -143,7 +122,7 @@ class PhoneEndpointConnectivityBinarySensor(BinarySensorEntity):
 
     @callback
     def apply_endpoint(self, endpoint) -> None:
-        self.endpoint = endpoint
+        super().apply_endpoint(endpoint)
         self._attr_is_on = self._connected(endpoint)
         self._attr_extra_state_attributes = endpoint_public_attributes(endpoint)
         if self.hass is not None:

@@ -1,9 +1,7 @@
 # Voicemail
 
-This guide describes the implementation on the `dev` branch. It is not available in the current stable release.
-
-A mailbox belongs to a phone, not to a dashboard card. SIP phones and the HA
-softphone call the same voicemail application. The card displays message
+A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser clients
+call the same voicemail application. The card displays message
 metadata; listening and deleting use the ordinary call and keypad commands.
 
 ## Configure the mailbox and menu voice
@@ -35,6 +33,11 @@ advanced options, including PIN, greeting and recording limit. Select its phone
 with the device picker. The recording limit defaults to 180 seconds. A greeting
 uses HA's media picker; without one, the caller hears a recording tone.
 
+Set the message duration to `0` for no duration deadline. The caller's hangup
+still finishes the message; storage quota, write failures and explicit call
+termination still apply. This setting changes recording time, not the mailbox
+menu's input or transcription waits. Existing positive limits are preserved.
+
 ![Configure a phone mailbox using named GUI fields](images/voicemail-settings-action.png)
 
 In this action, select the phone in **Phone mailbox**, enable the optional
@@ -52,15 +55,16 @@ Enabling a mailbox does not enable forwarding. In the phone card's
 **Options > Call routing** section,
 enable a ringing timeout and select the voicemail destination if unanswered
 calls should go there. Leave the destination empty for this phone's own mailbox,
-or choose another phone with an enabled mailbox. Leaving the timeout unset keeps the existing unlimited
-application-level ringing behavior. An accepted call-control action from an
+or choose another phone with an enabled mailbox. An unset ringing duration
+inherits the PBX limit, initially 120 seconds; an explicit zero is unlimited.
+See [ringing policy](RINGING_POLICY.md). An accepted call-control action from an
 automation takes precedence over the phone's configured fallback.
 
 ## Access from a telephone
 
 Configure a SIP handset's voicemail button to dial `*97`. This opens that
 identified phone's own mailbox without a PIN. The same number works from the
-HA softphone keypad. `mailbox` is an equivalent named destination.
+SIP account keypad. `mailbox` is an equivalent named destination.
 
 To access another mailbox, dial `*98` and enter its extension, or call
 `mailbox.<phone>` directly. That mailbox must have a configured PIN. No PIN
@@ -82,7 +86,7 @@ message 1, selecting 1 does not silently play or delete the next message.
 Caller numbers are announced digit by digit, including leading zeroes. A named
 caller is announced by name; the stored caller identity remains unchanged.
 
-The HA softphone card shows **Voicemail** when messages exist. Each row shows
+The SIP account card shows **Voicemail** when messages exist. Each row shows
 the caller and date. Selecting a row calls `*97` and selects that message.
 **Delete** uses the same call, waits for confirmation, then hangs up while
 keeping the list open. It refuses to replace an unrelated active call.

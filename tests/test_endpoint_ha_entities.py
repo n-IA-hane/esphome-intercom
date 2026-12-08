@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from tests.legacy_identifier_test_inputs import (
+    LEGACY_INITIAL_ACCOUNT_DEVICE_ID,
+)
+
 import asyncio
 from enum import StrEnum
 import importlib.util
@@ -28,12 +32,7 @@ def _install_ha_fakes() -> None:
         types.ModuleType("homeassistant.components.switch"),
     )
     switch_component.SwitchEntity = type("SwitchEntity", (), {})
-    text_component = sys.modules.setdefault(
-        "homeassistant.components.text",
-        types.ModuleType("homeassistant.components.text"),
-    )
-    text_component.TextEntity = type("TextEntity", (), {})
-    text_component.TextMode = types.SimpleNamespace(TEXT="text")
+    switch_component.SwitchEntityDescription = lambda **kwargs: types.SimpleNamespace(**kwargs)
     helpers = sys.modules.setdefault(
         "homeassistant.helpers", types.ModuleType("homeassistant.helpers")
     )
@@ -48,6 +47,7 @@ def _install_ha_fakes() -> None:
         "homeassistant.core", types.ModuleType("homeassistant.core")
     )
     core.HomeAssistant = type("HomeAssistant", (), {})
+    core.ServiceCall = type("ServiceCall", (), {})
     core.callback = lambda fn: fn
 
     device_registry = sys.modules.setdefault(
@@ -66,7 +66,7 @@ def _install_ha_fakes() -> None:
     entity = sys.modules.setdefault(
         "homeassistant.helpers.entity", types.ModuleType("homeassistant.helpers.entity")
     )
-    entity.Entity = type("Entity", (), {})
+    entity.Entity = type("Entity", (), {"_context": None})
     entity.EntityCategory = types.SimpleNamespace(CONFIG="config", DIAGNOSTIC="diagnostic")
     entity_registry = sys.modules.setdefault(
         "homeassistant.helpers.entity_registry",
@@ -93,7 +93,7 @@ def _load(name: str):
     full_name = f"{PKG_NAME}.{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(full_name, PKG_DIR.joinpath(*name.split(".")).with_suffix(".py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[full_name] = module
@@ -101,12 +101,11 @@ def _load(name: str):
     return module
 
 
-phone_endpoint = _load("phone_endpoint")
-endpoint_registry = _load("endpoint_registry")
-endpoint_device = _load("endpoint_device")
-entity_manager = _load("endpoint_entity_manager")
+phone_endpoint = _load("pbx.account.phone_endpoint")
+endpoint_registry = _load("pbx.account.endpoint_registry")
+endpoint_device = _load("ha.entities.endpoint_device")
+entity_manager = _load("ha.entities.endpoint_entity_manager")
 endpoint_switch = _load("switch")
-endpoint_text = _load("text")
 
 
 def _endpoint(**changes):
@@ -128,7 +127,11 @@ def test_virtual_phone_device_is_service_owned_by_voip_stack() -> None:
     assert info["identifiers"] == {
         ("voip_stack", "phone_endpoint:kitchen")
     }
-    assert info["model"] == endpoint_device.BROWSER_PHONE_DEVICE_MODEL
+    assert info["model"] == "SIP account"
+    assert info["configuration_url"] == "homeassistant://voip-stack-popup?endpoint_id=kitchen"
+    assert endpoint_device.endpoint_device_info(_endpoint(endpoint_id="browser:one/two"))[
+        "configuration_url"
+    ] == "homeassistant://voip-stack-popup?endpoint_id=browser%3Aone%2Ftwo"
 
 
 def test_sip_account_uses_same_generic_device_model() -> None:
@@ -136,7 +139,8 @@ def test_sip_account_uses_same_generic_device_model() -> None:
         _endpoint(kind=phone_endpoint.EndpointKind.SIP_ACCOUNT)
     )
     assert info is not None
-    assert info["model"] == endpoint_device.SIP_ACCOUNT_DEVICE_MODEL
+    assert info["model"] == "SIP account"
+    assert info["configuration_url"] == "homeassistant://voip-stack-popup?endpoint_id=kitchen"
     assert "mobotix" not in repr(info).lower()
     assert "zoiper" not in repr(info).lower()
 
@@ -215,7 +219,7 @@ def test_default_phone_requires_real_endpoint_or_device_identity() -> None:
     endpoint = _endpoint(endpoint_id="default", device_id="device-casa")
 
     assert not entity_manager.event_matches_endpoint(
-        {"scope": "session", "device_id": "__voip_stack_ha_softphone__"},
+        {"scope": "session", "device_id": LEGACY_INITIAL_ACCOUNT_DEVICE_ID},
         endpoint,
         owner_scoped=True,
     )
@@ -471,7 +475,7 @@ def test_entity_manager_predicate_excludes_unsupported_phone_kind(monkeypatch) -
     assert [entity.endpoint.endpoint_id for entity in added] == ["browser"]
 
 
-def test_browser_phone_setting_entities_share_the_service_settings_writer(
+def test_browser_phone_preference_switches_share_the_service_settings_writer(
     monkeypatch,
 ) -> None:
     registry = endpoint_registry.EndpointRegistry()
@@ -483,48 +487,23 @@ def test_browser_phone_setting_entities_share_the_service_settings_writer(
     )
     registry.register(endpoint)
     calls: list[dict[str, object]] = []
-    fake_websocket = types.ModuleType(f"{PKG_NAME}.websocket_api")
+    account_policy = types.ModuleType(f"{PKG_NAME}.ha.services.account_policy")
 
-    async def async_set_ha_softphone_settings(_hass, **settings):
+    async def async_set_account_settings(_hass, **settings):
         calls.append(settings)
 
-    fake_websocket.async_set_ha_softphone_settings = async_set_ha_softphone_settings
-    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.websocket_api", fake_websocket)
-
-    setting = endpoint_text._PhoneTextSetting(
-        "ring_group", "phone_endpoint_ring_group", "mdi:phone-ring", 255
-    )
-    text_entity = endpoint_text.PhoneEndpointSettingText(
-        None, endpoint, registry, setting=setting
-    )
-    assert text_entity._attr_icon == "mdi:phone-ring"
-    text_entity.hass = object()
-    asyncio.run(text_entity.async_set_value("Home, Upstairs"))
-
-    conference_switch = endpoint_switch.PhoneEndpointConferenceRingSwitch(
-        None, endpoint, registry
-    )
-    assert conference_switch._attr_icon == "mdi:phone-in-talk"
-    conference_switch.hass = text_entity.hass
-    asyncio.run(conference_switch.async_turn_on())
+    account_policy.async_set_account_settings = async_set_account_settings
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.services.account_policy", account_policy)
 
     auto_answer_switch = endpoint_switch.PhoneEndpointAutoAnswerSwitch(
         None, endpoint, registry
     )
-    auto_answer_switch.hass = text_entity.hass
+    auto_answer_switch.hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_entries=lambda _domain: ()))
     asyncio.run(auto_answer_switch.async_turn_on())
 
-    send_video_switch = endpoint_switch.PhoneEndpointSendVideoSwitch(
-        None, endpoint, registry
-    )
-    send_video_switch.hass = text_entity.hass
-    asyncio.run(send_video_switch.async_turn_on())
-
     assert calls == [
-        {"endpoint_id": "kitchen", "ring_group": "Home, Upstairs"},
-        {"endpoint_id": "kitchen", "conference_ring": True},
-        {"endpoint_id": "kitchen", "auto_answer": True},
-        {"endpoint_id": "kitchen", "send_video": True},
+        {"endpoint_id": "kitchen", "auto_answer": True, "context": None},
     ]
 
 
@@ -574,29 +553,34 @@ def test_sip_account_dnd_is_persisted_without_transport_hook(monkeypatch) -> Non
     )
     entry = object()
     persisted: list[tuple[object, object, str, dict[str, bool]]] = []
-    fake_phone_config = types.ModuleType(f"{PKG_NAME}.phone_config")
+    published = []
+    fake_phone_config = types.ModuleType(f"{PKG_NAME}.ha.configuration.phone_config")
     fake_phone_config.CONF_PHONE_DND = "dnd"
     fake_phone_config.update_phone_subentry = (
         lambda received_hass, received_entry, endpoint_id, updates: persisted.append(
             (received_hass, received_entry, endpoint_id, updates)
         )
     )
-    fake_store = types.ModuleType(f"{PKG_NAME}.store")
+    fake_store = types.ModuleType(f"{PKG_NAME}.ha.configuration.store")
     fake_store.config_entry = lambda _hass: entry
+    fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.ha.presentation.browser_phone_runtime")
+    # This unit owns the persistence boundary; the real HA/WS suite owns state
+    # serialization. SIP accounts now legitimately publish that same view.
+    fake_phone_runtime._publish_account_state = lambda received_hass, *, endpoint_id: published.append(
+        (received_hass, endpoint_id, registry.require(endpoint_id).dnd)
+    )
     monkeypatch.setitem(
-        sys.modules, f"{PKG_NAME}.phone_config", fake_phone_config
+        sys.modules, f"{PKG_NAME}.ha.configuration.phone_config", fake_phone_config
     )
-    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.store", fake_store)
-    monkeypatch.setattr(
-        endpoint_switch,
-        "endpoint_directory",
-        lambda _hass: registry,
-    )
-
-    asyncio.run(endpoint_switch.async_set_endpoint_dnd(hass, "kitchen", True))
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.configuration.store", fake_store)
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.presentation.browser_phone_runtime", fake_phone_runtime)
+    from custom_components.voip_stack.ha.services import account_policy
+    monkeypatch.setattr(account_policy, "endpoint_directory", lambda _hass: registry)
+    asyncio.run(account_policy.async_set_endpoint_dnd(hass, "kitchen", True))
 
     assert persisted == [(hass, entry, "kitchen", {"dnd": True})]
     assert registry.require("kitchen").dnd is True
+    assert published == [(hass, "kitchen", True)]
 
 
 def test_endpoint_reconfigure_refreshes_device_and_entity(monkeypatch) -> None:

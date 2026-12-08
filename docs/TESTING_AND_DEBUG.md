@@ -3,9 +3,89 @@
 Regression tests cover reported compatibility failures. Include the relevant
 protocol and device scenarios when validating a change.
 
-This project has enough call paths that manual spot checks are not enough.
-Use this page as the standard regression checklist before release-level
-changes.
+Start from the failing step in [troubleshooting](troubleshooting.md), identify
+the affected layer and actual target, then use the relevant procedure here.
+The [test-suite guide](../tests/README.md) is canonical for suite selection and
+levels of proof; the [scenario matrix](voip_test_matrix.md) lists coverage
+obligations. A local source check, a browser fixture and a physical call prove
+different things.
+
+## Before opening an issue
+
+**Report the parts you actually use.** For HA, browser cards or SIP equipment
+without an ESP, provide the HA-side information and skip ESP requirements.
+ESP dumps apply only to ESP-related faults; Audio Diagnostics additionally
+requires Audio Stack on that device.
+
+Reproduce with the current maintained release/profile and report the exact
+versions actually running. An updated YAML does not update an ESP until it is
+rebuilt and uploaded.
+
+Include:
+
+- Reproduction steps, expected behavior, actual behavior and frequency.
+- HA and VoIP Stack versions; for ESP faults, ESPHome and component tags/commits.
+- Exact board, microphone/speaker and codec models, relevant YAML and wiring.
+- Who calls whom, directly or through HA, SIP UDP/TCP, PBX or peer software and
+  version, and negotiated codecs and `ptime` if known.
+- HA integration diagnostics and logs around the failure; the ESP boot log
+  when an ESP is involved.
+- For an updated ESP profile, complete **VoIP Diagnostics** output during the
+  fault and after hangup. Add **Audio Diagnostics** with Audio Stack. Open the
+  ESPHome logs first, use INFO or a more verbose logger level, and include whole
+  diagnostic blocks.
+- A [SIP capture](troubleshooting.md#capture-sip-signaling-from-home-assistant-including-ha-os)
+  for HA-handled signaling faults. It contains neither RTP media nor SIP sent
+  directly between ESP devices; those paths may require separate captures.
+
+To request an ESP dump from HA, open **Developer Tools > Actions**, select
+**Button: Press** (`button.press`) and choose the device's **VoIP Diagnostics**
+or **Audio Diagnostics** button. Open its ESPHome logs first: output is printed
+there, not returned by the HA action. For missing buttons in custom firmware,
+use the [YAML definitions](troubleshooting.md#collect-a-runtime-snapshot-from-an-esp)
+and rebuild/upload. `voip_stack.dump_diagnostics` and
+`esp_audio_stack.dump_diagnostics` are ESPHome actions, not HA services.
+
+For audio faults, state which direction is silent or distorted. For video
+faults, say whether video was present at answer or enabled later. For custom
+Audio Stack hardware, include the AEC/AFE setting and whether the bus is shared
+or split; report any comparison you actually performed with processing disabled.
+
+Use this report structure:
+
+```text
+Title: ESP receives audio but the browser caller hears silence
+Versions: [exact installed HA, integration, ESPHome and component versions]
+Hardware: [board, microphone, speaker, codec and relevant wiring]
+Call path: HA browser card -> Generic S3, through HA, SIP UDP
+Steps: call, answer, speak in both directions, hang up from HA
+Expected: bidirectional audio and both endpoints idle after hangup
+Actual: ESP plays audio; browser hears silence; hangup works
+Frequency and test time: [repetitions, timestamp and timezone]
+Attachments: sanitized YAML, HA diagnostics, HA/ESP logs, full diagnostic blocks,
+             and a SIP capture when relevant
+```
+
+Never publish passwords, authentication data, API keys or tokens. Review
+configuration files, logs and captures before attaching them. Reports without
+reproduction details or supporting evidence may be closed as incomplete.
+
+## Contributing
+
+Preserve standards-based SIP/SDP/RTP behavior and the single authoritative call
+lifecycle. Prefer a transaction, dialog, media or ownership invariant over
+endpoint-specific timing workarounds. Run the applicable
+[repository suites](../tests/README.md) before submitting a change and include
+the actual results and remaining verification limits.
+
+### AI-assisted contributions
+
+Vibe coding and thoughtful AI-assisted development are welcome. Asking an AI
+to add a feature or fix a bug and submitting the result is not enough: audio,
+video and call handling share limited resources, and a local fix can introduce
+regressions elsewhere. Understand the changes, review their wider effects and
+test the affected functionality. Explain what you tested and what remains
+unverified. Review and testing remain the contributor's responsibility.
 
 ## Automated local tests
 
@@ -33,10 +113,25 @@ find custom_components/voip_stack/frontend -name '*.js' -print0 \
 ### Repeat a coordinated CI source set
 
 The software CI job uploads `coordinated-sources.json`, containing the actual
-backend commit and the four component commits checked out for that run.
-Default runs continue following the coordinated `dev`/`main` branches. To repeat
+backend commit and the complete coordinated component set checked out for that
+run: Native, Audio, Runtime, Renderer, Screenshot and Camera. The same file
+records the phone profile catalog used by the interoperability tests under
+`phone_profiles`. An exact replay checks out that catalog commit too. The accepted
+manifest schema is owned by [`coordinated_sources.py`](../scripts/coordinated_sources.py).
+At workflow start, one resolver freezes the coordinated `dev`/`main` branches.
+For a PR or an unpublished branch, `backend_sha` identifies the candidate while
+`public_backend_sha` records the channel commit used by the unchanged public WS3
+profile. Published Dev/main and release runs require the candidate backend itself.
+Software, HA and composed firmware jobs replay that same immutable manifest.
+The public WS3 build independently fetches its YAML dependencies and checks the
+fetched commits against the frozen set. A branch changing during that build
+produces a failed source comparison. To repeat
 an exact run, select its backend revision and supply the complete artifact JSON
 as the manual workflow's `component_manifest` input.
+
+`software-full` first runs the same pinned Ruff command as CI, then verifies the official ESPHome revision in
+`requirements-firmware-test.txt` before collecting the firmware-backed tests.
+The mutation score includes changes that have no covering test in its denominator.
 
 For an isolated local checkout, use an empty component parent directory:
 
@@ -48,7 +143,21 @@ python scripts/coordinated_sources.py --root /path/to/component-parent \
 The script rejects partial manifests, mutable commit references, mismatched
 backend revisions and existing component directories. It never resets a local
 checkout. This checkout manifest complements the local `candidate-lock.json`,
-which also records toolchain and dependency identities.
+which also records toolchain and dependency identities. Neither manifest is a
+physical qualification receipt. Replay a historical manifest with the matching
+runner/schema rather than treating it as a current partial manifest.
+
+A publishable candidate requires clean coordinated repositories. Diagnostic
+locks created with `--allow-dirty` also hash tracked and nonignored untracked
+input bytes, executable modes and deletions. Editing the same checkout changes
+its candidate identity even when its commit does not change.
+
+The release packager accepts only the integration directory of the recorded
+commit and rejects modified, missing or extra package files. It reads archive
+bytes and LICENSE from immutable Git objects. Package manifests use schema 2;
+the release verifier independently compares every ZIP member to the tag tree,
+in addition to checking archive hashes, qualification and exact CI sources.
+Matching metadata or an archive hash alone cannot qualify unrelated source.
 
 The ESP component's `contract` job uploads `native.xml`. Its permanent REFER
 socket regressions exercise production response dispatch and retired-transaction
@@ -61,10 +170,11 @@ board build and an explicitly authorized hardware session are separate gates.
 Live device qualification is a separate, explicitly started operation. CI runs
 software, HA-runtime and documentation checks on pushes and pull requests, but
 does not call your physical phones or flash devices. The local qualification
-tools resolve the current commits of `esphome-intercom`,
-`esphome-voip-stack`, `esphome-audio-stack` and
-`esphome-runtime-controller`, record them in `candidate-lock.json`, and use
-local component checkouts for candidate firmware builds.
+tools resolve the repositories and phone-profile catalog declared in
+`qualification/sources.json`, record their exact commits and toolchain in
+`candidate-lock.json`, and use the coordinated component checkouts for candidate
+firmware builds. The lock includes Intercom, VoIP, Audio Stack, Runtime
+Controller, camera, renderer, screenshot and phone profiles.
 
 The complete plan includes `software-full`, the real Home Assistant runtime,
 coverage, mutation, isolated peers, a real browser, firmware compilation and
@@ -89,26 +199,78 @@ Some tests deliberately lock down source-level routing contracts; they catch
 accidental branch removal but do not prove a real SIP transaction, browser
 codec or RTP path. Release evidence must include the real matrix below.
 
-The peer-live runner also changes and restores DND and auto-answer on one real
-HA browser phone. Select that phone explicitly, either as argument 2 or through
-the self-hosted runner variable:
+The peer-live wrapper combines the existing HA lab matrix, isolated SIP peer
+groups and direct called-number checks through already configured Fusion or
+HA-peer trunks. It does not deploy the integration, restart HA, create a trunk
+or substitute another provider. Its HA lab policy cases temporarily change and
+restore DND or Auto Answer on the explicitly selected policy phone. Verify the
+existing lab package, idle endpoints and authorization for the actual routes
+before starting.
+
+Set and export `HA_PYTHON` for the installed native HA test interpreter and
+`VOIP_QUALIFICATION_POLICY_ENDPOINT_ID` to the actual lab policy endpoint.
+Set and export `TRUNK_DID_PROFILE` and `FUSION_DID_PROFILE` for private JSON files
+describing
+existing routes. The first profile supplies both direct called-number cases
+through `fusion` or `ha_peer`; the second must describe the configured
+Fusion-to-ESP route. Keep credentials, peer configuration and SIP logs private.
+After those variables identify the real configured resources, run:
 
 ```bash
-HA_PYTHON=/path/to/ha/.venv/bin/python \
-  ./scripts/run_peer_live_qualification.sh evidence/results <endpoint_id>
-
-VOIP_QUALIFICATION_POLICY_ENDPOINT_ID=<endpoint_id> \
-HA_PYTHON=/path/to/ha/.venv/bin/python \
-  ./scripts/run_peer_live_qualification.sh evidence/results
+./scripts/run_peer_live_qualification.sh "$EVIDENCE_DIR" \
+  "$VOIP_QUALIFICATION_POLICY_ENDPOINT_ID"
 ```
 
-The command fails before testing when the selection is absent. It never assumes
-the historical `default` endpoint.
+Choose a private task directory for `EVIDENCE_DIR`. The policy endpoint can
+also come from the environment when argument 2 is omitted; there is no assumed
+`default` phone. Missing interpreter, endpoint or route-profile variables fail
+before testing. The
+wrapper still requires its existing HA lab and peer prerequisites; it does not
+create them. For isolated peers only, use `./scripts/test_suite.sh peer`.
 
-The same peer-live command also executes the two explicit-extension precedence
-cases from `tools/inbound_routing_qualification.py`. Their separate JSON
-artifact must contain both exact scenario IDs. A generic green SIP matrix or
-only one extension case cannot satisfy the DTMF routing contract.
+For the direct called-number runner, the private profile declares `route_kind`,
+`ha_url`, `auth_file`, `caller_config`, `entry_id`, `subentry_id`, `trunk_id` and
+its `cases`. Every case names an existing `dial_target`, expected
+`called_number` and `callee`. Its `wire` section points to independent
+`caller_trace` and `callee_trace` logs, with the expected
+`caller_request_uri` and `callee_request_uri`. Do not copy real profile values
+into an issue or public example. The runner reads the existing authenticated
+caller configuration; it does not replace it.
+
+`scripts/run_trunk_did_lab.py --help` documents the CLI. The wrapper requires
+these exact scenario IDs:
+
+- `trunk_primary_called_number_routes_directly`
+- `trunk_secondary_called_number_routes_directly`
+- `fusion_trunk_called_number_routes_to_esp`
+
+The runner checks the deployed native trunk form without submitting its final
+step, requires the retired menu fields to be absent and legacy automation
+routing to be disabled for these direct cases, then dials without post-answer
+digits. It observes the selected callee ringing, the actual trunk and normalized
+called number, current INVITEs from both independent peer logs, and cleanup.
+Missing routes or wire observations fail closed. These destination-selection
+checks do not establish answered media, speech or video. Automation-contact
+menus and established-call DTMF have their own tests.
+
+### Full qualification tooling limits
+
+The full plan still requires its selected software, browser, peer, firmware and
+physical-device scenarios. Current automated HIL validation accepts a bound
+transport measurement only for `esp-to-ha-answer-hangup`. The other selected
+S3/P4 scenarios lack measured validators and fail closed; the maintained device
+actors also do not yet produce the receipt expected by the HIL wrapper. Real
+captures and device observations remain useful evidence, but cannot be
+relabeled as a passing full qualification manifest.
+
+The ordinary CI workflow publishes source, test and build artifacts. It does
+not create the candidate lock, full qualification results or qualified package
+manifest. Promotion still requires clean coordinated sources, genuine results
+for the complete plan, `verify_qualification.py` acceptance and
+`verify_release_candidate.py` acceptance for the exact commit, CI run and source
+graph. Do not weaken the plan or synthesize passing receipts to bypass missing
+producers or validators. Until those gaps are closed, report the full
+qualification as incomplete even when a bounded live test or CI job passes.
 
 Important groups:
 
@@ -125,13 +287,19 @@ For an explicitly authorized live deployment, use the repository helper
 instead of copying the component by hand:
 
 ```bash
-tools/deploy_ha_voip_stack.sh
+HA_CREATE_BACKUP=1 tools/deploy_ha_voip_stack.sh
 ```
 
-It stages the exact local component, creates a timestamped remote backup,
-installs through the configured SSH alias, restarts Home Assistant and waits
-for a terminal service state. Environment overrides are documented by
-`tools/deploy_ha_voip_stack.sh --help`.
+It stages the exact local component and installs it using `rsync --delete`.
+The example explicitly requests a timestamped backup of an existing component;
+`HA_CREATE_BACKUP` defaults to `0`. The default SSH target is `hass`, component
+directory `/var/lib/hass/custom_components/voip_stack`, backup root
+`/var/lib/hass/.cache/voip_stack_deploy_backups` and service
+`home-assistant.service`. It restarts HA and waits for initialization. Review
+the environment overrides with `tools/deploy_ha_voip_stack.sh --help` first.
+The backup covers component files only, not HA configuration, persistent data
+or firmware; restoration and a further restart are separate authorized actions,
+not automatic rollback on failure.
 
 ## HACS release archive
 
@@ -193,13 +361,13 @@ Expected route evidence:
 - endpoint-to-endpoint:
   `SIP TX INVITE <callee>@<registered-contact-host>:<port>`;
 - HA target:
-  `HA softphone state=ringing`;
+  `Browser phone state=ringing`;
 - no `SIP route requested` for registered endpoint calls to normal roster
   targets.
 
 ## SIP video matrix
 
-Enable video only on the HA softphone and use a standard SIP peer. Cover at
+Enable video only on the SIP account and use a standard SIP peer. Cover at
 least:
 
 - incoming audio-only call after video has been enabled;
@@ -220,8 +388,9 @@ least:
 - RTP/AVP compatibility plus RTP/AVPF compound RR/SDES and negotiated PLI/FIR
   recovery after attach;
 - exact-codec RTP and RTCP relay between two standard SIP legs;
-- trunk DTMF selection into a video-capable logical HA phone, including a
-  missing-extension rejection with no retained session or RTP reservation;
+- direct trunk routing into a video-capable browser client, plus explicit
+  Automation menus and missing-destination rejection without retained sessions
+  or RTP reservations;
 - per-phone state isolation: the selected phone reaches `in_call`, unrelated
   phones remain idle and every involved phone returns to idle after teardown;
 - compact 6-column, default, wide and tall card geometry with long caller text;
@@ -263,32 +432,28 @@ Wait for `READY_FOR_VIDEO_CALL`, then start a deterministic audio/video caller:
 See [SIP Video](SIP_VIDEO.md) for an outgoing probe,
 the current codec profile and deliberate limitations.
 
-### P4 to trunk media gate with PCAP
+### P4 to trunk media evidence with PCAP
 
 For changes to RTP framing, pacing, codec conversion, trunk bridging or
-audio-to-video re-INVITE, run the physical P4 against a real Wildix endpoint
-and collect the packet capture from the HA host:
+an audio-to-video re-INVITE, exercise the physical P4 through the actual
+configured Fusion or HA-peer route and preserve the independent packet capture
+from the existing HA service. The direct-DID runner above checks routing, not
+this media workload.
 
-```bash
-out="test_captures/p4-wildix-$(date -u +%Y%m%dT%H%M%SZ)"
-./scripts/run_p4_wildix_pcap_gate.sh "$out" --audio-only
-
-out="test_captures/p4-wildix-video-$(date -u +%Y%m%dT%H%M%SZ)"
-./scripts/run_p4_wildix_pcap_gate.sh "$out"
-```
-
-The first command qualifies bidirectional audio without renegotiation. The
-second starts with audio and adds bidirectional video through re-INVITE. The
-gate fails unless the call runner succeeds, the capture is readable, at least
-four RTP streams are observed and every audio stream has zero sequence loss.
+Record the exact codec, both media directions, answer and hangup, readable
+captures and final resource baseline. For an audio-to-video re-INVITE, retain
+both the initial audio interval and the later video interval, with independent
+decoded-video and presentation evidence. A packet capture alone does not prove
+speech or panel presentation. A bounded zero-loss audio gate requires every
+selected audio stream to have zero sequence loss; record failures as failures.
 Audio streams must also remain within 25 percent of the RTP cadence declared
 by their SDP clock and timestamp progression. Video sequence gaps are reported
 but are not a default failure across direction-changing re-INVITEs, because RTP
 produced while a destination leg is inactive is intentionally not forwarded.
 Use `tools/rtp_pcap_evidence.py --max-video-loss N` for a call interval whose
-video direction is continuously active. The gate stores
-`summary.json`, `ha-full.pcap`, `capinfos.txt`,
-`tcpdump.log` and `rtp-evidence.json` under the selected directory.
+video direction is continuously active. Preserve the call summary, raw capture,
+capture metadata and RTP report together in the selected private evidence
+directory.
 
 PCAP is required for tests whose oracle is SIP transaction order, RTP
 direction, sequence continuity, timestamp cadence or packet loss. It is not a
@@ -301,7 +466,7 @@ Exercise all public services with temporary data:
 
 - schema list contains every expected service;
 - `set_dnd`;
-- `set_ha_softphone_settings`;
+- `set_account_settings`;
 - `create_account`, `disable_account`, `enable_account`,
   `rotate_account_password`, `list_accounts`,
   `remove_account`;
@@ -313,15 +478,16 @@ Exercise all public services with temporary data:
   occurrence;
 - `route` against an advanced forced route request;
 - `set_deadline` and `cancel_deadline` with current and stale call revisions;
-- `purge_devices`, verifying that HA rejects it without removing any Device.
+- verify that the retired `purge_devices` action is not registered and no
+  ESPHome-owned Device Registry entry is removed.
 
 Always restore:
 
-- HA softphone extension and group settings;
-- DND off;
+- SIP account extension and group settings;
+- the original DND and Auto Answer settings;
 - manual phonebook contacts;
 - temporary SIP accounts removed;
-- no pending HA softphone call.
+- no pending SIP account call.
 
 ## Home Assistant logs
 
@@ -345,7 +511,7 @@ Useful filters:
 
 ```bash
 journalctl -u home-assistant.service --since "10 minutes ago" --no-pager |
-  grep -E "SIP RX INVITE|SIP TX INVITE|SIP TX 180|SIP route requested|SIP bridge registered|HA softphone state|registered user"
+  grep -E "SIP RX INVITE|SIP TX INVITE|SIP TX 180|SIP route requested|SIP bridge registered|Browser phone state|registered user"
 ```
 
 Run that command on a host using the documented systemd service layout. On
@@ -385,28 +551,40 @@ ESP devices expose useful SIP snapshots as sensors:
 - `sensor.<device>_voip_endpoint`
 - `sensor.<device>_voip_sip_snapshot`
 - `sensor.<device>_voip_last_reason`
-- `text.<device>_voip_ring_groups`
-- `text.<device>_voip_conference_groups`
-- `switch.<device>_voip_conference_ring`
 
-For HA-side runtime, inspect call events, softphone state events and
+On profiles that expose **VoIP SIP Snapshot**, normal firmware publishes a
+snapshot when the call state changes. Press **VoIP Diagnostics** during a call
+to read the current packet and queue counters. Set `audio_debug: true` for
+periodic samples during a debugging session.
+
+For HA-side runtime, inspect call events, account state events and
 `sensor.voip_phonebook`.
 
 ## Audio debug
 
-When private media capture is explicitly enabled, HA writes WAV captures under:
+When private media capture is explicitly enabled, find WAV captures in Home
+Assistant's native Media Browser at **Media > Local media > voip_stack > debug**.
+The capture directory uses the configured `local` media root, or the first
+configured media directory when `local` is unavailable. On HAOS with the usual
+`local: /media` mapping, this is:
 
 ```text
-~/.cache/voip_stack_debug/
+/media/voip_stack/debug/
 ```
 
 The filenames include source/destination call IDs and side labels. Use these
 when a call connects but audio direction, volume or format negotiation is
 unclear.
 
+No files are exposed through `www`. Home Assistant's existing media access
+applies, so users who can browse that media directory can listen to captures.
+If no media directory is configured or writing fails, HA logs the diagnostic
+failure and normal calls and cleanup continue. Existing captures in the old
+cache directory are not moved or deleted automatically.
+
 `debug_mode` controls detailed logs and metrics only. The separate
 `media_capture` option records up to 15
-seconds in each direction for a Home Assistant softphone WebSocket session and
+seconds in each direction for a browser client WebSocket session and
 up to 8 seconds for each leg of an RTP relay. The directory is created with
 mode `0700`, names are sanitized, and pruning keeps at most the newest 24 files
 and 64 MiB in total. Related WAV/JSON files are published and retained as one
@@ -486,11 +664,14 @@ esphome config device.yaml > device-expanded.yaml
   --input device-expanded.yaml --page settings_continuous_page \
   --width 240 --height 240 \
   --output test_captures/options-preview \
-  --build-parent /tmp/options-preview-build
+  --build-parent /var/tmp/voip-builds/options-preview
 ```
 
 Use the complete config dump here, without `--no-defaults`, so native generated
 entities are available to the host fixtures. Do not use `--show-secrets`.
+Keep the build parent on persistent disk; small snapshots/captures may use a
+separate temporary directory. The example path must resolve to persistent
+storage on the machine running the renderer.
 Box V2 uses 360 by 360 pixels; P4 uses `settings_p4_page` and the selected
 orientation's dimensions. `--prepare-only` writes the host configuration
 without compiling or running it.
@@ -663,8 +844,10 @@ When testing real devices, cover:
 - HA/card to registered SIP endpoint;
 - unknown, unregistered SIP endpoint to HA;
 - unknown, unregistered SIP endpoint to each ESP;
-- ESP in-dialog hold/re-INVITE receives `488` while the established call and
-  later BYE remain functional;
+- ESP incompatible audio updates receive `488` while the established call and
+  later BYE remain functional; compatible video add/remove and direction cases
+  use the existing owner, with rejected active retarget/format cases covered by
+  the [media compatibility table](ARCHITECTURE.md#in-dialog-media-compatibility);
 - HA-owned UPDATE/re-INVITE hold/resume and supported audio changes commit once;
   direct browser dialogs cover compatible video add/remove;
 - an audio-only SIP bridge can add video through a paired destination

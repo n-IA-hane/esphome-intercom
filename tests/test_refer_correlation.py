@@ -199,8 +199,8 @@ class ReferCorrelationTest(unittest.IsolatedAsyncioTestCase):
         trunk_transport = None
         receive_task = None
         if borrowed:
-            from custom_components.voip_stack.trunk_signaling import reuse_registered_trunk_flow
-            trunk = sip_trunk.SipTrunkClient(config=sip_trunk.SipTrunkConfig(
+            from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
+            trunk = sip_trunk.SipTrunkClient(config=sip_trunk.SipTrunkConfig(options_interval=30,
                 enabled=True, transport="udp", server="127.0.0.1", port=port,
                 domain="127.0.0.1", username="ha", auth_username="ha", password="test-only", expires=300),
                 local_ip="127.0.0.1", local_sip_port=0)
@@ -240,7 +240,7 @@ class ReferCorrelationTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(refer.header("Call-ID"), invite.header("Call-ID"))
             self.assertFalse(sip.extract_tag(refer.header("To")))
             if borrowed:
-                self.assertIs(trunk._outbound_dialogs[refer.header("Call-ID")], client._reused_flow_responses)
+                self.assertIs(trunk._outbound_dialogs[refer.header("Call-ID")].responses, client._reused_flow_responses)
             target = sip_transfer.request_target_dialog(refer)
             self.assertEqual(target.call_id, invite.header("Call-ID"))
             self.assertEqual(target.local_tag, "peer")

@@ -1,44 +1,42 @@
-"""Behavioral tests for shared browser-media call lifetime lookup."""
+"""Media admission and lifetime follow the actual PBX participant, not its view."""
 
 from __future__ import annotations
 
+import asyncio
+
+import importlib
 import importlib.util
+from custom_components.voip_stack.drivers.sip.calls import SipClientBinding
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "voip_stack" / "media_call_lifetime.py"
-
-
-class _Registry:
-    sessions: dict[str, object] = {}
+COMPONENT = ROOT / "custom_components" / "voip_stack"
+MODULE = ROOT / "custom_components" / "voip_stack" / "ha/web/media_call_lifetime.py"
 
 
 class _Bus:
-    def __init__(self) -> None:
+    def __init__(self):
         self.listener = None
-        self.removed = False
 
     def async_listen(self, _event_type, listener):
         self.listener = listener
+        return lambda: None
 
-        def remove() -> None:
-            self.removed = True
-
-        return remove
+    def fire(self, **payload):
+        if self.listener is not None:
+            self.listener(SimpleNamespace(data=payload))
 
 
 @pytest.fixture
 def media_call_lifetime(monkeypatch):
     package_name = "voip_stack_media_call_lifetime_test"
     package = ModuleType(package_name)
-    package.__path__ = [str(MODULE.parent)]
+    package.__path__ = [str(COMPONENT)]
     monkeypatch.setitem(sys.modules, package_name, package)
-
     homeassistant = ModuleType("homeassistant")
     homeassistant.__path__ = []
     core = ModuleType("homeassistant.core")
@@ -46,115 +44,117 @@ def media_call_lifetime(monkeypatch):
     core.callback = lambda function: function
     monkeypatch.setitem(sys.modules, "homeassistant", homeassistant)
     monkeypatch.setitem(sys.modules, "homeassistant.core", core)
-
     dependencies = {
-        "call_registry": {"CallRegistry": _Registry},
-        "const": {"DOMAIN": "voip_stack"},
-        "phone_endpoint": {"DEFAULT_ENDPOINT_ID": "default"},
-        "runtime_data": {
-            "call_projection": lambda hass: hass.data.get("voip_stack", {}).get(
-                "call_registry"
-            )
-        },
-        "websocket_api": {
-            "CALL_EVENT": "voip_stack_call_event",
-            "_ha_softphone_store": lambda hass, endpoint_id="default": hass.stores[
-                endpoint_id
-            ],
-        },
+        "ha.runtime.entry": {"call_projection": lambda hass: hass.registry,
+            "call_runtime_artifacts": lambda hass: hass.registry},
+        "ha.presentation.browser_phone_data": {"_browser_phone_store": lambda hass, endpoint_id: hass.stores[endpoint_id]},
     }
     for name, values in dependencies.items():
         dependency = ModuleType(f"{package_name}.{name}")
-        for key, value in values.items():
-            setattr(dependency, key, value)
+        dependency.__dict__.update(values)
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
-
-    module_name = f"{package_name}.media_call_lifetime"
-    spec = importlib.util.spec_from_file_location(module_name, MODULE)
-    assert spec is not None and spec.loader is not None
+    spec = importlib.util.spec_from_file_location(f"{package_name}.ha.web.media_call_lifetime", MODULE)
     module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, module_name, module)
+    monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
+    module.registry_type = importlib.import_module(f"{package_name}.pbx.runtime.registry").CallRegistry
+    module.endpoints_type = importlib.import_module(f"{package_name}.pbx.account.endpoint_registry").EndpointRegistry
+    module.phone_type = importlib.import_module(f"{package_name}.pbx.account.phone_endpoint").PhoneEndpoint
+    module.session_module = importlib.import_module(f"{package_name}.pbx.call.session")
+    module.reason_type = importlib.import_module(f"{package_name}.pbx.call.causes").TerminalReason
     return module
 
 
-def _hass(*, call_id: str = "call-1", state: str = "in_call"):
-    registry = _Registry()
-    store = {
-        "endpoint_id": "default",
-        "call_id": call_id,
-        "state": state,
-    }
-    bus = _Bus()
-    hass = SimpleNamespace(
-        bus=bus,
-        data={"voip_stack": {"call_registry": registry}},
-        stores={"default": store},
-    )
-    return hass, registry, bus
+def _hass(module, *, state="in_call", call_id="call-1"):
+    registry = module.registry_type(allow_dark_sessions=True)
+    endpoints = module.endpoints_type()
+    endpoints.register(module.phone_type(endpoint_id="default", name="Browser", kind="browser"))
+    registry.bind_endpoint_registry(endpoints)
+    session = registry.upsert(call_id, state=state, owner='browser_phone', endpoint_id="default",
+        source_endpoint_id="default", direction="outgoing")
+    registry.claim_endpoint(call_id, "default", role="source")
+    registry.observe_leg(call_id, "browser:default", kind=module.session_module.LegKind.BROWSER, role='browser_phone', projects_account=True, state=state, endpoint_id="default")
+    hass = SimpleNamespace(registry=registry, bus=_Bus(), stores={"default": {"call_id": call_id, "state": state}})
+    return hass, registry, session
 
 
-def test_active_media_call_requires_active_state_and_registry(
-    media_call_lifetime,
-) -> None:
-    hass, registry, _bus = _hass()
-
+@pytest.mark.parametrize("projection", [{}, {"call_id": "other", "state": "idle"}, {"state": "ringing"}])
+def test_active_media_uses_current_participant_when_view_is_missing_or_stale(media_call_lifetime, projection):
+    hass, registry, session = _hass(media_call_lifetime)
+    hass.stores["default"] = projection
     active = media_call_lifetime.active_media_call(hass, "default")
-
     assert active is not None
-    assert active.call_id == "call-1"
+    assert active.call_id == session.call_id
     assert active.registry is registry
-    assert active.store is hass.stores["default"]
 
-    active.store["state"] = "ringing"
+
+def test_rendered_call_cannot_authorize_media_without_its_claim(media_call_lifetime):
+    hass, registry, session = _hass(media_call_lifetime)
+    registry.release_endpoint_claim(session.call_id, "default")
     assert media_call_lifetime.active_media_call(hass, "default") is None
 
-    active.store["state"] = "connecting"
-    hass.data["voip_stack"]["call_registry"] = object()
-    assert media_call_lifetime.active_media_call(hass, "default") is None
+
+def test_listener_ignores_public_terminal_event_but_observes_real_release(media_call_lifetime):
+    hass, registry, session = _hass(media_call_lifetime)
+    ended, remove = media_call_lifetime.listen_for_media_call_end(hass, session.call_id, "default")
+    try:
+        hass.stores["default"].update(call_id="old", state="idle")
+        hass.bus.fire(call_id=session.call_id, endpoint_id="default", state="idle")
+        assert not ended.is_set(), "A stale HA delivery cannot retire live media"
+        registry.release_endpoint_claim(session.call_id, "default")
+        assert ended.is_set(), "The actual participant release needs no HA event"
+    finally:
+        remove()
 
 
-def test_listener_ignores_other_calls_and_wakes_on_terminal_state(
-    media_call_lifetime,
-) -> None:
-    hass, _registry, bus = _hass()
-    ended, remove = media_call_lifetime.listen_for_media_call_end(
-        hass, "call-1", "default"
-    )
-    assert not ended.is_set()
-
-    bus.listener(SimpleNamespace(data={"call_id": "other", "state": "idle"}))
-    assert not ended.is_set()
-    bus.listener(SimpleNamespace(data={"call_id": "call-1", "state": "in_call"}))
-    assert not ended.is_set()
-    bus.listener(SimpleNamespace(data={"call_id": "call-1", "state": "idle", "endpoint_id": "default"}))
-
-    assert ended.is_set()
-    remove()
-    assert bus.removed
-
-
-def test_listener_is_already_set_for_stale_projection(media_call_lifetime) -> None:
-    hass, _registry, _bus = _hass(call_id="new-call", state="in_call")
-
-    ended, _remove = media_call_lifetime.listen_for_media_call_end(
-        hass, "old-call", "default"
-    )
-
-    assert ended.is_set()
-
-
-def test_other_group_legs_do_not_end_this_phones_media(media_call_lifetime):
-    hass, _registry, bus = _hass()
-    ended, remove = media_call_lifetime.listen_for_media_call_end(hass, "call-1", "default")
-    for payload in (
-        {"call_id": "call-1", "state": "ringing", "endpoint_id": "other"},
-        {"call_id": "call-1", "state": "cancelled", "endpoint_id": "other"},
-        {"call_id": "call-1", "state": "ringing"},
-    ):
-        bus.listener(SimpleNamespace(data=payload))
+def test_sibling_leg_does_not_end_captured_participant(media_call_lifetime):
+    hass, registry, session = _hass(media_call_lifetime)
+    ended, remove = media_call_lifetime.listen_for_media_call_end(hass, session.call_id, "default")
+    try:
+        registry.observe_leg(session.call_id, "sibling", kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", endpoint_id="sibling", state="ringing")
+        registry.observe_leg(session.call_id, "sibling", kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", state="cancelled")
         assert not ended.is_set()
-    hass.stores["default"]["state"] = "idle"
-    bus.listener(SimpleNamespace(data={"call_id": "call-1", "state": "idle"}))
-    assert ended.is_set()
-    remove()
+        registry.observe_leg(session.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role='browser_phone', state="cancelled")
+        assert ended.is_set()
+    finally:
+        remove()
+
+
+def test_listener_and_reconnect_are_bound_to_exact_generation(media_call_lifetime):
+    async def scenario():
+        hass, registry, session = _hass(media_call_lifetime)
+        ended, remove = media_call_lifetime.listen_for_media_call_end(hass, session.call_id, "default")
+        token = session.token
+        try:
+            await registry.request_termination(session.call_id,
+                media_call_lifetime.session_module.TerminationIntent(media_call_lifetime.reason_type.LOCAL_HANGUP))
+            replacement = registry.upsert(session.call_id, state="in_call", owner='browser_phone', endpoint_id="default")
+            registry.claim_endpoint(replacement.call_id, "default", role="source")
+            registry.observe_leg(replacement.call_id, "browser:default", kind=media_call_lifetime.session_module.LegKind.BROWSER, role='browser_phone', projects_account=True, endpoint_id="default", state="in_call")
+            assert replacement.token != token and ended.is_set()
+            stale, unsubscribe = media_call_lifetime.listen_for_media_call_end(
+                hass, replacement.call_id, "default", token=token)
+            unsubscribe()
+            assert stale.is_set()
+            current, unsubscribe = media_call_lifetime.listen_for_media_call_end(
+                hass, replacement.call_id, "default", token=replacement.token)
+            assert not current.is_set()
+            unsubscribe()
+        finally:
+            remove()
+            await registry.shutdown()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_only_selected_real_183_dialog_opens_provisional_media(media_call_lifetime, selected):
+    hass, registry, session = _hass(media_call_lifetime, state="remote_ringing")
+    dialog = SimpleNamespace(remote_rtp_port=9000, local_audio_direction="recvonly")
+    client = SimpleNamespace(dialog=None, early_dialogs={"selected": dialog})
+    registry.observe_leg(session.call_id, session.call_id, kind=media_call_lifetime.session_module.LegKind.SIP, role="callee", state="remote_ringing", bind_signaling=SipClientBinding(client))
+    if selected:
+        session.legs[session.call_id].observe_early_media("selected")
+    # Deliberately contradict the committed branch in the renderer cache.
+    hass.stores["default"].update(early_media=not selected, direction="outgoing")
+    active = media_call_lifetime.active_media_call(hass, "default")
+    assert (active is not None) is selected

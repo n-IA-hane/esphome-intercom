@@ -3,21 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 
 
-MODULE = (
-    Path(__file__).resolve().parents[1]
-    / "custom_components"
-    / "voip_stack"
-    / "media_session_updates.py"
-)
-SPEC = importlib.util.spec_from_file_location("voip_stack_media_session_updates_test", MODULE)
-assert SPEC is not None and SPEC.loader is not None
-MEDIA_SESSION_UPDATES = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MEDIA_SESSION_UPDATES)
+from tests.support.module_loader import load_voip_stack_module
+
+MEDIA_SESSION_UPDATES = load_voip_stack_module("drivers.ws.media_session_updates")
 commit_audio_session_update = MEDIA_SESSION_UPDATES.commit_audio_session_update
 commit_video_session_update = MEDIA_SESSION_UPDATES.commit_video_session_update
 
@@ -30,8 +21,15 @@ def test_audio_update_commits_full_contract_before_waking_owner() -> None:
         recv_format="receive",
         remote_rtp_host="192.0.2.10",
         remote_rtp_port="41000",
+        audio_rtcp_allowed=False,
+        audio_rtcp_min_interval=7.5,
+        remote_audio_rtcp_host="192.0.2.11",
+        remote_audio_rtcp_port=41003,
         local_audio_direction="recvonly",
         remote_audio_connection_held=True,
+        send_dtmf_payload_type=126,
+        send_dtmf_clock_rate=48000,
+        send_dtmf_events=frozenset({6}),
     )
 
     commit_audio_session_update(
@@ -47,10 +45,16 @@ def test_audio_update_commits_full_contract_before_waking_owner() -> None:
         "192.0.2.10",
         41000,
     )
+    assert session.audio_rtcp_allowed is False
+    assert session.audio_rtcp_min_interval == 7.5
+    assert (session.remote_audio_rtcp_host, session.remote_audio_rtcp_port) == ("192.0.2.11", 41003)
     assert session.local_audio_direction == "recvonly"
     assert session.remote_audio_connection_held is True
     assert session.dtmf_payload_type == 101
     assert session.dtmf_events == frozenset({0, 1, 2})
+    assert session.send_dtmf_payload_type == 126
+    assert session.send_dtmf_clock_rate == 48000
+    assert session.send_dtmf_events == frozenset({6})
     assert session.media_generation == 5
     assert update_event.is_set()
 

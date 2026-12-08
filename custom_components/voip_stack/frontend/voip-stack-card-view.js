@@ -25,12 +25,44 @@ function installWheelScrollHandoff(scroller) {
     const requested = Math.abs(delta);
     if (requested <= available + 0.5) return;
 
+    // The Dashboard can own the scroll surface outside this embedded card.
+    // Let the browser chain to a scrollable composed ancestor before falling
+    // back to the document for a standalone card at its boundary.
+    const path = event.composedPath();
+    for (let index = path.indexOf(scroller) + 1; index < path.length; index++) {
+      const node = path[index];
+      if (!(node instanceof HTMLElement) ||
+          !["auto", "scroll"].includes(getComputedStyle(node).overflowY)) continue;
+      const extent = Math.max(0, node.scrollHeight - node.clientHeight);
+      if (delta > 0 ? node.scrollTop < extent : node.scrollTop > 0) return;
+    }
+
     const consumed = Math.max(0, available);
     scroller.scrollTop = delta > 0 ? maxScroll : 0;
     const remainder = Math.max(0, requested - consumed) * Math.sign(delta);
     if (remainder) window.scrollBy(0, remainder);
     event.preventDefault();
   }, { passive: false });
+}
+
+function buildMembershipControls(id, title, translate) {
+  const row = document.createElement("div");
+  row.className = "account-group-row";
+  const label = document.createElement("span");
+  label.id = `${id}-label`;
+  label.textContent = translate(title);
+  const root = document.createElement("details");
+  root.id = id;
+  root.className = "membership-choice";
+  root.setAttribute("role", "group");
+  root.setAttribute("aria-labelledby", label.id);
+  const summary = document.createElement("summary");
+  summary.textContent = translate("Choose groups");
+  const options = document.createElement("div");
+  options.className = "membership-options";
+  root.append(summary, options);
+  row.append(label, root);
+  return { row, root, summary, options };
 }
 
 function buildMediaDeviceControls(prefix, translate = (value) => value) {
@@ -84,7 +116,7 @@ export function buildMainCardSkeleton(cardVersion) {
     const translate = (value) => this._t ? this._t(value) : value;
     const root = this.shadowRoot;
     root.replaceChildren();
-    this._softphoneTargetOptionsKey = null;
+    this._accountTargetOptionsKey = null;
 
     const style = document.createElement("style");
     style.textContent = `
@@ -119,7 +151,11 @@ export function buildMainCardSkeleton(cardVersion) {
         padding: var(--voip-fluid-space, 16px);
         position: relative;
         isolation: isolate;
+        /* Native ha-card transitions include padding. Keep responsive geometry
+         * immediate so the first gesture sees the final scroll surface. */
+        transition-property: background-color, border-color, box-shadow, color;
       }
+      .card:not(.video-active) { scrollbar-gutter: stable; }
       /* :where() keeps this generic stacking rule below state-specific
        * positioning in the cascade. Chained :not(.class) selectors otherwise
        * contribute three class weights and can pin the video call bar back
@@ -130,8 +166,12 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .video-canvas {
         position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%;
-        max-width: 100%; max-height: 100%; object-fit: contain; background: #000;
+        max-width: 100%; max-height: 100%; object-fit: contain; object-position: center; background: #000;
         border-radius: inherit; pointer-events: none;
+      }
+      /* Center the complete decoded frame above the actual call controls. */
+      .video-active:not(.settings-open) .video-canvas {
+        height: max(0px, calc(100% - var(--voip-video-controls-height, 0px)));
       }
       .native-camera {
         position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%;
@@ -151,13 +191,18 @@ export function buildMainCardSkeleton(cardVersion) {
        * media/control layers do not provide intrinsic height, so retain the
        * configured 100% height and only use 280px as the auto-row fallback. */
       .card.video-active { overflow: hidden; background: #000; min-height: 280px; }
+      @supports (contain-intrinsic-block-size: 280px) {
+        .card.video-active {
+          min-height: 0; contain: size;
+          contain-intrinsic-block-size: var(--voip-video-intrinsic-height, 280px);
+        }
+      }
       .video-active .header,
       .video-active .destination-label,
       .video-active .destination-value,
       .video-active .status,
       .video-active .status-reason,
-      .video-active .stats,
-      .video-active .version { color: white; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+      .video-active .stats { color: white; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
       ha-card.card.video-active > .button-container {
         position: absolute;
         left: 0;
@@ -172,8 +217,7 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .video-active .destination-row,
       .video-active .status,
-      .video-active .status-reason,
-      .video-active .version { display: none; }
+      .video-active .status-reason { display: none; }
       .header { font-size: 1.2em; font-weight: 500; margin-bottom: var(--voip-fluid-space, 16px); color: var(--primary-text-color); text-align: center; }
       .header[hidden] { display: none; }
 
@@ -285,6 +329,24 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: 1em; font-weight: bold; transition: all 0.2s ease;
         display: flex; align-items: center; justify-content: center;
       }
+      :host([data-receive-popup]) ha-card.card {
+        background: transparent;
+        border: 0;
+        box-shadow: none;
+        filter: none;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      :host([data-receive-popup]) ha-card.card::before { content: none; }
+      :host([data-receive-popup]) .destination-row,
+      :host([data-receive-popup]) .runtime-controls,
+      :host([data-receive-popup]) .keypad-panel,
+      :host([data-receive-popup]) .settings-panel,
+      :host([data-receive-popup]) .voicemail-panel,
+      :host([data-receive-popup]) .voip-button.call,
+      :host([data-receive-popup]) .voip-button:not(.answer):not(.decline):not(.hangup) {
+        display: none !important;
+      }
       .voip-button[hidden] { display: none; }
       .voip-button.small { width: var(--voip-small-button-size, 80px); height: var(--voip-small-button-size, 80px); font-size: 0.9em; }
       .card:not(.video-active) .voip-button {
@@ -299,41 +361,63 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .card:not(.video-active) .voip-button.small { min-width: var(--voip-small-button-size, 80px); }
       .voip-button.call { background: #4caf50; color: white; }
-      .voip-button.answer { background: #4caf50; color: white; animation: ring-pulse 1s infinite; }
-      .voip-button.decline { background: #f44336; color: white; animation: ring-pulse 1s infinite; }
-      .voip-button.hangup { background: #f44336; color: white; }
+      .voip-button.answer { background: #4caf50; color: white; animation: ring-pulse 1s 5; }
+      .voip-button.decline { background: #f44336; color: white; animation: ring-pulse 1s 5; }
+      .voip-button.hangup { background: transparent; color: white; }
       .voip-button.hangup {
+        min-width: 44px;
+        min-height: 44px;
+        position: relative;
+        isolation: isolate;
+        transition: opacity 0.2s ease;
+      }
+      .hangup-pulse {
+        position: absolute;
+        inset: 10%;
+        z-index: -1;
+        border-radius: inherit;
+        background: #f44336;
+        pointer-events: none;
         transform: scale(var(--voip-hangup-scale, 1));
-        transform-origin: center;
-        transition: transform 80ms linear, opacity 0.2s ease;
+        transition: transform 80ms linear;
       }
       .hangup-icon, .hangup-copy, .hangup-duration { display: none; }
-      .video-active .voip-button.hangup {
+      ha-card.card.video-active > .button-container:has(> .hangup:not([hidden])) {
         box-sizing: border-box;
-        width: auto;
-        flex: 1 1 auto;
-        height: 100%;
-        min-height: 50px;
-        border-radius: 0;
-        padding: 0 18px;
-        gap: 12px;
         justify-content: flex-start;
+        align-items: center;
+        gap: 8px;
+        padding-right: max(8px, var(--voip-video-actions-space, 0px));
         overflow: hidden;
+        color: white;
         background: linear-gradient(90deg, rgba(122, 5, 5, .24), rgba(230, 35, 35, .18));
         -webkit-backdrop-filter: blur(8px) saturate(1.12);
         backdrop-filter: blur(8px) saturate(1.12);
         box-shadow: 0 -1px 0 rgba(255,255,255,.18), 0 -8px 30px rgba(0,0,0,.24);
-        transform: scaleY(var(--voip-hangup-scale, 1));
-        transform-origin: center bottom;
       }
+      .video-active .voip-button.hangup {
+        box-sizing: border-box;
+        flex: 0 0 48px;
+        width: 48px;
+        height: 100%;
+        padding: 0;
+        border-radius: 0;
+      }
+      .button-container > .hangup[hidden] ~ :is(.hangup-copy, .hangup-stats, .hangup-duration) {
+        display: none;
+      }
+      .video-active .hangup-pulse { display: none; }
       .video-active .hangup-label { display: none; }
       .video-active .hangup-icon {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        transform: scale(var(--voip-hangup-scale, 1));
+        transition: transform 80ms linear;
       }
       .video-active .hangup-icon ha-icon { --mdc-icon-size: 28px; }
       .video-active .hangup-copy {
+        pointer-events: none;
         display: flex;
         flex: 1 1 auto;
         min-width: 0;
@@ -354,6 +438,7 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: .98rem;
       }
       .video-active .hangup-duration {
+        pointer-events: none;
         display: block;
         flex: 0 0 auto;
         margin-left: auto;
@@ -363,6 +448,7 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .hangup-stats { display: none; }
       .video-active .hangup-stats:not([hidden]) {
+        pointer-events: none;
         display: block;
         flex: 1 1 auto;
         min-width: 0;
@@ -386,15 +472,18 @@ export function buildMainCardSkeleton(cardVersion) {
       .status-indicator.in_call { background: #4caf50; }
       .status-indicator.idle { background: #9e9e9e; }
       .status-indicator.unavailable { background: #f44336; }
-      .status-indicator.transitioning { background: #ff9800; animation: blink 0.5s infinite; }
-      .status-indicator.ringing { background: #ff9800; animation: blink 0.5s infinite; }
+      .status-indicator.transitioning { background: #ff9800; animation: blink 0.5s 10; }
+      .status-indicator.ringing { background: #ff9800; animation: blink 0.5s 10; }
       @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
       .stats { font-size: 0.75em; color: #666; margin-top: 8px; text-align: center; }
       .video-active .stats { display: none; }
       .error { color: #f44336; font-size: 0.85em; text-align: center; margin-top: 8px; }
       .settings-btn {
-        display: block;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
         margin: 10px auto 0;
         border: 1px solid var(--divider-color, #ccc);
         border-radius: 6px;
@@ -407,11 +496,24 @@ export function buildMainCardSkeleton(cardVersion) {
       .settings-btn[hidden] { display: none; }
       .runtime-controls {
         display: flex;
+        flex-wrap: wrap;
         justify-content: center;
         gap: 8px;
         margin-top: 10px;
       }
       .runtime-controls[hidden] { display: none; }
+      .card:not(.video-active) > .button-container:has(> .audio-call-summary:not([hidden])) {
+        flex-direction: column;
+        gap: 8px;
+      }
+      .audio-call-summary {
+        text-align: center;
+        color: var(--primary-text-color, inherit);
+        font-size: 1.1rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .audio-call-summary[hidden] { display: none; }
       .card > .phone-activity {
         position: absolute;
         top: 0;
@@ -453,12 +555,14 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .settings-panel[hidden] { display: none; }
       .runtime-controls .settings-label { display: none; }
+      .microphone-control[aria-pressed="true"] { color: var(--warning-color, #e9b542); }
       .settings-label-icon {
         display: inline-flex;
         vertical-align: middle;
         --mdc-icon-size: 23px;
       }
       .video-active:not(.settings-open) .runtime-controls {
+        flex-wrap: nowrap;
         position: absolute;
         z-index: 4;
         right: 8px;
@@ -482,9 +586,6 @@ export function buildMainCardSkeleton(cardVersion) {
         display: inline-flex;
         --mdc-icon-size: 23px;
       }
-      .video-active:not(.settings-open) .voip-button.hangup {
-        padding-right: var(--voip-video-actions-space, 0px);
-      }
       .card.settings-open {
         overflow: auto;
         background: var(--voip-stack-card-surface);
@@ -503,6 +604,33 @@ export function buildMainCardSkeleton(cardVersion) {
         width: 100%;
         box-sizing: border-box;
         margin-top: 8px;
+      }
+      /* The Dashboard owns its header and navigation. Keep native actions
+       * available to that owner without drawing a second toolbar. */
+      .card.dashboard-inline-controls {
+        height: auto;
+      }
+      .card.dashboard-inline-controls > :not(.runtime-controls),
+      .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-keypad-panel"],
+      .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-settings-panel"] {
+        display: none !important;
+      }
+      .card.dashboard-inline-controls .runtime-controls {
+        margin-top: 0;
+      }
+      .card.dashboard-inline-options {
+        border: 0;
+        box-shadow: none;
+        background: transparent;
+      }
+      .card.dashboard-inline-options > .header,
+      .card.dashboard-inline-options > .runtime-controls {
+        display: none !important;
+      }
+      .card.dashboard-inline-options .settings-panel {
+        margin-top: 0;
+        border-top: 0;
+        background: transparent;
       }
       .media-device-controls { margin-top: 10px; }
       .media-device-heading {
@@ -551,7 +679,7 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: .76em;
       }
       @media (prefers-reduced-motion: reduce) {
-        .voip-button.hangup { transform: none !important; transition: none; }
+        .hangup-pulse, .hangup-icon { transform: none !important; transition: none; }
       }
       .auto-answer-row {
         display: grid;
@@ -575,9 +703,9 @@ export function buildMainCardSkeleton(cardVersion) {
         cursor: pointer;
         user-select: none;
       }
-      .softphone-groups-panel { width: 100%; }
-      .softphone-groups-panel[hidden] { display: none; }
-      .softphone-group-row {
+      .account-groups-panel { width: 100%; }
+      .account-groups-panel[hidden] { display: none; }
+      .account-group-row {
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
         gap: 8px;
@@ -586,9 +714,16 @@ export function buildMainCardSkeleton(cardVersion) {
         font-size: 0.85em;
         color: var(--secondary-text-color);
       }
-      .softphone-group-row label { min-width: 0; text-align: left; }
-      .softphone-group-row input,
-      .softphone-group-row select {
+      .account-group-row label { min-width: 0; text-align: left; }
+      .paging-group-row[hidden] { display: none; }
+      .paging-group-hint { grid-column: 1 / -1; font-size: 0.9em; }
+      .membership-choice { min-width: 0; border: 1px solid var(--divider-color); border-radius: 6px; }
+      .membership-choice summary { padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
+      .membership-options { max-height: 12rem; overflow-y: auto; padding: 0 8px 8px; }
+      .membership-options label { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; overflow-wrap: anywhere; }
+      .account-group-row .membership-options input { width: auto; flex: 0 0 auto; margin: 0; }
+      .account-group-row input,
+      .account-group-row select {
         width: 100%;
         min-width: 0;
         font-size: 0.95em;
@@ -613,7 +748,7 @@ export function buildMainCardSkeleton(cardVersion) {
       .layout-short .offline-icon ha-icon { --mdc-icon-size: 32px; }
       .layout-short .runtime-controls { margin-top: 4px; }
       .layout-narrow .button-container { gap: 8px; }
-      .version { font-size: 0.65em; color: #999; text-align: right; margin-top: 8px; }
+      .version { font-size: 0.75em; color: var(--secondary-text-color, #999); text-align: right; margin-top: 8px; }
     `;
     root.appendChild(style);
 
@@ -722,6 +857,13 @@ export function buildMainCardSkeleton(cardVersion) {
     offlinePanel.appendChild(offlineTitle);
     card.appendChild(offlinePanel);
 
+    const audioCallSummary = document.createElement("div");
+    audioCallSummary.className = "audio-call-summary";
+    audioCallSummary.hidden = true;
+    const audioCallDuration = document.createElement("span");
+    audioCallDuration.className = "call-duration";
+    audioCallSummary.appendChild(audioCallDuration);
+
     // Button container with all four action buttons + a placeholder.
     // Visibility toggled in _render via [hidden].
     const buttonContainer = document.createElement("div");
@@ -738,9 +880,13 @@ export function buildMainCardSkeleton(cardVersion) {
     hangupBtn.type = "button";
     hangupBtn.className = "voip-button hangup";
     hangupBtn.setAttribute("aria-label", translate("Hang up call"));
+    const hangupPulse = document.createElement("span");
+    hangupPulse.className = "hangup-pulse";
+    hangupPulse.setAttribute("aria-hidden", "true");
+    hangupBtn.appendChild(hangupPulse);
     const hangupLabel = document.createElement("span");
     hangupLabel.className = "hangup-label";
-    hangupLabel.textContent = translate("Hangup");
+    hangupLabel.textContent = translate("Hang up");
     const hangupIcon = document.createElement("span");
     hangupIcon.className = "hangup-icon";
     const hangupHaIcon = document.createElement("ha-icon");
@@ -763,13 +909,12 @@ export function buildMainCardSkeleton(cardVersion) {
     hangupStats.hidden = true;
     hangupBtn.appendChild(hangupLabel);
     hangupBtn.appendChild(hangupIcon);
-    hangupBtn.appendChild(hangupCopy);
-    hangupBtn.appendChild(hangupStats);
-    hangupBtn.appendChild(hangupDuration);
     const callBtn = document.createElement("button");
     callBtn.type = "button";
     callBtn.className = "voip-button call";
     callBtn.textContent = translate("Call");
+    callBtn.setAttribute("aria-label", translate("Call"));
+    callBtn.title = translate("Call");
     const placeholderBtn = document.createElement("button");
     placeholderBtn.type = "button";
     placeholderBtn.className = "voip-button";
@@ -777,8 +922,9 @@ export function buildMainCardSkeleton(cardVersion) {
     placeholderBtn.disabled = true;
     buttonContainer.appendChild(answerBtn);
     buttonContainer.appendChild(declineBtn);
-    buttonContainer.appendChild(hangupBtn);
-    buttonContainer.appendChild(callBtn);
+    buttonContainer.appendChild(audioCallSummary);
+    buttonContainer.append(hangupBtn, hangupCopy, hangupStats, hangupDuration);
+    buttonContainer.append(callBtn);
     buttonContainer.appendChild(placeholderBtn);
     card.appendChild(buttonContainer);
 
@@ -802,6 +948,18 @@ export function buildMainCardSkeleton(cardVersion) {
 
     const runtimeControls = document.createElement("div");
     runtimeControls.className = "runtime-controls";
+
+    const microphoneBtn = document.createElement("button");
+    microphoneBtn.type = "button";
+    microphoneBtn.className = "settings-btn microphone-control";
+    microphoneBtn.hidden = true;
+    const microphoneLabel = document.createElement("span");
+    microphoneLabel.className = "settings-label";
+    const microphoneIcon = document.createElement("ha-icon");
+    microphoneIcon.className = "settings-label-icon";
+    microphoneBtn.append(microphoneIcon, microphoneLabel);
+    microphoneBtn.setAttribute("aria-pressed", "false");
+    runtimeControls.appendChild(microphoneBtn);
 
     const keypadBtn = document.createElement("button");
     keypadBtn.type = "button";
@@ -859,7 +1017,10 @@ export function buildMainCardSkeleton(cardVersion) {
       const image = document.createElement("ha-icon");
       image.className = "settings-label-icon";
       image.setAttribute("icon", icon);
-      button.appendChild(image);
+      const copy = document.createElement("span");
+      copy.className = "settings-label";
+      copy.textContent = translate(label);
+      button.append(image, copy);
       button.title = translate(label);
       button.setAttribute("aria-label", translate(label));
       button.hidden = true;
@@ -911,6 +1072,10 @@ export function buildMainCardSkeleton(cardVersion) {
     settingsPanel.className = "settings-panel";
     settingsPanel.id = "voip-settings-panel";
     settingsPanel.hidden = true;
+    const popupSettings = document.createElement("a");
+    popupSettings.textContent = translate("Call popups");
+    popupSettings.className = "popup-settings";
+    settingsPanel.appendChild(popupSettings);
 
     // Auto-answer toggle
     const autoAnswerRow = document.createElement("div");
@@ -929,9 +1094,9 @@ export function buildMainCardSkeleton(cardVersion) {
     dndRow.className = "auto-answer-row";
     const dndCheckbox = document.createElement("input");
     dndCheckbox.type = "checkbox";
-    dndCheckbox.id = "ha-softphone-dnd-cb";
+    dndCheckbox.id = "sip-account-dnd-cb";
     const dndLabel = document.createElement("label");
-    dndLabel.htmlFor = "ha-softphone-dnd-cb";
+    dndLabel.htmlFor = "sip-account-dnd-cb";
     dndLabel.textContent = translate("Do Not Disturb");
     dndRow.appendChild(dndCheckbox);
     dndRow.appendChild(dndLabel);
@@ -956,9 +1121,9 @@ export function buildMainCardSkeleton(cardVersion) {
     ringtoneRow.className = "auto-answer-row";
     const ringtoneCheckbox = document.createElement("input");
     ringtoneCheckbox.type = "checkbox";
-    ringtoneCheckbox.id = "ha-softphone-ringtone-cb";
+    ringtoneCheckbox.id = "sip-account-ringtone-cb";
     const ringtoneLabel = document.createElement("label");
-    ringtoneLabel.htmlFor = "ha-softphone-ringtone-cb";
+    ringtoneLabel.htmlFor = "sip-account-ringtone-cb";
     ringtoneLabel.textContent = translate("Ringtone");
     ringtoneRow.appendChild(ringtoneCheckbox);
     ringtoneRow.appendChild(ringtoneLabel);
@@ -969,10 +1134,10 @@ export function buildMainCardSkeleton(cardVersion) {
     microphoneAntiAliasRow.hidden = true;
     const microphoneAntiAliasCheckbox = document.createElement("input");
     microphoneAntiAliasCheckbox.type = "checkbox";
-    microphoneAntiAliasCheckbox.id = "ha-softphone-microphone-anti-alias-cb";
+    microphoneAntiAliasCheckbox.id = "sip-account-microphone-anti-alias-cb";
     const microphoneAntiAliasLabel = document.createElement("label");
     microphoneAntiAliasLabel.htmlFor =
-      "ha-softphone-microphone-anti-alias-cb";
+      "sip-account-microphone-anti-alias-cb";
     microphoneAntiAliasLabel.textContent = translate("Microphone anti-alias filter");
     microphoneAntiAliasRow.appendChild(microphoneAntiAliasCheckbox);
     microphoneAntiAliasRow.appendChild(microphoneAntiAliasLabel);
@@ -983,9 +1148,9 @@ export function buildMainCardSkeleton(cardVersion) {
     videoCameraRow.hidden = true;
     const videoCameraCheckbox = document.createElement("input");
     videoCameraCheckbox.type = "checkbox";
-    videoCameraCheckbox.id = "ha-softphone-video-camera-cb";
+    videoCameraCheckbox.id = "sip-account-video-camera-cb";
     const videoCameraLabel = document.createElement("label");
-    videoCameraLabel.htmlFor = "ha-softphone-video-camera-cb";
+    videoCameraLabel.htmlFor = "sip-account-video-camera-cb";
     videoCameraLabel.textContent = translate("Send Camera");
     videoCameraRow.appendChild(videoCameraCheckbox);
     videoCameraRow.appendChild(videoCameraLabel);
@@ -994,73 +1159,60 @@ export function buildMainCardSkeleton(cardVersion) {
     const idleMediaDevices = buildMediaDeviceControls("voip-settings-media", translate);
     settingsPanel.appendChild(idleMediaDevices.root);
 
-    const softphoneGroupsPanel = document.createElement("div");
-    softphoneGroupsPanel.className = "softphone-groups-panel";
-    softphoneGroupsPanel.hidden = true;
+    const accountGroupsPanel = document.createElement("div");
+    accountGroupsPanel.className = "account-groups-panel";
+    accountGroupsPanel.hidden = true;
 
     const extensionRow = document.createElement("div");
-    extensionRow.className = "softphone-group-row";
+    extensionRow.className = "account-group-row";
     const extensionLabel = document.createElement("label");
-    extensionLabel.htmlFor = "ha-softphone-extension";
+    extensionLabel.htmlFor = "sip-account-extension";
     extensionLabel.textContent = translate("Extension");
     const extensionInput = document.createElement("input");
     extensionInput.type = "text";
-    extensionInput.id = "ha-softphone-extension";
+    extensionInput.id = "sip-account-extension";
     extensionInput.inputMode = "numeric";
     extensionInput.autocomplete = "off";
     extensionRow.appendChild(extensionLabel);
     extensionRow.appendChild(extensionInput);
-    softphoneGroupsPanel.appendChild(extensionRow);
+    accountGroupsPanel.appendChild(extensionRow);
 
-    const ringGroupRow = document.createElement("div");
-    ringGroupRow.className = "softphone-group-row";
-    const ringGroupLabel = document.createElement("label");
-    ringGroupLabel.htmlFor = "ha-softphone-ring-group";
-    ringGroupLabel.textContent = translate("Ring Group");
-    const ringGroupInput = document.createElement("input");
-    ringGroupInput.type = "text";
-    ringGroupInput.id = "ha-softphone-ring-group";
-    ringGroupInput.setAttribute("list", "ha-softphone-ring-group-options");
-    ringGroupInput.autocomplete = "off";
-    const ringGroupOptions = document.createElement("datalist");
-    ringGroupOptions.id = "ha-softphone-ring-group-options";
-    ringGroupRow.appendChild(ringGroupLabel);
-    ringGroupRow.appendChild(ringGroupInput);
-    ringGroupRow.appendChild(ringGroupOptions);
-    softphoneGroupsPanel.appendChild(ringGroupRow);
+    const membershipControls = {
+      ring_group: buildMembershipControls("sip-account-ring-group", "Ring Group", translate),
+      conference_group: buildMembershipControls("sip-account-conference-group", "Conference Group", translate),
+      queues: buildMembershipControls("phone-queues", "Queues", translate),
+      paging_groups: buildMembershipControls("phone-paging-groups", "Paging groups", translate),
+    };
+    accountGroupsPanel.append(membershipControls.ring_group.row, membershipControls.queues.row);
+    const queueStates = document.createElement("div");
+    accountGroupsPanel.appendChild(queueStates);
 
-    const conferenceGroupRow = document.createElement("div");
-    conferenceGroupRow.className = "softphone-group-row";
-    const conferenceGroupLabel = document.createElement("label");
-    conferenceGroupLabel.htmlFor = "ha-softphone-conference-group";
-    conferenceGroupLabel.textContent = translate("Conference Group");
-    const conferenceGroupInput = document.createElement("input");
-    conferenceGroupInput.type = "text";
-    conferenceGroupInput.id = "ha-softphone-conference-group";
-    conferenceGroupInput.setAttribute("list", "ha-softphone-conference-group-options");
-    conferenceGroupInput.autocomplete = "off";
-    const conferenceGroupOptions = document.createElement("datalist");
-    conferenceGroupOptions.id = "ha-softphone-conference-group-options";
-    conferenceGroupRow.appendChild(conferenceGroupLabel);
-    conferenceGroupRow.appendChild(conferenceGroupInput);
-    conferenceGroupRow.appendChild(conferenceGroupOptions);
-    softphoneGroupsPanel.appendChild(conferenceGroupRow);
+    const pagingGroupRow = membershipControls.paging_groups.row;
+    pagingGroupRow.classList.add("paging-group-row");
+    pagingGroupRow.hidden = true;
+    const pagingGroupHint = document.createElement("div");
+    pagingGroupHint.className = "paging-group-hint";
+    pagingGroupHint.textContent = translate("Choose the existing groups whose announcements this phone should receive.");
+    pagingGroupRow.appendChild(pagingGroupHint);
+    accountGroupsPanel.appendChild(pagingGroupRow);
+
+    accountGroupsPanel.appendChild(membershipControls.conference_group.row);
 
     const conferenceRingRow = document.createElement("div");
     conferenceRingRow.className = "auto-answer-row";
     const conferenceRingCheckbox = document.createElement("input");
     conferenceRingCheckbox.type = "checkbox";
-    conferenceRingCheckbox.id = "ha-softphone-conference-ring";
+    conferenceRingCheckbox.id = "sip-account-conference-ring";
     const conferenceRingLabel = document.createElement("label");
-    conferenceRingLabel.htmlFor = "ha-softphone-conference-ring";
+    conferenceRingLabel.htmlFor = "sip-account-conference-ring";
     conferenceRingLabel.textContent = translate("Ring On Conference");
     conferenceRingRow.appendChild(conferenceRingCheckbox);
     conferenceRingRow.appendChild(conferenceRingLabel);
-    softphoneGroupsPanel.appendChild(conferenceRingRow);
-    settingsPanel.appendChild(softphoneGroupsPanel);
+    accountGroupsPanel.appendChild(conferenceRingRow);
+    settingsPanel.appendChild(accountGroupsPanel);
     const routingPanel = document.createElement("details");
     routingPanel.hidden = true;
-    routingPanel.className = "softphone-groups-panel";
+    routingPanel.className = "account-groups-panel";
     const routingSummary = document.createElement("summary");
     routingSummary.textContent = translate("Call routing");
     routingPanel.appendChild(routingSummary);
@@ -1071,7 +1223,7 @@ export function buildMainCardSkeleton(cardVersion) {
       ["unavailable_to", "When unavailable"],
     ]) {
       const row = document.createElement("label");
-      row.className = "softphone-group-row";
+      row.className = "account-group-row";
       const title = document.createElement("span");
       title.textContent = translate(label);
       const input = document.createElement("input");
@@ -1088,7 +1240,7 @@ export function buildMainCardSkeleton(cardVersion) {
       routingControls[field] = { input, options };
     }
     const trunkRow = document.createElement("label");
-    trunkRow.className = "softphone-group-row";
+    trunkRow.className = "account-group-row";
     const trunkLabel = document.createElement("span");
     trunkLabel.textContent = translate("Outgoing SIP trunk");
     const trunkSelect = document.createElement("select");
@@ -1097,18 +1249,18 @@ export function buildMainCardSkeleton(cardVersion) {
     routingPanel.appendChild(trunkRow);
     const ringingControls = {};
     for (const [field, label, type] of [
-      ["enabled", "Enable ringing timeout", "checkbox"],
-      ["seconds", "Seconds before no-answer action", "number"],
+      ["enabled", "Override PBX ringing limit", "checkbox"],
+      ["seconds", "Ringing seconds (0 = unlimited)", "number"],
       ["action", "When nobody answers", "select"],
       ["destination", "No-answer destination", "text"],
     ]) {
       const row = document.createElement("label");
-      row.className = type === "checkbox" ? "auto-answer-row" : "softphone-group-row";
+      row.className = type === "checkbox" ? "auto-answer-row" : "account-group-row";
       const title = document.createElement("span");
       title.textContent = translate(label);
       const input = document.createElement(type === "select" ? "select" : "input");
       if (type === "select") {
-        for (const [value, text] of [["", "Choose an action"], ["hangup", "Hang up"], ["forward", "Forward"], ["voicemail", "Voicemail"]]) {
+        for (const [value, text] of [["none", "Use default no-answer action"], ["hangup", "Hang up"], ["forward", "Forward"], ["voicemail", "Voicemail"]]) {
           const option = document.createElement("option");
           option.value = value;
           option.textContent = translate(text);
@@ -1117,7 +1269,7 @@ export function buildMainCardSkeleton(cardVersion) {
       } else {
         input.type = type;
       }
-      if (type === "number") { input.min = "1"; input.max = "3600"; }
+      if (type === "number") { input.min = "0"; input.max = "3600"; }
       row.appendChild(title);
       row.appendChild(input);
       if (field === "destination") {
@@ -1146,7 +1298,7 @@ export function buildMainCardSkeleton(cardVersion) {
     const version = document.createElement("div");
     version.className = "version";
     version.textContent = "v" + cardVersion;
-    card.appendChild(version);
+    settingsPanel.appendChild(version);
 
     root.appendChild(card);
 
@@ -1157,14 +1309,17 @@ export function buildMainCardSkeleton(cardVersion) {
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
       answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
       statusIndicator, statusText, statusReason,
-      runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, voicemailBtn, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
+      audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon,
+      transferLabel: transferBtn.querySelector(".settings-label"),
+      runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
       routingPanel, routingControls, ringingControls, trunkRow, trunkSelect,
       autoAnswerRow, autoAnswerCheckbox, dndRow, dndCheckbox, ringtoneRow, ringtoneCheckbox,
       mailboxRow, mailboxCheckbox,
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
-      softphoneGroupsPanel, extensionRow, extensionInput, ringGroupInput, ringGroupOptions, conferenceGroupInput, conferenceGroupOptions, conferenceRingRow, conferenceRingCheckbox,
+      accountGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates,
+      conferenceRingRow, conferenceRingCheckbox,
       stats, err,
     };
 
@@ -1190,7 +1345,6 @@ export function buildUnconfiguredCardSkeleton(cardVersion) {
       .header { font-size: 1.2em; font-weight: 500; margin-bottom: 16px; color: var(--primary-text-color); text-align: center; }
       .header[hidden] { display: none; }
       .unconfigured { text-align: center; color: var(--secondary-text-color); padding: 20px; font-style: italic; }
-      .version { font-size: 0.65em; color: #999; text-align: right; margin-top: 8px; }
     `;
     root.appendChild(style);
 
@@ -1208,11 +1362,6 @@ export function buildUnconfiguredCardSkeleton(cardVersion) {
     unconfigured.className = "unconfigured";
     unconfigured.textContent = translate("Please configure the card to select an VoIP device.");
     card.appendChild(unconfigured);
-
-    const version = document.createElement("div");
-    version.className = "version";
-    version.textContent = "v" + cardVersion;
-    card.appendChild(version);
 
     root.appendChild(card);
 

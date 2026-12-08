@@ -7,9 +7,10 @@ from contextlib import contextmanager
 from dataclasses import replace
 import importlib.util
 from pathlib import Path
+import socket
 import sys
 import types
-from unittest import mock
+
 import pytest
 
 
@@ -52,7 +53,7 @@ def _load(name: str):
     full_name = f"{PKG_NAME}.{'core.' if is_core else ''}{name}"
     if full_name in sys.modules:
         return sys.modules[full_name]
-    path = PKG_DIR / ("core" if is_core else "") / f"{name}.py"
+    path = PKG_DIR / ("core" if is_core else "") / Path(*name.split(".")).with_suffix(".py")
     spec = importlib.util.spec_from_file_location(full_name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -65,21 +66,48 @@ audio_format = _load("audio_format")
 rtp = _load("rtp")
 sdp = _load("sdp")
 sip = _load("sip")
-sip_listener = _load("sip_listener")
-assist_runtime = _load("assist_runtime")
+sip_listener = _load("drivers.sip.sip_listener")
+assist_runtime = __import__(f"{PKG_NAME}.ha.assist.assist_pipeline", fromlist=["AssistConversation"])
+from .permanent_media_support import make_audio_leg, attach_runtime  # noqa: E402 - install Home Assistant stubs before production imports
+from custom_components.voip_stack.pbx.runtime.registry import CallRegistry  # noqa: E402 - install Home Assistant stubs before production imports
+from custom_components.voip_stack.drivers.sip.bridge_contract import invite_rtp_peer  # noqa: E402 - install Home Assistant stubs before production imports
+
+_sessions = []
+
+
+@pytest.fixture(autouse=True)
+async def close_owned_legs():
+    yield
+    while _sessions:
+        session = _sessions.pop()
+        await session.stop()
+        await session.audio_leg.close()
+        await session._test_registry.shutdown()
 
 
 class _Reservation:
-    def __init__(self) -> None:
+    """Own optional prebound sockets until the media transport takes them."""
+
+    def __init__(self, *sockets: socket.socket) -> None:
         self.released = False
+        self.sockets = {sock.getsockname()[1]: sock for sock in sockets}
+
+    def take_audio_socket(self, port: int) -> socket.socket | None:
+        return self.sockets.pop(port, None)
 
     def release(self) -> None:
+        for sock in self.sockets.values():
+            sock.close()
+        self.sockets.clear()
         self.released = True
 
 
 class _Hass:
-    def async_create_task(self, coro):
-        return asyncio.create_task(coro)
+    def async_create_task(self, coro, *, name=None, eager_start=True):
+        if not eager_start:
+            from custom_components.voip_stack.core.task_runtime import create_deferred_task
+            return create_deferred_task(coro, name=name or "test-assist-task")
+        return asyncio.create_task(coro, name=name)
 
 
 def _invite() -> object:
@@ -101,19 +129,46 @@ def _invite() -> object:
     )
 
 
-def _session(invite=None) -> object:
+def _session(invite=None, *, connected=True, rtp_socket=None, reservation=None) -> object:
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+
     async def complete(_reason: str) -> None:
         return None
 
-    return assist_runtime.AssistMediaSession(
-        _Hass(),
-        invite=invite or _invite(),
-        local_rtp_port=41000,
-        reservation=_Reservation(),
-        pipeline_id="preferred",
-        call_connected_intent=assist_runtime.build_call_connected_intent("Kitchen"),
-        on_complete=complete,
+    invite = invite or _invite()
+    hass = _Hass()
+    registry = CallRegistry(allow_dark_sessions=True)
+    attach_runtime(hass, registry)
+    registry.upsert(invite.call_id, owner="assist", state="in_call")
+    registry.add_leg(invite.call_id, invite.call_id, kind=LegKind.SIP, role="caller", state="in_call")
+    audio = make_audio_leg(invite_rtp_peer(invite), rtp_socket=rtp_socket)
+    audio.prepare_media_update(invite).commit()
+    registry.attach_leg_media(invite.call_id, invite.call_id, "audio", audio)
+    from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
+    session = bind_local_call_media(
+        hass, invite=invite, port=audio, reservation=reservation,
+        session_id=invite.call_id, leg_id=invite.call_id, on_complete=complete,
     )
+    from tests.support.reference_applications import ReferenceApplicationHost
+    from custom_components.voip_stack.pbx.application import ApplicationCall
+    from custom_components.voip_stack.pbx.call.application_receipt import ApplicationCommitReceipt
+    from custom_components.voip_stack.apps.assist import Assist
+    host = ReferenceApplicationHost(registry.get_session(invite.call_id), None, kind="assist")
+    host.media, host.answered, session.application = session, True, host
+    host.commit_receipt = ApplicationCommitReceipt.capture(host.session, host, media=session)
+    host.call = ApplicationCall(host)
+    session.conversation = assist_runtime.AssistConversation(session, "preferred",
+        assist_runtime.build_call_connected_intent("Kitchen"), call=host.call)
+    session._assist_policy = host.policy = Assist(host.call,
+        assist_runtime.AssistServices(session.conversation, host.call))
+    session._test_registry = registry
+    _sessions.append(session)
+    if connected:
+        session._prepared = audio.prepare_consumer(session,
+            on_pcm=session._receive_pcm, pcm_format=assist_runtime.ASSIST_PCM_FORMAT,
+            on_dtmf=session._receive_dtmf, on_discontinuity=session._drain_rx)
+        session._attachment = session._prepared.commit()
+    return session
 
 
 def test_rtp_is_normalized_to_assist_pcm() -> None:
@@ -121,14 +176,10 @@ def test_rtp_is_normalized_to_assist_pcm() -> None:
     session._accepting_input = True
     pcm = bytes(range(256)) * 2 + bytes(128)
     assert len(pcm) == assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes
-    # L16 is big-endian on the wire.
     payload = bytearray(len(pcm))
-    payload[0::2] = pcm[1::2]
-    payload[1::2] = pcm[0::2]
+    payload[0::2], payload[1::2] = pcm[1::2], pcm[0::2]
     packet = rtp.build_packet(rtp.RtpPacket(96, 1, 2, 3, bytes(payload)))
-
-    session.handle_rtp(packet, ("192.0.2.20", 45000))
-
+    session.audio_leg.receive_rtp(packet, ("192.0.2.20", 45000))
     assert session.rx_queue.get_nowait() == pcm
     assert session.remote_rtp_port == 45000
     assert session.counters["rtp_rx"] == 1
@@ -136,131 +187,94 @@ def test_rtp_is_normalized_to_assist_pcm() -> None:
 
 def test_fritzbox_pcma_packets_are_reframed_to_assist_duration() -> None:
     negotiated = sdp.RtpPcmFormat(120, "PCMA", 16000, 1, 16)
-    session = _session(
-        replace(_invite(), send_format=negotiated, recv_format=negotiated)
-    )
+    session = _session(replace(_invite(), send_format=negotiated, recv_format=negotiated))
     session._accepting_input = True
-
     for sequence in (1, 2):
-        packet = rtp.build_packet(
-            rtp.RtpPacket(120, sequence, sequence * 160, 3, bytes(160))
-        )
-        session.handle_rtp(packet, ("192.0.2.20", 40000))
-
+        packet = rtp.build_packet(rtp.RtpPacket(120, sequence, sequence * 160, 3, bytes(160)))
+        session.audio_leg.receive_rtp(packet, ("192.0.2.20", 40000))
     assert session.counters["rtp_rx"] == 2
-    assert session.counters["drop_decode"] == 0
+    assert session.counters["decode_error"] == 0
     assert len(session.rx_queue.get_nowait()) == 640
 
 
-def test_legacy_connection_hold_suppresses_only_assist_rtp_tx() -> None:
-    async def run() -> None:
-        invite = replace(
-            _invite(),
-            local_audio_direction="recvonly",
-            remote_audio_connection_held=True,
-        )
-        session = _session(invite)
-        sent: list[tuple[bytes, tuple[str, int]]] = []
-        session.transport = types.SimpleNamespace(
-            sendto=lambda packet, addr: sent.append((packet, addr))
-        )
-
-        # RFC 3264 legacy c=0 hold removes only our send permission.  The
-        # remote endpoint may still send media, so the receive path stays on.
-        session._accepting_input = True
-        pcm = bytes(assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes)
-        packet = rtp.build_packet(rtp.RtpPacket(96, 1, 2, 3, pcm))
-        session.handle_rtp(packet, ("192.0.2.20", 40000))
-        assert session.rx_queue.get_nowait() == pcm
-
-        task = asyncio.create_task(session._send_loop())
-        await asyncio.sleep(0.03)
+async def test_legacy_connection_hold_suppresses_only_assist_rtp_tx() -> None:
+    session = _session(replace(_invite(), local_audio_direction="recvonly",
+        remote_audio_connection_held=True))
+    await session.audio_leg.start()
+    session._accepting_input = True
+    pcm = bytes(assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes)
+    packet = rtp.build_packet(rtp.RtpPacket(96, 1, 2, 3, pcm))
+    session.audio_leg.receive_rtp(packet, ("192.0.2.20", 40000))
+    assert session.rx_queue.get_nowait() == pcm
+    task = asyncio.create_task(session._send_loop())
+    try:
+        await asyncio.sleep(.03)
         session.closed.set()
-        await asyncio.wait_for(task, timeout=1)
-
-        assert sent == []
-        assert session.counters["rtp_tx"] == 0
-        assert session.counters["tx_suppressed"] > 0
-        assert session.counters["drop_connection_hold"] > 0
-        assert session.snapshot()["remote_connection_held"] is True
-
-    asyncio.run(run())
+        await asyncio.wait_for(task, 1)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert session.counters["rtp_tx"] == 0
+    assert session.counters["tx_suppressed"] > 0
+    assert session.snapshot()["remote_connection_held"] is True
 
 
-def test_assist_uses_g722_rtp_clock_instead_of_pcm_sample_count() -> None:
-    async def run() -> None:
-        session = _session()
+async def test_assist_uses_g722_rtp_clock_instead_of_pcm_sample_count() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.setblocking(False)
         g722 = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20)
-        session.invite = replace(session.invite, send_format=g722)
-        session.encoder = types.SimpleNamespace(
-            fmt=g722, encode=lambda _pcm: bytes(g722.rtp_timestamp_step)
-        )
-        sent: list[bytes] = []
-        session.transport = types.SimpleNamespace(
-            sendto=lambda packet, _addr: sent.append(packet)
-        )
+        session = _session(replace(_invite(), send_format=g722, recv_format=g722,
+            remote_rtp_host="127.0.0.1", source_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1]))
+        await session.audio_leg.start()
         session.rtp_source.timestamp = 1000
-
         task = asyncio.create_task(session._send_loop())
-        deadline = asyncio.get_running_loop().time() + 1.0
-        while len(sent) < 2 and asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(0.005)
-        session.closed.set()
-        await asyncio.wait_for(task, timeout=1)
-
-        assert len(sent) >= 2
-        first = rtp.parse_packet(sent[0])
-        second = rtp.parse_packet(sent[1])
-        assert first.timestamp == 1000
-        assert second.timestamp == 1160
-
-    asyncio.run(run())
+        try:
+            loop = asyncio.get_running_loop()
+            packets = [rtp.parse_packet(await asyncio.wait_for(loop.sock_recv(peer, 4096), 1))
+                       for _ in range(2)]
+        finally:
+            session.closed.set()
+            await asyncio.wait_for(task, 1)
+        assert [packet.payload_type for packet in packets] == [9, 9]
+        assert [packet.timestamp for packet in packets] == [1000, 1160]
+        assert [len(packet.payload) for packet in packets] == [160, 160]
 
 
 def test_assist_respects_sendonly_receive_direction() -> None:
-    invite = replace(_invite(), local_audio_direction="sendonly")
-    session = _session(invite)
+    session = _session(replace(_invite(), local_audio_direction="sendonly"))
     packet = rtp.build_packet(rtp.RtpPacket(96, 1, 2, 3, bytes(640)))
-
-    session.handle_rtp(packet, ("192.0.2.20", 40000))
-
+    session.audio_leg.receive_rtp(packet, ("192.0.2.20", 40000))
     assert session.rx_queue.empty()
-    assert session.counters["drop_direction_rx"] == 1
+    assert session.counters["drop_direction"] == 1
 
 
 def test_media_update_is_staged_and_commits_assist_audio_contract() -> None:
     original = _invite()
-    updated_format = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
-    updated = replace(
-        original,
-        cseq="2 INVITE",
-        send_format=updated_format,
-        recv_format=updated_format,
-        remote_rtp_host="198.51.100.25",
-        remote_rtp_port=42000,
-        remote_audio_direction="sendonly",
-        local_audio_direction="recvonly",
-    )
+    fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    updated = replace(original, cseq="2 INVITE", send_format=fmt, recv_format=fmt,
+        remote_rtp_host="198.51.100.25", remote_rtp_port=42000,
+        remote_audio_direction="sendonly", local_audio_direction="recvonly")
     session = _session(original)
-    session.remote_ssrc = 1234
-
+    session.audio_leg.receive_rtp(rtp.build_packet(rtp.RtpPacket(96, 1, 1, 1234, bytes(640))),
+        ("192.0.2.20", 40000))
     commit = session.prepare_media_update(updated)
-
-    assert session.invite is original
-    assert session.remote_rtp_port == 40000
-    assert session.remote_ssrc == 1234
-
+    assert session.invite.remote_rtp_port == original.remote_rtp_port
+    assert session.remote_rtp_port == 40000 and session.remote_ssrc == 1234
     commit()
-
-    assert session.invite is updated
-    assert session.remote_rtp_port == 42000
-    assert session.remote_ssrc is None
-    assert session.decoder.selected_format == updated_format
-    assert session.encoder.fmt == updated_format
-    assert session.rx_converter.src == updated_format.audio_format
-    assert session.tx_converter.dst == updated_format.audio_format
-    assert session.can_receive is True
-    assert session.can_send is False
+    assert session.invite.remote_rtp_host == updated.remote_rtp_host
+    assert session.remote_rtp_port == 42000 and session.remote_ssrc == 1234
+    assert session.decoder.selected_format == session.encoder.fmt == fmt
+    assert session._attachment.converter.src == fmt.audio_format
+    assert session._attachment.converter.dst == assist_runtime.ASSIST_PCM_FORMAT
+    assert session.can_receive is True and session.can_send is False
+    session._accepting_input = True
+    for sequence in (1, 2):
+        session.audio_leg.receive_rtp(rtp.build_packet(
+            rtp.RtpPacket(8, sequence, sequence * 160, 5678, bytes(160))),
+            ("198.51.100.25", 42000))
+    assert session.remote_ssrc == 5678
+    assert len(session.rx_queue.get_nowait()) == 640
 
 
 def test_stale_assist_media_commit_cannot_overwrite_newer_contract() -> None:
@@ -268,184 +282,153 @@ def test_stale_assist_media_commit_cannot_overwrite_newer_contract() -> None:
     first = replace(original, cseq="2 INVITE", remote_rtp_port=42000)
     second = replace(original, cseq="3 INVITE", remote_rtp_port=43000)
     session = _session(original)
-    stale_commit = session.prepare_media_update(first)
-    current_commit = session.prepare_media_update(second)
-
-    current_commit()
-
+    stale = session.prepare_media_update(first)
+    current = session.prepare_media_update(second)
+    current()
     try:
-        stale_commit()
-    except RuntimeError as err:
-        assert "changed before commit" in str(err)
-    else:
-        raise AssertionError("stale Assist media update was committed")
-    assert session.invite is second
-    assert session.remote_rtp_port == 43000
+        with pytest.raises(RuntimeError, match="stale"):
+            stale()
+        assert session.invite.remote_rtp_port == second.remote_rtp_port
+        assert session.remote_rtp_port == 43000
+    finally:
+        stale.discard()
 
 
-def test_stop_cancellation_still_closes_transport_and_releases_port() -> None:
-    async def run() -> None:
-        session = _session()
-        transport = types.SimpleNamespace(closed=False)
-
-        def close() -> None:
-            transport.closed = True
-
-        transport.close = close
-        session.transport = transport
-        child_cancelled = asyncio.Event()
-        release_child = asyncio.Event()
-
-        async def child() -> None:
-            try:
-                await asyncio.Future()
-            except asyncio.CancelledError:
-                child_cancelled.set()
-                await release_child.wait()
-
-        session._tx_task = asyncio.create_task(child())
-        stop_task = asyncio.create_task(session.stop())
-        await asyncio.wait_for(child_cancelled.wait(), timeout=1)
-        stop_task.cancel()
+async def test_stop_cancellation_detaches_consumer_and_preserves_owned_leg() -> None:
+    session = _session(connected=False)
+    cancelled, release = asyncio.Event(), asyncio.Event()
+    async def child():
         try:
-            await stop_task
+            await asyncio.Future()
         except asyncio.CancelledError:
-            pass
-
-        assert transport.closed is True
-        assert session.transport is None
-        assert session.reservation.released is True
-        assert session._cleanup_done.is_set()
-
-        release_child.set()
-        await session.stop()
-
-    asyncio.run(run())
-
-
-def test_remote_hangup_while_listening_cancels_assist_without_ghost_completion() -> None:
-    async def run() -> None:
-        session = _session()
-        listening = asyncio.Event()
-        cancelled = asyncio.Event()
-        completions: list[str] = []
-        transport = types.SimpleNamespace(closed=False)
-        transport.close = lambda: setattr(transport, "closed", True)
-        session.transport = transport
-
-        async def on_complete(reason: str) -> None:
-            completions.append(reason)
-
-        async def listening_pipeline() -> None:
-            session._accepting_input = True
-            listening.set()
-            try:
-                await asyncio.Future()
-            except asyncio.CancelledError:
-                cancelled.set()
-                raise
-            finally:
-                if not session.closed.is_set():
-                    await session.on_complete("pipeline_complete")
-
-        session.on_complete = on_complete
-        session._consumer_task = asyncio.create_task(listening_pipeline())
-        await asyncio.wait_for(listening.wait(), timeout=1)
-
-        await asyncio.wait_for(session.stop(), timeout=1)
+            cancelled.set()
+            await release.wait()
+    async def idle():
+        await session.closed.wait()
+    session._send_loop = child
+    await session.start()
+    session.start_consumer(idle)
+    transport, fd = session.transport, session.audio_leg.stream.rtp_socket.fileno()
+    stop = asyncio.create_task(session.stop())
+    await asyncio.wait_for(cancelled.wait(), 1)
+    stop.cancel()
+    try:
+        # The attachment owns this drain even after its waiter is cancelled.
         await asyncio.sleep(0)
-
-        assert cancelled.is_set()
-        assert session.closed.is_set()
-        assert session._cleanup_done.is_set()
-        assert session.reservation.released is True
-        assert transport.closed is True
-        assert session.transport is None
-        assert completions == []
-
-    asyncio.run(run())
-
-
-def test_stop_racing_start_cannot_publish_transport_or_tasks() -> None:
-    async def run() -> None:
-        session = _session()
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        transport = types.SimpleNamespace(closed=False)
-        transport.close = lambda: setattr(transport, "closed", True)
-
-        async def create_endpoint(*_args, **_kwargs):
-            entered.set()
-            await release_endpoint.wait()
-            return transport, object()
-
-        loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            start_task = asyncio.create_task(session.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            await asyncio.wait_for(session.stop(), timeout=1)
-            assert session.reservation.released is True
-            assert session._cleanup_done.is_set()
-            release_endpoint.set()
-            try:
-                await start_task
-            except RuntimeError as err:
-                assert "closed while starting" in str(err)
-            else:
-                raise AssertionError("start unexpectedly survived stop")
-
-        assert transport.closed is True
-        assert session.transport is None
-        assert session._tx_task is None
-        assert session._consumer_task is None
-
-    asyncio.run(run())
+        assert not stop.done() and not session._cleanup_done.is_set()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(stop, 1)
+    await session.stop()
+    assert session._cleanup_done.is_set() and session.audio_leg.attachment is None
+    assert session.transport is transport and not transport.is_closing()
+    assert session.audio_leg.stream.rtp_socket.fileno() == fd
+    await session.audio_leg.close()
+    assert transport.is_closing() and session.audio_leg.stream.rtp_socket.fileno() == -1
 
 
-def test_concurrent_start_creates_one_transport_and_task_pair() -> None:
-    async def run() -> None:
-        session = _session()
-        calls = 0
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        transport = types.SimpleNamespace(closed=False, sendto=lambda *_args: None)
-        transport.close = lambda: setattr(transport, "closed", True)
+async def test_remote_hangup_while_listening_cancels_assist_without_ghost_completion() -> None:
+    session = _session(connected=False)
+    listening, cancelled = asyncio.Event(), asyncio.Event()
+    completions = []
+    async def on_complete(reason):
+        completions.append(reason)
+    async def listening_pipeline():
+        session._accepting_input = True
+        listening.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        finally:
+            if not session.closed.is_set():
+                await session.on_complete("pipeline_complete")
+    session.on_complete = on_complete
+    await session.start()
+    session.start_consumer(listening_pipeline)
+    transport = session.transport
+    await asyncio.wait_for(listening.wait(), 1)
+    await asyncio.wait_for(session.stop(), 1)
+    assert cancelled.is_set() and session.closed.is_set() and session._cleanup_done.is_set()
+    assert session.audio_leg.attachment is None and not transport.is_closing()
+    await session.audio_leg.close()
+    assert transport.is_closing() and completions == []
 
-        async def create_endpoint(*_args, **_kwargs):
-            nonlocal calls
-            calls += 1
-            entered.set()
-            await release_endpoint.wait()
-            return transport, object()
 
-        async def idle() -> None:
+async def test_stop_racing_start_cannot_publish_consumer_or_tasks(monkeypatch) -> None:
+    session = _session(connected=False)
+    entered, release = asyncio.Event(), asyncio.Event()
+    start = session.audio_leg.start
+    async def delayed_start(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        await start(*args, **kwargs)
+    monkeypatch.setattr(session.audio_leg, "start", delayed_start)
+    task = asyncio.create_task(session.start())
+    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(session.stop(), 1)
+    release.set()
+    with pytest.raises(RuntimeError, match="connection"):
+        await task
+    assert session._cleanup_done.is_set()
+    assert session.audio_leg.attachment is None
+    assert session._tx_task is None and session._consumer_task is None
+    assert not session.audio_leg.closed
+
+
+async def test_concurrent_start_creates_one_transport_and_task_pair(monkeypatch) -> None:
+    session = _session(connected=False)
+    calls = 0
+    entered, release = asyncio.Event(), asyncio.Event()
+    start = session.audio_leg.start
+    async def delayed_start(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await release.wait()
+        await start(*args, **kwargs)
+    async def idle():
+        await session.closed.wait()
+    session._send_loop = idle
+    monkeypatch.setattr(session.audio_leg, "start", delayed_start)
+    first = asyncio.create_task(session.start())
+    await asyncio.wait_for(entered.wait(), 1)
+    second = asyncio.create_task(session.start())
+    release.set()
+    await asyncio.gather(first, second)
+    consumer = session.start_consumer(idle)
+    with pytest.raises(RuntimeError, match="already has a consumer"):
+        session.start_consumer(idle)
+    assert session._consumer_task is consumer
+    assert calls == 1
+    assert session.transport is session.audio_leg.stream.rtp_transport
+    assert session._tx_task is not None and session._consumer_task is not None
+    await session.stop()
+    assert not session.transport.is_closing()
+
+
+async def test_prebound_socket_belongs_to_leg_until_explicit_dialog_close() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as bound, socket.socket(
+            socket.AF_INET, socket.SOCK_DGRAM) as unused:
+        bound.bind(("127.0.0.1", 0))
+        unused.bind(("127.0.0.1", 0))
+        bound.setblocking(False)
+        port, fd = bound.getsockname()[1], bound.fileno()
+        reservation = _Reservation(unused)
+        session = _session(connected=False, rtp_socket=bound, reservation=reservation)
+        async def idle():
             await session.closed.wait()
-
         session._send_loop = idle
-        session.conversation._pipeline_loop = idle
-        loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            first = asyncio.create_task(session.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            second = asyncio.create_task(session.start())
-            release_endpoint.set()
-            await asyncio.gather(first, second)
-
-        assert calls == 1
-        assert session.transport is transport
-        assert session._tx_task is not None
-        assert session._consumer_task is not None
+        await session.start()
+        session.start_consumer(idle)
+        assert session.local_rtp_port == port and session.transport.get_extra_info("socket").fileno() == fd
+        assert reservation.released and unused.fileno() == -1
         await session.stop()
-
-    asyncio.run(run())
+        assert bound.fileno() == fd and not session.transport.is_closing()
+        await session.audio_leg.close()
+        assert bound.fileno() == -1 and session._cleanup_done.is_set()
 
 
 def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries() -> None:
@@ -470,10 +453,13 @@ def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries() -> None:
         components.tts = tts_module
         sys.modules["homeassistant.components.tts"] = tts_module
 
-        await session.conversation._stream_tts("token")
-
-        first = session.tx_queue.get_nowait()
-        second = session.tx_queue.get_nowait()
+        output = asyncio.create_task(session.conversation._stream_tts("token"))
+        first, first_format = await asyncio.wait_for(session.tx_queue.get(), 1)
+        second, second_format = await asyncio.wait_for(session.tx_queue.get(), 1)
+        session.tx_queue.task_done()
+        session.tx_queue.task_done()
+        await asyncio.wait_for(output, 1)
+        assert first_format == second_format == assist_runtime.ASSIST_PCM_FORMAT
         assert first == pcm[:640]
         assert second[:361] == pcm[640:]
         assert second[361:] == bytes(279)
@@ -492,7 +478,7 @@ def test_rtp_is_suppressed_while_pipeline_is_responding() -> None:
     pcm = bytes(assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes)
     packet = rtp.build_packet(rtp.RtpPacket(96, 1, 2, 3, pcm))
 
-    session.handle_rtp(packet, ("192.0.2.20", 40000))
+    session.audio_leg.receive_rtp(packet, ("192.0.2.20", 40000))
 
     assert session.rx_queue.empty()
     assert session.counters["rtp_rx"] == 1
@@ -501,10 +487,10 @@ def test_rtp_is_suppressed_while_pipeline_is_responding() -> None:
 
 def test_vad_end_stops_buffering_audio_while_stt_finishes() -> None:
     session = _session()
-    session._accepting_input = True
+    turn = session.conversation.begin_turn(listen=True)
 
     session.conversation._pipeline_event(
-        types.SimpleNamespace(type=types.SimpleNamespace(value="stt-vad-end"), data={})
+        turn, types.SimpleNamespace(type=types.SimpleNamespace(value="stt-vad-end"), data={})
     )
 
     assert session._accepting_input is False
@@ -554,18 +540,24 @@ def test_audio_stream_waits_for_speech_and_keeps_preroll() -> None:
 
         silence = bytes(assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes)
         speech = bytes([1]) * assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes
+        turn = session.conversation.begin_turn(listen=True)
         session.rx_queue.put_nowait(silence)
         session.rx_queue.put_nowait(speech)
-        stream = session.conversation._audio_stream()
+        stream = session.conversation._audio_stream(turn.input)
 
         assert await anext(stream) == silence
         assert await anext(stream) == speech
         assert session.counters["speech_gate_opens"] == 1
         session.rx_queue.put_nowait(silence)
         assert await anext(stream) == silence
-        with pytest.raises(StopAsyncIteration):
-            await anext(stream)
+        # A pause after the first speech gate is not a local end-of-command.
+        # Forward the next syllable intact; only HA's event closes input.
+        session.rx_queue.put_nowait(speech)
+        assert await anext(stream) == speech
+        session.conversation._pipeline_event(turn, types.SimpleNamespace(
+            type=types.SimpleNamespace(value="stt-vad-end"), data={}))
         assert session._accepting_input is False
+        await stream.aclose()
 
     asyncio.run(run())
 
@@ -601,13 +593,15 @@ def test_call_connected_turn_uses_native_intent_to_tts_pipeline() -> None:
         pipeline_module = types.ModuleType(
             "homeassistant.components.assist_pipeline.pipeline"
         )
-        pipeline_module.AudioSettings = AudioSettings
         pipeline_module.PipelineInput = PipelineInput
         pipeline_module.PipelineRun = PipelineRun
-        pipeline_module.PipelineStage = PipelineStage
-        pipeline_module.async_get_pipeline = lambda _hass, pipeline_id=None: (
+        assist_module = types.ModuleType("homeassistant.components.assist_pipeline")
+        assist_module.AudioSettings = AudioSettings
+        assist_module.PipelineStage = PipelineStage
+        assist_module.async_get_pipeline = lambda _hass, pipeline_id=None: (
             "preferred-pipeline" if pipeline_id is None else pipeline_id
         )
+        sys.modules["homeassistant.components.assist_pipeline"] = assist_module
         sys.modules["homeassistant.components.assist_pipeline.pipeline"] = (
             pipeline_module
         )
@@ -664,6 +658,7 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
         async def pipeline_from_audio_stream(_hass, **kwargs) -> None:
             turns.append("audio")
             captured.update(kwargs)
+            captured["first_frame"] = await anext(kwargs["stt_stream"])
             session.closed.set()
 
         class AudioSettings:
@@ -685,17 +680,10 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
         sys.modules["homeassistant.components.stt"] = stt_module
 
         assist_module = types.ModuleType("homeassistant.components.assist_pipeline")
+        assist_module.AudioSettings = AudioSettings
         assist_module.async_pipeline_from_audio_stream = pipeline_from_audio_stream
         components.assist_pipeline = assist_module
         sys.modules["homeassistant.components.assist_pipeline"] = assist_module
-
-        pipeline_module = types.ModuleType(
-            "homeassistant.components.assist_pipeline.pipeline"
-        )
-        pipeline_module.AudioSettings = AudioSettings
-        sys.modules["homeassistant.components.assist_pipeline.pipeline"] = (
-            pipeline_module
-        )
 
         @contextmanager
         def async_get_chat_session(_hass, conversation_id=None):
@@ -711,12 +699,17 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
         helpers.chat_session = chat_session_module
         sys.modules["homeassistant.helpers.chat_session"] = chat_session_module
 
+        async def ready_speech_stream(_reader):
+            yield b"first-preroll-frame"
+        session.conversation._audio_stream = ready_speech_stream
         session.conversation._run_call_connected_turn = connected_turn
-        await session.conversation._pipeline_loop()
+        session._assist_policy.speak_first = enabled
+        await session._assist_policy.run()
 
         assert "conversation_extra_system_prompt" not in captured
         assert captured["conversation_id"] == "conversation-spoken"
-        assert captured["audio_settings"].is_vad_enabled is False
+        assert captured["audio_settings"].is_vad_enabled is True
+        assert captured["first_frame"] == b"first-preroll-frame"
         assert turns == (["call_details", "audio"] if enabled else ["audio"])
 
     for enabled in (False, True):

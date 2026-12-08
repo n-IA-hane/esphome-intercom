@@ -5,6 +5,11 @@
  * same roster entry always produces the same dialing target in every UI path.
  */
 
+const MIGRATION_VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
+const { migrateSavedAccountCard, LEGACY_ACCOUNT_DEVICE_MODEL } = await import(
+  `./voip-stack-legacy-migration.js?v=${encodeURIComponent(MIGRATION_VERSION)}`);
+export { LEGACY_ACCOUNT_DEVICE_MODEL };
+
 export function formatListFromMetadata(value) {
   if (Array.isArray(value)) return value.filter(Boolean).map((item) => String(item));
   if (typeof value === "string") {
@@ -13,14 +18,39 @@ export function formatListFromMetadata(value) {
   return [];
 }
 
+export function publicDialTarget(entry) {
+  if (typeof entry === "string") return entry.trim();
+  const kind = String(entry?.metadata?.endpoint_kind || entry?.endpoint_kind || entry?.kind || "").trim().toLowerCase();
+  const phone = ["esphome", "sip_account", "browser", "sip_account"].includes(kind);
+  const id = String(entry?.id || "").trim();
+  const deviceId = String(entry?.device_id || entry?.metadata?.device_id || "").trim();
+  const username = id !== deviceId && /^[a-zA-Z0-9_.-]+$/.test(id) ? id : "";
+  const preferred = phone
+    ? [entry?.username || entry?.metadata?.username, entry?.sip_uri_user || entry?.metadata?.sip_uri_user,
+      username, entry?.extension, entry?.number, entry?.sip_uri, entry?.name]
+    : [entry?.extension, entry?.number, entry?.sip_uri, entry?.name];
+  for (const value of preferred) {
+    const address = String(value ?? "").trim();
+    if (address) return address;
+  }
+  return "";
+}
+
+export function publicDisplayName(entry) {
+  return String(entry?.name || "").trim() || publicDialTarget(entry);
+}
+
 export function targetFromRosterEntry(entry) {
   const metadata = entry?.metadata || {};
   const id = entry?.id || entry?.name;
   const signaling = metadata.sip_transport || metadata.signaling_transport || "";
   return {
+    id: entry?.id || "",
+    username: entry?.username || metadata.username || "",
+    sip_uri_user: entry?.sip_uri_user || metadata.sip_uri_user || "",
     endpoint_id: metadata.endpoint_id || "",
-    device_id: metadata.device_id || id,
-    name: entry?.name || id,
+    device_id: metadata.device_id || "",
+    name: publicDisplayName(entry),
     route_id: id,
     host: entry?.address || "",
     sip_transport: signaling,
@@ -32,7 +62,9 @@ export function targetFromRosterEntry(entry) {
     capabilities: formatListFromMetadata(metadata.capabilities)
       .map((value) => value.toLowerCase()),
     camera_entity_id: String(metadata.camera_entity_id || "").trim(),
-    sip_video_codec: String(metadata.sip_video_codec || "").trim().toLowerCase(),
+    sip_video_codec: metadata.sip_video_codec == null
+      ? metadata.sip_video_codec
+      : String(metadata.sip_video_codec).trim().toLowerCase(),
     audio_mode: metadata.audio_mode || "full_duplex",
     tx_formats: formatListFromMetadata(metadata.tx_formats),
     rx_formats: formatListFromMetadata(metadata.rx_formats),
@@ -43,78 +75,97 @@ export function targetFromRosterEntry(entry) {
   };
 }
 
+export function queueDeclarationText(value) {
+  return Array.isArray(value) ? value.filter(item => typeof item === "string").join(", ") : String(value || "").trim();
+}
+
+export function availableQueueNames(entries = []) {
+  return [...new Set(entries.filter(entry => entry?.enabled !== false && entry?.metadata?.virtual_endpoint === "queue")
+    .map(entry => String(entry.name || entry.metadata?.name || "").trim()).filter(Boolean))].sort();
+}
+
+/** A shared application's ringing state is not an offer to its caller. */
+export function phoneCallPresentation(snapshot = {}) {
+  snapshot ||= {};
+  const state = String(snapshot.state || snapshot.sip_state || "idle").trim().toLowerCase();
+  const direction = String(snapshot.direction || "").trim().toLowerCase();
+  const role = String(snapshot.role || "").trim().toLowerCase();
+  const outgoing = direction === "outgoing" || (!direction && role === "caller");
+  const offered = ["ringing", "incoming", "early"].includes(state);
+  const incoming = offered && !outgoing && snapshot.can_answer !== false;
+  return { incoming, outgoing,
+    state: offered && !incoming ? outgoing ? "remote_ringing" : "connecting" : state };
+}
+
+export function isEstablishedCallState(state) {
+  return ["in_call", "held"].includes(String(state || "").trim().toLowerCase());
+}
+
+export function isPagingAutoAnswer(snapshot = {}) {
+  return phoneCallPresentation(snapshot).incoming && !!String(snapshot.announcement_id || "").trim() && snapshot.answer_mode === "auto" &&
+    snapshot.audio_direction === "recvonly";
+}
+
 export function terminalPeerLabel(snapshot = {}) {
   const direction = String(snapshot.direction || "").trim().toLowerCase();
-  if (direction === "incoming") {
-    return String(
-      snapshot.caller || snapshot.peer_name || snapshot.target ||
-      snapshot.dialed_target || snapshot.callee || "",
-    );
-  }
-  if (direction === "outgoing") {
-    return String(
-      snapshot.connected_party || snapshot.answered_by || snapshot.peer_name ||
-      snapshot.callee || snapshot.target || snapshot.dialed_target || snapshot.caller || "",
-    );
-  }
-  return String(
-    snapshot.connected_party || snapshot.answered_by || snapshot.peer_name ||
-    snapshot.callee || snapshot.caller || snapshot.target || snapshot.dialed_target || "",
-  );
+  const dialed = String(snapshot.dialed_target || "").trim();
+  const names = direction === "incoming"
+    ? [snapshot.caller_name, snapshot.caller, snapshot.peer_name, snapshot.callee_name, snapshot.callee]
+    : [snapshot.connected_party_name, snapshot.connected_party, snapshot.answered_by_name,
+      snapshot.peer_name, snapshot.callee_name, snapshot.callee,
+      dialed, snapshot.caller_name, snapshot.caller];
+  return String(names.find((value) => String(value || "").trim()) || "");
 }
 
 export function mirroredEndpointPeerLabel(snapshot = {}, localName = "") {
-  const normalise = (value) => String(value || "")
-    .normalize("NFKC")
-    .trim()
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "");
-  const local = normalise(localName);
-  const callerIsLocal = local && normalise(snapshot.caller) === local;
-  const calleeIsLocal = local && [snapshot.callee, snapshot.peer_name, snapshot.local_name]
-    .some((value) => normalise(value) === local);
-  const candidates = callerIsLocal
-    ? [snapshot.connected_party, snapshot.answered_by, snapshot.callee,
-      snapshot.peer_name, snapshot.target, snapshot.dialed_target]
-    : calleeIsLocal
-      ? [snapshot.caller, snapshot.connected_party, snapshot.answered_by,
-        snapshot.target, snapshot.dialed_target]
-      : [terminalPeerLabel(snapshot), snapshot.caller, snapshot.callee];
-  return String(candidates.find((value) => value && (!local || normalise(value) !== local)) || "");
+  const local = String(localName || "").trim();
+  const direction = String(snapshot.direction || "").trim().toLowerCase();
+  const incoming = direction === "incoming" || (!direction && snapshot.callee === local);
+  const candidates = incoming
+    ? [snapshot.caller_name, snapshot.caller, snapshot.peer_name, snapshot.connected_party]
+    : [snapshot.connected_party_name, snapshot.connected_party, snapshot.answered_by_name,
+      snapshot.peer_name, snapshot.callee_name, snapshot.callee, snapshot.caller_name, snapshot.caller];
+  return String(candidates.find((value) => value && String(value).trim() !== local) || "");
 }
 
 const ACTIVE_CALL_STATES = new Set([
-  "calling", "remote_ringing", "ringing", "answering", "connecting", "in_call",
+  "calling", "remote_ringing", "ringing", "answering", "connecting", "in_call", "held",
 ]);
 const TERMINAL_CALL_STATES = new Set([
-  "idle", "busy", "declined", "cancelled", "media_incompatible",
+  "idle", "ended", "failed", "timeout", "busy", "declined", "cancelled", "terminated", "media_incompatible",
   "transport_unreachable", "auth_required_unsupported", "protocol_error", "error",
 ]);
 
-export function softphoneSnapshotSupersedes(current, next) {
+export function accountSnapshotSupersedes(current, next) {
   if (!current) return true;
+  if (next?.kind === "closed") return true;
+  if (current.kind === "closed") return false;
   const currentCallId = String(current.call_id || "");
   const nextCallId = String(next.call_id || "");
   const currentState = String(current.state || "").toLowerCase();
   const nextState = String(next.state || "").toLowerCase();
-  const terminal = TERMINAL_CALL_STATES.has(nextState);
-  if (
-    currentCallId
-    && ACTIVE_CALL_STATES.has(currentState)
-    && terminal
-    && nextCallId !== currentCallId
-  ) return false;
-  if (!nextCallId || currentCallId !== nextCallId || terminal) return true;
+  const terminal = TERMINAL_CALL_STATES.has(nextState) || nextState === "terminated";
+  const currentTerminal = TERMINAL_CALL_STATES.has(currentState) || currentState === "terminated";
+  const currentGeneration = Number(current.generation || 0);
+  const nextGeneration = Number(next.generation || 0);
+  if (currentCallId === nextCallId && currentGeneration > 0 && nextGeneration > 0 && currentGeneration !== nextGeneration) {
+    return nextGeneration > currentGeneration;
+  }
+  if (currentCallId && ACTIVE_CALL_STATES.has(currentState) && terminal && nextCallId !== currentCallId) return false;
+  if (!nextCallId || currentCallId !== nextCallId) return true;
   const currentSequence = Number(current.sequence || 0);
   const nextSequence = Number(next.sequence || 0);
-  if (nextSequence > 0 && currentSequence > 0 && nextSequence < currentSequence) {
-    return false;
+  if (nextSequence > 0 && currentSequence > 0 && nextSequence < currentSequence) return false;
+  if (nextSequence === currentSequence && Number(next.revision || 0) > 0 &&
+      Number(current.revision || 0) > Number(next.revision || 0)) return false;
+  // An endpoint can leave and later rejoin a retained call (for example after
+  // parking). That requires newer authoritative ordering; an old or unordered
+  // active snapshot cannot undo its terminal observation.
+  if (currentTerminal && !terminal && currentGeneration === nextGeneration) {
+    return nextSequence > currentSequence || nextSequence === currentSequence &&
+      Number(next.revision || 0) > Number(current.revision || 0);
   }
-  return !(
-    nextSequence === currentSequence
-    && Number(next.revision || 0) > 0
-    && Number(current.revision || 0) > Number(next.revision || 0)
-  );
+  return true;
 }
 
 export function normaliseTransport(value) {
@@ -142,7 +193,11 @@ export function audioModeLabel(mode) {
 export function formatCallDuration(connectedAt, nowSeconds = Date.now() / 1000) {
   const connected = Number(connectedAt || 0);
   if (!connected) return "00:00";
-  const elapsed = Math.max(0, Math.floor(Number(nowSeconds) - connected));
+  return formatDurationSeconds(Number(nowSeconds) - connected);
+}
+
+export function formatDurationSeconds(durationSeconds) {
+  const elapsed = Math.max(0, Math.floor(Number(durationSeconds) || 0));
   const hours = Math.floor(elapsed / 3600);
   const minutes = Math.floor((elapsed % 3600) / 60);
   const seconds = elapsed % 60;
@@ -241,8 +296,51 @@ export function formatVideoFailureReason(reason) {
       return reason ? String(reason).replaceAll("_", " ") : "";
   }
 }
+export function supportsHaClient(device = {}) {
+  const kind = String(device.kind || device.endpoint_type || device.type || "").toLowerCase();
+  return device.ha_client_supported === true || device.browser_client === true ||
+    ["sip_account", "browser"].includes(kind);
+}
+
 export function normaliseCardConfig(rawConfig = {}) {
-  const config = { ...rawConfig };
+  const config = migrateSavedAccountCard(rawConfig);
   delete config.endpoint_id;
   return { config };
+}
+
+/** Media can be negotiated before the SIP INVITE is answered. */
+export function hasAttachableCallMedia(snapshot = {}) {
+  return isEstablishedCallState(snapshot.state) || (
+    // The leg can commit before the call's answered snapshot is published.
+    // Its exact attached document keeps that socket during this transition;
+    // the end of preparation is not revocation of its existing media owner.
+    (snapshot.media_prepared === true || (snapshot.owns_media === true && snapshot.media_owner === "self")) &&
+    snapshot.can_attach_media === true &&
+    ["new", "routing", "calling", "ringing", "connecting", "remote_ringing"].includes(String(snapshot.state || "").toLowerCase())
+  ) || (
+    snapshot.early_media === true && snapshot.can_attach_media === true &&
+    snapshot.direction === "outgoing" &&
+    ["calling", "connecting", "remote_ringing"].includes(String(snapshot.state || "").toLowerCase())
+  );
+}
+
+function targetSupportsVideo(target = {}) {
+  if (target?.manual || target?.sip_video_codec === null) return true;
+  if (typeof target?.sip_video_codec === "string") {
+    return target.sip_video_codec.trim().length > 0;
+  }
+  if (!Array.isArray(target?.capabilities) || target.capabilities.length === 0) return true;
+  return target.capabilities.some((item) => String(item).toLowerCase() === "video");
+}
+
+/** Local outgoing camera intent; remote reception remains independent. */
+export function browserOutgoingVideoIntent(snapshot = {}, target = {}, options = {}) {
+  const accountVideo = Array.isArray(snapshot?.capabilities) &&
+    snapshot.capabilities.some((item) => String(item).toLowerCase() === "video");
+  const videoCapable = accountVideo && targetSupportsVideo(target);
+  return {
+    receiveVideo: videoCapable && options.receiveVideo !== false,
+    sendVideo: Boolean(videoCapable && snapshot?.video_camera_send_enabled &&
+      options.sendVideo === true),
+  };
 }

@@ -1,8 +1,5 @@
 # Call parking and directed pickup
 
-This guide describes the 2026.11.0 release. Redownload an older
-build with the same version label to receive these additions.
-
 Parking leaves the other party connected to Home Assistant while you put down
 your phone. Another phone retrieves that conversation by calling its parking
 slot. The caller does not have to redial.
@@ -25,14 +22,19 @@ The initial settings are:
 | --- | --- | --- |
 | Access number | `700` | Transfer a call here to use the first free slot. |
 | Slots | `701` through `720` | Call the occupied slot to retrieve its caller. |
-| Parking timeout | 180 seconds | How long the caller can remain parked. |
-| Return ringing timeout | 30 seconds | How long the return destination may ring. |
+| Parking timeout | 180 seconds | How long the caller can remain parked; `0` disables the residence deadline. |
+| Return ringing timeout | Inherit | Inherit the destination account/PBX duration, or override it; zero is unlimited. Existing explicit 30-second values remain. |
 | Return destination | The phone that parked the call | Optional alternate contact. |
 | Hold audio | None | Optional media selected through Home Assistant. |
 
 Configured slot numbers must not conflict with existing phones, contacts or
 groups. If hold audio cannot be read, the caller remains connected in silence;
-the ordinary return timeout still applies.
+the configured residence deadline still applies when it is positive.
+
+Unlimited residence does not disconnect the caller or free the slot. The call
+remains parked until retrieval, caller hangup or another explicit termination.
+The separate return-ringing policy applies only when a return attempt starts.
+Existing positive settings remain unchanged after an upgrade.
 
 ## One example, without an extra transfer
 
@@ -45,20 +47,20 @@ is **701**, put Kitchen down and dial **701** from Office. You do not transfer t
 
 ## Follow the slot shown by the card
 
-![The card reports that the call is parked in slot 701](images/pbx-phone-parked-green.png)
+![The card reports that the call is parked in slot 701](images/phone-cards/softphone-parked.png)
 
-In this example, pressing **P** released Test and left Spotpear connected to
-VoIP Stack in slot **701**. The phonebook selection visible after parking is
-for the next call; it is not the parked participant.
+The illustrated phone is free while the caller remains parked in slot **701**.
+The selected Front door contact is for the next call; it is not the parked
+participant.
 
-![Dial the reported slot to retrieve the parked call](images/pbx-phone-pickup-green.png)
+![Dial the reported slot to retrieve the parked call](images/phone-cards/softphone-retrieve.png)
 
 Open the keypad on the phone where you want to continue, enter **701** and
 press **Call**. The same card can also retrieve it. After pickup, the occupied
 slot disappears and the card shows the resumed call. The current peer is not
 repeated in the busy-phone list.
 
-![The call resumed after retrieving slot 701](images/pbx-phone-retrieved-green.png)
+![The call resumed after retrieving slot 701](images/phone-cards/softphone-retrieved.png)
 
 ## From a SIP phone
 
@@ -79,30 +81,41 @@ During an established audio call, **Park call** is available without a global
 enable switch. Resolve any parking-number conflict reported by HA Repairs
 before using it. Occupied slots appear in the list on the left of the card,
 including calls parked by another phone. The list updates when a call is
-retrieved, returned or ended. The Park control is disabled during a browser video call: parking currently
-supports audio-only calls, even if the local webcam is switched off. It invokes the same action described below and displays the
-assigned slot. The card does not choose a slot or move media itself. Dial that
+retrieved, returned or ended. During an active video call, the browser card's
+Park control is available only when Home Assistant reports that the current
+call supports video parking. Otherwise it remains disabled, even if the local
+webcam is switched off. It invokes the same action described below and displays
+the assigned slot. The card does not choose a slot or move media itself. Dial that
 slot from the same card or another phone to retrieve its caller. For example,
 after **Park** reports **701**, open the keypad, enter **701** and press **Call**.
 Do not call 700 to retrieve it: 700 is the parking access number.
+
+An audio-only SIP phone can retrieve a parked video call. The conversation
+continues on the same call and video stays inactive. If the call is parked
+again and retrieved on a compatible videophone, normal SIP negotiation can
+restore video; the source phone's camera preferences still apply. A failed
+pickup leaves the caller in its parking slot for another attempt.
+
+For browser parking-slot retrieval through the **Pick up call** action,
+**Advanced options** includes **Accept video** and **Send video**. Turn off
+Accept video to retrieve with audio only. Leaving these optional fields unset
+keeps the existing pickup behavior.
 
 These slots belong to VoIP Stack in Home Assistant. A telephone registered to
 another PBX, such as FusionPBX, needs a dial-plan route from that PBX to HA's
 parking slots. Its own PBX's extension 701 is not automatically HA's slot 701.
 
-Browser-to-browser calls return to the existing local audio bridge after
-pickup. SIP participants retain their established SIP dialog and negotiated
-media. The phone leaving the call becomes available for another conversation.
+Browser-to-browser calls return to the existing local media bridge after
+pickup, including video when accepted by the receiving browser. SIP participants
+retain their established SIP dialog and negotiated media. The phone leaving the
+call becomes available for another conversation.
 
 ## From a Home Assistant action
 
-Select **VoIP Stack: Park call** and choose the phone currently participating
-in the conversation. Leave the slot empty to select the first free slot.
-The optional response contains `slot`, `call_id` and `generation`.
-
-In the action editor, select **VoIP Stack: Park call**, then select the phone
-currently on the call in **Phone**. The response reports the assigned slot.
-If a native VoIP trigger already supplies this call, keep that call context.
+In the action editor, select **VoIP Stack: Park call** and choose the phone
+currently on the call in **Phone**. Leave the slot empty for the first free slot.
+The optional response contains `slot`, `call_id` and `generation`. If a native
+VoIP trigger already supplies this call, keep that call context.
 
 To retrieve it from another phone, add **VoIP Stack: Call**, select that other
 phone in **Calling phone** and enter the reported slot (for example `701`) in
@@ -125,6 +138,11 @@ The caller keeps the same call. The original destination stops ringing and the
 phone performing pickup becomes the other participant. A simultaneous answer on
 the original phone wins if it is already accepted before pickup commits.
 Cancelling a pending pickup leaves the original ringing call available.
+If a browser caller offers its camera while the destination is still ringing,
+pickup carries that video to a compatible answering phone. For example, an ESP
+display with JPEG reception can receive the browser's camera alongside call
+audio. The answering phone does not need its own camera. This does not extend
+pickup to video calls that have already been answered.
 Pickup also works while a parked caller is ringing its return destination: the
 caller keeps its established dialog and the existing RTP socket is handed to
 the replacement media owner.
@@ -138,8 +156,10 @@ still connected, another member can answer or another phone can try pickup.
 A phone that already declined this group call cannot recover that same call;
 its failed attempt does not make it ring again. Later calls remain available.
 
-Conferences, active video calls and Automation-owned announcements are not
-supported pickup targets.
+Conferences and Automation-owned announcements are not supported directed
+pickup targets. A video source that has already been answered is also rejected
+by the directed-pickup path. Parking-slot retrieval and an unanswered SIP video
+invitation have different media contracts; see the limits below.
 
 ## Current verification boundary
 
@@ -158,6 +178,13 @@ contained the other phone's input signal after each completed sequence, and the
 final HA diagnostics reported no remaining call resources.
 
 These tests do not qualify every physical handset's transfer button or BLF
-configuration. Active video calls are rejected before parking rather than
-silently losing their video session. Calls made directly between devices,
-without passing through Home Assistant, are outside this parking service.
+configuration. The browser card offers Park during an active video call only
+when the backend reports support for that call. Browser-to-browser video calls
+use the same parking and pickup flow. The PBX retains the video contract through
+parking and adapts retrieval to an audio-only phone or a compatible videophone. Peers must
+accept the corresponding hold and media-update negotiation; a different video
+codec may require enabled transcoding. This is
+not a general video-handoff guarantee for ESP firmware or every SIP handset.
+Use the audio workflow above unless the specific video route has been verified.
+Calls made directly between devices, without passing through Home Assistant,
+are outside this parking service.

@@ -3,17 +3,47 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Protocol, TypeVar
 
 from . import sip
-from ..session_cleanup import async_wait_for_cleanup
+from .task_cleanup import run_cleanup
 
 
 _MediaContract = TypeVar("_MediaContract")
 _LOGGER = logging.getLogger(__name__)
+
+
+class AcceptedMediaSuperseded(RuntimeError):
+    """The accepted answer no longer owns the captured upper-layer operation."""
+
+
+class AcceptedMediaCommitResult(StrEnum):
+    """Outcome of required owner publication after wire contract acceptance."""
+
+    COMMITTED = "committed"
+    SUPERSEDED = "superseded"
+
+
+def prepared_media_is_current(validate: Callable[[], None] | None) -> bool:
+    """Revalidate the prepared owner immediately before accepting an offer.
+
+    Preparation may await another participant. The unchanged SIP dialog is
+    insufficient if its media owner or connection was replaced meanwhile.
+    This check and the final response write form one synchronous boundary.
+    """
+    if validate is None:
+        return True
+    try:
+        validate()
+    except Exception:
+        _LOGGER.debug("Prepared SIP media is no longer current", exc_info=True)
+        return False
+    return True
 
 
 def notify_media_commit(callback: Callable[[_MediaContract], None] | None, contract: _MediaContract) -> None:
@@ -23,6 +53,29 @@ def notify_media_commit(callback: Callable[[_MediaContract], None] | None, contr
             callback(contract)
         except Exception:
             _LOGGER.exception("Committed SIP media observer failed")
+
+
+def commit_accepted_media(
+    callback: Callable[[_MediaContract], None] | None,
+    contract: _MediaContract,
+) -> AcceptedMediaCommitResult:
+    """Commit accepted owner facts before delivering optional notifications.
+
+    The signaling owner has already installed this complete accepted contract.
+    This required synchronous mutation propagates errors. Its caller must
+    resolve the exact accepted dialog on failure; an observer's best-effort
+    notification must never substitute for this commit.
+    """
+    if callback is not None:
+        try:
+            result = callback(contract)
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise TypeError("An accepted SIP media commit must be synchronous")
+        except AcceptedMediaSuperseded:
+            return AcceptedMediaCommitResult.SUPERSEDED
+    return AcceptedMediaCommitResult.COMMITTED
 
 
 async def apply_remote_offer_media(
@@ -37,10 +90,10 @@ async def apply_remote_offer_media(
     try:
         await commit()
         if finalize is not None:
-            await async_wait_for_cleanup(asyncio.create_task(finalize(), name="voip-media-finalize"))
+            await run_cleanup(finalize, name="voip-media-finalize")
     except BaseException as error:
         if rollback is not None:
-            await async_wait_for_cleanup(asyncio.create_task(rollback(), name="voip-media-rollback"))
+            await run_cleanup(rollback, name="voip-media-rollback")
         if isinstance(error, asyncio.CancelledError):
             raise
         return False
@@ -56,7 +109,10 @@ class DialogSignalingState:
     local_sdp_session_id: int = 0
     local_sdp_session_version: int = 0
     local_sdp_body: str = ""
+    # The last accepted peer offer survives answers to our own re-offers.
+    peer_offer_sdp: bytes | None = field(default=None, repr=False, compare=False)
     peer_supports_from_change: bool = False
+    peer_supports_update: bool = False
     session_timer: sip.SipSessionTimer = field(default_factory=sip.SipSessionTimer)
 
 
@@ -127,6 +183,7 @@ def build_dialog_request(
     route_set: tuple[str, ...] = (),
     contact_uri: str = "",
     transport: str = "UDP",
+    via_sent_by: tuple[str, int | None] | None = None,
     local_display_name: str = "",
     remote_display_name: str = "",
     extra_headers: tuple[tuple[str, str], ...] = (),
@@ -152,6 +209,7 @@ def build_dialog_request(
         contact_uri=contact_uri or local_uri,
         content_type=content_type,
         transport=transport,
+        via_sent_by=via_sent_by,
         local_display_name=local_display_name,
         remote_display_name=remote_display_name,
     )

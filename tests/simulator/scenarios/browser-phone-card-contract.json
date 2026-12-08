@@ -1,0 +1,42 @@
+{
+  "name": "browser-phone-card-contract",
+  "description": "SIP account browser client card controls only SIP account browser client and renders authoritative softphone state.",
+  "steps": [
+    {
+      "inject_event": {
+        "type": "sip_invite",
+        "caller": "Virtual S3",
+        "callee": "Casa",
+        "call_id": "Virtual S3<->Casa"
+      }
+    },
+    {
+      "expect": {
+        "card": {
+          "mode": "sip_account",
+          "rendered_state": "ringing",
+          "source": "account_snapshot"
+        },
+        "account": {
+          "state": "ringing"
+        }
+      }
+    },
+    {
+      "inject_event": {
+        "type": "remote_bye",
+        "call_id": "Virtual S3<->Casa"
+      }
+    },
+    {
+      "expect": {
+        "account": {
+          "state": "idle"
+        },
+        "card": {
+          "rendered_state": "idle"
+        }
+      }
+    }
+  ]
+}
