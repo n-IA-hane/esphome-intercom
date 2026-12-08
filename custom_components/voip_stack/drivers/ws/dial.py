@@ -108,6 +108,8 @@ class BrowserOffer:
         self.started = True
         if not self.documents.current(self.leg):
             return DialOutcome(DialDisposition.UNAVAILABLE, reason="document_disconnected")
+        if not self.owner.account_offered(self.leg.endpoint_id):
+            return DialOutcome(DialDisposition.CANCELLED)
         choice = await asyncio.shield(self.response)
         if not self.documents.current(self.leg):
             return DialOutcome(DialDisposition.UNAVAILABLE, reason="document_disconnected")

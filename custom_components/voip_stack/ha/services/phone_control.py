@@ -396,7 +396,6 @@ class PhoneAdapterRegistry(PhoneDispatcher):
         endpoint = resolve_service_phone(self._endpoints, selector, hass=self._hass)
         if endpoint is not None:
             if endpoint.kind is EndpointKind.SIP_ACCOUNT:
-                from ..directory.account_runtime import account_has_ha_binding
                 from ..runtime.entry import runtime_data
                 from ..presentation.browser_phone_projection import _account_browser_media
                 runtime = runtime_data(self._hass)
@@ -404,12 +403,10 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                 media = bool(runtime is not None and runtime.sip is not None
                     and _account_browser_media(runtime, runtime.sip, endpoint.endpoint_id, call_id))
                 hardware_control = bool(
-                    endpoint.account_device_id and endpoint.device_id
+                    operation is not None and selector == endpoint.device_id
+                    and endpoint.account_device_id and endpoint.device_id
                     and endpoint.device_id != endpoint.account_device_id
                     and not call.data.get("media_client_id") and not media
-                    and (selector == endpoint.device_id
-                         or operation is PhoneOperation.ORIGINATE
-                         or not account_has_ha_binding(self._hass, endpoint.endpoint_id))
                 )
                 if not hardware_control:
                     from ..directory.account_dialing import account_uses_ha_only

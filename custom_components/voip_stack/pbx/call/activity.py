@@ -14,6 +14,7 @@ from .termination import TerminationIntent
 
 
 class CallActivityKind(StrEnum):
+    ACCOUNT_OFFERED = "account_offered"
     FORWARDING = "forwarding"
     TRANSFERRED = "transferred"
     PICKED_UP = "picked_up"

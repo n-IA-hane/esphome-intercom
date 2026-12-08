@@ -67,7 +67,11 @@ async def _replace_contact_user(lab, user, *, peer_index=0, keep_original=False)
 
 
 @pytest.mark.parametrize("contact_user", ["bedroom0", "opaque-device-contact"])
-async def test_callback_answers_a_before_b_and_keeps_the_exact_original_leg(lab, contact_user):
+@pytest.mark.parametrize("linked_hardware", [False, True])
+async def test_callback_answers_a_before_b_and_keeps_the_exact_original_leg(lab, contact_user, linked_hardware):
+    if linked_hardware:
+        from .test_managed_account_received_ha import attach_hardware
+        attach_hardware(lab, "bedroom0")
     if contact_user != "bedroom0":
         await _replace_contact_user(lab, contact_user)
     caller, target = lab.phones
@@ -289,4 +293,34 @@ async def test_first_callback_offer_already_has_the_requested_video_directions(l
     assert not target.invites
     await _hangup(lab, session)
     await asyncio.wait_for(session.terminated.wait(), 2)
+    assert_call_resources_released(lab)
+
+
+async def test_linked_account_answer_requires_a_browser_document(lab):
+    """An account command must not silently answer its associated ESP client."""
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+    from .test_managed_account_received_ha import attach_hardware
+
+    attach_hardware(lab, "bedroom1")
+    caller, target = lab.phones
+    caller.auto_answer = target.auto_answer = False
+    result = await _start(lab)
+    session = lab.calls.get_session(result["call"]["call_id"])
+    try:
+        await asyncio.wait_for(caller.invited.wait(), 2)
+        caller.answer()
+        await asyncio.wait_for(target.invited.wait(), 2)
+        endpoint = lab.runtime.endpoints.require("bedroom1")
+        with pytest.raises(ServiceValidationError, match="document"):
+            await lab.hass.services.async_call("voip_stack", "answer", {
+                "device_id": endpoint.account_device_id,
+                "call_id": session.call_id,
+                "expected_generation": session.generation,
+            }, blocking=True, context=Context())
+        assert not target.answered.is_set()
+        assert not session.answer_committed
+        assert not any(leg.kind is LegKind.BROWSER for leg in session.legs.values())
+    finally:
+        await _hangup(lab, session)
+        await asyncio.wait_for(session.terminated.wait(), 2)
     assert_call_resources_released(lab)

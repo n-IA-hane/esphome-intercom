@@ -15,7 +15,7 @@ from ....pbx.call.phases import LegKind
 from dataclasses import dataclass
 
 from ....pbx.dial.dial_attempt import DialAttempt
-from ....pbx.dial.dial_fork import LegCloseMode
+from ....pbx.dial.dial_fork import DialDisposition, DialOutcome, LegCloseMode
 from ....pbx.plan.dial_plan import RingPolicy
 from .group_candidates import GroupOfferSource, GroupCandidateRuntime, GroupCandidates, async_prepare_account_candidates
 from ....drivers.sip.outbound_dial import async_dial_outbound_leg
@@ -103,6 +103,8 @@ async def dial_participation(runtime, session, member, peers, entries, *,
 
         async def dial_sip(attempt):
             observation(attempt, "calling")
+            if not dial.account_offered(attempt.endpoint_id):
+                return DialOutcome(DialDisposition.CANCELLED)
             return await async_dial_outbound_leg(attempt,
                 ringing_timeout=None if ring_policy.overall_timeout == float("inf") else ring_policy.overall_timeout,
                 on_state=lambda state: observation(attempt, state))

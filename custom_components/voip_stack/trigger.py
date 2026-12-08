@@ -16,7 +16,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.trigger import Trigger, TriggerConfig
 
 from .ha.automation.automation_context import CallExecution, current_execution
-from .ha.automation.automation_routing import MATCH_MODES, _number, automation_event_type, matches_call
+from .ha.automation.automation_routing import MATCH_MODES, _number, automation_event_type, matches_call, receiving_offer_namespace
 from .ha.automation.call_deadlines import CallDeadline
 from .ha.runtime.entry import call_runtime_artifacts as call_registry
 from .pbx.call.session import CallToken
@@ -27,7 +27,7 @@ from .ha.runtime.entry import registration_data
 
 TRIGGER_EVENTS = {
     "call_started": frozenset({"outgoing_call"}),
-    "call_received": frozenset({"ringing", "automation_requested"}),
+    "call_received": frozenset({"account_offered", "automation_requested"}),
     "call_unanswered": frozenset({"ringing", "remote_ringing"}),
     "route_requested": frozenset({"route_requested"}),
     "call_connected": frozenset({"answered", "connected"}),
@@ -191,15 +191,13 @@ class VoipCallTrigger(Trigger):
                 sequence = int(payload.get("sequence") or 0)
                 destination = str(payload.get("callee") or "")
                 namespace = ""
-                if (self._kind == "call_received" and payload.get("route_kind") != "automation"
-                        and automation_event_type(payload) != "automation_requested"
-                        and payload.get("dest_account_username")):
+                if self._kind == "call_received" and payload.get("event_type") == "account_offered":
                     # Several presentation updates describe the same account
                     # offer. Forwarding advances the Call's existing route hop;
                     # a return to this account is a new receiving occurrence.
                     sequence = context.route_hops
-                    destination = payload["dest_account_username"]
-                    namespace = destination
+                    namespace = receiving_offer_namespace(payload, self._options)
+                    destination = namespace
                 if not context.accept_trigger(
                     self, sequence, destination, namespace=namespace,
                 ):
@@ -241,29 +239,10 @@ class VoipCallTrigger(Trigger):
                 if event.event_type == SIP_DTMF_EVENT
                 else automation_event_type(payload)
             )
-            if (self._kind == "call_received" and payload.get("direction") == "outgoing"
-                    and payload.get("scope") != "sip_bridge"):
-                # A caller observing the remote party ring has received no
-                # offer. The application's own incoming projection remains
-                # available for a local automation destination on this call.
-                return
-            if (self._kind == "call_received" and payload.get("route_kind") != "automation"
-                    and kind != "automation_requested"):
-                from .ha.presentation.account_fields import automation_account_fields
-
-                payload = automation_account_fields(self._hass, payload)
-                # Ignore pre-admission ingress, but retain the SIP-only bridge
-                # once it identifies its configured receiving account.
-                if payload.get("scope") == "sip_bridge" and not payload.get("dest_account_username"):
-                    return
-                if payload.get("dest_account_username"):
-                    payload["endpoint_id"] = payload["dest_account_username"]
-                    payload["account_username"] = payload["dest_account_username"]
-                    payload["direction"] = "incoming"
-                    from .ha.presentation.account_fields import ha_event_payload
-
-                    payload = ha_event_payload(self._hass, payload)
-                    payload["endpoint_id"] = payload["dest_account_username"]
+            if self._kind == "call_received" and kind == "account_offered":
+                # Device and hardware aliases are for HA compatibility. A
+                # native trigger addresses the account admitted by the Dial.
+                payload["endpoint_id"] = payload["dest_account_username"]
             if payload.get("scope") == "phone_policy":
                 if (self._kind == "call_unanswered" and self._options.get("for") is None
                         and matches_call(payload, self._options, hass=self._hass)):

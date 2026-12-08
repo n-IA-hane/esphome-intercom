@@ -120,6 +120,16 @@ def _matches_value(actual, wanted, mode, upper=""):
     return actual.casefold() == wanted.casefold()
 
 
+def receiving_offer_namespace(payload: dict, options: dict) -> str:
+    """Group selectors describe one route. Account selectors describe one admitted member."""
+    group = payload.get("offered_group")
+    if group and options.get("destination") and not options.get("destination_account"):
+        if any(_matches_value(value, options["destination"], options.get("destination_match", "exact"),
+                options.get("destination_range_end", "")) for value in (group, payload.get("offered_group_extension"))):
+            return "group:" + group
+    return "account:" + payload["dest_account_username"]
+
+
 def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
     """Match the event snapshot rather than mutable Event Entity attributes."""
     event_kind = automation_event_type(payload)
@@ -158,6 +168,10 @@ def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
         "caller_account": ("source_account_username", "caller_account_username", "source_endpoint_id"),
         "destination_account": ("dest_account_username", "destination_account_username", "target_account_username", "dest_endpoint_id", "target_endpoint_id"),
     }
+    if payload.get("event_type") == "account_offered":
+        # The dialed number may still identify the first ingress destination
+        # after forwarding. Match this invitation against its recipient.
+        aliases["destination"] = ("destination", "dest_account_username", "dest_extension", "offered_group", "offered_group_extension")
     if hass is not None and any(options.get(field) for field in (
             "caller_account", "destination_account", "caller_extension", "destination_extension")):
         from ..presentation.account_fields import automation_account_fields

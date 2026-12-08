@@ -60,6 +60,9 @@ def automation_request_is_admitted(hass, payload) -> bool:
 
 def automation_contact_matches_destination(hass, contact: RosterEntry, payload) -> bool:
     """Match a real incoming application, not mutable Event Entity state."""
+    if automation_event_type(payload) == "account_offered":
+        return False
+
     from ..runtime.entry import runtime_data
 
     runtime = runtime_data(hass)

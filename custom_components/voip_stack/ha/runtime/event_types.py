@@ -6,6 +6,7 @@ from collections.abc import Mapping
 PHONE_STATE_CHANGED = "voip_stack.phone_state_changed"
 
 AUTOMATION_EVENT_TYPES = [
+    "account_offered",
     "automation_requested",
     "route_requested",
     "outgoing_call",

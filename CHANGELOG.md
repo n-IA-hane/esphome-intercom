@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026.12.1-dev
+
+- Trigger Call received when the PBX offers a call to the receiving account,
+  including phones that answer without sending 180 Ringing. Keep account and
+  group filters tied to the offered destination across forwarding.
+- Keep implicit automation controls on the triggering SIP account. An associated
+  ESP is controlled through its native API only when that physical client is
+  explicitly selected. ESP mirror controls retain their existing behavior.
+
 ## 2026.12.0
 
 - Match Dashboard SIP accounts to their registered ESP clients without showing

@@ -163,6 +163,8 @@ def build_ring_group_fork(
                 ringing_published = True
                 on_ringing()
 
+        if not attempt_owner.account_offered(outbound.endpoint_id):
+            return DialOutcome(DialDisposition.CANCELLED)
         outcome = await async_dial_outbound_leg(outbound,
             invite_timeout=8.0 if ring_timeout is None else min(8.0, ring_timeout),
             ringing_timeout=ring_timeout, on_state=state_changed)
