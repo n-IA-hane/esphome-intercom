@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.1-dev
 
 - Deliver `call_received` to the receiving SIP account before answer, including
   direct SIP destinations and calls placed from a browser. Forwarding automations
