@@ -112,6 +112,7 @@ const engine = {{
   releaseVideoCanvas() {{ return false; }},
   clearRingtoneRequest() {{}},
   setRingtoneRequest() {{}},
+  unlockRingtone() {{}},
   statsText() {{ return ""; }},
   canMuteMicrophone() {{ return false; }},
   async close(reason) {{
@@ -854,6 +855,45 @@ assert.equal(
 antiAliasPreference._toggleMicrophoneAntiAlias();
 assert.equal(antiAliasPreference._microphoneAntiAliasEnabled(), true);
 assert.equal(storage.get("voip_microphone_anti_alias_preferred"), "true");
+
+// Browser preferences are named after the phone only once the account endpoint
+// is known. A setting changed before the first snapshot must be adopted by the
+// phone the card then binds to instead of being dropped on a later reload.
+storage.clear();
+const earlyRingtone = makeCard();
+earlyRingtone._toggleRingtone();
+assert.equal(storage.get("voip_ringtone_preferred"), "true");
+acceptPhoneSnapshot(earlyRingtone, {{
+  endpoint_id: "browser:office", device_id: "device-office", state: "idle", sequence: 1,
+}});
+assert.equal(earlyRingtone._ringtoneEnabled, true,
+  "a ringtone ticked before the endpoint resolved must survive the snapshot");
+assert.equal(storage.get("voip_ringtone_browser:office"), "true");
+assert.equal(storage.has("voip_ringtone_preferred"), false);
+const earlyAntiAlias = makeCard();
+earlyAntiAlias._toggleMicrophoneAntiAlias();
+assert.equal(earlyAntiAlias._microphoneAntiAliasEnabled(), false);
+assert.equal(storage.get("voip_microphone_anti_alias_preferred"), "false");
+acceptPhoneSnapshot(earlyAntiAlias, {{
+  endpoint_id: "browser:office", device_id: "device-office", state: "idle", sequence: 1,
+}});
+assert.equal(earlyAntiAlias._microphoneAntiAliasEnabled(), false,
+  "a microphone setting changed before the endpoint resolved must survive");
+assert.equal(storage.get("voip_microphone_anti_alias_browser:office"), "false");
+// A reload of the bound card restores both saved preferences.
+const reloadedRingtone = makeCard();
+acceptPhoneSnapshot(reloadedRingtone, {{
+  endpoint_id: "browser:office", device_id: "device-office", state: "idle", sequence: 1,
+}});
+assert.equal(reloadedRingtone._ringtoneEnabled, true);
+assert.equal(reloadedRingtone._microphoneAntiAliasEnabled(), false);
+// A preference saved for a bound phone never moves to another phone.
+const rebindOtherPhone = makeCard();
+acceptPhoneSnapshot(rebindOtherPhone, {{
+  endpoint_id: "browser:kitchen", device_id: "device-kitchen", state: "idle", sequence: 1,
+}});
+assert.equal(rebindOtherPhone._ringtoneEnabled, false);
+assert.equal(rebindOtherPhone._microphoneAntiAliasEnabled(), true);
 const base = {{
   endpoint_id: "browser:office",
   device_id: "device-office",
