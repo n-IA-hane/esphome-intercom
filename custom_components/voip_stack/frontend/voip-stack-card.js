@@ -532,7 +532,9 @@ class VoipStackCard extends HTMLElement {
     const preferencesId = this._phonePreferenceStorageId();
     const current = this._accountSnapshot;
     this._accountSnapshot = snapshot;
-    if (preferencesId !== this._phonePreferenceStorageId()) {
+    const resolvedPreferencesId = this._phonePreferenceStorageId();
+    if (preferencesId !== resolvedPreferencesId) {
+      this._adoptProvisionalPreferences(preferencesId, resolvedPreferencesId);
       this._readBrowserPreferences();
     }
     // HA owns elapsed call time. Continue it locally with a monotonic clock,
@@ -3275,6 +3277,26 @@ class VoipStackCard extends HTMLElement {
         this._micAntiAliasEnabled =
           localStorage.getItem(`voip_microphone_anti_alias_${deviceId}`) !==
           "false";
+      } catch (_) {}
+    }
+  }
+
+  // Ringtone and microphone filtering are browser preferences, yet the card can
+  // name them only once the account endpoint is known. A setting changed before
+  // the first snapshot is stored under the provisional "preferred" entry, so the
+  // phone the card actually binds to adopts it instead of silently starting from
+  // the defaults. Only that provisional entry is adopted: settings of one bound
+  // phone never move to another phone the card is later configured with.
+  _adoptProvisionalPreferences(fromId, toId) {
+    if (fromId !== "preferred" || !toId || fromId === toId) return;
+    for (const prefix of ["voip_ringtone", "voip_microphone_anti_alias"]) {
+      try {
+        const saved = localStorage.getItem(`${prefix}_${fromId}`);
+        if (saved === null) continue;
+        if (localStorage.getItem(`${prefix}_${toId}`) === null) {
+          localStorage.setItem(`${prefix}_${toId}`, saved);
+        }
+        localStorage.removeItem(`${prefix}_${fromId}`);
       } catch (_) {}
     }
   }
