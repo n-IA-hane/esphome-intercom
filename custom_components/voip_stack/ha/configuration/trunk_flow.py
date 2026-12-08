@@ -12,7 +12,7 @@ from .codec_settings import RETIRED_CODEC_PREFERENCE_KEYS, RETIRED_TRUNK_CODEC_I
 from .trunk_form import TrunkFormMixin, _disabled_trunk_data
 from .config import async_advertise_host
 from ..runtime.entry import runtime_data, sip_trunk
-from .trunk_config import CONF_DEFAULT_TRUNK, entry_default_trunk, entry_trunk_configs, trunk_subentries
+from .trunk_config import CONF_DEFAULT_TRUNK, entry_default_trunk, entry_trunk_configs, trunk_identity, trunk_subentries
 from ...drivers.sip.trunk_identity import validate_static_trunk_sources
 from .trunk_client import create_trunk_client, trunk_client_config
 from ..runtime.entry import trunk_has_calls
@@ -41,7 +41,7 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
 
     async def async_step_reconfigure(self, user_input=None):
         self._current = self._get_reconfigure_subentry()
-        self._identity = str(self._current.data.get("trunk_id") or self._current.subentry_id)
+        self._identity = trunk_identity(self._current)
         self._base_input = {"trunk_id": self._identity,
                             "trunk_registration_id": int(self._current.data.get("trunk_registration_id", 1))}
         return await self.async_step_user(user_input)

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
+from homeassistant.core import callback
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config, trunk_config
@@ -19,6 +20,9 @@ from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
 from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
 from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime, sip_trunk, sip_trunks
 from custom_components.voip_stack.ha.configuration.trunk_config import entry_trunk_configs, entry_default_trunk
+from custom_components.voip_stack.ha.presentation.trunk_events import add_trunk_names, trunk_display_name
+from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+from custom_components.voip_stack.ha.presentation.browser_phone_runtime import _set_sip_bridge_call_state
 from custom_components.voip_stack.ha.sip.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
 
 from .test_invite_router_behavior import _invite
@@ -103,6 +107,106 @@ def test_trunk_rename_does_not_change_identity_or_selection(hass, catalog):
     hass.config_entries.async_update_subentry(catalog, work, title="Office provider")
     assert set(entry_trunk_configs(catalog)) == {"home", "work"}
     assert entry_default_trunk(catalog, entry_trunk_configs(catalog)) == "home"
+    assert trunk_display_name(hass, "work") == "Office provider"
+
+
+def test_trunk_names_are_resolved_for_event_payloads(hass, catalog):
+    assert trunk_display_name(hass, "home") == "home"
+    assert trunk_display_name(hass, "") == ""
+    assert trunk_display_name(hass, "missing") == ""
+
+    payload = {"inbound_trunk_id": "home", "outbound_trunk_id": "work"}
+    add_trunk_names(hass, payload)
+
+    assert payload["inbound_trunk_name"] == "home"
+    assert payload["outbound_trunk_name"] == "work"
+
+
+def test_trunk_names_need_no_lookup_without_trunk_identities():
+    payload = {"call_id": "call-1"}
+
+    # A local call carries no trunk identity, so the config entry is never read.
+    add_trunk_names(object(), payload)
+
+    assert payload == {"call_id": "call-1"}
+
+
+def test_trunk_names_resolve_when_both_directions_use_one_line(hass, catalog):
+    payload = {"inbound_trunk_id": "home", "outbound_trunk_id": "home"}
+
+    add_trunk_names(hass, payload)
+
+    assert payload["inbound_trunk_name"] == "home"
+    assert payload["outbound_trunk_name"] == "home"
+
+
+def test_call_event_exposes_current_trunk_names(hass, catalog):
+    sip = catalog.runtime_data.sip
+    sip.upsert(
+        "call-1",
+        state="ringing",
+        ingress="trunk",
+        origin="trunk",
+        inbound_trunk_id="home",
+        outbound_trunk_id="work",
+    )
+    events = []
+    @callback
+    def record_event(event):
+        events.append(dict(event.data))
+
+    remove = hass.bus.async_listen(CALL_EVENT, record_event)
+    try:
+        _set_sip_bridge_call_state(
+            hass, "ringing", call_id="call-1", caller="Alice", callee="Casa"
+        )
+
+        assert events[-1]["inbound_trunk_name"] == "home"
+        assert events[-1]["outbound_trunk_name"] == "work"
+
+        work = next(item for item in catalog.subentries.values() if item.data["trunk_id"] == "work")
+        hass.config_entries.async_update_subentry(catalog, work, title="Office provider")
+        _set_sip_bridge_call_state(
+            hass, "ringing", call_id="call-1", caller="Alice", callee="Casa"
+        )
+    finally:
+        remove()
+
+    assert events[-1]["outbound_trunk_id"] == "work"
+    assert events[-1]["outbound_trunk_name"] == "Office provider"
+
+
+@pytest.mark.parametrize("publisher", ["phone_state", "dtmf"])
+async def test_other_call_publishers_expose_names_without_changing_trunk_ids(hass, catalog, publisher):
+    from custom_components.voip_stack.ha.configuration.const import SIP_DTMF_EVENT
+    from custom_components.voip_stack.ha.presentation.dtmf_events import publish_dtmf_event
+    from custom_components.voip_stack.ha.presentation.phone_state import PhoneStateObserver
+
+    registry = catalog.runtime_data.sip
+    session = registry.upsert("named-call", state="in_call", ingress="trunk", origin="trunk",
+                              inbound_trunk_id="home", outbound_trunk_id="work")
+    if publisher == "phone_state":
+        fields = PhoneStateObserver(hass)._call_fields(registry, session.committed_state)
+    else:
+        events = []
+
+        @callback
+        def observed(event):
+            events.append(dict(event.data))
+
+        remove = hass.bus.async_listen(SIP_DTMF_EVENT, observed)
+        try:
+            publish_dtmf_event(hass, registry, session, call_id=session.call_id,
+                               dest_call_id="destination", caller="Alice", callee="Bob",
+                               side="left", digit="1", transport="rfc4733")
+            await hass.async_block_till_done()
+            fields = events[-1]
+        finally:
+            remove()
+    assert fields["inbound_trunk_id"] == "home"
+    assert fields["outbound_trunk_id"] == "work"
+    assert fields["inbound_trunk_name"] == "home"
+    assert fields["outbound_trunk_name"] == "work"
 
 
 async def test_public_named_trunk_destination_resolves_for_an_account(hass, catalog):

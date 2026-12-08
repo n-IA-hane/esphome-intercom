@@ -50,9 +50,14 @@ def exchange(original, consultation, drivers):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("retained_index", [0, 1], ids=["caller-retained", "callee-retained"])
-async def test_third_driver_transfers_canonical_membership_and_keeps_c1_identity(retained_index):
+@pytest.mark.parametrize("placing_trunk", ["", "consultation-line"])
+async def test_third_driver_transfers_canonical_membership_and_keeps_c1_identity(retained_index, placing_trunk):
     registry, (original, consultation), drivers, old, _factory = await conversations()
     token = original.token
+    original.set_routing(origin=runtime.CallOrigin(ingress="trunk", origin="trunk", inbound_trunk_id="receiving-line"))
+    original.configure_policy(outbound_trunk_id="retired-line")
+    drivers[1][1].leg.trunk_id = "destination-line"
+    consultation.configure_policy(outbound_trunk_id=placing_trunk)
     retained, destination = drivers[0][retained_index], drivers[1][1]
     departing = drivers[0][1 - retained_index]
     try:
@@ -61,6 +66,8 @@ async def test_third_driver_transfers_canonical_membership_and_keeps_c1_identity
             consultation_operator=participation.select_participant(consultation,
                 leg_id=drivers[1][0].leg_id), authorize=lambda: True)
         assert outcome.accepted and outcome.receipt.current
+        assert original.routing_origin.inbound_trunk_id == "receiving-line"
+        assert original.policy.outbound_trunk_id == (placing_trunk or "destination-line")
         assert registry.get_session("C1") is original and original.owns(token)
         assert registry.control_session("C2") is None
         assert original.absorbed_call_ids == ("C2",)

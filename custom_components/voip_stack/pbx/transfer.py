@@ -219,6 +219,9 @@ class PreparedTransferConnection:
             if original.media_owner_for(claim.endpoint_id):
                 original.bind_media_owner(claim.endpoint_id, "")
             claim.release()
+        original.configure_policy(outbound_trunk_id=(
+            consultation.policy.outbound_trunk_id or destination.trunk_id
+        ))
         original.caller = self.caller
         self.source_driver.preserve_membership(handoff)
         self.source_driver.publish_membership()

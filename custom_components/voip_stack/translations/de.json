@@ -2245,6 +2245,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2310,6 +2318,14 @@
         "trunk": {
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
+        },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
         },
         "called_number": {
           "name": "Called number",
@@ -2385,6 +2401,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2454,6 +2478,14 @@
         "trunk": {
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
+        },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
         },
         "called_number": {
           "name": "Called number",
@@ -2529,6 +2561,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2603,6 +2643,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2672,6 +2720,14 @@
         "trunk": {
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
+        },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
         },
         "called_number": {
           "name": "Called number",
@@ -2801,6 +2857,14 @@
         "caller": {
           "name": "Caller name or alias",
           "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+        },
+        "inbound_trunk_id": {
+          "name": "Empfangender Trunk",
+          "description": "Trunk, der den Anruf empfangen hat. Für alle leer lassen."
+        },
+        "outbound_trunk_id": {
+          "name": "Ausgehender Trunk",
+          "description": "Trunk, über den der Anruf geführt wurde. Für alle leer lassen."
         }
       },
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically."

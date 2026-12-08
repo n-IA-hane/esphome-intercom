@@ -36,7 +36,13 @@ def _load_dtmf_events(monkeypatch):
     const.DOMAIN = "voip_stack"
     const.SIP_DTMF_EVENT = "voip_stack.dtmf"
     _load_intercom_module("ha.runtime.entry")
+    trunk_events = types.ModuleType("custom_components.voip_stack.ha.presentation.trunk_events")
+    trunk_events.add_trunk_names = lambda _hass, payload: payload.update({
+        key.replace("_trunk_id", "_trunk_name"): "Home"
+        for key in ("inbound_trunk_id", "outbound_trunk_id") if payload.get(key)
+    })
     for name, module in {
+        "custom_components.voip_stack.ha.presentation.trunk_events": trunk_events,
         "homeassistant": homeassistant,
         "homeassistant.core": homeassistant_core,
         "custom_components": package,
@@ -89,7 +95,7 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
     hass = SimpleNamespace(bus=bus)
     registry = _registry()
     session = registry.upsert("source-call", state="in_call", ingress="trunk",
-        direction="incoming", route_kind="ring_group")
+        direction="incoming", route_kind="ring_group", inbound_trunk_id="home")
     registry.bind_controller(session.call_id, context="ha-context")
     application = SimpleNamespace(session=session)
     session.install_application_control(application)
@@ -129,6 +135,7 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
     assert left["transport"] == "rfc4733"
     assert left["ingress"] == "trunk"
     assert left["origin"] == "trunk"
+    assert left["inbound_trunk_name"] == "Home"
     assert left["route_kind"] == "ring_group"
     assert left["automation_control"] == "ha_anchored"
     assert bus.events[0][2] == "ha-context"

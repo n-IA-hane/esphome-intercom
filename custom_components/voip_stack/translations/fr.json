@@ -2287,6 +2287,14 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2361,6 +2369,14 @@
         "destination_entity": {
           "name": "Automation contact call event",
           "description": "Select the Automation contact call event entity instead of a destination device or name."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2431,6 +2447,14 @@
         "priority": {
           "name": "Routing priority",
           "description": "Higher values win between equally specific filters. The default is 0; Home Assistant conditions still run."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2497,6 +2521,14 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2571,6 +2603,14 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2645,6 +2685,14 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2715,6 +2763,14 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       }
     },
@@ -2800,6 +2856,14 @@
         "caller": {
           "name": "Caller name or alias",
           "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk de réception",
+          "description": "Trunk ayant reçu cet appel. Laissez vide pour tous."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk d'appel",
+          "description": "Trunk utilisé pour passer l'appel. Laissez vide pour tous."
         }
       },
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically."

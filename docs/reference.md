@@ -456,6 +456,14 @@ Use native `voip_stack.*` triggers for new call automations. The existing
 deadlines and DTMF for event-based automations. Each integration-owned phone Device also has a scoped call Event Entity
 for room-specific automations.
 
+Call events include `inbound_trunk_id` and `outbound_trunk_id` when available,
+with `inbound_trunk_name` and `outbound_trunk_name` resolved from the current
+configured line labels when published. IDs stay stable through renames; names
+are presentation strings. Native call triggers label the optional ID filters
+**Receiving trunk** and **Placing trunk**. The **SIP trunk** device selector
+matches the receiving line. All configured filters must match their respective
+event fields; a call can use different receiving and placing lines.
+
 Public occurrence types are:
 
 - `route_requested`, `outgoing_call`, `calling`
