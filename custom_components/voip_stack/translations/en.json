@@ -2070,6 +2070,9 @@
     "esphome_route_missing": {
       "message": "{phone} does not expose an ESPHome call-control route."
     },
+    "browser_call_requires_client": {
+      "message": "Start this browser call from the account card or popup. For an automated announcement, choose a Calling Automation contact instead."
+    },
     "phone_not_browser": {
       "message": "The selected device does not support browser clients."
     },
@@ -3263,11 +3266,11 @@
     },
     "call": {
       "name": "Call",
-      "description": "Call a destination from a phone, or originate a backend audio call from an Automation contact. With an Automation source, this action waits for the destination to answer. Subsequent actions use this execution's call automatically. A response variable is optional for advanced explicit selection. No browser is needed.",
+      "description": "Call a destination from a phone, or originate a backend audio call from an Automation contact. With an Automation source, this action waits for the destination to answer. Subsequent actions use this execution's call automatically. A response variable is optional for advanced explicit selection. An Automation-source call does not need a browser.",
       "fields": {
         "device_id": {
           "name": "Calling phone",
-          "description": "Optional phone that starts the call. Omit it to use the preferred or sole compatible phone."
+          "description": "Optional phone that starts the call. Omit it to use the preferred or sole compatible phone. Start browser calls from the account card or popup. For a backend announcement, use Calling Automation contact instead."
         },
         "source_automation": {
           "name": "Calling Automation contact",

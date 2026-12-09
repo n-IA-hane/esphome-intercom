@@ -2070,6 +2070,9 @@
     "esphome_route_missing": {
       "message": "{phone} non espone un percorso ESPHome per il controllo delle chiamate."
     },
+    "browser_call_requires_client": {
+      "message": "Avvia questa chiamata browser dalla card dell'account o dal popup. Per un annuncio automatico, scegli invece un contatto Automazione come chiamante."
+    },
     "phone_not_browser": {
       "message": "Il dispositivo selezionato non supporta i client browser."
     },
@@ -3263,11 +3266,11 @@
     },
     "call": {
       "name": "Chiamata",
-      "description": "Chiama una destinazione da un telefono oppure avvia una chiamata audio dal backend usando un contatto Automazione. Con una sorgente Automazione, questa azione attende la risposta del destinatario. Le azioni successive usano automaticamente la chiamata di questa esecuzione. La variabile di risposta è facoltativa per una selezione esplicita avanzata. Non serve un browser.",
+      "description": "Chiama una destinazione da un telefono oppure avvia una chiamata audio dal backend usando un contatto Automazione. Con una sorgente Automazione, questa azione attende la risposta del destinatario. Le azioni successive usano automaticamente la chiamata di questa esecuzione. La variabile di risposta è facoltativa per una selezione esplicita avanzata. Una chiamata con sorgente Automazione non richiede un browser.",
       "fields": {
         "device_id": {
           "name": "Telefono chiamante",
-          "description": "Telefono che avvia la chiamata, facoltativo. Senza selezione usa il telefono preferito o l'unico compatibile."
+          "description": "Telefono che avvia la chiamata, facoltativo. Senza selezione usa il telefono preferito o l'unico compatibile. Avvia le chiamate browser dalla card dell'account o dal popup. Per un annuncio dal backend usa invece Contatto Automazione chiamante."
         },
         "source_automation": {
           "name": "Contatto Automazione chiamante",

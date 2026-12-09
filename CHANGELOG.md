@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.1-dev
+
+- Reject browser call actions without a calling client before creating a call.
+  Explain how to start a browser call from its card or popup, or use an
+  Automation contact for a backend announcement.
+
 ## 2026.12.0
 
 - Trigger Call received when the PBX offers a call to the receiving account,

@@ -2070,6 +2070,9 @@
     "esphome_route_missing": {
       "message": "Zařízení {phone} neposkytuje žádnou trasu pro ovládání hovorů ESPHome."
     },
+    "browser_call_requires_client": {
+      "message": "Volání z prohlížeče zahajte z karty účtu nebo vyskakovacího okna. Pro automatické oznámení vyberte jako volajícího kontakt Automatizace."
+    },
     "phone_not_browser": {
       "message": "Vybrané zařízení nepodporuje klienty v prohlížeči."
     },
@@ -3263,11 +3266,11 @@
     },
     "call": {
       "name": "Hovor",
-      "description": "Zavolá na cíl z telefonu nebo zahájí zvukový hovor z backendu pomocí kontaktu Automatizace. Se zdrojem Automatizace čeká tato akce na přijetí cílem. Následující akce automaticky použijí hovor tohoto běhu. Proměnná odpovědi je volitelná pro pokročilý výslovný výběr. Prohlížeč není potřeba.",
+      "description": "Zavolá na cíl z telefonu nebo zahájí zvukový hovor z backendu pomocí kontaktu Automatizace. Se zdrojem Automatizace čeká tato akce na přijetí cílem. Následující akce automaticky použijí hovor tohoto běhu. Proměnná odpovědi je volitelná pro pokročilý výslovný výběr. Hovor s kontaktem Automatizace jako zdrojem nevyžaduje prohlížeč.",
       "fields": {
         "device_id": {
           "name": "Volající telefon",
-          "description": "Volitelný telefon zahajující hovor. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon."
+          "description": "Volitelný telefon zahajující hovor. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon. Volání z prohlížeče zahajte z karty účtu nebo vyskakovacího okna. Pro automatické oznámení použijte jako volajícího kontakt Automatizace."
         },
         "source_automation": {
           "name": "Volající kontakt Automatizace",

@@ -2070,6 +2070,9 @@
     "esphome_route_missing": {
       "message": "{phone} não expõe uma rota de controle de chamadas do ESPHome."
     },
+    "browser_call_requires_client": {
+      "message": "Inicie esta chamada pelo cartão da conta ou pelo popup de chamadas. Para um anúncio automático, escolha um contato de Automação como origem."
+    },
     "phone_not_browser": {
       "message": "O dispositivo selecionado não oferece suporte a clientes no navegador."
     },
@@ -3263,11 +3266,11 @@
     },
     "call": {
       "name": "Chamada",
-      "description": "Chama um destino a partir de um telefone ou inicia uma chamada de áudio no backend usando um contato Automação. Com uma origem Automação, esta ação aguarda o atendimento do destino. As ações seguintes usam automaticamente a chamada desta execução. Uma variável de resposta é opcional para seleção explícita avançada. Não é necessário navegador.",
+      "description": "Chama um destino a partir de um telefone ou inicia uma chamada de áudio no backend usando um contato Automação. Com uma origem Automação, esta ação aguarda o atendimento do destino. As ações seguintes usam automaticamente a chamada desta execução. Uma variável de resposta é opcional para seleção explícita avançada. Uma chamada com origem em um contato de Automação não precisa de navegador.",
       "fields": {
         "device_id": {
           "name": "Telefone chamador",
-          "description": "Telefone opcional que inicia a chamada. Sem seleção, usa o telefone preferido ou o único compatível."
+          "description": "Telefone opcional que inicia a chamada. Sem seleção, usa o telefone preferido ou o único compatível. Inicie chamadas do navegador pelo cartão da conta ou pelo popup. Para um anúncio automático, use um contato de Automação como origem."
         },
         "source_automation": {
           "name": "Contato Automação chamador",

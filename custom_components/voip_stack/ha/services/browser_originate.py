@@ -136,6 +136,12 @@ async def _async_resolve_browser_call_route(
             "phone_disabled",
             phone=browser_endpoint.name,
         )
+    if not str(call.data.get("media_client_id") or "").strip():
+        raise _service_error(
+            "Start this browser call from the account card or popup. For an automated "
+            "announcement, choose a Calling Automation contact instead.",
+            "browser_call_requires_client",
+        )
     local_name = _browser_endpoint_name(hass, endpoint_id, browser_endpoint)
     source_device_id = str(getattr(browser_endpoint, "device_id", ""))
     _browser_phone_store(hass, endpoint_id)["device_id"] = source_device_id

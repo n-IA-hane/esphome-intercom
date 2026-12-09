@@ -232,6 +232,14 @@ selection or native ESP command, an explicitly selected registered account uses
 the SIP callback described above. SIP registration alone does not provide a
 remote command to press the phone's Answer button.
 
+Start a browser call with the **Call** button in the account card or popup. That
+client prepares its microphone and supplies its own browser session. Running a
+bare `voip_stack.call` action from Developer Tools, a script or an automation
+with only a browser account selected does not start that browser's microphone.
+For an announcement without a human caller, use **Calling Automation contact**
+(`source_automation`) and the scheduled-call recipe above. You do not need to
+enter a browser session identifier by hand.
+
 Optional:
 
 - `send_video`: offer the selected phone's camera when SIP video is
