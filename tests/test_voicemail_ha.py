@@ -123,6 +123,38 @@ async def test_transcription_uses_native_stt_and_preserves_message(mailbox_lab, 
     assert archive.message(message["id"], "kitchen") == message
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_received_voicemail_automatically_transcribed_only_when_enabled(mailbox_lab, speech_entity, enabled):
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+    from custom_components.voip_stack.ha.web.mailbox_api import _metadata
+
+    lab = mailbox_lab
+    await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
+        "device_id": "mailbox-device", "transcription_enabled": enabled,
+        "stt_entity_id": speech_entity.entity_id, "stt_language": "en",
+    }, blocking=True)
+    archive = await get_archive(lab.hass)
+    writer = await archive.begin("kitchen", caller="Delivery")
+    pcm = struct.pack("<640h", *range(640))
+    assert writer.offer(pcm, AudioFormat(16000, frame_ms=20))
+    message = await writer.finish()
+    provider = MailboxServices(lab.hass, archive, {})
+    provider.received("kitchen", message)
+    if enabled:
+        job = archive._transcriptions[message["id"]]
+        await asyncio.wait_for(job, 5)
+        assert speech_entity.received[0][1] == pcm
+        stored = _metadata(archive.message(message["id"], "kitchen"))
+        assert stored["transcription"] == {
+            "status": "complete", "language": "en", "text": "A package arrived"}
+    else:
+        assert not archive._transcriptions
+        assert not speech_entity.received
+        assert archive.message(message["id"], "kitchen") == message
+    assert archive.counts("kitchen") == (1, 0)
+
+
 async def test_message_reference_uses_existing_ha_media_file(mailbox_lab, tmp_path):
     from homeassistant.components import media_source
     from homeassistant.setup import async_setup_component
