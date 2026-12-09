@@ -297,6 +297,21 @@ def test_duration_format_is_bounded_and_human_readable() -> None:
     assert logbook._format_duration("not-a-number") == ""
 
 
+def test_account_hold_resume_aggregates_contacts_without_reanswering():
+    row = {"call_id": "call", "generation": 1, "state": "confirmed",
+           "direction": "initiator", "peer_name": "Desk"}
+    active = {"name": "Test", "calls": [row, {**row, "leg_id": "two", "held": True}]}
+    held = {"name": "Test", "calls": [{**row, "held": True}]}
+    occurrence = {"call_id": "call", "generation": 1, "source_endpoint_id": "test"}
+    def messages(before, after):
+        return [entry["message"] for entry in logbook._account_activity(
+            {"endpoint_id": "test", "previous": before, "phone": after, "call": occurrence})]
+    assert messages(active, {"name": "Test", "calls": [row]}) == []
+    assert messages(active, held) == ["Outgoing call to Desk on hold"]
+    assert messages(held, active) == ["Outgoing call to Desk resumed"]
+    assert messages(held, held) == []
+
+
 def test_only_logical_terminal_occurrences_are_logbook_summaries() -> None:
     common = {"call_id": "call-1", "type": "ended", "scope": "session"}
 

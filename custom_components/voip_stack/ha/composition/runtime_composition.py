@@ -64,7 +64,26 @@ def compose_call_runtime(hass, runtime):
     if calls.media_signaling_factory is None:
         calls.media_signaling_factory = lambda client: ensure_leg_signaling(calls, client)
     if services.get("call_trace") is None:
-        trace = CallStateTrace(calls)
+        def publish_activity(record, message, accounts):
+            if runtime_data(hass) is not runtime or runtime.sip is not calls:
+                return
+            from ...logbook import async_publish_pbx_activity
+            from ..presentation.call_occurrence import ha_context
+
+            async_publish_pbx_activity(hass, runtime, message, accounts,
+                ha_context(calls, record.call_id, record.generation))
+
+        def endpoint_name(identity):
+            endpoint = runtime.endpoints.get(identity)
+            return endpoint.name if endpoint is not None else identity
+
+        def trunk_name(identity):
+            from ..presentation.trunk_events import trunk_display_name
+
+            return trunk_display_name(hass, identity) or identity
+
+        trace = CallStateTrace(calls, publish=publish_activity,
+            endpoint_name=endpoint_name, trunk_name=trunk_name)
         services.adopt("call_trace", trace, closer=trace.close)
     bind_state_publisher(hass, calls)
     from .parking import compose_parking

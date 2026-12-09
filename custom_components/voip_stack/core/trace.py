@@ -20,6 +20,11 @@ def _label(value: object) -> str:
     return " ".join(_CONTROLS.sub(" ", text).split())[:256] or "unknown"
 
 
+def format_call_message(message: str, *args: object) -> str:
+    """Render the same credential-safe facts for native Activity and the log."""
+    return message % tuple(_label(value) for value in args)
+
+
 def trace_call(logger: logging.Logger, call_id: str, message: str, *args: object,
                level: int = logging.DEBUG) -> None:
     """Log a single decision with the call reference at the end for filtering."""

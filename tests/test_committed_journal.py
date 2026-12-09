@@ -187,3 +187,42 @@ def test_offered_peer_is_committed_without_replacing_current_membership_and_roll
         registry.observe_leg(session.call_id, "unpublished", kind=LegKind.SIP, role="callee", state="ringing",
             offer_peer_leg_id="missing")
     assert "unpublished" not in session.legs and not records
+
+
+@pytest.mark.asyncio
+async def test_pbx_trace_publishes_only_committed_progress_and_operations(caplog):
+    import logging
+
+    from custom_components.voip_stack.ha.diagnostics.pbx_trace import CallStateTrace
+
+    calls = runtime.CallRegistry(allow_dark_sessions=True)
+    received = []
+    trace = CallStateTrace(calls, publish=lambda record, message, accounts:
+        received.append((record.call_id, record.generation, message, accounts)))
+    with caplog.at_level(logging.INFO):
+        session = calls.upsert("trace", state="ringing", caller="sip:alice@example.test", callee="Door")
+        with pytest.raises(RuntimeError, match="rollback"):
+            with calls.state_operation():
+                session.record_activity(activity.CallActivityKind.FORWARDING, destination="Rejected")
+                raise RuntimeError("rollback")
+        with calls.state_operation():
+            session.record_activity(activity.CallActivityKind.FORWARDING, destination="IVR")
+            session.record_activity(activity.CallActivityKind.PARKED, slot="701")
+        calls.transition(session.call_id, state="in_call")
+        calls.transition(session.call_id, state="held")
+        calls.transition(session.call_id, state="in_call")
+        await session.start_termination(sessions.TerminationIntent(sessions.TerminalReason.LOCAL_HANGUP))
+    assert [row[2] for row in received] == [
+        "Call from alice to Door: ringing",
+        "alice to Door: Forwarding call to IVR",
+        "alice to Door: Call parked in slot 701",
+        "Call from alice to Door: answered",
+        "Call from alice to Door: on hold",
+        "Call from alice to Door: resumed",
+    ]
+    assert [record.getMessage() for record in caplog.records
+            if record.name.endswith(".pbx_trace")] == [
+        f"PBX | {row[2]} [call_id=trace]" for row in received
+    ]
+    assert not trace.states
+    trace.close()
