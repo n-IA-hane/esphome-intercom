@@ -1,5 +1,6 @@
 """Originate through the public HA service with an explicitly selected source account."""
 
+import asyncio
 from contextlib import AsyncExitStack
 
 import pytest
@@ -69,16 +70,35 @@ async def test_account_action_without_source_document_or_sip_contact(
     assert account_uses_ha_only(lab.hass, source)
     assert resources(lab)["call_scoped_quiescent"]
 
-    changes = []
-    unsubscribe = lab.calls.subscribe_state(changes.append)
+    result = await lab.hass.services.async_call("voip_stack", "call", {
+        "device_id": device.id, "destination": "Doorbell", "ha_bridge": False,
+    }, blocking=True, return_response=True, context=passive_documents)
+    session = lab.calls.get_session(result["call"]["call_id"])
     try:
-        with pytest.raises(ServiceValidationError) as error:
-            await lab.hass.services.async_call("voip_stack", "call", {
-                "device_id": device.id, "destination": "Doorbell", "ha_bridge": False,
-            }, blocking=True, context=passive_documents)
+        assert result["call"]["state"] == "calling"
+        async with asyncio.timeout(3):
+            while not (dial := session.artifacts.dial_attempt) or not any(
+                    offer.started for offer in dial.offers.pending.values()):
+                await asyncio.sleep(.005)
+        assert session.participants.source_endpoint_id == source.endpoint_id
+        live_documents = lab.runtime.browser_documents.documents_for(source.endpoint_id)
+        offered_ids = {offer.leg.media_client_id for offer in dial.offers.pending.values()
+                       if not offer.leg.popup_pending}
+        assert offered_ids == {document.document_id for document in live_documents}
+        assert not session.answer_committed and not session.media_owner_for(source.endpoint_id)
+        for document in live_documents:
+            if document.user_id != passive_documents.user_id:
+                with pytest.raises(ServiceValidationError):
+                    await lab.hass.services.async_call("voip_stack", "answer", {
+                        "device_id": device.id, "call_id": session.call_id, "media_client_id": document.document_id,
+                        "expected_generation": session.generation, "dial_id": dial.operation.operation_id,
+                    }, blocking=True, context=passive_documents)
+        assert not any(offer.prepared is not None for offer in dial.offers.pending.values())
+        assert not resources(lab)["resource_counts"]["audio_ws_owners"]
+        assert "Incoming call" not in registered_phones[1].read()
     finally:
-        unsubscribe()
-    assert error.value.translation_key == "browser_call_requires_client"
-    assert not changes
-    assert "Incoming call" not in registered_phones[1].read()
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": device.id, "call_id": session.call_id, "expected_generation": session.generation,
+        }, blocking=True, context=passive_documents)
+        await asyncio.wait_for(session.terminated.wait(), 3)
     assert resources(lab)["call_scoped_quiescent"]

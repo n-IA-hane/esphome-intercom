@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Anrufendes Telefon",
-          "description": "Optional das Telefon, das den Anruf startet. Ohne Auswahl wird das bevorzugte oder das einzige kompatible Telefon verwendet. Starte Browseranrufe über die Kontokarte oder das Anruf-Popup. Verwende für eine automatische Ansage stattdessen einen Automationskontakt als Anrufer."
+          "description": "Anrufendes Konto. Die Telefonanlage lässt zuerst dessen verfügbare Clients klingeln und ruft nach der Annahme das Ziel an. Ohne Auswahl wird das bevorzugte oder einzige kompatible Konto verwendet."
         },
         "source_automation": {
           "name": "Anrufender Automationskontakt",

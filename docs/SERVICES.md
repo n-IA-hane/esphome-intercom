@@ -191,12 +191,14 @@ for lifecycle, supported destinations and failure behavior.
 extension, group name, public number, `user@host` or `sip:user@host`.
 The central phonebook resolves that value; no destination Device ID is needed.
 
-With an explicitly selected SIP account and no browser media session, the PBX
-first calls that account's registered Contacts with an ordinary SIP INVITE.
-It adds no automatic or manual answer request; the phone decides whether to
-ring or answer according to its own policy. Only after one Contact answers
-does it call `destination`, retaining that exact
-answered SIP leg. The destination uses the normal phonebook, forwarding and
+With a selected calling account, the PBX first rings its available SIP phones
+and browser clients according to the account's contact policy. A browser can
+answer in the account card or popup, including by opening its configured popup
+after the offer starts. No browser session identifier is entered in the action.
+Only after one client answers and its media is ready does the PBX call
+`destination`, retaining that exact answering participation. Other clients stop
+ringing. Registered SIP phones receive an ordinary INVITE and keep their own
+answer policy; the PBX adds no automatic-answer request. The destination uses the normal phonebook, forwarding and
 outgoing-line permissions of the selected account. A Contact user or GRUU does
 not replace the account's logical calling identity.
 
@@ -225,20 +227,24 @@ native `start_call_on_line` action, HA sends the dial command over its existing
 ESPHome API. The ESP sends its own SIP INVITE on its HA line; HA does not first
 ring that ESP as a callback. Selecting the SIP account instead uses the account
 callback described above, even when an ESP is registered to it.
-An HA-only account uses its live browser client. A command from a card or
-Dashboard identifies that browser's media session and keeps that browser path,
-even when the account also has registered SIP clients. Without such a browser
-selection or native ESP command, an explicitly selected registered account uses
-the SIP callback described above. SIP registration alone does not provide a
-remote command to press the phone's Answer button.
+A command from an account card or Dashboard identifies that client's media
+session, even when the account also has other registered clients. An account
+selected by an HA action uses the common callback above, whether its available
+clients are SIP phones, browser clients or both. SIP registration alone does
+not provide a remote command to press a phone's Answer button.
 
-Start a browser call with the **Call** button in the account card or popup. That
-client prepares its microphone and supplies its own browser session. Running a
-bare `voip_stack.call` action from Developer Tools, a script or an automation
-with only a browser account selected does not start that browser's microphone.
-For an announcement without a human caller, use **Calling Automation contact**
-(`source_automation`) and the scheduled-call recipe above. You do not need to
-enter a browser session identifier by hand.
+For example, an automation with **Calling phone: Famoes** and
+**Destination: Doorbell** first rings Famoes. Answer in its account card or
+popup; once that client is ready, Doorbell rings. If Famoes rejects or does not
+answer, Doorbell is not called. Changing HA views does not create another call
+or select another browser as the source.
+
+Calls started with **Call** in an account card or popup already identify their
+calling client, so they go directly to the destination without ringing that
+same client first. For an announcement without a human caller, use
+**Calling Automation contact** (`source_automation`) and the scheduled-call
+recipe above. That remains a separate purpose, not a requirement for live
+account-to-account calls.
 
 Optional:
 

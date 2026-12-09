@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Telefone chamador",
-          "description": "Telefone opcional que inicia a chamada. Sem seleção, usa o telefone preferido ou o único compatível. Inicie chamadas do navegador pelo cartão da conta ou pelo popup. Para um anúncio automático, use um contato de Automação como origem."
+          "description": "Conta de origem. O PBX chama primeiro seus clientes disponíveis; quando um atende, chama o destino. Sem seleção, usa a conta preferida ou a única compatível."
         },
         "source_automation": {
           "name": "Contato Automação chamador",

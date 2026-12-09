@@ -666,9 +666,13 @@ async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_d
 
 @pytest.mark.parametrize('source', ['browser', 'automation'])
 @pytest.mark.parametrize('missing', [True, False])
-async def test_external_call_distinguishes_no_line_selection_from_unavailable_line(trunks,monkeypatch,source,missing):
+async def test_external_call_distinguishes_no_line_selection_from_unavailable_line(trunks,monkeypatch,source,missing,hass_ws_client):
     from unittest.mock import AsyncMock
     from homeassistant.core import ServiceCall
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+    from .document_media_test_inputs import document_context
+    from .test_browser_logical_availability_ha import open_browser_ws, ws_request
     from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint,EndpointKind
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
@@ -682,13 +686,24 @@ async def test_external_call_distinguishes_no_line_selection_from_unavailable_li
         if source=='automation':
             await dial(lab,Context(),destination='External')
         else:
+            entity = er.async_get(lab.hass).async_get_or_create("event", "voip_stack", "trunk-test-browser-call",
+                config_entry=config_entry(lab.hass))
             phone=PhoneEndpoint(endpoint_id='browser',name='Browser',kind=EndpointKind.BROWSER,
-                device_id='browser-device',availability='available')
+                device_id='browser-device',availability='available',entity_ids=(entity.entity_id,))
             lab.runtime.endpoints.register(phone)
             lab.hass.states.async_set('sensor.voip_phonebook','ready',{'roster_json':dump_roster_json(lab.roster)})
             monkeypatch.setattr(browser_originate,'_resolve_target_device',AsyncMock(return_value=None))
-            call=ServiceCall(lab.hass,'voip_stack','call',{'device_id':'browser-device','destination':'External'})
-            await browser_originate.async_originate_browser_call(call,endpoint_id='browser',browser_endpoint=phone)
+            client = await open_browser_ws(lab, hass_ws_client)
+            document_id = "trunk-selection-document"
+            try:
+                await ws_request(client, "voip_stack/subscribe_browser_terminal",
+                    endpoint_id=phone.endpoint_id, document_id=document_id, connection_epoch=1)
+                call = ServiceCall(lab.hass, "voip_stack", "call", {
+                    "device_id": phone.device_id, "destination": "External", "media_client_id": document_id,
+                }, context=document_context(lab.runtime, phone.endpoint_id, document_id))
+                await browser_originate.async_originate_browser_call(call, endpoint_id=phone.endpoint_id, browser_endpoint=phone)
+            finally:
+                await client.close()
     assert caught.value.translation_key==expected
     assert not any(phone.invites for phone in lab.phones)
     assert not lab.calls.sessions

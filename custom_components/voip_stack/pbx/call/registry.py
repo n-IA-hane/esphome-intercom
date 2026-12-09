@@ -36,6 +36,7 @@ from ...core.task_cleanup import async_wait_for_cleanup
 _LOGGER = logging.getLogger(__name__)
 
 LegRole = Literal[
+    "callback",
     "caller",
     "callee",
     "trunk",

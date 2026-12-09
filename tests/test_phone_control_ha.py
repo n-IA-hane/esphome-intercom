@@ -106,22 +106,23 @@ async def test_sip_account_originate_uses_ephemeral_ha_view(monkeypatch) -> None
     assert endpoints.get(endpoint.endpoint_id) is endpoint and endpoint.kind is EndpointKind.SIP_ACCOUNT
 
 
-async def test_ha_only_account_keeps_browser_origination_without_a_callback(monkeypatch) -> None:
-    from custom_components.voip_stack.ha.services import phone_control
+async def test_account_action_without_document_selects_the_account_callback(monkeypatch) -> None:
+    from custom_components.voip_stack.ha.runtime import entry
 
     endpoint = _endpoint(endpoint_id="ha-only", device_id="ha-only-device",
         name="Reception", kind=EndpointKind.SIP_ACCOUNT)
     endpoints = EndpointRegistry()
     endpoints.register(endpoint)
-    monkeypatch.setattr("custom_components.voip_stack.ha.directory.account_dialing.account_uses_ha_only",
-                        lambda _hass, candidate: candidate is endpoint)
-    originate = AsyncMock(return_value=BrowserOriginationResult("ha-only-call", "calling"))
-    monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
     call = _call(MagicMock(), device_id=endpoint.device_id, destination="Kitchen")
-    result = await PhoneAdapterRegistry(call.hass, endpoints).originate(
-        call, OriginateRequest(destination="Kitchen"))
-    assert result.call_id == "ha-only-call"
-    assert originate.await_args.kwargs["browser_endpoint"].endpoint_id == endpoint.endpoint_id
+    request = OriginateRequest(destination="Kitchen")
+    callback = AsyncMock()
+    monkeypatch.setattr(entry, "require_runtime_data", lambda _hass: SimpleNamespace(phone_callback=callback))
+    result = await PhoneAdapterRegistry(call.hass, endpoints).originate(call, request)
+    assert result is callback.return_value
+    callback.assert_awaited_once()
+    service_call, phone, callback_request = callback.await_args.args
+    assert service_call is call and callback_request is request
+    assert phone.endpoint_id == endpoint.endpoint_id and phone.kind is EndpointKind.SIP_ACCOUNT
 
 
 async def test_esphome_without_native_action_or_account_rejects_before_side_effects(monkeypatch) -> None:
@@ -171,7 +172,8 @@ async def test_native_origination_remains_selected_when_callback_is_available(ma
     callback.assert_not_awaited()
 
 
-async def test_linked_phone_without_native_action_keeps_its_ha_only_path(managed, monkeypatch):
+async def test_linked_phone_without_native_action_rings_its_owning_account(managed, monkeypatch):
+    from .test_managed_phones_ha import phone_record
     from custom_components.voip_stack.ha.services import phone_control
     from homeassistant.core import Context, ServiceCall
 
@@ -180,18 +182,18 @@ async def test_linked_phone_without_native_action_keeps_its_ha_only_path(managed
     has_action = phone_control.has_action
     monkeypatch.setattr(phone_control, "has_action", lambda hass, device, action:
         action != "start_call_on_line" and has_action(hass, device, action))
-    monkeypatch.setattr("custom_components.voip_stack.ha.directory.account_dialing.account_uses_ha_only",
-                        lambda _hass, endpoint: endpoint.kind is EndpointKind.SIP_ACCOUNT)
-    originate = AsyncMock(return_value=BrowserOriginationResult("ha-only-linked", "calling"))
-    monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
+    callback = AsyncMock()
+    lab.runtime.phone_callback = callback
     call = ServiceCall(lab.hass, "voip_stack", "call", {
         "device_id": lab.device.id, "destination": "Kitchen",
     }, context=Context())
     before = len(lab.sent)
     result = await lab.runtime.phones.originate(call, OriginateRequest(destination="Kitchen"))
-    assert result.call_id == "ha-only-linked"
+    assert result is callback.return_value
+    _, selected, _ = callback.await_args.args
+    assert selected.kind is EndpointKind.SIP_ACCOUNT and selected.endpoint_id == phone_record(lab).endpoint_id
     assert lab.sent[before:] == []
-    originate.assert_awaited_once()
+    callback.assert_awaited_once()
 
 
 async def test_browser_originate_uses_the_same_result_type(

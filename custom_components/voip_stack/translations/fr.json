@@ -3269,7 +3269,7 @@
       "fields": {
         "device_id": {
           "name": "Calling phone",
-          "description": "Optional phone that starts the call. Omit it to use the preferred or sole compatible phone. Lancez les appels du navigateur depuis la carte du compte ou le popup. Pour une annonce automatique, utilisez un contact Automatisation comme appelant."
+          "description": "Compte appelant. Le PBX fait d'abord sonner ses clients disponibles puis appelle la destination dès que l'un répond. Sans sélection, le compte préféré ou le seul compte compatible est utilisé."
         },
         "source_automation": {
           "name": "Calling Automation contact",

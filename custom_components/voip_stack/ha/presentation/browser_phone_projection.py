@@ -306,7 +306,9 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
             incoming = selected["direction"] == "recipient"
             store.update(call_id=identity, state=selected_state, sip_state=selected_state,
                 direction="incoming" if incoming else "outgoing", peer_name=selected["peer_name"],
-                caller=(current.caller if current is not None else "") if incoming else endpoint.name,
+                caller=(selected["peer_name"] if current is not None
+                        and current.participants.source_endpoint_id == endpoint_id
+                        else current.caller if current is not None else "") if incoming else endpoint.name,
                 callee=endpoint.name if incoming else (current.callee if current is not None else ""),
                 local_name=endpoint.name, terminal_reason="", terminal_detail="")
             if selected_state in {"in_call", "held"}:

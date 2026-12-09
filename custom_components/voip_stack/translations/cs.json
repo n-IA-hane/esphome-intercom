@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Volající telefon",
-          "description": "Volitelný telefon zahajující hovor. Bez výběru použije upřednostněný nebo jediný kompatibilní telefon. Volání z prohlížeče zahajte z karty účtu nebo vyskakovacího okna. Pro automatické oznámení použijte jako volajícího kontakt Automatizace."
+          "description": "Volající účet. Ústředna nejprve nechá vyzvánět jeho dostupné klienty a po přijetí hovoru zavolá cíl. Bez výběru použije preferovaný nebo jediný kompatibilní účet."
         },
         "source_automation": {
           "name": "Volající kontakt Automatizace",

@@ -409,11 +409,7 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                     and not call.data.get("media_client_id") and not media
                 )
                 if not hardware_control:
-                    from ..directory.account_dialing import account_uses_ha_only
-
-                    if (operation is PhoneOperation.ORIGINATE and call.data.get("device_id")
-                            and not call.data.get("media_client_id")
-                            and not account_uses_ha_only(self._hass, endpoint)):
+                    if operation is PhoneOperation.ORIGINATE and not call.data.get("media_client_id"):
                         return self._endpoint_handle(endpoint, SIP_CONTROL_OPERATIONS)
                     if operation in {PhoneOperation.ORIGINATE, PhoneOperation.ANSWER} or media:
                         return self._endpoint_handle(ha_client_endpoint(endpoint), ALL_PHONE_OPERATIONS)
@@ -459,10 +455,6 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                 capabilities.add(PhoneOperation.HANGUP)
             if (operation is PhoneOperation.ORIGINATE and operation not in capabilities
                     and live_endpoint is not None and live_endpoint.kind is EndpointKind.SIP_ACCOUNT):
-                from ..directory.account_dialing import account_uses_ha_only
-
-                if account_uses_ha_only(self._hass, live_endpoint):
-                    return self._endpoint_handle(ha_client_endpoint(live_endpoint), ALL_PHONE_OPERATIONS)
                 return self._endpoint_handle(live_endpoint, SIP_CONTROL_OPERATIONS)
             return PhoneHandle(
                 endpoint_id=str(

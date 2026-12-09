@@ -1,4 +1,4 @@
-"""Originate through a registered phone, then hand the answered leg to routing."""
+"""Call the source account first and hand its answering participant to destination routing."""
 
 from __future__ import annotations
 
@@ -17,19 +17,26 @@ from ...drivers.sip.dialog_observations import confirmed_outgoing_dialog
 from ...drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg
 from ...drivers.sip.outbound_dial import async_dial_outbound_leg
 from ...drivers.sip.sip_participation_driver import SipLegDriver
+from ...drivers.ws.dial import BrowserLeg, DocumentOffers
+from ...drivers.ws.document_connections import DocumentAdmission, PreparedDocumentEndpoint
+from ...drivers.ws.web_participation_driver import WebLegDriver
+from ...pbx.call.phases import LegKind
+from ...pbx.dial.dial_attempt import DialAttempt
+from ...pbx.dial.pickup_fork import run_pickup_fork
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.operations import CallOperation
 from ...pbx.call.origin import CallOrigin, CallPermissions
-from ...pbx.call.route_selection import DestinationSelection
+from ...pbx.call.route_selection import DestinationSelection, RouteChoice
 from ...pbx.call.session import CallLeg, CleanupStage
 from ...pbx.call.termination import TerminationIntent
-from ...pbx.dial.dial_fork import DialCandidate, DialDisposition, DialForkController, DialOutcome
+from ...pbx.dial.dial_fork import DialCandidate, DialDisposition, DialOutcome
 from ...pbx.dial.forward_plan import ForwardAdmission, ForwardRequest
 from ...pbx.dial.offers import LegCloseMode
 from ...pbx.dial.preflight import endpoint_preflight_disposition
 from ...pbx.plan.dial_plan import RingPolicy
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.plan.ringing_policy import resolve_ringing_timeout
+from ..media.document import prepare_document_endpoint
 from ..configuration.duration_policy import resolve_service_timeout
 from ..directory.application_targets import application_call_routes, async_prepare_application_calls
 from ..runtime.entry import require_runtime_data
@@ -60,6 +67,10 @@ class CallbackContact:
     capabilities: SourceMediaCapabilities
     attempt: OutboundLeg | None = None
     participant: CallLeg | None = None
+
+    @property
+    def endpoint_id(self) -> str:
+        return self.target.endpoint_id
 
     async def dial(self) -> DialOutcome:
         self.operation.require_current()
@@ -139,7 +150,7 @@ class CallbackContact:
 
 
 @dataclass(frozen=True, slots=True)
-class SipPhoneCallback:
+class AccountCallback:
     runtime: VoipStackRuntime
     dialer: EndpointDialer
     forwarding: ForwardAdmission
@@ -164,7 +175,8 @@ class SipPhoneCallback:
             if (target.contact.media.registered and target.contact.lease is not None
                 and target.contact.lease.account_username.casefold() == endpoint.username.casefold())
         )
-        if not contacts:
+        documents = self.dialer.browser_legs_for_endpoint(endpoint, endpoint.endpoint_id)
+        if not contacts and not documents:
             raise ServiceValidationError("The calling phone has no registered SIP contact")
         destination = request.destination.strip()
         if destination.casefold() in {alias.casefold() for alias in endpoint.route_aliases}:
@@ -205,14 +217,41 @@ class SipPhoneCallback:
                 )
                 for target in contacts
             }
-            fork = DialForkController(session, (
+            async def prepare_source_document(leg: BrowserLeg, choice: RouteChoice) -> PreparedDocumentEndpoint:
+                prepared = prepare_document_endpoint(call.hass, session, leg.endpoint_id, leg.media_client_id,
+                    send_video=choice.send_video, accept_video=choice.accept_video and call.data.get("receive_video", True),
+                    admission=DocumentAdmission.capture(session, required=True))
+                try:
+                    await prepared.wait_ready()
+                    return prepared
+                except BaseException:
+                    await prepared.rollback()
+                    raise
+
+            claim = registry.endpoint_claim_receipt(session.call_id, endpoint.endpoint_id)
+            if claim is None:
+                raise RuntimeError("The calling account lost its source claim")
+            offers = DocumentOffers(current=lambda leg: self.runtime.browser_documents.is_current(leg.presence_record),
+                prepare=prepare_source_document, legs=list(documents), late_answers=True)
+            dial = DialAttempt(session, claims=(claim,), offers=offers)
+            candidates = [
                 DialCandidate(key, branch.dial, branch.close, tier=branch.target.tier,
                               order=branch.target.order, endpoint_id=endpoint.endpoint_id,
                               before_close=branch.prepare_close)
                 for key, branch in branches.items()
-            ), overall_timeout=timeout if timeout is not None else float("inf"), step_timeout=step_timeout)
+            ]
+            payloads: dict[str, CallbackContact | BrowserLeg] = dict(branches)
+            if documents:
+                with registry.state_operation():
+                    registry.observe_leg(session.call_id, f"browser:{endpoint.endpoint_id}",
+                        kind=LegKind.BROWSER, role="callback", endpoint_id=endpoint.endpoint_id,
+                        state="ringing", projects_account=True, generation=session.generation)
+                    for leg in documents:
+                        candidates.append(offers.candidate(leg))
+                        payloads[leg.candidate_id] = leg
             operation.spawn(self._connect(
-                operation, fork, branches, DestinationSelection(destination), call.data.get("trunk_id", "")
+                operation, dial, candidates, payloads, DestinationSelection(destination), call.data.get("trunk_id", ""),
+                overall_timeout=timeout if timeout is not None else float("inf"), step_timeout=step_timeout,
             ), name="await-origin")
         except BaseException:
             registry.request_termination(session.call_id, TerminationIntent(TerminalReason.CANCELLED),
@@ -224,18 +263,56 @@ class SipPhoneCallback:
         )
 
     async def _connect(
-        self, operation: CallOperation, fork: DialForkController, branches: dict[str, CallbackContact],
-        destination: DestinationSelection, trunk_id: str,
+        self, operation: CallOperation, dial: DialAttempt[DocumentOffers], candidates: list[DialCandidate],
+        payloads: dict[str, CallbackContact | BrowserLeg], destination: DestinationSelection, trunk_id: str,
+        *, overall_timeout: float, step_timeout: float,
     ) -> None:
         session = operation.session
+        def adopt(payload: object) -> bool:
+            operation.require_current()
+            with session.mutation_transaction():
+                if isinstance(payload, CallbackContact):
+                    if not payload.accept() or payload.participant is None:
+                        return False
+                    leg = payload.participant
+                elif isinstance(payload, BrowserLeg):
+                    prepared = dial.offers.prepared_for(payload)
+                    prepared.adopt()
+                    leg = prepared.leg
+                    driver = leg.driver
+                    if not isinstance(driver, WebLegDriver):
+                        raise RuntimeError("The answering document lost its driver")
+                    source = driver.document_source()
+                    driver.publish_route_source()
+                    if self.forwarding.registry.resource_for(session.call_id, "softphone_media") is None:
+                        self.forwarding.registry.attach_media(session.call_id, source.media)
+                    if not self.forwarding.registry.observe_leg(session.call_id, leg,
+                            role="caller", state="in_call", generation=session.generation):
+                        raise RuntimeError("The answering document participation changed")
+                else:
+                    return False
+                dial.adopt(payload, leg)
+            return True
+
         try:
-            result = await fork.run(lambda winner, _: branches[winner.candidate_id].accept())
+            result, _ = await run_pickup_fork(session, candidates, payloads, invite=None,
+                commit_winner=lambda _candidate, _outcome: dial.adoption.done() and dial.adoption.result() is not None,
+                adopt_winner=adopt, overall_timeout=overall_timeout, step_timeout=step_timeout)
             operation.require_current()
             if result.winner is None:
                 operation.terminate(TerminationIntent(result.outcome.terminal_reason or TerminalReason.NO_ANSWER))
                 return
-            source = branches[result.winner.candidate_id].participant
-            if source is None or source.driver is None:
+            accepted = dial.adoption.result()
+            if accepted is None:
+                raise RuntimeError("No calling participation was adopted")
+            source = accepted.leg
+            await dial.close()
+            operation.require_current()
+            if isinstance(accepted.payload, CallbackContact):
+                placeholder = session.legs.get(f"browser:{source.endpoint_id}")
+                if placeholder is not None and placeholder.role == "callback":
+                    await self.forwarding.registry.close_leg(session.call_id, placeholder, reason="answered_elsewhere")
+            if source.driver is None:
                 raise RuntimeError("The answered callback leg has ended")
             source.driver.require_current()
             await self.forwarding.admit(ForwardRequest(

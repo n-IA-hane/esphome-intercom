@@ -2,9 +2,11 @@
 
 ## 2026.12.1-dev
 
-- Reject browser call actions without a calling client before creating a call.
-  Explain how to start a browser call from its card or popup, or use an
-  Automation contact for a backend announcement.
+- Complete account-to-account calls started by HA actions. Ring the calling
+  account's SIP and browser clients first; after one answers and its media is
+  ready, call the destination. Keep one call, stop the other clients and retain
+  the same answered participant. Direct card calls and backend announcements
+  keep their existing paths.
 
 ## 2026.12.0
 

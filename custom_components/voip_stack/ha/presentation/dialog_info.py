@@ -157,7 +157,7 @@ def _snapshot(runtime, selected_endpoint_id=None):
                     DialogState(
                         identity,
                         phases.get(state, "terminated"),
-                        "initiator" if source else "recipient",
+                        "recipient" if not source or (leg is not None and leg.role == "callback") else "initiator",
                         observed_wire,
                         local_tag,
                         remote_tag,

@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Calling phone",
-          "description": "Optional phone that starts the call. Omit it to use the preferred or sole compatible phone. Start browser calls from the account card or popup. For a backend announcement, use Calling Automation contact instead."
+          "description": "Calling account. The PBX rings its available clients first; after one answers, it calls the destination. Omit to use the preferred or sole compatible account."
         },
         "source_automation": {
           "name": "Calling Automation contact",

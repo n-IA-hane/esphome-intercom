@@ -231,6 +231,12 @@ def _set_browser_phone_call_state(
 
     session = runtime.sip.get_session(call_id) if runtime.sip is not None else None
     metadata = session.metadata if session is not None else {}
+    if (session is not None and selected_direction == "incoming"
+            and session.participants.source_endpoint_id == endpoint_id
+            and any(leg.endpoint_id == endpoint_id and leg.role == "callback"
+                    for leg in session.legs.values())):
+        caller = peer_name or session.callee
+        extra["caller_name"] = caller
     participants = session.participants if session is not None else None
     peer_id = ((participants.dest_endpoint_id or participants.target_endpoint_id)
                if selected_direction == "outgoing" else participants.source_endpoint_id) if participants is not None else ""

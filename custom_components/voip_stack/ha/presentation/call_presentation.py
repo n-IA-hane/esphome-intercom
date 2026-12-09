@@ -312,7 +312,9 @@ def projection_details(runtime, session, endpoint_id=""):
         and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
         and leg.endpoint_id in session.endpoint_claims
         and _source_endpoint(session, leg.endpoint_id) for leg in session.legs.values())
-    direction = ("outgoing" if source else "incoming") if endpoint_id else str(
+    callback_offer = source and any(leg.endpoint_id == endpoint_id and leg.role == "callback"
+        and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED} for leg in session.legs.values())
+    direction = ("incoming" if callback_offer or not source else "outgoing") if endpoint_id else str(
         metadata.get("direction") or ("outgoing" if browser_origin else "incoming"))
     destination_view = source or not endpoint_id
     peer_id = ((session.participants.dest_endpoint_id or session.participants.target_endpoint_id)
