@@ -661,7 +661,7 @@ async def _run_frame_audio_session(
             await workers.close()
         except asyncio.CancelledError:
             caller_cancelled = True
-        _LOGGER.info("Document audio detached call_id=%s participant=%s ws_rx=%d ws_tx=%d "
+        _LOGGER.debug("Document audio detached call_id=%s participant=%s ws_rx=%d ws_tx=%d "
             "drop_direction=%d tx_error=%d", session.call_id, session.participant_id,
             counters["ws_rx"], counters["ws_tx"], counters["drop_direction"], counters["tx_error"])
         # A document release only detaches its token. The participant, mixer

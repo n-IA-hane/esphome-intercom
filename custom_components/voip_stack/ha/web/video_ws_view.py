@@ -1010,7 +1010,7 @@ async def _run_video_session(
                 admission_duplicates=state.admission_duplicates,
             )
             store_counters(force=True)
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Browser phone video websocket detached call_id=%s counters=%s",
                 session.call_id,
                 counters,
