@@ -38,6 +38,15 @@ def validate_mailbox_settings(data) -> dict:
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not minimum <= value <= maximum or not math.isfinite(value)):
             raise ValueError(f"Mailbox message duration must be between {minimum} and {maximum} seconds")
+    if "transcription_enabled" in result and not isinstance(result["transcription_enabled"], bool):
+        raise ValueError("Invalid voicemail transcription setting")
+    if result.get("transcription_enabled"):
+        entity = result.get("stt_entity_id")
+        language = result.get("stt_language")
+        if not isinstance(entity, str) or not entity.startswith("stt.") or not entity[4:]:
+            raise ValueError("Select a speech-to-text entity for voicemail transcription")
+        if not isinstance(language, str) or not language.strip() or len(language) > 64:
+            raise ValueError("Select a language for voicemail transcription")
     return result
 
 

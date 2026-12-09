@@ -490,3 +490,73 @@ async def test_delete_scan_failure_keeps_deletion_committed_and_recovers_quota(a
     assert await retry.finish() is None
     assert archive._used == archive._reserved == 0
     assert not archive._active
+
+
+async def test_transcription_is_persisted_without_replacing_read_state(archive, module):
+    writer = await archive.begin("kitchen")
+    assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20), offset=0)
+    entry = await writer.finish()
+    identity = entry["id"]
+    path = archive.segment_path(identity, "kitchen")
+    original = path.read_bytes()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def transcribe():
+        started.set()
+        await release.wait()
+        return "Pacco per te"
+
+    job = archive.schedule_transcription(identity, "kitchen", language="it", timeout=10,
+                                         transcribe=transcribe)
+    await started.wait()
+    await archive.mark_read(identity, "kitchen")
+    release.set()
+    await job
+    await archive.load()
+    assert archive.message(identity, "kitchen")["transcription"] == {
+        "status": "complete", "language": "it", "text": "Pacco per te"}
+    assert archive.counts("kitchen") == (0, 1)
+    assert path.read_bytes() == original
+    await archive.delete(identity, "kitchen")
+    assert not list(archive.root.iterdir())
+
+
+async def test_deleted_message_cancels_stt_and_cannot_be_recreated(archive, module):
+    writer = await archive.begin("kitchen")
+    assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20), offset=0)
+    identity = (await writer.finish())["id"]
+    started = asyncio.Event()
+
+    async def transcribe():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # A provider may produce a result despite cancellation.
+            return "late result"
+
+    job = archive.schedule_transcription(identity, "kitchen", language="en", timeout=10,
+                                         transcribe=transcribe)
+    await started.wait()
+    await archive.remove_mailbox("kitchen")
+    await asyncio.gather(job, return_exceptions=True)
+    assert archive.list("kitchen") == []
+    assert not list(archive.root.iterdir())
+
+
+async def test_failed_transcription_keeps_original_audio(archive, module):
+    writer = await archive.begin("kitchen")
+    assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20), offset=0)
+    identity = (await writer.finish())["id"]
+    path = archive.segment_path(identity, "kitchen")
+
+    async def transcribe():
+        raise RuntimeError("provider failed")
+
+    await archive.schedule_transcription(identity, "kitchen", language="en", timeout=10,
+                                         transcribe=transcribe)
+    await archive.load()
+    assert archive.message(identity, "kitchen")["transcription"] == {
+        "status": "failed", "language": "en", "error": "provider_failed"}
+    assert archive.counts("kitchen") == (1, 0)
+    assert path.exists()

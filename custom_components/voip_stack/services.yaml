@@ -1933,6 +1933,21 @@ set_voicemail_settings:
           max: 3600
           mode: box
           unit_of_measurement: s
+    transcription_enabled:
+      name: Automatically transcribe voicemail
+      description: Optional. Send newly saved messages to the configured Home Assistant speech-to-text provider. Off by default.
+      selector:
+        boolean: null
+    stt_entity_id:
+      name: Speech-to-text entity
+      selector:
+        entity:
+          domain: stt
+    stt_language:
+      name: Transcription language
+      description: Language code supported by the selected provider.
+      selector:
+        text: null
     greeting_media:
       name: Mailbox greeting
       description: Optional audio from Home Assistant's media browser, played before the recording tone.

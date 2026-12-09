@@ -27,6 +27,7 @@ def _endpoint(hass, selector):
 def _metadata(entry):
     return {"id": entry["id"], "caller": entry["caller"], "created_at": entry["created_at"],
             "read": entry["read"], "partial": entry["status"] == "partial",
+            **({"transcription": entry["transcription"]} if "transcription" in entry else {}),
             "duration": max((part["start"] + part["frames"] / part["sample_rate"]
                              for part in entry["segments"]), default=0)}
 
