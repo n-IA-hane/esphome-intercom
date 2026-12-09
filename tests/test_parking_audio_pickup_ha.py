@@ -10,10 +10,12 @@ from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
+import errno
 import json
 import re
 import socket
 import struct
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace as replace
 from types import SimpleNamespace
 
@@ -40,6 +42,32 @@ def media_socket(host):
     result.bind((host, 0))
     result.setblocking(False)
     return result
+
+
+@contextmanager
+def _peer_media_pair(host):
+    """Own both the advertised RTP port and the implicit RTCP port on this interface."""
+    for _ in range(32):
+        with media_socket(host) as rtp_socket, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rtcp_socket:
+            port = rtp_socket.getsockname()[1]
+            if port == 65535:
+                continue
+            try:
+                rtcp_socket.bind((host, port + 1))
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+                continue
+            yield rtp_socket
+            return
+    raise RuntimeError(f"No adjacent RTP/RTCP ports available on {host}")
+
+
+@pytest.fixture
+def parking_peer_media():
+    with ExitStack() as sockets:
+        yield tuple(sockets.enter_context(_peer_media_pair(host))
+                    for host in ("127.0.0.2", "127.0.0.2", "127.0.0.1", "127.0.0.1"))
 
 
 async def wait_for(predicate):
@@ -128,7 +156,7 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
     ("repark_reject", None), ("repark_other_wire", None),
 ])
 async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
-    lab, monkeypatch, tmp_path, pickup_method, pickup_failure, hass_admin_user, *, selected_destination=None,
+    parking_peer_media, lab, monkeypatch, tmp_path, pickup_method, pickup_failure, hass_admin_user, *, selected_destination=None,
 ):
     from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 
@@ -148,8 +176,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
     registrar = _integration_services(lab.hass).get("registrar")
     lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
     lab.runtime.directory.replace(lab.roster)
-    source_audio, source_video, picker_audio, operator_video = (
-        media_socket(host) for host in ("127.0.0.2", "127.0.0.2", "127.0.0.1", "127.0.0.1"))
+    source_audio, source_video, picker_audio, operator_video = parking_peer_media
     operator = lab.phones[0]
     answer_audio = operator.answer
 
@@ -506,8 +533,6 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         for task in watchers:
             task.cancel()
         await asyncio.gather(*watchers, return_exceptions=True)
-        for sock in (source_audio, source_video, picker_audio, operator_video):
-            sock.close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
 
 
@@ -529,8 +554,8 @@ async def verify_video_held(lab, video, source_video, operator_video):
     ("sip", None, True), ("service", None, True), ("sip", "commit", False),
 ])
 async def test_parking_pickup_inherits_the_retired_destination_selection(
-        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, external_allowed, hass_admin_user):
+        parking_peer_media, lab, monkeypatch, tmp_path, pickup_method, pickup_failure, external_allowed, hass_admin_user):
     from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
     selected = DestinationSelection.collected("bedroom0", allow_external_numbers=external_allowed)
     await test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
-        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, hass_admin_user, selected_destination=selected)
+        parking_peer_media, lab, monkeypatch, tmp_path, pickup_method, pickup_failure, hass_admin_user, selected_destination=selected)
