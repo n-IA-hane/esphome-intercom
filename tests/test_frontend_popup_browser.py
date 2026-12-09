@@ -2574,3 +2574,89 @@ def test_midcall_mirror_mount_uses_the_existing_native_phone_snapshot(popup_page
         page.evaluate("card._parkCall()")
         assert page.evaluate("parkPayloads") == []
     # No sip_bridge_state event is replayed or synthesized in this bootstrap.
+
+
+@pytest.mark.parametrize("surface", ["card", "popup", "dashboard"])
+def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surface):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    setup_mailbox(page)
+    page.evaluate("""() => {
+      window.fullText = 'Delivery <script>literal text</script> ' + 'at the door. '.repeat(24);
+      savedMessages.push({id:'text',caller:'Courier',read:false,created_at:2,
+        transcription:{status:'complete',text:fullText}});
+      window.messageActions=[];
+      window.counts=()=>({enabled:true,available:true,total:savedMessages.length,
+        new:savedMessages.filter(m=>!m.read).length,old:savedMessages.filter(m=>m.read).length});
+      const original=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/voicemail/list')
+          return {total:savedMessages.length,messages:savedMessages.map(m=>({...m}))};
+        if(request.type==='voip_stack/voicemail/message'){
+          messageActions.push([request.message_id,request.action]);
+          if(request.action==='read') savedMessages.find(m=>m.id===request.message_id).read=true;
+          else savedMessages=savedMessages.filter(m=>m.id!==request.message_id);
+          push({voicemail:counts()});
+          return counts();
+        }
+        return original(request);
+      };
+      push({voicemail:counts()});
+    }""")
+    if surface == "popup":
+        enable(page)
+        incoming(page, "unrelated-call")
+        host = page.locator("voip-stack-phone-dialog")
+        host.get_by_role("button", name="Voicemail", exact=True).click()
+    elif surface == "dashboard":
+        page.evaluate("""async()=>{
+          phone={...phone,kind:'sip_account',state:'idle',availability:'available',calls:[],mailbox:counts()};
+          const send=hass.connection.sendMessagePromise;
+          hass.connection.sendMessagePromise=r=>r.type==='voip_stack/resolve_device'?Promise.resolve(phone):send(r);
+          const subscribe=hass.connection.subscribeMessage;
+          hass.connection.subscribeMessage=async(cb,r)=>{
+            if(r.type!=='voip_stack/subscribe_phone_states')return subscribe(cb,r);
+            queueMicrotask(()=>cb({kind:'snapshot',revision:1,phones:[phone]}));return()=>{};
+          };
+          await import('/voip-stack-dashboard-card.js');
+          const dashboard=document.createElement('voip-stack-dashboard-card');
+          dashboard.setConfig({device_id:phone.device_id});root.shadowRoot.append(dashboard);root.provideHass(dashboard);
+        }""")
+        host = page.locator("voip-stack-dashboard-card")
+        host.get_by_role("button", name="Voicemail", exact=True).click()
+    else:
+        host = page.locator("voip-stack-card")
+    preview = host.get_by_role("button", name="Read transcript: Courier,")
+    expect(preview).to_be_visible()
+    expect(host.get_by_role("button", name="Listen: Fixture,")).to_be_visible()
+    host.locator("summary").filter(has_text="Options").click()
+    expect(host.get_by_role("button", name="Listen: Courier,")).to_be_visible()
+    preview.click()
+    expect(host.get_by_text(page.evaluate("fullText"), exact=True)).to_be_visible()
+    host.get_by_role("button", name="Return", exact=True).click()
+    expect(preview).to_be_visible()
+    page.evaluate("""()=>{savedMessages=savedMessages.filter(m=>m.id==='text');push({voicemail:counts()});}""")
+    expect(host.get_by_role("button", name="Listen: Fixture,")).to_have_count(0)
+    preview.click()
+    host.get_by_role("button", name="Delete", exact=True).click()
+    expect(preview).to_have_count(0)
+    expect(host.get_by_role("button", name="Voicemail", exact=True)).to_be_hidden()
+    assert page.evaluate("messageActions") == [["text", "read"], ["text", "delete"]]
+    assert page.evaluate("originations") == []
+    assert page.evaluate("services.some(s=>s.service==='hangup')") is False
+    if surface == "popup":
+        assert page.evaluate("current.call_id") == "unrelated-call"
+
+
+def test_completed_transcript_refreshes_open_mailbox_without_count_change(popup_page):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    setup_mailbox(page)
+    page.evaluate("""()=>{
+      savedMessages[0].transcription={status:'complete',text:'Delivery arrived'};
+      push({voicemail:{...current.voicemail,revision:'transcript-committed'}});
+    }""")
+    expect(page.get_by_role("button", name="Read transcript: Fixture,")).to_be_visible()
+    assert page.evaluate("mailboxCard._accountSnapshot.voicemail.new") == 1

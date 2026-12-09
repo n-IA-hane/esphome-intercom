@@ -89,7 +89,10 @@ async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tm
     archive = MediaArchive(tmp_path, asyncio.to_thread)
     await archive.load()
     received = []
-    services = SimpleNamespace(archive=archive, received=lambda mailbox, entry: received.append((mailbox, entry)))
+    async def deposited(mailbox, entry):
+        received.append((mailbox, entry))
+
+    services = SimpleNamespace(archive=archive, received=deposited)
     policy = host.policy = VoicemailDeposit(host.call, services, 'kitchen', DepositSettings(47, 19))
     task = session.create_task(policy.run(), name='voicemail-deposit')
     try:

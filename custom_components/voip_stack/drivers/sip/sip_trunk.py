@@ -701,7 +701,7 @@ class SipTrunkClient:
             self._close_udp_transport()
             raise ConnectionError("SIP trunk UDP socket has no usable local port")
         self._udp_local_port = int(sockname[1])
-        _LOGGER.info(
+        _LOGGER.debug(
             "SIP trunk UDP socket bound %s:%s remote=%s:%s",
             self.local_ip,
             self._udp_local_port,
@@ -904,7 +904,7 @@ class SipTrunkClient:
             raise ValueError(
                 "video-enabled trunk endpoints require an explicit media-update handler"
             )
-        _LOGGER.info(
+        _LOGGER.debug(
             "SIP trunk inbound media policy video=%s transcode=%s browser_send=%s",
             enable_video,
             bool(getattr(manager, "enable_video_transcoding", False)),

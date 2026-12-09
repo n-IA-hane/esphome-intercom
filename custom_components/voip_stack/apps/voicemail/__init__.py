@@ -38,7 +38,7 @@ class MailboxServices(Protocol):
     def resolve(self, number: str) -> str: ...
     def access(self, identity: str) -> MailboxAccess: ...
     async def verify_pin(self, pin: str, encoded: str) -> bool: ...
-    def received(self, identity: str, entry: ArchiveEntry) -> None: ...
+    async def received(self, identity: str, entry: ArchiveEntry) -> None: ...
     def changed(self, identity: str) -> None: ...
     def deleted(self, facts: ApplicationFacts, identity: str, message: str) -> None: ...
 
@@ -97,7 +97,7 @@ class VoicemailDeposit:
             def record(pcm: bytes, format: AudioFormat) -> None:
                 writer.offer(pcm, format, offset=self.call.time() - started)
             self.detach_capture = self.call.capture(record)
-            self.call.record(CallActivityKind.VOICEMAIL_RECORDING)
+            self.call.record(CallActivityKind.VOICEMAIL_RECORDING, endpoint_id=self.mailbox_id)
             try:
                 failed = self.call.spawn(writer.failed.wait(), name="voicemail-writer-failure")
                 await self.call.wait_operation(failed, timeout=self.settings.max_seconds or None)
@@ -133,4 +133,4 @@ class VoicemailDeposit:
         if self.writer is not None:
             entry = await self.writer.finish()
             if entry is not None and not self.removed:
-                self.services.received(self.mailbox_id, entry)
+                await self.services.received(self.mailbox_id, entry)

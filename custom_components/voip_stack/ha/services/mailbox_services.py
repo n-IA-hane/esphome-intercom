@@ -51,7 +51,7 @@ class MailboxServices:
     async def verify_pin(self, pin: str, encoded: str) -> bool:
         return await self.__hass.async_add_executor_job(verify_pin, pin, encoded)
 
-    def received(self, identity: str, entry: ArchiveEntry) -> None:
+    async def received(self, identity: str, entry: ArchiveEntry) -> None:
         duration = max(segment["start"] + segment["frames"] / segment["sample_rate"]
             for segment in entry["segments"])
         self.__hass.bus.async_fire(EVENT_VOICEMAIL_RECEIVED, {
@@ -64,11 +64,12 @@ class MailboxServices:
             language = str(settings["stt_language"])
             entity_id = str(settings["stt_entity_id"])
             timeout = resolve_service_timeout(self.__hass, "transcription_timeout", None)
-            self.archive.schedule_transcription(
+            await self.archive.schedule_transcription(
                 entry["id"], identity, language=language, timeout=timeout,
                 transcribe=lambda: transcribe_message(
                     self.__hass, self.archive, entry, entity_id, language, timeout),
-                on_committed=lambda: self.changed(identity))
+                on_committed=lambda: self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED,
+                    {"endpoint_id": identity, "message_id": entry["id"]}))
 
     def changed(self, identity: str) -> None:
         self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": identity})

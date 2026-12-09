@@ -140,7 +140,7 @@ class VoicemailMenu:
             # turns this session's selected number into a different message.
             messages = self.message_ids = tuple(entry["id"] for entry in archive.list(self.mailbox_id))
             self.ready.set()
-            self.call.record(CallActivityKind.VOICEMAIL_MENU_READY)
+            self.call.record(CallActivityKind.VOICEMAIL_MENU_READY, endpoint_id=self.mailbox_id)
             if not messages:
                 await self.say("empty")
                 return

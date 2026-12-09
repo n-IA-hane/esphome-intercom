@@ -215,7 +215,7 @@ class _DebugAudioCapture:
                 for temporary in (rx_temp, tx_temp, meta_temp):
                     with contextlib.suppress(OSError):
                         temporary.unlink()
-        _LOGGER.info(
+        _LOGGER.debug(
             "Browser phone audio debug capture wrote call_id=%s rtp_to_browser=%s bytes=%d "
             "browser_to_rtp=%s bytes=%d timing=%s",
             self.call_id,

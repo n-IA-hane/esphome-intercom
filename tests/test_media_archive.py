@@ -506,7 +506,7 @@ async def test_transcription_is_persisted_without_replacing_read_state(archive, 
         await release.wait()
         return "Pacco per te"
 
-    job = archive.schedule_transcription(identity, "kitchen", language="it", timeout=10,
+    job = await archive.schedule_transcription(identity, "kitchen", language="it", timeout=10,
                                          transcribe=transcribe)
     await started.wait()
     await archive.mark_read(identity, "kitchen")
@@ -535,7 +535,7 @@ async def test_deleted_message_cancels_stt_and_cannot_be_recreated(archive, modu
             # A provider may produce a result despite cancellation.
             return "late result"
 
-    job = archive.schedule_transcription(identity, "kitchen", language="en", timeout=10,
+    job = await archive.schedule_transcription(identity, "kitchen", language="en", timeout=10,
                                          transcribe=transcribe)
     await started.wait()
     await archive.remove_mailbox("kitchen")
@@ -553,10 +553,44 @@ async def test_failed_transcription_keeps_original_audio(archive, module):
     async def transcribe():
         raise RuntimeError("provider failed")
 
-    await archive.schedule_transcription(identity, "kitchen", language="en", timeout=10,
-                                         transcribe=transcribe)
+    job = await archive.schedule_transcription(identity, "kitchen", language="en", timeout=10,
+                                               transcribe=transcribe)
+    await job
     await archive.load()
     assert archive.message(identity, "kitchen")["transcription"] == {
         "status": "failed", "language": "en", "error": "provider_failed"}
     assert archive.counts("kitchen") == (1, 0)
     assert path.exists()
+
+
+async def test_transcription_capacity_records_the_rejection_and_preserves_audio(archive, module):
+    started = 0
+    release = asyncio.Event()
+
+    async def transcribe():
+        nonlocal started
+        started += 1
+        await release.wait()
+        return "Message"
+
+    jobs = []
+    try:
+        for index in range(17):
+            writer = await archive.begin("kitchen")
+            assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20))
+            message = await writer.finish()
+            job = await archive.schedule_transcription(message["id"], "kitchen",
+                language="en", timeout=30, transcribe=transcribe)
+            if index < 16:
+                assert job is not None
+                jobs.append(job)
+        assert job is None and len(archive._transcriptions) == 16 and started == 2
+        identity = message["id"]
+        assert archive.counts("kitchen") == (17, 0)
+        assert archive.segment_path(identity, "kitchen").is_file()
+    finally:
+        release.set()
+        await asyncio.gather(*jobs)
+    await archive.load()
+    assert archive.message(identity, "kitchen")["transcription"] == {
+        "status": "failed", "error": "queue_full", "language": "en"}

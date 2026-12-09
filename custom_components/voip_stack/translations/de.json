@@ -4108,6 +4108,17 @@
         "pin": {
           "name": "Mailbox-PIN",
           "description": "Optionale PIN mit 4 bis 10 Ziffern für den Zugriff von einem anderen SIP-Konto. Eine leere PIN deaktiviert diesen Zugriff."
+        },
+        "transcription_enabled": {
+          "name": "Neue Nachrichten transkribieren",
+          "description": "Neue Sprachnachrichten mit dem gewählten Home-Assistant-Dienst transkribieren. Standardmäßig deaktiviert."
+        },
+        "stt_entity_id": {
+          "name": "Spracherkennungsdienst"
+        },
+        "stt_language": {
+          "name": "Sprache der Transkription",
+          "description": "Vom ausgewählten Dienst unterstützter Sprachcode."
         }
       }
     },

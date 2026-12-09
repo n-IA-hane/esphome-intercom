@@ -710,7 +710,7 @@ class MediaArchive:
                 self._used += new_size - old_size
             await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-transcription"))
 
-    def schedule_transcription(self, identity: str, mailbox_id: str, *,
+    async def schedule_transcription(self, identity: str, mailbox_id: str, *,
                                language: str, timeout: float,
                                transcribe: Callable[[], Awaitable[str]],
                                on_committed: Callable[[], None] | None = None) -> asyncio.Task[None] | None:
@@ -721,6 +721,18 @@ class MediaArchive:
         if entry["kind"] != "voicemail":
             raise ArchiveError("Transcription requires a voicemail message")
         if len(self._transcriptions) >= 16:
+            # Persist the refusal inline. A burst cannot create another queue of
+            # background tasks just to write failure statuses.
+            try:
+                await self.store_transcription(identity, mailbox_id, {
+                    "status": "failed", "language": language, "error": "queue_full",
+                })
+            except (ArchiveError, OSError):
+                if identity in self._entries and self._close_task is None:
+                    _LOGGER.warning("Unable to save transcription queue status for %s", identity)
+            else:
+                if on_committed is not None:
+                    on_committed()
             _LOGGER.warning("Voicemail transcription queue full (message %s); audio retained", identity)
             return None
 
@@ -742,7 +754,8 @@ class MediaArchive:
                 await self.store_transcription(identity, mailbox_id, result)
             except (ArchiveError, OSError):
                 # Deletion, quota or a failing disk must never resurrect the message.
-                _LOGGER.debug("Voicemail transcription was not saved (message %s)", identity)
+                if identity in self._entries and self._close_task is None:
+                    _LOGGER.warning("Voicemail transcription was not saved (message %s)", identity)
             else:
                 if on_committed is not None:
                     on_committed()

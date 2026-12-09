@@ -123,7 +123,7 @@ async def run_pickup(
         ):
             raise PickupError("The selected phone did not answer the pickup")
         admission.complete(registry, session)
-        session.record_activity(CallActivityKind.PICKED_UP)
+        session.record_activity(CallActivityKind.PICKED_UP, endpoint_id=receiver.endpoint_id)
         return session
     except BaseException:
         if retained is not None:

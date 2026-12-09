@@ -4108,6 +4108,17 @@
         "pin": {
           "name": "PIN della casella vocale",
           "description": "Da 4 a 10 cifre facoltative per l'accesso da un altro Account SIP. Un PIN vuoto disabilita tale accesso."
+        },
+        "transcription_enabled": {
+          "name": "Trascrivi i nuovi messaggi",
+          "description": "Invia i nuovi messaggi vocali al motore di riconoscimento vocale selezionato in Home Assistant. Disattivato per impostazione predefinita."
+        },
+        "stt_entity_id": {
+          "name": "Motore di riconoscimento vocale"
+        },
+        "stt_language": {
+          "name": "Lingua della trascrizione",
+          "description": "Codice lingua supportato dal motore selezionato."
         }
       }
     },

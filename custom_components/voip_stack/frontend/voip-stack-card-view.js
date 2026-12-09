@@ -339,10 +339,10 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       :host([data-receive-popup]) ha-card.card::before { content: none; }
       :host([data-receive-popup]) .destination-row,
-      :host([data-receive-popup]) .runtime-controls,
+      :host([data-receive-popup]) .runtime-controls:not(:has([aria-controls="voip-voicemail-panel"]:not([hidden]))),
+      :host([data-receive-popup]) .runtime-controls > :not([aria-controls="voip-voicemail-panel"]),
       :host([data-receive-popup]) .keypad-panel,
       :host([data-receive-popup]) .settings-panel,
-      :host([data-receive-popup]) .voicemail-panel,
       :host([data-receive-popup]) .voip-button.call,
       :host([data-receive-popup]) .voip-button:not(.answer):not(.decline):not(.hangup) {
         display: none !important;

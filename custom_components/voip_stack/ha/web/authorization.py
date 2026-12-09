@@ -216,6 +216,9 @@ async def async_authorize_selected_endpoint(
     endpoint = resolve()
     if user is not None:
         _require_endpoint_permission(hass, user, endpoint, POLICY_CONTROL, context=call.context)
+    from ..diagnostics.service_activity import observe_service_account
+
+    observe_service_account(endpoint.endpoint_id)
     return endpoint
 
 

@@ -987,6 +987,11 @@ picker (`device_id` in YAML). `enabled` defaults to false for a new mailbox;
 turning it on does not enable call forwarding. Omitted fields retain their
 current values, and renaming the phone preserves the mailbox identity.
 
+`transcription_enabled` enables automatic transcription for future deposits in
+this mailbox. Choose the native HA provider with `stt_entity_id` and set
+`stt_language` to a language supported by that entity. The account card shows
+the saved transcript alongside the original audio.
+
 `max_seconds` limits each message, from 1 to 3600 seconds (initially 180), or
 accepts explicit `0` for no message-duration deadline. Hangup, storage quota
 and write-failure handling still apply; this does not change mailbox input waits.

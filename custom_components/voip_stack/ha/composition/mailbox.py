@@ -20,7 +20,8 @@ async def async_setup_mailboxes(hass, entry):
     def changed(event):
         endpoint = runtime.endpoints.get(str(event.data.get("endpoint_id") or ""))
         if endpoint is not None and endpoint.supports_ha_client:
-            publish_browser_mailbox(hass, endpoint.endpoint_id)
+            publish_browser_mailbox(hass, endpoint.endpoint_id,
+                revision=event.context.id if event.data.get("message_id") else None)
 
     entry.async_on_unload(hass.bus.async_listen(EVENT_VOICEMAIL_CHANGED, changed))
     await async_refresh_mailbox_state(hass)

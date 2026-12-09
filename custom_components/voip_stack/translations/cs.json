@@ -4108,6 +4108,17 @@
         "pin": {
           "name": "PIN schránky",
           "description": "Volitelných 4 až 10 číslic pro přístup z jiného účtu SIP. Prázdný PIN tento přístup zakáže."
+        },
+        "transcription_enabled": {
+          "name": "Přepisovat nové zprávy",
+          "description": "Odesílat nové hlasové zprávy vybrané službě rozpoznávání řeči v Home Assistant. Ve výchozím stavu vypnuto."
+        },
+        "stt_entity_id": {
+          "name": "Služba rozpoznávání řeči"
+        },
+        "stt_language": {
+          "name": "Jazyk přepisu",
+          "description": "Kód jazyka podporovaného vybranou službou."
         }
       }
     },

@@ -201,7 +201,7 @@ class InviteExchange:
             offered_video = [
                 item.wire_token() for item in sdp.offered_video_formats(body)
             ]
-        SIP_CLIENT_LOGGER.info(
+        SIP_CLIENT_LOGGER.debug(
             "SIP TX INVITE %s@%s:%s bytes=%s transport=%s "
             "audio=[%s] dtmf=[%s] video=[%s]",
             self.target,

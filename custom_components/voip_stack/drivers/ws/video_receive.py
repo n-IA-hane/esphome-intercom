@@ -171,7 +171,7 @@ class VideoReceiveWorkers:
             self.state.counters["video_drop_error"] += 1
             self.state.counters["video_drop_wait_keyframe"] += 1
             if self.state.counters["video_drop_wait_keyframe"] == 1:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Browser phone video waiting for key frame call_id=%s "
                     "codec=%s payload_type=%s key_frame=%s nal_types=%s",
                     self.session.call_id,

@@ -821,6 +821,9 @@ class CallSession:
         from .activity import CallActivity
 
         self.ensure_live()
+        from ...core.transactions import preserve
+
+        preserve(self, "call_activities", "_pending_activities")
         activity = CallActivity(self.call_activities[-1].sequence + 1
                                 if self.call_activities else 1, kind, **facts)
         # A view retains only a small recent tail. Every occurrence in the

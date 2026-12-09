@@ -205,7 +205,7 @@ def enable_reused_signaling_flow(
     if bind_usage is not None:
         call_id = client.dialog_ids.call_id
         client.bind_signaling_usage = lambda usage_id: bind_usage(remote_addr, call_id, usage_id)
-    _LOGGER.info(
+    _LOGGER.debug(
         "SIP TCP connection reuse enabled for %s via %s:%s",
         target,
         remote_addr[0],

@@ -26,14 +26,20 @@ def activity_accounts(snapshot, activity):
     """
     if activity.kind in _EXPLICIT_ACCOUNT:
         return (activity.endpoint_id,) if activity.endpoint_id else ()
+    accounts = participating_accounts(snapshot)
+    if activity.endpoint_id:
+        accounts.add(activity.endpoint_id)
+    return tuple(sorted(accounts))
+
+
+def participating_accounts(snapshot):
+    """Select current parties without including unoffered ring-group candidates."""
     roles = dict(snapshot.endpoint_roles)
     accounts = {identity for identity in snapshot.participants
                 if roles.get(identity) != "group_candidate"}
     accounts.update(leg.endpoint_id for leg in snapshot.legs
                     if leg.endpoint_id and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED})
-    if activity.endpoint_id:
-        accounts.add(activity.endpoint_id)
-    return tuple(sorted(accounts))
+    return accounts
 
 
 def operation_message(snapshot, activity, endpoint_name):
@@ -50,7 +56,7 @@ def operation_message(snapshot, activity, endpoint_name):
     if kind is CallActivityKind.TRANSFERRED:
         return "Call transferred to %s", (destination,)
     if kind is CallActivityKind.PICKED_UP:
-        return "Call picked up by %s", (account,)
+        return ("Call picked up by %s", (account,)) if activity.endpoint_id else ("Call picked up", ())
     if kind is CallActivityKind.PARKED:
         return "Call parked in slot %s", (activity.slot,)
     if kind is CallActivityKind.AUTOMATION_REQUESTED:

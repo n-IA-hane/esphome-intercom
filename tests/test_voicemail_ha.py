@@ -140,7 +140,7 @@ async def test_received_voicemail_automatically_transcribed_only_when_enabled(ma
     assert writer.offer(pcm, AudioFormat(16000, frame_ms=20))
     message = await writer.finish()
     provider = MailboxServices(lab.hass, archive, {})
-    provider.received("kitchen", message)
+    await provider.received("kitchen", message)
     if enabled:
         job = archive._transcriptions[message["id"]]
         await asyncio.wait_for(job, 5)
@@ -1470,3 +1470,75 @@ async def test_mailbox_delete_storage_failure_is_retryable(mailbox_lab):
     assert not path.exists()
     assert mailbox_settings(lab.hass, "kitchen") == {}
     assert archive.counts("kitchen") == (0, 0)
+
+
+async def test_transcript_controls_update_only_selected_mailbox_message(
+    mailbox_lab, hass_ws_client, hass_read_only_access_token,
+):
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.web.mailbox_api import async_register_mailbox_api
+
+    lab = mailbox_lab
+    lab.runtime.endpoints.update("kitchen", entity_ids=frozenset({"sensor.kitchen_call"}))
+    client = await hass_ws_client(lab.hass)
+    async_register_mailbox_api(lab.hass)
+    archive = await get_archive(lab.hass)
+    identities = []
+    for owner, kind in (("kitchen", "voicemail"), ("other", "voicemail"), ("kitchen", "recording")):
+        writer = await archive.begin(owner, kind=kind)
+        assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
+        identities.append((await writer.finish())["id"])
+    selected, foreign, recording = identities
+    await archive.store_transcription(selected, "kitchen", {"status": "complete", "language": "it", "text": "Porta"})
+
+    async def command(n, action, identity):
+        await client.send_json({"id": n, "type": "voip_stack/voicemail/message", "endpoint_id": "kitchen",
+                                "action": action, "message_id": identity})
+        return await client.receive_json()
+
+    reader = await hass_ws_client(lab.hass, access_token=hass_read_only_access_token)
+    for n, action in enumerate(("read", "delete"), start=1):
+        await reader.send_json({"id": n, "type": "voip_stack/voicemail/message",
+            "endpoint_id": "kitchen", "message_id": selected, "action": action})
+        denied = await reader.receive_json()
+        assert denied["error"]["code"] == "unauthorized"
+    assert archive.counts("kitchen") == (1, 0)
+    await reader.close()
+    assert (await command(1, "read", selected))["result"] == {"unread": 0, "total": 1}
+    assert (await command(2, "read", selected))["result"]["total"] == 1
+    assert (await command(3, "delete", foreign))["success"] is False
+    assert (await command(4, "delete", recording))["success"] is False
+    assert (await command(5, "delete", selected))["result"] == {"unread": 0, "total": 0}
+    assert archive.segment_path(foreign, "other").exists()
+    assert archive.segment_path(recording, "kitchen").exists()
+    await client.close()
+
+
+async def test_completed_service_activity_targets_account_and_omits_pin(mailbox_lab, caplog):
+    import logging
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.exceptions import ServiceValidationError
+
+    lab = mailbox_lab
+    registry = er.async_get(lab.hass)
+    sensor = registry.async_get_or_create("sensor", "voip_stack", "phone_endpoint_kitchen_call_state",
+                                         config_entry=config_entry(lab.hass))
+    events = []
+    remove = lab.hass.bus.async_listen("logbook_entry", events.append)
+    context = Context()
+    options = dict(blocking=True, context=context)
+    try:
+        with caplog.at_level(logging.INFO):
+            await lab.hass.services.async_call("voip_stack", "set_voicemail_settings",
+                {"device_id": "mailbox-device", "pin": "8421"}, **options)
+            with pytest.raises(ServiceValidationError):
+                await lab.hass.services.async_call("voip_stack", "set_voicemail_settings",
+                    {"device_id": "mailbox-device", "transcription_enabled": True}, **options)
+            await lab.hass.async_block_till_done()
+        rows = [e for e in events if e.data.get("entity_id") == sensor.entity_id]
+        assert [e.data["message"] for e in rows] == ["Kitchen completed voip_stack.set_voicemail_settings"]
+        assert rows[0].context.id == context.id
+        assert [r.getMessage() for r in caplog.records if r.name.endswith(".service_activity")] == [
+            "PBX | Kitchen completed voip_stack.set_voicemail_settings"]
+    finally:
+        remove()

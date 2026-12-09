@@ -563,7 +563,7 @@ class FfmpegVideoTranscoder:
                 process = None
                 send_socket = None
                 stderr_task = None
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Started optional SIP video transcode call_id=%s input=%s loopback=%s output=%s/%s",
                 self.call_id,
                 self.input_format.wire_token(),
@@ -639,7 +639,7 @@ class FfmpegVideoTranscoder:
             stderr_task=stderr_task,
             unregister_owner=self.manage_registration,
         )
-        _LOGGER.info("Stopped optional SIP video transcode call_id=%s", self.call_id)
+        _LOGGER.debug("Stopped optional SIP video transcode call_id=%s", self.call_id)
 
     async def _dispose_resources(
         self,
@@ -752,7 +752,7 @@ class FfmpegJpegNormalizer:
                 self._stderr_task = stderr_task
                 process = None
                 stderr_task = None
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Started SIP browser JPEG normalizer call_id=%s",
                     self.call_id,
                 )
@@ -890,4 +890,4 @@ class FfmpegJpegNormalizer:
             if unregister_owner:
                 await self.host.unregister(self)
             self._released = True
-        _LOGGER.info("Stopped SIP browser JPEG normalizer call_id=%s", self.call_id)
+        _LOGGER.debug("Stopped SIP browser JPEG normalizer call_id=%s", self.call_id)

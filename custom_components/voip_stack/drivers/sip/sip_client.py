@@ -2551,7 +2551,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             return None
         if msg.method == "ACK":
             if self._acknowledges_uas_invite_2xx(msg, addr[0]):
-                _LOGGER.info(
+                _LOGGER.debug(
                     "SIP RX ACK remote re-INVITE call_id=%s",
                     self.dialog_ids.call_id,
                 )

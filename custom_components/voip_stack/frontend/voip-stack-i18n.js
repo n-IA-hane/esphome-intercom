@@ -1,4 +1,7 @@
 const CS = {
+  "Return": "Zpět",
+  "Read transcript": "Přečíst přepis",
+  "Transcription unavailable": "Přepis není k dispozici",
   "Use default no-answer action": "Použít výchozí akci při nepřijetí",
   "Choose a ringing duration. Zero means unlimited.": "Vyberte dobu vyzvánění. Nula znamená bez limitu.",
   "Choose a no-answer action.": "Vyberte akci při nepřijetí.",
@@ -257,6 +260,9 @@ const CS = {
 };
 
 const PT_BR = {
+  "Return": "Voltar",
+  "Read transcript": "Ler transcrição",
+  "Transcription unavailable": "Transcrição indisponível",
   "Use default no-answer action": "Usar ação padrão quando não atendido",
   "Choose a ringing duration. Zero means unlimited.": "Escolha o tempo de toque. Zero significa ilimitado.",
   "Choose a no-answer action.": "Escolha uma ação quando não atendido.",
@@ -601,6 +607,9 @@ const PT_BR = {
 };
 
 const DE = {
+  "Return": "Zurück",
+  "Read transcript": "Transkript lesen",
+  "Transcription unavailable": "Transkription nicht verfügbar",
   "Use default no-answer action": "Standardaktion bei Nichtannahme verwenden",
   "Choose a ringing duration. Zero means unlimited.": "Klingeldauer wählen. Null bedeutet unbegrenzt.",
   "Choose a no-answer action.": "Aktion bei Nichtannahme wählen.",
@@ -859,6 +868,9 @@ const DE = {
 };
 
 const IT = {
+  "Return": "Indietro",
+  "Read transcript": "Leggi trascrizione",
+  "Transcription unavailable": "Trascrizione non disponibile",
   "Use default no-answer action": "Usa azione predefinita per mancata risposta",
   "Choose a ringing duration. Zero means unlimited.": "Scegli la durata dello squillo. Zero significa illimitato.",
   "Choose a no-answer action.": "Scegli un'azione per mancata risposta.",
