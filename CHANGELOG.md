@@ -2,11 +2,14 @@
 
 ## 2026.12.1-dev
 
-- Complete account-to-account calls started by HA actions. Ring the calling
-  account's SIP and browser clients first; after one answers and its media is
-  ready, call the destination. Keep one call, stop the other clients and retain
-  the same answered participant. Direct card calls and backend announcements
-  keep their existing paths.
+- Restore hands-free account calls started by HA actions without requiring
+  global Auto answer. Request automatic answering on the calling leg for that
+  call only, then connect the destination through the same retained client.
+  Ordinary incoming calls keep their existing answer policy. Shared-account
+  clients still compete for the same calling leg.
+- Keep an incoming callback's popup and minimized call controls available when
+  it becomes the calling leg and the user changes HA views. Normal outgoing
+  calls continue to leave the incoming-call popup closed.
 
 ## 2026.12.0
 

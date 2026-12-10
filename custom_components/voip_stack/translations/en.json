@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Calling phone",
-          "description": "Calling account. The PBX rings its available clients first; after one answers, it calls the destination. Omit to use the preferred or sole compatible account."
+          "description": "Calling account. Its clients receive an automatic-answer request for this call only; after one is ready, the PBX calls the destination. Omit to use the preferred or sole compatible account."
         },
         "source_automation": {
           "name": "Calling Automation contact",

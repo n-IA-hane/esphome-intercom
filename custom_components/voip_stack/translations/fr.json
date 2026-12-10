@@ -3269,7 +3269,7 @@
       "fields": {
         "device_id": {
           "name": "Calling phone",
-          "description": "Compte appelant. Le PBX fait d'abord sonner ses clients disponibles puis appelle la destination dès que l'un répond. Sans sélection, le compte préféré ou le seul compte compatible est utilisé."
+          "description": "Compte appelant. Ses clients reçoivent une demande de réponse automatique pour cet appel uniquement. Dès qu'un client est prêt, le PBX appelle la destination. Sans sélection, le compte préféré ou le seul compte compatible est utilisé."
         },
         "source_automation": {
           "name": "Calling Automation contact",

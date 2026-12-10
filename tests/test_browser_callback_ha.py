@@ -79,6 +79,8 @@ async def test_offer_calling_account_before_inviting_doorbell(
         incoming = await browser_snapshot(client, source)
         assert incoming["state"] == "ringing" and incoming["can_answer"], incoming
         assert incoming["peer_name"] == "Doorbell"
+        assert incoming["auto_answer"] is False
+        assert incoming["answer_mode"] == "auto"
         assert incoming["call_id"] == session.call_id and incoming["generation"] == session.generation
         document = DocumentBoundary()
         command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {

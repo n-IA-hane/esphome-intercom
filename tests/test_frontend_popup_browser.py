@@ -1158,6 +1158,102 @@ def test_answer_transition_keeps_popup_open_until_explicit_minimize(popup_page):
     assert page.evaluate("services") == []
 
 
+
+
+def test_percall_autoanswer_is_silent_without_changing_the_account_policy(popup_page):
+    """Both visible surfaces honor the source offer while audio is preparing."""
+    page = popup_page
+    enable(page)
+    page.evaluate("""async () => {
+      localStorage.setItem('voip_ringtone_'+phone.device_id,'true');
+      window.prepares=0;
+      __voipStackEngine.prepareAudioCall=()=>{
+        prepares++;return new Promise(resolve=>{window.allowAutomaticAudio=resolve;});
+      };
+      await import('/voip-stack-card.js');
+      window.sourceCard=document.createElement('voip-stack-card');
+      sourceCard.setConfig({mode:'sip_account',device_id:phone.device_id});
+      document.body.append(sourceCard);root.provideHass(sourceCard);
+      push({state:'ringing',call_id:'silent-callback',generation:3,dial_id:8,
+        direction:'incoming',role:'callee',can_answer:true,auto_answer:false,answer_mode:'auto'});
+    }""")
+    page.wait_for_function("prepares===1&&!!__voipStackPopup.dialog?._dialog.open")
+    assert page.evaluate("__voipStackEngine._ringtoneRequests.size") == 0
+    assert page.evaluate("sourceCard._ringtoneEnabled") is True
+    assert page.evaluate("services") == []
+    page.evaluate("allowAutomaticAudio()")
+    page.wait_for_function("services.filter(item=>item.service==='answer').length===1")
+    assert page.evaluate("services.map(item=>[item.service,item.data.call_id,item.data.expected_generation,item.data.dial_id])") == [
+        ["answer", "silent-callback", 3, 8],
+    ]
+    assert page.evaluate("current.auto_answer") is False
+    assert page.evaluate("sourceCard._autoAnswer") is False
+    page.evaluate("""() => {
+      push({state:'idle',call_id:'',can_answer:false,answer_mode:''});
+      push({state:'ringing',call_id:'normal-incoming',generation:4,dial_id:9,
+        direction:'incoming',role:'callee',can_answer:true,auto_answer:false,answer_mode:''});
+    }""")
+    page.wait_for_function("__voipStackEngine._ringtoneRequests.has('voip-stack-global-popup')")
+    assert page.evaluate("__voipStackEngine._ringtoneRequests.has(sourceCard._ringtoneRequestKey)")
+
+
+@pytest.mark.parametrize("minimized", [False, True])
+def test_callback_promotion_preserves_incoming_popup_controls_across_view_removal(popup_page, minimized):
+    """The accepted source becomes the caller without losing its incoming UI."""
+    from playwright.sync_api import expect
+
+    page = popup_page
+    enable(page)
+    page.evaluate("""async () => {
+      await import('/voip-stack-card.js');
+      window.sourceCard=document.createElement('voip-stack-card');
+      sourceCard.setConfig({mode:'sip_account',device_id:phone.device_id});
+      document.body.append(sourceCard);root.provideHass(sourceCard);
+      push({state:'ringing',call_id:'callback',generation:3,dial_id:8,
+        direction:'incoming',role:'callee',can_answer:true,auto_answer:false,answer_mode:''});
+    }""")
+    dialog = page.get_by_role("dialog", name="Desk", exact=True)
+    expect(dialog).to_be_visible()
+    page.evaluate("window.callbackDialog=__voipStackPopup.dialog")
+    if minimized:
+        dialog.get_by_role("button", name="Minimize call", exact=True).click()
+    for index, state in enumerate(("connecting", "remote_ringing", "in_call"), 9):
+        page.evaluate("""({state,dial}) => push({state,dial_id:dial,direction:'outgoing',
+          role:'caller',can_answer:false,caller:'Desk',callee:'Doorbell',peer_name:'Doorbell'})""",
+                      {"state": state, "dial": index})
+        page.wait_for_function("state=>__voipStackPopup.state.state===state", arg=state)
+        assert page.evaluate("__voipStackPopup.dialog===callbackDialog")
+        if minimized:
+            expect(dialog).to_be_hidden()
+            expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_visible()
+        else:
+            expect(dialog).to_be_visible()
+            expect(dialog.get_by_role("button", name="Hang up call", exact=True)).to_be_visible()
+    page.evaluate("""() => {
+      sourceCard.remove();history.pushState({},'', '/camera-view');
+      dispatchEvent(new CustomEvent('location-changed'));
+    }""")
+    assert page.evaluate("sourceCard.isConnected") is False
+    assert page.evaluate("__voipStackPopup.receivingPopups") is True
+    control = page.locator("voip-stack-popup") if minimized else dialog
+    control.get_by_role("button", name="Hang up call", exact=True).click()
+    page.wait_for_function("services.some(item=>item.service==='hangup')")
+    assert page.evaluate("services.map(item=>[item.service,item.data.call_id,item.data.expected_generation])") == [
+        ["hangup", "callback", 3],
+    ]
+    assert page.evaluate("mics") == 0
+    # A replacement generation must not inherit the previous incoming origin,
+    # even if it reuses the call ID without an intervening idle delivery.
+    page.evaluate("push({state:'in_call',generation:4,dial_id:12,direction:'outgoing',role:'caller'})")
+    expect(dialog).to_be_hidden()
+    expect(page.get_by_role("button", name="Reopen call", exact=True)).to_be_hidden()
+    page.evaluate("""() => push({state:'ringing',call_id:'normal-incoming',generation:5,dial_id:13,
+      direction:'incoming',role:'callee',can_answer:true,auto_answer:false,answer_mode:''})""")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("button", name="Answer", exact=True)).to_be_visible()
+    assert page.evaluate("services.filter(item=>item.service==='answer')") == []
+
+
 def test_minimize_reopen_terminal_and_explicit_hangup(popup_page):
     page = popup_page
     enable(page)

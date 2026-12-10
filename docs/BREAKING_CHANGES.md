@@ -24,6 +24,16 @@ Custom clients should update their account-state interface names:
 The bundled frontend handles its saved card configuration. These interface
 changes do not introduce a second call owner or change the public call actions.
 
+## Calls started by automations
+
+`voip_stack.call` with a calling account does not require enabling global
+**Auto answer**. The calling client receives an automatic-answer request for
+that call only. Browser microphone permission and an open associated client
+are still required. An earlier 2026.12.1 preview introduced a manual-answer
+callback; that regression is corrected rather than made a new requirement.
+Existing action YAML remains valid. Ordinary incoming calls retain their
+configured answer policy. See [Call](SERVICES.md#voip_stackcall).
+
 ## Administrative account settings use the account editor
 
 VoIP Stack no longer creates the account Text entities **Extension**, **Ring

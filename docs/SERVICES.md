@@ -191,16 +191,23 @@ for lifecycle, supported destinations and failure behavior.
 extension, group name, public number, `user@host` or `sip:user@host`.
 The central phonebook resolves that value; no destination Device ID is needed.
 
-With a selected calling account, the PBX first rings its available SIP phones
-and browser clients according to the account's contact policy. A browser can
-answer in the account card or popup, including by opening its configured popup
-after the offer starts. No browser session identifier is entered in the action.
-Only after one client answers and its media is ready does the PBX call
-`destination`, retaining that exact answering participation. Other clients stop
-ringing. Registered SIP phones receive an ordinary INVITE and keep their own
-answer policy; the PBX adds no automatic-answer request. The destination uses the normal phonebook, forwarding and
-outgoing-line permissions of the selected account. A Contact user or GRUU does
-not replace the account's logical calling identity.
+With a selected calling account, the PBX requests automatic answering for that
+calling leg only. SIP clients receive `Answer-Mode: Auto` and the existing
+compatible `Call-Info` hint; browser clients receive the equivalent per-call
+intent. An open associated card or popup can prepare its microphone without
+pressing Answer once browser permission is granted. Do not enable the account's
+global **Auto answer** setting for this action. Ordinary incoming calls retain
+their saved answer policy, and SIP clients may decline or require manual answer
+according to their own policy.
+
+Only after a calling client is ready does the PBX call `destination`, retaining
+that exact participation. If several clients share the calling account, the
+first accepted client handles the conversation and the other offers are
+cancelled. A SIP phone registered with that account can therefore take the call
+instead of its browser. The destination keeps its normal answer, forwarding and
+outgoing-line permissions; it receives no automatic-answer request merely
+because an HA action started the call. A Contact user or GRUU does not replace
+the account's logical calling identity.
 
 Select **Calling phone** in the action editor. For example, after replacing the
 example device ID with the selected SIP account's device ID:
@@ -230,14 +237,19 @@ callback described above, even when an ESP is registered to it.
 A command from an account card or Dashboard identifies that client's media
 session, even when the account also has other registered clients. An account
 selected by an HA action uses the common callback above, whether its available
-clients are SIP phones, browser clients or both. SIP registration alone does
-not provide a remote command to press a phone's Answer button.
+clients are SIP phones, browser clients or both.
 
 For example, an automation with **Calling phone: Famoes** and
-**Destination: Doorbell** first rings Famoes. Answer in its account card or
-popup; once that client is ready, Doorbell rings. If Famoes rejects or does not
-answer, Doorbell is not called. Changing HA views does not create another call
-or select another browser as the source.
+**Destination: Doorbell** prepares the available Famoes client automatically
+for this call, then calls Doorbell. If Doorbell has its own auto-answer enabled,
+the conversation starts without an Answer click. Famoes does not need global
+Auto answer enabled. A client that cannot prepare or accept the calling leg
+prevents the destination attempt. Changing HA views within the same document
+does not create another call or select another browser as the source.
+
+`ha_bridge` continues to force HA bridging on direct routes that support it.
+Account-originated calls already use the common PBX media owner. This flag
+neither selects a different calling client nor enables global Auto answer.
 
 Calls started with **Call** in an account card or popup already identify their
 calling client, so they go directly to the destination without ringing that

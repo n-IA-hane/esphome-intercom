@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Telefono chiamante",
-          "description": "Account chiamante. Il PBX fa squillare prima i suoi client disponibili; quando uno risponde, chiama la destinazione. Senza selezione usa l'account preferito o l'unico compatibile."
+          "description": "Account chiamante. I suoi client ricevono una richiesta di risposta automatica solo per questa chiamata; quando uno è pronto, il PBX chiama la destinazione. Senza selezione usa l'account preferito o l'unico compatibile."
         },
         "source_automation": {
           "name": "Contatto Automazione chiamante",

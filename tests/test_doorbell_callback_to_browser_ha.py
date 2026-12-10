@@ -83,7 +83,8 @@ async def test_registered_doorbell_callback_reaches_answering_browser(
         assert len(doorbell.invites) == 1
         first = doorbell.invites[0]
         assert sip.parse_sip_uri(first.uri).user == source
-        assert not first.header("Answer-Mode") and not first.header("Alert-Info")
+        assert first.header("Answer-Mode") == "Auto"
+        assert "answer-after=0" in first.header("Call-Info")
         caller_leg = session.legs[first.header("Call-ID")]
         assert caller_leg.endpoint_id == session.participants.source_endpoint_id == source
         assert session.metadata["called_number"] == receiver
@@ -95,6 +96,7 @@ async def test_registered_doorbell_callback_reaches_answering_browser(
                 endpoint_id=receiver, document_id=document_id, connection_epoch=1)
             incoming = await browser_snapshot(client, receiver)
             assert incoming["state"] == "ringing"
+            assert incoming["auto_answer"] is False and incoming["answer_mode"] == ""
             assert incoming["call_id"] == session.call_id and incoming["generation"] == session.generation
             document = DocumentBoundary()
             command = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {

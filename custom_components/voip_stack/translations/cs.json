@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Volající telefon",
-          "description": "Volající účet. Ústředna nejprve nechá vyzvánět jeho dostupné klienty a po přijetí hovoru zavolá cíl. Bez výběru použije preferovaný nebo jediný kompatibilní účet."
+          "description": "Volající účet. Jeho klienti obdrží požadavek na automatické přijetí pouze tohoto hovoru. Jakmile je jeden klient připraven, ústředna zavolá cíl. Bez výběru použije preferovaný nebo jediný kompatibilní účet."
         },
         "source_automation": {
           "name": "Volající kontakt Automatizace",

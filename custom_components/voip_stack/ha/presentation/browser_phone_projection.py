@@ -412,6 +412,11 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
                   and registry.resource_for(session.call_id, "browser_paging") is session.control.application
                   and session.participants.endpoint_id == endpoint_id
                   and str(store.get("call_id") or "") == session.call_id)
+    # The admitted calling offer requests one-call Auto without changing account policy.
+    source_callback = bool(session is not None and session.live
+        and session.participants.source_endpoint_id == endpoint_id
+        and any(leg.endpoint_id == endpoint_id and leg.role == "callback" and not leg.closed
+                for leg in session.legs.values()))
     can_attach_media = _account_browser_media(entry_runtime, registry, endpoint_id, str(call_id or "")) if entry_runtime is not None else False
     handoff = registry.resource_for(str(call_id or ""), f"document_handoff:{endpoint_id}")
     media_handoff = ({"previous_call_id": handoff.previous_call_id, "endpoint_id": endpoint_id}
@@ -535,7 +540,7 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         "audio_mode": store.get("audio_mode", ""),
         "audio_direction": "recvonly" if paging else store.get("audio_direction", "sendrecv"),
         "announcement_id": str(session.metadata.get("announcement_id") or "") if paging else "",
-        "answer_mode": "auto" if paging else "",
+        "answer_mode": "auto" if paging or source_callback else "",
         # The live Call leaves the registry before its terminal projection.
         # Its committed or bounded retired occurrence still owns the identity.
         "generation": occurrence["generation"],

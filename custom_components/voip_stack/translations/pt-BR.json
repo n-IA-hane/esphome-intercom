@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Telefone chamador",
-          "description": "Conta de origem. O PBX chama primeiro seus clientes disponíveis; quando um atende, chama o destino. Sem seleção, usa a conta preferida ou a única compatível."
+          "description": "Conta de origem. Seus clientes recebem uma solicitação de atendimento automático apenas para esta chamada; quando um estiver pronto, o PBX chama o destino. Sem seleção, usa a conta preferida ou a única compatível."
         },
         "source_automation": {
           "name": "Contato Automação chamador",

@@ -3270,7 +3270,7 @@
       "fields": {
         "device_id": {
           "name": "Anrufendes Telefon",
-          "description": "Anrufendes Konto. Die Telefonanlage lässt zuerst dessen verfügbare Clients klingeln und ruft nach der Annahme das Ziel an. Ohne Auswahl wird das bevorzugte oder einzige kompatible Konto verwendet."
+          "description": "Anrufendes Konto. Seine Clients erhalten nur für diesen Anruf eine Aufforderung zur automatischen Annahme. Sobald ein Client bereit ist, ruft die Telefonanlage das Ziel an. Ohne Auswahl wird das bevorzugte oder einzige kompatible Konto verwendet."
         },
         "source_automation": {
           "name": "Anrufender Automationskontakt",

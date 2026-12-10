@@ -13,7 +13,7 @@ const DIALOG = "voip-stack-phone-dialog";
 const PREFERENCE = "voip_stack_popup_phone";
 const newBindingId = () => "browser-" + Array.from(crypto.getRandomValues(new Uint8Array(16)),
   value => value.toString(16).padStart(2, "0")).join("");
-const ACTIVE = new Set(["ringing", "incoming", "calling", "connecting", "in_call"]);
+const ACTIVE = new Set(["ringing", "incoming", "calling", "remote_ringing", "connecting", "in_call"]);
 const activeCall = state => !!state?.call_id && ACTIVE.has(state.state) && state.enabled !== false;
 const node = (tag, text = "") => Object.assign(document.createElement(tag), { textContent: text });
 
@@ -322,9 +322,15 @@ export class VoipStackPopup extends HTMLElement {
     if (state.endpoint_id !== this.phone?.endpoint_id || state.device_id !== this.phone?.device_id) return;
     this.state = state;
     const incoming = activeCall(state) && state.available !== false && phoneCallPresentation(state).incoming;
-    engine.setRingtoneRequest("voip-stack-global-popup", incoming, true);
+    engine.setRingtoneRequest("voip-stack-global-popup", incoming && state.answer_mode !== "auto", true);
+    // A callback source becomes the caller after answering. Its incoming
+    // presentation belongs to the Call generation, not the next Dial offer.
+    const identity = JSON.stringify([state.endpoint_id, state.call_id, state.generation]);
+    if (incoming) this._incomingCall = identity;
+    const retainedIncoming = this._incomingCall === identity;
     const occurrence = JSON.stringify([state.endpoint_id, state.call_id, state.generation, state.dial_id]);
-    if (!activeCall(state) || phoneCallPresentation(state).outgoing) {
+    if (!activeCall(state) || (phoneCallPresentation(state).outgoing && !retainedIncoming)) {
+      this._incomingCall = "";
       this.dialog?.closeDialog(false);
       this.minimized = false;
       this._announcedCall = "";
@@ -402,7 +408,7 @@ export class VoipStackPopup extends HTMLElement {
     this._unsubscribe?.(); this._unsubscribe = null;
     engine.clearRingtoneRequest("voip-stack-global-popup");
     this.dialog?.closeDialog(false);
-    this.state = null; this.minimized = false; this._announcedCall = ""; this.renderMini();
+    this.state = null; this.minimized = false; this._announcedCall = this._incomingCall = ""; this.renderMini();
   }
 }
 

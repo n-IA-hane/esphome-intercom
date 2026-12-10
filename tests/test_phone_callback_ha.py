@@ -82,8 +82,9 @@ async def test_callback_answers_a_before_b_and_keeps_the_exact_original_leg(lab,
     await asyncio.wait_for(caller.invited.wait(), 2)
     first = caller.invites[0]
     assert sip.parse_sip_uri(first.uri).user == contact_user
-    assert not first.header("Answer-Mode")
-    assert not first.header("Call-Info") and not first.header("Alert-Info")
+    assert first.header("Answer-Mode") == "Auto"
+    assert "answer-after=0" in first.header("Call-Info")
+    assert "alert-autoanswer" in first.header("Alert-Info")
     assert target.invites == []
     first_leg = session.legs[first.header("Call-ID")]
     source_driver = first_leg.driver
@@ -93,6 +94,7 @@ async def test_callback_answers_a_before_b_and_keeps_the_exact_original_leg(lab,
     original = {key: session.metadata[key] for key in ("caller_number", "called_number", "called_number_raw")}
     caller.answer()
     await asyncio.wait_for(target.invited.wait(), 2)
+    assert not target.invites[0].header("Answer-Mode")
     assert session.legs[first_leg.leg_id] is first_leg
     assert first_leg.driver is source_driver
     assert not session.answer_committed

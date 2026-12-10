@@ -472,6 +472,46 @@ if (scenario === "presence") {
   assert.equal(view.at(-1).state, "idle", "No card callback performs automatic answer");
   assert.equal(engine.accountStateFor(owner).state, "in_call");
   assert.equal(contacts.size, 1);
+} else if (scenario === "percall_autoanswer") {
+  release();
+  engine.setCameraSendPreference(true);
+  ring({answer_mode: "auto", auto_answer: false, video_camera_send_enabled: true});
+  for (let index = 0; index < 8; index++) await turn();
+  assert.equal(services.length, 1);
+  assert.equal(services[0].service, "answer");
+  assert.equal(services[0].data.call_id, "call");
+  assert.equal(services[0].data.expected_generation, 5);
+  assert.equal(services[0].data.dial_id, 12);
+  assert.equal(services[0].data.send_video, true,
+    "An ordinary automatic source offer keeps the client's camera preference");
+  assert.equal(tracks.length, 1, "A duplex source offer prepares its microphone");
+  assert.equal(state.auto_answer, false, "A per-call instruction never changes account policy");
+  assert.equal(engine.accountStateFor(owner).state, "in_call");
+  engine.releaseLocalMedia("call", owner.endpoint_id);
+  await engine.close("percall_complete");
+  emit({state: "idle", call_id: "", can_answer: false, answer_mode: ""});
+  ring({call_id: "normal-incoming", generation: 6, dial_id: 13, answer_mode: ""});
+  for (let index = 0; index < 8; index++) await turn();
+  assert.equal(services.length, 1, "The next ordinary incoming call remains manual");
+  assert.equal(engine.accountStateFor(owner).state, "ringing");
+  await engine.answerPhone(owner, {...state});
+  assert.equal(services.length, 2);
+  assert.equal(services[1].service, "answer");
+  assert.equal(services[1].data.call_id, "normal-incoming");
+  assert.equal(state.auto_answer, false);
+  engine.releaseLocalMedia("normal-incoming", owner.endpoint_id);
+} else if (scenario === "percall_autoanswer_disarmed") {
+  capture = deferred();
+  ring({answer_mode: "auto", auto_answer: false});
+  await turn();
+  assert.equal(tracks.length, 1);
+  emit({answer_mode: ""});
+  capture.resolve();
+  for (let index = 0; index < 8; index++) await turn();
+  assert.equal(services.length, 0, "An instruction withdrawn during capture cannot answer");
+  assert.equal(tracks[0].stops, 1);
+  assert.equal(engine.localMediaCallIdFor(owner.endpoint_id), "");
+  assert.equal(contacts.size, 1);
 } else if (scenario === "paging_no_capture") {
   release();
   ring({answer_mode: "auto", announcement_id: "paging", audio_direction: "recvonly",

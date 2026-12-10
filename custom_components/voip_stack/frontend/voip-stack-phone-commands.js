@@ -148,7 +148,7 @@ export class PhoneCommands {
         (!Number.isSafeInteger(expected?.generation) || state.generation === expected.generation) &&
         (!Number.isSafeInteger(expected?.dial_id) || state.dial_id === expected.dial_id) &&
         state.can_control !== false && phoneCallPresentation(state).incoming &&
-        (!options.automatic || state.auto_answer || isPagingAutoAnswer(state));
+        (!options.automatic || state.auto_answer || state.answer_mode === "auto");
       if (!callId || !ringing(current)) throw new Error("This incoming call is no longer ringing.");
       const generation = current.generation;
       const dialId = current.dial_id;
@@ -208,7 +208,7 @@ export class PhoneCommands {
     const callId = String(snapshot?.call_id || "");
     const associated = this.document.associated(snapshot);
     if (!associated || !endpointId || !callId || snapshot.can_control === false || !phoneCallPresentation(snapshot).incoming ||
-        (!snapshot.auto_answer && !isPagingAutoAnswer(snapshot)) || this.document.suspended() ||
+        (!snapshot.auto_answer && snapshot.answer_mode !== "auto") || this.document.suspended() ||
         this.media.otherAccount(endpointId) || this.busy(endpointId)) return;
     const key = JSON.stringify([endpointId, callId, snapshot.generation, snapshot.dial_id]);
     if (this.#automatic.has(key)) return;

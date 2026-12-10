@@ -105,7 +105,7 @@ class CallbackContact:
         driver.bind_originating_account(self.source_user)
         bind_invite_audio(client, attempt.ports)
         return await async_dial_outbound_leg(
-            attempt, display_name=target.member, ringing_timeout=self.timeout,
+            attempt, display_name=target.member, ringing_timeout=self.timeout, answer_mode="Auto",
         )
 
     def prepare_close(self, mode: LegCloseMode) -> None:

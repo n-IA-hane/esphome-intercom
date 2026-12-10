@@ -1106,7 +1106,7 @@ class VoipStackCard extends HTMLElement {
   _syncRingtoneRequest(state) {
     voipStackEngine.setRingtoneRequest(
       this._ringtoneRequestKey,
-      this._isIncomingAccountRing(state),
+      this._isIncomingAccountRing(state) && this._accountSnapshot?.answer_mode !== "auto",
       this._ringtoneEnabled,
     );
   }
