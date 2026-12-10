@@ -9,7 +9,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
 from ..configuration.const import DOMAIN
-from ..directory.directory_runtime import async_refresh_directory, directory_uri
+from ..directory.directory_runtime import async_refresh_directory, directory_number_uri, directory_uri
 from ..runtime.tasks import create_runtime_task
 from .ldap_server import LdapDirectoryServer
 from ..configuration.directory_service import settings, validate_settings
@@ -54,6 +54,27 @@ class PhoneServices:
             is_persistent=False, severity=ir.IssueSeverity.ERROR,
             translation_key="phone_service_unavailable",
             translation_placeholders={"service": name.upper(), "port": str(port)})
+
+    def _esp_reserve_for(self, principal):
+        """The static-contact reserve for a managed ESP, else None (no budget).
+
+        A managed ESP is an ESPHome-kind endpoint, or a native SIP account
+        whose physical owner is an ESPHome device (its registry kind stays
+        ``sip_account``).
+        """
+        from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
+        from ..configuration.managed_phones import is_managed_esp
+
+        if principal is None:
+            return None
+        endpoint_id = principal if isinstance(principal, str) else principal.endpoint_id
+        endpoint = self.runtime.endpoints.get(endpoint_id)
+        if endpoint is None:
+            return None
+        if not is_managed_esp(self.entry, endpoint):
+            return None
+        store = getattr(self.runtime, "contacts", None)
+        return store.settings().esp_reserve if store is not None else DEFAULT_ESP_RESERVE
 
     @callback
     def _directory_changed(self):
@@ -131,7 +152,10 @@ class PhoneServices:
                     authorize_callback=self.auth.valid,
                     owner_callback=self._owned,
                     fault_callback=lambda generation, faults: self._record_faults(generation, faults),
-                    uri_for=lambda row: directory_uri(self.hass, row))
+                    uri_for=lambda row: directory_uri(self.hass, row),
+                    contact_book=lambda: getattr(self.runtime.directory, "contact_book", None),
+                    number_uri=lambda number: directory_number_uri(self.hass, number),
+                    esp_reserve_for=self._esp_reserve_for)
                 await self._close_listener()
                 if not self._owned(revision):
                     return

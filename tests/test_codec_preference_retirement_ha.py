@@ -73,7 +73,7 @@ async def test_migration_retires_only_dev_preferences_and_preserves_trunk_and_na
     assert [(row.subentry_id, row.unique_id, row.title) for row in entry.subentries.values()] == identities
     assert dr.async_get(hass).async_get(device.id) == device
     assert er.async_get(hass).async_get(entity.entity_id) == entity
-    assert (entry.version, entry.minor_version) == (7, 7)
+    assert (entry.version, entry.minor_version) == (8, 1)
     saved = deepcopy(entry.as_dict())
     assert await async_migrate_entry(hass, entry)
     assert entry.as_dict() == saved

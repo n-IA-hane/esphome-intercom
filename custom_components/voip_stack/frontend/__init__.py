@@ -73,6 +73,14 @@ class JSModuleRegistration:
                 module_url=f"{URL_BASE}/voip-stack-provisioning.js?v={INTEGRATION_VERSION}-{asset_stamp}",
                 require_admin=True, embed_iframe=False,
             )
+        if not async_panel_exists(self.hass, "voip-stack-contacts"):
+            await async_register_panel(
+                self.hass, frontend_url_path="voip-stack-contacts",
+                webcomponent_name="voip-stack-contacts",
+                module_url=f"{URL_BASE}/voip-stack-contacts.js?v={INTEGRATION_VERSION}-{asset_stamp}",
+                sidebar_title="Contacts", sidebar_icon="mdi:card-account-phone",
+                require_admin=True, embed_iframe=False,
+            )
 
         await self._async_register_resource()
 

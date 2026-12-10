@@ -25,8 +25,8 @@ async def test_legacy_menu_migration_keeps_destination_and_persistent_repair(has
     record = ConfigSubentry(subentry_type="trunk", title="Provider", unique_id="trunk:provider", data=original)
     hass.config_entries.async_add_subentry(entry, record)
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (7, 7)
-    assert VoipStackConfigFlow.MINOR_VERSION == 7
+    assert (entry.version, entry.minor_version) == (8, 1)
+    assert (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (8, 1)
     expected = {key: value for key, value in original.items()
         if key not in {"trunk_inbound_mode", "trunk_dtmf_enabled", "trunk_dtmf_timeout_ms", "trunk_dtmf_terminator"}}
     expected["trunk_options_interval"] = 30

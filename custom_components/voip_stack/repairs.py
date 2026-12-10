@@ -183,7 +183,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
                 data["endpoint_id"] = row.unique_id.removeprefix("phone:")
             try:
                 from .ha.configuration.sip_account_identity import async_migrate_account_identities
-                if entry.version < 7 or entry.minor_version < 4:
+                if (entry.version, entry.minor_version) < (7, 4):
                     # The original migration owner must preflight missing
                     # logins and references before changing account keys.
                     if row.unique_id:
@@ -624,7 +624,8 @@ class DurationMigrationRepairFlow(ConfirmRepairFlow):
                 data, updates = duration_migration_plan(entry)
             except (ValueError, TypeError, KeyError, OSError, RuntimeError, OverflowError):
                 data, updates = None, [None]
-            if entry.version == 7 and entry.minor_version >= 7 and data == entry.data and not updates:
+            if ((entry.version, entry.minor_version) >= (7, 7)
+                    and data == entry.data and not updates):
                 if entry.state is ConfigEntryState.SETUP_ERROR:
                     await self.hass.config_entries.async_reload(self.entry_id)
                 return self.async_create_entry(data={})

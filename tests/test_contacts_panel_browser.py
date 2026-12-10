@@ -1,0 +1,494 @@
+"""The admin Contacts panel: search, edit, share override, import and sources."""
+
+from pathlib import Path
+import shutil
+
+import pytest
+
+pytestmark = [pytest.mark.browser_real, pytest.mark.js_runtime]
+
+ASSETS = Path(__file__).resolve().parents[1] / "custom_components/voip_stack/frontend"
+
+# One scripted backend. Tests replace single handlers; every request is recorded.
+STUB = """
+window.requests = [];
+const number = (raw) => ({raw, e164: raw, label: 'cell', preferred: true});
+const pizza = {id: 'pizza', source_id: 'manual', name: 'Pizza', organization: '',
+    numbers: [number('+391234')], sip_uris: [], extension: '', categories: ['food'],
+    share_override: 'inherit', enabled: true, remote_uid: '', remote_etag: '',
+    display_name: 'Pizza', shared: true, kind: 'address_book', duplicate_of: ''};
+const mom = {id: 'mom', source_id: 'src1', name: 'Mom', organization: '',
+    numbers: [number('+395678')], sip_uris: [], extension: '', categories: [],
+    share_override: 'inherit', enabled: true, remote_uid: 'u1', remote_etag: 'e1',
+    display_name: 'Mom', shared: false, kind: 'address_book', duplicate_of: ''};
+const desk = {id: 'desk', source_id: 'subentry', name: 'Desk', organization: '',
+    numbers: [], sip_uris: [], extension: '201', categories: [],
+    share_override: 'inherit', enabled: true, remote_uid: '', remote_etag: '',
+    display_name: 'Desk', shared: true, kind: 'sip_device', duplicate_of: '', subentry_id: 'sub1'};
+window.fixtures = {pizza, mom, desk, number};
+const sources = () => ({
+    sources: [
+        {id: 'src1', title: 'Family', host: 'dav.example', collections: ['family'],
+         share_mode: 'caller_id_only', share_categories: [], interval_minutes: 60,
+         enabled: true, precedence: 0,
+         status: {source_id: 'src1', state: 'idle', last_success: '2026-12-09T10:00:00+00:00',
+                  last_error: '', count: 12, next_sync: null}},
+        {id: 'src2', title: 'Work', host: 'work.example', collections: [],
+         share_mode: 'all', share_categories: [], interval_minutes: 30,
+         enabled: true, precedence: 1,
+         status: {source_id: 'src2', state: 'error', last_success: null,
+                  last_error: 'Login rejected', count: 0, next_sync: null}},
+    ],
+    settings: {home_region: 'IT', esp_reserve: 8},
+    shared_count: 50,
+    esp: {internal: 20, reserve: 8, budget: 36, shared: 50, left_out: Array.from({length: 14}, (_, i) => 'x' + i)},
+    warnings: ['desk_phone_result_limit'],
+});
+window.handlers = {
+    list: async (req) => ({items: req.query ? [pizza] : [pizza, mom, desk], total: req.query ? 1 : 3}),
+    save: async (req) => ({contact: req.contact}),
+    delete: async (req) => ({removed: req.ids.length}),
+    set_share: async () => ({}),
+    import_preview: async () => ({contacts: [], duplicates: [], conflicts: [], errors: []}),
+    import_commit: async () => ({added: 0, updated: 0, removed: 0, skipped: []}),
+    sources: async () => sources(),
+    sync_now: async (req) => ({status: {source_id: req.source_id, state: 'idle',
+        last_success: '2026-12-09T11:00:00+00:00', last_error: '', count: 13, next_sync: null}}),
+    reorder_sources: async () => ({}),
+    settings: async (req) => ({settings: {home_region: req.home_region ?? 'IT', esp_reserve: req.esp_reserve ?? 8}}),
+};
+window.hass = (language) => ({language, connection: {}, callWS: async (req) => {
+    window.requests.push(req);
+    return window.handlers[req.type.replace('voip_stack/contacts/', '')](req);
+}});
+"""
+
+
+def open_panel(runner, language="en"):
+    browser = runner.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
+    page = browser.new_context().new_page()
+
+    def serve(route):
+        name = route.request.url.rsplit("/", 1)[-1]
+        if name in {"voip-stack-contacts.js", "voip-stack-i18n.js"}:
+            route.fulfill(content_type="text/javascript", body=(ASSETS / name).read_text())
+        else:
+            route.fulfill(content_type="text/html", body="<html></html>")
+
+    page.route("http://localhost/**", serve)
+    page.goto("http://localhost/")
+    page.evaluate(STUB)
+    return browser, page
+
+
+def mount(page, language="en"):
+    page.evaluate(
+        """async (language) => {
+            await import('/voip-stack-contacts.js');
+            window.panel = document.createElement('voip-stack-contacts');
+            panel.hass = hass(language);
+            panel.route = {path: '/contacts'};
+            document.body.append(panel);
+        }""",
+        language,
+    )
+
+
+def calls(page, name):
+    return page.evaluate(
+        "(name) => requests.filter(r => r.type === 'voip_stack/contacts/' + name)", name
+    )
+
+
+def test_search_edit_and_share_override():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page)
+        rows = page.get_by_role("listitem")
+        expect(rows).to_have_count(3)
+
+        # Synced rows offer only the share override. Subentry rows link to the editor.
+        mom = rows.filter(has_text="Mom")
+        expect(mom.get_by_role("combobox", name="Share override for Mom", exact=True)).to_be_visible()
+        expect(mom.get_by_role("button")).to_have_count(0)
+        expect(mom.get_by_role("checkbox")).to_have_count(0)
+        desk = rows.filter(has_text="Desk")
+        expect(desk).to_contain_text("SIP device")
+        link = desk.get_by_role("link", name="Edit")
+        expect(link).to_have_attribute("href", "/config/integrations/integration/voip_stack")
+        expect(page.get_by_role("link", name="Add SIP device contact")).to_have_attribute(
+            "href", "/config/integrations/integration/voip_stack"
+        )
+
+        mom.get_by_role("combobox", name="Share override for Mom", exact=True).select_option("share")
+        page.wait_for_function("requests.some(r => r.type.endsWith('/set_share'))")
+        assert calls(page, "set_share")[0] == {
+            "type": "voip_stack/contacts/set_share", "contact_id": "mom", "value": "share",
+        }
+
+        page.wait_for_function("requests.filter(r => r.type.endsWith('/list')).length === 2")
+        # Typing "pi" sends one debounced request, never one for "p".
+        before = len(calls(page, "list"))
+        page.get_by_role("searchbox", name="Search contacts").press_sequentially("pi")
+        expect(rows).to_have_count(1)
+        queries = [r["query"] for r in calls(page, "list")[before:]]
+        assert queries == ["pi"]
+        assert calls(page, "list")[-1]["offset"] == 0
+        assert calls(page, "list")[-1]["limit"] == 100
+
+        # Edit Pizza: change the number and save.
+        rows.filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog = page.get_by_role("dialog")
+        number = dialog.get_by_label("Number", exact=True)
+        number.fill("+399999")
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
+        saved = calls(page, "save")[0]["contact"]
+        assert saved["id"] == "pizza"
+        assert saved["name"] == "Pizza"
+        assert saved["numbers"] == [{"raw": "+399999", "label": "cell", "preferred": True}]
+        assert saved["categories"] == ["food"]
+        assert saved["enabled"] is True and saved["share_override"] == "inherit"
+        expect(dialog).to_have_count(0)
+        browser.close()
+
+
+def test_delete_selected_manual_contacts_only():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page)
+        rows = page.get_by_role("listitem")
+        expect(rows).to_have_count(3)
+        expect(rows.filter(has_text="Desk").get_by_role("checkbox")).to_have_count(0)
+        delete = page.get_by_role("button", name="Delete selected")
+        expect(delete).to_be_disabled()
+        rows.filter(has_text="Pizza").get_by_role("checkbox").check()
+        expect(delete).to_be_enabled()
+        delete.click()
+        page.get_by_role("dialog").get_by_role("button", name="Delete").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/delete'))")
+        assert calls(page, "delete")[0]["ids"] == ["pizza"]
+        browser.close()
+
+
+def test_stale_list_response_is_discarded_and_load_more_pages():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            """() => {
+                const {pizza, mom} = fixtures;
+                handlers.list = async (req) => {
+                    if (req.query === 'slow') {
+                        await new Promise(resolve => { window.releaseSlow = resolve; });
+                        return {items: [mom], total: 1};
+                    }
+                    if (req.query === 'fast') return {items: [pizza], total: 1};
+                    const total = 150;
+                    const items = Array.from({length: Math.min(req.limit, total - req.offset)},
+                        (_, i) => ({...pizza, id: 'c' + (req.offset + i), name: 'Contact ' + (req.offset + i),
+                                    display_name: 'Contact ' + (req.offset + i)}));
+                    return {items, total};
+                };
+            }"""
+        )
+        mount(page)
+        rows = page.get_by_role("listitem")
+        expect(rows).to_have_count(100)
+        page.get_by_role("button", name="Load more").click()
+        expect(rows).to_have_count(150)
+        assert calls(page, "list")[-1]["offset"] == 100
+        expect(page.get_by_role("button", name="Load more")).to_have_count(0)
+
+        search = page.get_by_role("searchbox", name="Search contacts")
+        search.fill("slow")
+        page.wait_for_function("requests.some(r => r.query === 'slow')")
+        search.fill("fast")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Pizza")
+        page.evaluate("releaseSlow()")
+        page.wait_for_timeout(200)
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Pizza")
+        browser.close()
+
+
+VCF = (
+    "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nTEL:+391111\r\n"
+    "PHOTO;ENCODING=b;TYPE=JPEG:AAAAAAAAAAAAAAAAAAAA\r\n BBBBBBBBBBBBBBBBBBBB\r\n"
+    " CCCCCCCCCCCCCCCCCCCC\r\nKEY;TYPE=PGP:SECRETKEY\r\n"
+    "item1.LOGO;VALUE=uri:http://example.test/logo.png\r\nNOTE:keep me\r\nEND:VCARD\r\n"
+)
+
+
+def anna():
+    return {
+        "id": "anna", "source_id": "manual", "name": "Anna", "organization": "",
+        "numbers": [{"raw": "+391111", "e164": "+391111", "label": "cell", "preferred": True}],
+        "sip_uris": [], "extension": "", "categories": [], "share_override": "inherit",
+        "enabled": True, "remote_uid": "", "remote_etag": "",
+    }
+
+
+def test_import_strips_media_previews_and_commits_merge():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            "(anna) => { handlers.import_preview = async () => ({contacts: [anna], duplicates: [], conflicts: [], errors: ['skipped Bob: no name or no number']}); "
+            "handlers.import_commit = async () => ({added: 1, updated: 0, removed: 0, skipped: []}); }",
+            anna(),
+        )
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        page.set_input_files(
+            "input[type=file]",
+            files=[{"name": "people.vcf", "mimeType": "text/vcard", "buffer": VCF.encode()}],
+        )
+        expect(page.get_by_role("table")).to_contain_text("Anna")
+        expect(page.get_by_text("skipped Bob: no name or no number")).to_be_visible()
+        preview = calls(page, "import_preview")[-1]
+        assert preview["format"] == "vcf"
+        assert preview["mode"] == "merge"
+        for removed in ("PHOTO", "LOGO", "KEY", "AAAA", "BBBB", "CCCC", "SECRETKEY"):
+            assert removed not in preview["content"]
+        assert "FN:Anna" in preview["content"] and "NOTE:keep me" in preview["content"]
+
+        page.get_by_role("button", name="Import", exact=True).click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/import_commit'))")
+        commit = calls(page, "import_commit")[0]
+        assert commit["mode"] == "merge"
+        assert commit["contacts"] == [anna()]
+        assert "skip_conflicts" not in commit
+        expect(page.get_by_role("status")).to_contain_text("Added 1")
+        browser.close()
+
+
+def test_import_csv_format_and_oversize_file_is_refused_locally():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        big = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Big\r\nNOTE:" + "x" * (3 * 1024 * 1024 + 10) + "\r\nEND:VCARD\r\n"
+        page.set_input_files(
+            "input[type=file]", files=[{"name": "big.vcf", "mimeType": "text/vcard", "buffer": big.encode()}]
+        )
+        expect(page.get_by_role("alert")).to_contain_text("3 MiB")
+        assert calls(page, "import_preview") == []
+        page.set_input_files(
+            "input[type=file]",
+            files=[{"name": "people.csv", "mimeType": "text/csv", "buffer": b"Name,Phone\nAnna,+391111\n"}],
+        )
+        page.wait_for_function("requests.some(r => r.type.endsWith('/import_preview'))")
+        assert calls(page, "import_preview")[0]["format"] == "csv"
+        browser.close()
+
+
+def test_import_conflicts_skip_and_replace_confirmation():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            """(anna) => {
+                const bob = {...anna, id: 'bob', name: 'Bob'};
+                handlers.import_preview = async (req) => ({
+                    contacts: [anna, bob], duplicates: [],
+                    conflicts: [{incoming: 'bob', name: 'Bob', field: 'extension', with: 'account:200'}],
+                    errors: []});
+                handlers.import_commit = async () => ({added: 1, updated: 0, removed: 4, skipped: ['Bob']});
+                handlers.list = async (req) => ({items: [], total: req.source_id === 'manual' ? 4 : 0});
+            }""",
+            anna(),
+        )
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        page.set_input_files(
+            "input[type=file]",
+            files=[{"name": "people.vcf", "mimeType": "text/vcard", "buffer": VCF.encode()}],
+        )
+        panel = page.get_by_role("tabpanel")
+        expect(panel.get_by_text("extension", exact=False).first).to_be_visible()
+        expect(panel.get_by_text("account:200", exact=False).first).to_be_visible()
+        commit = page.get_by_role("button", name="Import without 1 conflicting contacts")
+        expect(commit).to_be_visible()
+
+        # Replace mode asks again for a preview and then for confirmation with the count.
+        page.get_by_label("Replace manual contacts").check()
+        page.wait_for_function("requests.filter(r => r.type.endsWith('/import_preview')).length === 2")
+        assert calls(page, "import_preview")[-1]["mode"] == "replace"
+        commit.click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("4 existing manual contacts")
+        dialog.get_by_role("button", name="Cancel").click()
+        assert calls(page, "import_commit") == []
+
+        commit.click()
+        page.get_by_role("dialog").get_by_role("button", name="Replace").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/import_commit'))")
+        sent = calls(page, "import_commit")[0]
+        assert sent["mode"] == "replace" and sent["skip_conflicts"] is True
+        assert len(sent["contacts"]) == 2
+        expect(page.get_by_role("status")).to_contain_text("Skipped")
+        expect(page.get_by_role("status")).to_contain_text("Bob")
+        browser.close()
+
+
+def test_sources_tab_esp_summary_sync_reorder_and_settings():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page)
+        page.get_by_role("tab", name="Sources").click()
+        panel = page.get_by_role("tabpanel")
+        expect(panel.get_by_text("ESP handsets show 36 of 50 shared contacts")).to_be_visible()
+        expect(panel.get_by_text("More than 256 contacts are shared")).to_be_visible()
+        family = page.get_by_role("listitem").filter(has_text="Family")
+        expect(family).to_contain_text("dav.example")
+        expect(page.get_by_role("listitem").filter(has_text="Work")).to_contain_text("Login rejected")
+        expect(family.get_by_role("link", name="Edit")).to_have_attribute(
+            "href", "/config/integrations/integration/voip_stack"
+        )
+        expect(page.get_by_role("link", name="Add address book")).to_be_visible()
+
+        family.get_by_role("button", name="Sync now").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/sync_now'))")
+        assert calls(page, "sync_now")[0]["source_id"] == "src1"
+
+        page.get_by_role("listitem").filter(has_text="Work").get_by_role("button", name="Move up").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/reorder_sources'))")
+        assert calls(page, "reorder_sources")[0]["source_ids"] == ["src2", "src1"]
+
+        page.get_by_label("Home region").fill("DE")
+        page.get_by_label("ESP static contact reserve").fill("12")
+        page.get_by_role("button", name="Save settings").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/settings'))")
+        sent = calls(page, "settings")[0]
+        assert sent["home_region"] == "DE" and sent["esp_reserve"] == 12
+        browser.close()
+
+
+def test_panel_is_translated_and_failed_calls_are_shown():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            "() => { handlers.list = async () => { throw {code: 'not_loaded', message: 'VoIP Stack is not loaded'}; }; }"
+        )
+        mount(page, "it")
+        expect(page.get_by_role("tab", name="Importa")).to_be_visible()
+        expect(page.get_by_role("alert")).to_contain_text("VoIP Stack is not loaded")
+        page.evaluate("panel.remove()")
+        browser.close()
+
+
+def test_contact_names_render_as_text_not_markup():
+    from playwright.sync_api import expect, sync_playwright
+
+    evil = "<img src=x onerror=window.pwned=1>"
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            """(evil) => { const {pizza} = fixtures;
+                handlers.list = async () => ({items: [{...pizza, name: evil, display_name: evil}], total: 1}); }""",
+            evil,
+        )
+        mount(page)
+        row = page.get_by_role("listitem")
+        expect(row).to_contain_text(evil)
+        expect(row.locator("img")).to_have_count(0)
+        page.wait_for_timeout(200)
+        assert page.evaluate("window.pwned") is None
+        browser.close()
+
+
+def test_stale_sources_response_is_ignored():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            """() => {
+                const original = handlers.sources;
+                let n = 0;
+                handlers.sources = async () => {
+                    const data = await original();
+                    n += 1;
+                    if (n === 1) {
+                        await new Promise(resolve => { window.releaseFirst = resolve; });
+                        data.sources[0].title = 'Stale';
+                    } else data.sources[0].title = 'Fresh';
+                    return data;
+                };
+            }"""
+        )
+        mount(page)
+        page.get_by_role("tab", name="Sources").click()
+        rows = page.get_by_role("listitem")
+        expect(rows.first).to_contain_text("Fresh")
+        page.evaluate("releaseFirst()")
+        page.wait_for_timeout(200)
+        expect(rows.first).to_contain_text("Fresh")
+        expect(page.get_by_role("tabpanel")).not_to_contain_text("Stale")
+        browser.close()
+
+
+def test_in_flight_preview_cannot_restore_an_imported_file():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate(
+            """(anna) => {
+                handlers.import_preview = async () => ({contacts: [anna], duplicates: [], conflicts: [], errors: []});
+                handlers.import_commit = async () => {
+                    await new Promise(resolve => { window.releaseCommit = resolve; });
+                    return {added: 1, updated: 0, removed: 0, skipped: []};
+                };
+            }""",
+            anna(),
+        )
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        page.set_input_files(
+            "input[type=file]",
+            files=[{"name": "people.vcf", "mimeType": "text/vcard", "buffer": VCF.encode()}],
+        )
+        button = page.get_by_role("button", name="Import", exact=True)
+        expect(button).to_be_enabled()
+        button.click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/import_commit'))")
+        # While the commit runs the mode cannot change.
+        for radio in page.get_by_role("radio").all():
+            expect(radio).to_be_disabled()
+        # A preview started meanwhile is held, then answered after the commit.
+        page.evaluate(
+            """(anna) => {
+                handlers.import_preview = async () => {
+                    await new Promise(resolve => { window.releasePreview = resolve; });
+                    return {contacts: [anna], duplicates: [], conflicts: [], errors: []};
+                };
+                panel.imp.content = panel.imp.content || 'x';
+                window.late = panel.runPreview();
+            }""",
+            anna(),
+        )
+        page.evaluate("releaseCommit()")
+        expect(page.get_by_role("status")).to_contain_text("Added 1")
+        page.evaluate("releasePreview()")
+        page.evaluate("late")
+        expect(page.get_by_role("button", name="Import", exact=True)).to_have_count(0)
+        expect(page.get_by_role("table")).to_have_count(0)
+        for radio in page.get_by_role("radio").all():
+            expect(radio).to_be_enabled()
+        browser.close()

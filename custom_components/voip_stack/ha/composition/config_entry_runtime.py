@@ -217,6 +217,10 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
         await hass.config_entries.async_reload(entry.entry_id)
         return
 
+    # Address books apply in place: no reload, so SIP transports keep running.
+    from ..contacts.sync import async_apply_address_book_update
+    await async_apply_address_book_update(hass, entry, runtime)
+
     from ..diagnostics.configuration_issues import async_sync_pbx_configuration_issues
     async_sync_pbx_configuration_issues(hass)
     from .parking import compose_parking
