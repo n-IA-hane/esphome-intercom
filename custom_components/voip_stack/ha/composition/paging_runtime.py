@@ -230,8 +230,8 @@ class PagingRuntime:
             if not targets:
                 raise ServiceValidationError("The paging group has no recipients other than its caller")
         two_way = application is not None and data.get("two_way") is True
-        if two_way and (len(targets) != 1 or application.local_source is not None):
-            raise ServiceValidationError("Two-way paging pilot requires one SIP recipient and a SIP caller")
+        if two_way and len(targets) != 1:
+            raise ServiceValidationError("Two-way paging pilot requires one SIP recipient")
         identity = uuid4().hex
         registry = call_runtime_artifacts(self.hass)
         session = application.session if application is not None else registry.upsert(

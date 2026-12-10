@@ -94,3 +94,62 @@ async def test_two_way_page(queue_lab, monkeypatch, recipient_leaves):
             assert phone.bye.is_set()
     finally:
         await client.terminate()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("recipient_leaves", [False, True])
+async def test_browser_two_way_page(queue_lab, monkeypatch, recipient_leaves):
+    from custom_components.voip_stack.core.sdp_types import RtpPcmFormat
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from .native_document_test_inputs import begin_call, _exchange_peer_pcm
+    from .test_queue_call_ha import queue_document
+
+    lab = queue_lab
+    await async_stop_sip_trunk(lab.hass)
+    lab.runtime.trunk_configs.clear()
+    lab.runtime.trunk_config = {}
+    lab.runtime.default_trunk_id = ""
+    identity = "780e47a5b85c4563a3390db63be9fd3f"
+    data = {"paging_group_id": identity, "name": "Intercom", "extension": "402",
+            "members": ["bedroom0"], "answer_timeout": 1, "timeout": 15,
+            "two_way": True}
+    entry = SimpleNamespace(subentries={identity: SimpleNamespace(
+        subentry_type="paging", subentry_id=identity, data=data)})
+    owner = PagingRuntime(lab.hass, entry)
+    integration_services(lab.hass).adopt("paging", owner, closer=owner.close)
+    lab.roster.extend(paging_group_entries(entry))
+    lab.runtime.directory.replace(lab.roster)
+    source = PhoneEndpoint(endpoint_id="browser-intercom", name="Browser intercom",
+        username="browser-intercom", device_id="browser-intercom-device",
+        kind=EndpointKind.BROWSER, availability="available")
+    lab.runtime.endpoints.register(source)
+    document_id = queue_document(lab, source)
+    phone = lab.phones[0]
+    phone.direction = "sendrecv"
+    require_header_autoanswer([phone], monkeypatch, "Alert-Info")
+    session, document, command = await begin_call(lab, source, "Intercom", document_id,
+        lab.context, lab.document_tasks)
+    await asyncio.wait_for(command, 3)
+    await wait_until(lambda: session.state == "in_call")
+    job = next(iter(owner.jobs.values()))
+    await wait_until(lambda: job.report()["state"] == "playing")
+    assert len(phone.invites) == 1 and not lab.phones[1].invites
+    request = phone.invites[0]
+    assert request.header("Answer-Mode") == "Auto"
+    assert b"a=sendrecv\r\n" in request.body
+    port = int(re.search(rb"m=audio (\d+)", request.body)[1])
+    fmt = RtpPcmFormat(phone.payload_type, "L16", 16000, 1, 20)
+    await _exchange_peer_pcm(lab, document.socket, phone, fmt, fmt,
+        ("127.0.0.1", port), level=2300, peer_level=-1700)
+    if recipient_leaves:
+        phone.remote_hangup()
+    else:
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": source.device_id, "call_id": session.call_id,
+        }, blocking=True, context=lab.context)
+    await asyncio.wait_for(session.terminated.wait(), 3)
+    await wait_until(lambda: not owner.jobs)
+    assert not lab.calls.sessions
+    assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
+    if not recipient_leaves:
+        assert phone.bye.is_set()
