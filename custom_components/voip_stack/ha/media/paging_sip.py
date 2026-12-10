@@ -45,7 +45,7 @@ class SipPagingContact:
     def participant(self):
         return sip_calls.client_leg_for(self.registry, self.attempt.client, call_id=self.owner.session.call_id)
 
-    async def dial(self, name: str, timeout: float) -> DialOutcome:
+    async def dial(self, name: str, timeout: float, *, two_way: bool = False) -> DialOutcome:
         session = self.owner.session
         client = self.attempt.client
         participant = self.participant
@@ -60,7 +60,7 @@ class SipPagingContact:
         bind_invite_audio(client, self.attempt.ports)
         outcome = await async_dial_outbound_leg(self.attempt, display_name=name,
             ringing_timeout=timeout, deadline_from_invite=True,
-            answer_mode="Auto", audio_direction="sendonly", on_state=state_changed)
+            answer_mode="Auto", audio_direction="sendrecv" if two_way else "sendonly", on_state=state_changed)
         if not outcome.answered:
             return outcome
         self.owner.require_current()
@@ -83,6 +83,8 @@ class SipPagingContact:
             lambda _reason: media.stop(), stage=CleanupStage.MEDIA, generation=session.generation)
         if not media.can_send:
             return DialOutcome(DialDisposition.MEDIA_INCOMPATIBLE, reason="cannot_receive_audio")
+        if two_way and not media.can_receive:
+            return DialOutcome(DialDisposition.MEDIA_INCOMPATIBLE, reason="cannot_send_audio")
         await session.create_task(media.start(), name=f"paging-output-media-start:{self.wire_id}")
         if (media.closed.is_set()
                 or confirmed_outgoing_dialog(self.registry, session, client, participant=participant) is None):

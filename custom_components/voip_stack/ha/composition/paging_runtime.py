@@ -229,6 +229,9 @@ class PagingRuntime:
             targets = tuple(target for target in targets if target.endpoint_id != caller)
             if not targets:
                 raise ServiceValidationError("The paging group has no recipients other than its caller")
+        two_way = application is not None and data.get("two_way") is True
+        if two_way and (len(targets) != 1 or application.local_source is not None):
+            raise ServiceValidationError("Two-way paging pilot requires one SIP recipient and a SIP caller")
         identity = uuid4().hex
         registry = call_runtime_artifacts(self.hass)
         session = application.session if application is not None else registry.upsert(
@@ -247,7 +250,8 @@ class PagingRuntime:
             job.commit_receipt = ApplicationCommitReceipt.capture(session, job)
         call_capability = ApplicationCall(application or job)
         job.delivery = PagingDelivery(self.hass, call_capability, job.status, data,
-            live_input=(lambda: application.media.input_pcm_stream()) if application is not None else None)
+            live_input=(lambda: application.media.input_pcm_stream()) if application is not None else None,
+            live_output=(lambda chunks: application.media.play_pcm_stream(chunks)) if two_way else None)
         job.policy = Paging(call_capability, job,
             PagingSettings(data["timeout"], tuple(job.targets)), job.status)
         job.start()
