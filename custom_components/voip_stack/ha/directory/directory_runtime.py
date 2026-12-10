@@ -218,6 +218,19 @@ def directory_uri(hass, row):
     return str(SipUri(user, host, int(runtime.transport_config["sip_port"]))) if user else ""
 
 
+def directory_number_uri(hass, number: str) -> str:
+    """A PBX address that dials ``number`` through HA, or ``""`` without a host."""
+    from ...core.sip import SipUri
+    from ...pbx.contacts.numbers import dialable
+
+    runtime = require_runtime_data(hass)
+    host = runtime.transport_config.get("advertise_host") or getattr(runtime.directory, "advertise_host", "")
+    user = dialable(number)
+    if not host or not user:
+        return ""
+    return str(SipUri(user, host, int(runtime.transport_config["sip_port"])))
+
+
 def application_routing_snapshot(runtime, saved_peers, saved_entries):
     """Resolve saved declarations against the current account/Contact projection."""
     directory = runtime.directory

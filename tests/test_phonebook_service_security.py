@@ -114,7 +114,7 @@ def test_export_returns_roster_only_in_service_response(monkeypatch) -> None:
 
     result = asyncio.run(handlers["export_phonebook"](call))
 
-    assert result == {"roster_json": roster_json}
+    assert result == {"roster_json": roster_json, "contacts": []}
     assert "_fire_call_event" not in MODULE.read_text()
 
 

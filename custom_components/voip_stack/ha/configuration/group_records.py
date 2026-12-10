@@ -41,12 +41,12 @@ def membership_group_records(entry, kind):
     version = CONFERENCE_MEMBERSHIP_VERSION if kind == "conference" else GROUP_MEMBERSHIP_VERSION
     if entry.data.get(version) != 1:
         from .account_records import phone_subentries
-        from .contact_config import contact_dicts
+        from .store import manual_contact_dicts
 
         field = GROUP_MEMBERSHIP_FIELDS[kind]
         declarations = [row.data.get(field) for row in phone_subentries(entry)]
         if kind != "queue":
-            declarations.extend((row.get("metadata") or {}).get(field) for row in contact_dicts(entry))
+            declarations.extend((row.get("metadata") or {}).get(field) for row in manual_contact_dicts(entry))
         known = {normalize_roster_key(row["name"]) for row in records.values()}
         for value in declarations:
             for name in membership_names(field, value):

@@ -1,0 +1,254 @@
+"""ContactBook: priority, sharing, caller lookup, ESP budget, LDAP uid."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from custom_components.voip_stack.pbx.contacts.book import (
+    DEFAULT_ESP_RESERVE,
+    ESP_MAX_CONTACTS,
+    MANUAL_POLICY,
+    ContactBook,
+    SourcePolicy,
+    esp_contact_budget,
+    ldap_contact_uid,
+)
+from custom_components.voip_stack.pbx.contacts.model import (
+    MANUAL_SOURCE,
+    Contact,
+    ContactNumber,
+)
+from custom_components.voip_stack.pbx.contacts.numbers import with_e164
+
+pytestmark = pytest.mark.unit
+
+REGION = "LB"
+
+
+def mk(cid, source, name, *raws, **kw):
+    numbers = with_e164([ContactNumber(raw=r) for r in raws], REGION)
+    return Contact(id=cid, source_id=source, name=name, numbers=numbers, **kw)
+
+
+def test_constants():
+    assert ESP_MAX_CONTACTS == 64
+    assert DEFAULT_ESP_RESERVE == 8
+    assert MANUAL_POLICY == SourcePolicy(MANUAL_SOURCE, -1, "all")
+
+
+def test_sharing_modes_and_override():
+    policies = {
+        "cid": SourcePolicy("cid", 1, "caller_id_only"),
+        "cat": SourcePolicy("cat", 2, "categories", frozenset({"Intercom"})),
+        "all": SourcePolicy("all", 3, "all"),
+    }
+    plain = mk("1", "cid", "Plain", "+9613111111")
+    forced = mk("2", "cid", "Forced", "+9613111112", share_override="share")
+    intercom = mk("3", "cat", "Inter", "+9613111113", categories=frozenset({"Intercom"}))
+    other_cat = mk("4", "cat", "Other", "+9613111114", categories=frozenset({"Friends"}))
+    hidden = mk("5", "all", "Hidden", "+9613111115", share_override="hide")
+    shown = mk("6", "all", "Shown", "+9613111116")
+    man = mk("7", MANUAL_SOURCE, "Man", "+9613111117")
+    man_hide = mk("8", MANUAL_SOURCE, "ManHide", "+9613111118", share_override="hide")
+    book = ContactBook(
+        [plain, forced, intercom, other_cat, hidden, shown, man, man_hide], policies, REGION
+    )
+    assert not book.is_shared(plain)
+    assert book.is_shared(forced)
+    assert book.is_shared(intercom)
+    assert not book.is_shared(other_cat)
+    assert not book.is_shared(hidden)
+    assert book.is_shared(shown)
+    assert book.is_shared(man)
+    assert not book.is_shared(man_hide)
+    assert {c.id for c in book.shared()} == {"2", "3", "6", "7"}
+
+
+def test_unknown_source_and_disabled_ignored():
+    book = ContactBook(
+        [
+            mk("1", "ghost", "Ghost", "+9613111111"),
+            mk("2", MANUAL_SOURCE, "Off", "+9613111112", enabled=False),
+            mk("3", MANUAL_SOURCE, "On", "+9613111113"),
+        ],
+        {},
+        REGION,
+    )
+    assert [c.id for c in book.all()] == ["3"]
+    assert book.caller_name("+9613111111") == ""
+    assert book.caller_name("+9613111112") == ""
+
+
+def test_manual_uses_manual_policy_even_if_mapping_lists_it():
+    book = ContactBook(
+        [mk("1", MANUAL_SOURCE, "M", "+9613111111")],
+        {MANUAL_SOURCE: SourcePolicy(MANUAL_SOURCE, 5, "caller_id_only")},
+        REGION,
+    )
+    assert book.is_shared(book.all()[0])
+
+
+def test_caller_name_tier_precedence():
+    policies = {"ab1": SourcePolicy("ab1", 1, "all"), "ab2": SourcePolicy("ab2", 2, "all")}
+    book = ContactBook(
+        [
+            mk("r", "ab1", "Mom remote", "+9613123456"),
+            mk("m", MANUAL_SOURCE, "Mom manual", "+9613123456"),
+        ],
+        policies,
+        REGION,
+    )
+    assert book.caller_name("+9613123456") == "Mom manual"
+    book = ContactBook(
+        [
+            mk("b", "ab2", "Two", "+9613123456"),
+            mk("a", "ab1", "One", "+9613123456"),
+        ],
+        policies,
+        REGION,
+    )
+    assert book.caller_name("+9613123456") == "One"
+
+
+def test_caller_name_ambiguous_in_tier_gives_nothing():
+    policies = {"ab1": SourcePolicy("ab1", 1, "all")}
+    book = ContactBook(
+        [
+            mk("m1", MANUAL_SOURCE, "A", "+9613123456"),
+            mk("m2", MANUAL_SOURCE, "B", "+9613123456"),
+            mk("r", "ab1", "Unique", "+9613123456"),
+        ],
+        policies,
+        REGION,
+    )
+    assert book.caller_name("+9613123456") == ""
+
+
+def test_caller_name_same_contact_twice_counts_once():
+    book = ContactBook(
+        [mk("m", MANUAL_SOURCE, "Dup", "+9613123456", "03 123 456")], {}, REGION
+    )
+    assert book.caller_name("+9613123456") == "Dup"
+
+
+def test_caller_name_forms():
+    book = ContactBook([mk("m", MANUAL_SOURCE, "Mom", "+961 3 123 456")], {}, REGION)
+    for caller in ("+9613123456", "009613123456", "9613123456", "03123456"):
+        assert book.caller_name(caller) == "Mom", caller
+    for caller in ("anonymous", "", "unknown"):
+        assert book.caller_name(caller) == ""
+
+
+def test_duplicate_names_distinct_numbers():
+    book = ContactBook(
+        [
+            mk("1", MANUAL_SOURCE, "محمد", "+9613111111"),
+            mk("2", MANUAL_SOURCE, "محمد", "+9613222222"),
+        ],
+        {},
+        REGION,
+    )
+    assert book.caller_name("+9613111111") == "محمد"
+    assert book.caller_name("03222222") == "محمد"
+
+
+def test_priority_order_and_rank():
+    policies = {"s1": SourcePolicy("s1", 1, "all"), "s2": SourcePolicy("s2", 2, "all")}
+    contacts = [
+        mk("a", "s2", "Aaa", "+9613000001"),
+        mk("b", "s1", "bob", "+9613000002"),
+        mk("c", "s1", "Alice", "+9613000003"),
+        mk("d", MANUAL_SOURCE, "Zed", "+9613000004"),
+        mk("e", "s1", "alice", "+9613000005"),
+    ]
+    book = ContactBook(contacts, policies, REGION)
+    assert [c.id for c in book.all()] == ["d", "c", "e", "b", "a"]
+    shared = book.shared()
+    for i, c in enumerate(shared):
+        assert book.share_rank(c.id) == i
+    assert book.share_rank("nope") is None
+
+
+def test_search():
+    policies = {"s1": SourcePolicy("s1", 1, "caller_id_only")}
+    book = ContactBook(
+        [
+            mk("1", MANUAL_SOURCE, "Mom", "+961 3 123 456", organization="Home"),
+            mk("2", "s1", "Bob", "+9613999999", categories=frozenset({"Work"})),
+        ],
+        policies,
+        REGION,
+    )
+    assert book.search("")[1] == 2
+    assert [c.id for c in book.search("MOM")[0]] == ["1"]
+    assert [c.id for c in book.search("home")[0]] == ["1"]
+    assert [c.id for c in book.search("work")[0]] == ["2"]
+    assert [c.id for c in book.search("3 123")[0]] == ["1"]
+    assert [c.id for c in book.search("9613999")[0]] == ["2"]
+    assert [c.id for c in book.search("", source_id="s1")[0]] == ["2"]
+    assert [c.id for c in book.search("", shared=True)[0]] == ["1"]
+    assert [c.id for c in book.search("", shared=False)[0]] == ["2"]
+    page, total = book.search("", offset=1, limit=1)
+    assert total == 2 and [c.id for c in page] == ["2"]
+
+
+def test_generation_default():
+    book = ContactBook([], {}, REGION)
+    assert book.generation == 0
+    book.generation = 3
+    assert book.generation == 3
+
+
+def test_esp_budget():
+    assert esp_contact_budget(20, 8) == 36 and esp_contact_budget(60, 8) == 0
+
+
+def test_ldap_uid_stable_and_distinct():
+    a = mk("x", "s1", "A", "+9613111111")
+    b = mk("x", "s2", "A", "+9613111111")
+    assert ldap_contact_uid(a) == ldap_contact_uid(mk("x", "s1", "A", "+9613111111"))
+    assert ldap_contact_uid(a) != ldap_contact_uid(b)
+    assert len(ldap_contact_uid(a)) == 21 and ldap_contact_uid(a)[0] == "c"
+
+
+def test_caller_lookup_5000_contacts_is_indexed():
+    contacts = [mk(str(i), MANUAL_SOURCE, f"C{i}", f"+9617{i:06d}") for i in range(5000)]
+    book = ContactBook(contacts, {}, REGION)
+    callers = [f"+9617{i:06d}" for i in range(0, 5000, 5)]
+    start = time.perf_counter()
+    for caller in callers[:1000]:
+        assert book.caller_name(caller)
+    assert time.perf_counter() - start < 0.5
+
+
+def test_category_sharing_is_case_insensitive():
+    policies = {"cat": SourcePolicy("cat", 1, "categories", frozenset({"Intercom"}))}
+    book = ContactBook(
+        [mk("1", "cat", "A", "+9613111111", categories=frozenset({"intercom"}))],
+        policies,
+        REGION,
+    )
+    assert book.is_shared(book.all()[0])
+
+
+def test_policy_keyed_by_policy_source_id_not_mapping_key():
+    book = ContactBook(
+        [
+            mk("1", "a", "FromA", "+9613111111"),
+            mk("2", "b", "FromB", "+9613111112"),
+        ],
+        {"a": SourcePolicy("b", 1, "all")},
+        REGION,
+    )
+    assert [c.id for c in book.all()] == ["2"]
+    assert book.is_shared(book.all()[0])
+    assert book.caller_name("+9613111112") == "FromB"
+    assert book.caller_name("+9613111111") == ""
+
+
+def test_search_accepts_unicode_digits():
+    book = ContactBook([mk("1", MANUAL_SOURCE, "Mom", "03123456")], {}, REGION)
+    assert [c.id for c in book.search("٠٣١٢٣")[0]] == ["1"]
+    assert [c.id for c in book.search("०३१२३")[0]] == ["1"]

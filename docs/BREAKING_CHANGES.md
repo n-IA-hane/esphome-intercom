@@ -1,5 +1,50 @@
 # Breaking changes
 
+## Plain contacts move to the contact store
+
+The first start after this update changes the configuration entry to version
+8.1 and moves your plain address-book contacts out of the integration page into
+a private contact store. Back up Home Assistant before you update.
+
+**You cannot return to 2026.12.0 by only reinstalling the older version.** That
+release refuses to load a version 8 entry, so it cannot silently run without
+the contacts that moved. To go back, restore a Home Assistant backup taken
+before the update, then install the older version.
+
+What changes:
+
+- A contact that holds only a name with a number, extension or SIP URI is no
+  longer a subentry. It appears in the **Contacts** panel instead. Its ID is
+  kept, so ring groups, forwarding destinations, phone keys and automations that
+  use it keep working.
+- SIP device contacts (anything with an address, port, transport, a SIP profile
+  other than automatic, media profile, HA bridging or group membership) and
+  Automation contacts stay subentries, with their devices and entities.
+- The native **Add contact** flow now saves a plain contact to the contact store
+  and ends with the message "Contact saved to the phonebook" instead of adding a
+  row to the integration page. A contact with endpoint fields is still a
+  subentry. Use **Add address book** for external sources.
+- The phonebook sensor, dashboard cards and LDAP directory show only the shared
+  set of contacts. A contact you hide, and any contact from an address book that
+  is left at **Caller ID only**, no longer appears on a card. Manual contacts are
+  shared by default, so existing contacts stay visible.
+- Callers now match contacts by their international (E.164) form, using your
+  Home Assistant country to read numbers without a country code, as well as by
+  the literal number. Callers that showed no name before may now show one.
+  Internal entries still win.
+- Assist reads the runtime directory and the contact book directly, instead of
+  the sensor's `roster_json`.
+
+Services keep their names and inputs. `set_contacts` and `clear_contacts` still
+replace or clear every manual contact, Automation contacts included, and now
+act on the contact store and the subentries together. `add_contact` and
+`remove_contact` refuse, and change nothing, when the saved contacts cannot be
+read. Contacts synced from an address book are never changed by these services.
+
+Automations and scripts that read `roster_json` should expect only shared
+contacts. See [contact sources](CONTACT_SOURCES.md) for sharing and the
+[phonebook contract](PHONEBOOK_PROTOCOL.md#contact-store-and-sharing).
+
 ## 2026.11 to 2026.12: SIP accounts and browser clients
 
 A SIP account owns the calling identity, extension and account policy. A browser

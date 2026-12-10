@@ -39,7 +39,7 @@ async def test_empty_legacy_parent_does_not_create_trunk(hass, version, minor, l
         data={**deepcopy(legacy), "unrelated": {"value": "keep"}})
     entry.add_to_hass(hass)
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (7, 7)
+    assert (entry.version, entry.minor_version) == (8, 1)
     assert not [row for row in entry.subentries.values() if row.subentry_type == "trunk"]
     assert not any(key.startswith("trunk_") for key in entry.data)
     assert "default_trunk_id" not in entry.data

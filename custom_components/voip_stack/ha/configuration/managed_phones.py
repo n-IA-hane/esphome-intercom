@@ -88,6 +88,18 @@ def managed_account_subentries(entry):
             and isinstance(device_id := row.data.get("device_id"), str) and device_id}
 
 
+def is_managed_esp(entry, endpoint) -> bool:
+    """True for an ESPHome endpoint, or a native account owned by an ESPHome device."""
+    from ...pbx.account.phone_endpoint import EndpointKind
+
+    if endpoint.kind is EndpointKind.ESPHOME:
+        return True
+    return any(
+        phone.endpoint_id.casefold() == endpoint.endpoint_id.casefold()
+        for phone in managed_records(entry).values()
+    )
+
+
 def managed_records(entry, *, subentries=None) -> dict[str, ManagedPhone]:
     """Read configured native account associations without admitting upgrade input."""
     candidates = {}

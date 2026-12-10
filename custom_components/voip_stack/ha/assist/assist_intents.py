@@ -13,8 +13,6 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import intent
 from homeassistant.helpers.intent import Intent, IntentHandler, IntentResponse
 
-from ..runtime.entity_identity import phonebook_state
-
 from ..configuration.const import DOMAIN
 from ..runtime.entry import registration_data
 
@@ -192,8 +190,6 @@ async def _origin_device(intent_obj: Intent) -> dict[str, Any] | None:
 
 
 async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
-    from ...pbx.plan.roster import parse_roster_json
-
     devices = await _voip_devices(hass)
     contacts: list[ContactCandidate] = []
 
@@ -208,29 +204,34 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
         ]
         contacts.append(ContactCandidate(canonical=name, tokens=tuple(tokens), source="device"))
 
-    ha_phonebook = phonebook_state(hass)
-    if ha_phonebook is not None:
-        roster_json = str(ha_phonebook.attributes.get("roster_json") or "")
-        if roster_json:
-            try:
-                for entry in parse_roster_json(roster_json):
-                    canonical = entry.display_name
-                    tokens = [
-                        entry.id,
-                        entry.name,
-                        entry.number,
-                        entry.address,
-                        *_metadata_tokens(entry.metadata or {}),
-                    ]
-                    contacts.append(ContactCandidate(canonical=canonical, tokens=tuple(tokens), source="phonebook"))
-            except Exception as err:
-                _LOGGER.warning("Assist could not parse VoIP phonebook roster_json: %s", err)
-        else:
-            raw = str(ha_phonebook.attributes.get("phonebook") or "")
-            for row in raw.split(","):
-                name = row.split("|", 1)[0].strip()
-                if name:
-                    contacts.append(ContactCandidate(canonical=name, tokens=(name,), source="phonebook"))
+    from ...pbx.contacts.model import MANUAL_SOURCE
+    from ..contacts.projection import remote_dial_target
+    from ..runtime.entry import runtime_data
+
+    runtime = runtime_data(hass)
+    directory = getattr(runtime, "directory", None)
+    if directory is not None and not directory.closed:
+        for entry in directory.snapshot():
+            canonical = entry.display_name
+            tokens = [
+                entry.id,
+                entry.name,
+                entry.number,
+                entry.address,
+                *_metadata_tokens(entry.metadata or {}),
+            ]
+            contacts.append(ContactCandidate(canonical=canonical, tokens=tuple(tokens), source="phonebook"))
+        book = directory.contact_book
+        for contact in book.all() if book is not None else ():
+            if contact.source_id == MANUAL_SOURCE:
+                continue  # Manual contacts are directory rows, already listed above.
+            # A contact with no number is called by its first SIP URI.
+            number, uri = remote_dial_target(contact)
+            number = number or uri
+            if not number:
+                continue
+            contacts.append(ContactCandidate(
+                canonical=number, tokens=(contact.display_name(),), source="phonebook"))
 
     out: list[ContactCandidate] = []
     seen: set[str] = set()

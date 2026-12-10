@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 from homeassistant.core import Context
-from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext, ToolInput
 from homeassistant.setup import async_setup_component
 from homeassistant.components.conversation.agent_manager import async_converse
@@ -14,7 +14,10 @@ import yaml
 
 from custom_components.voip_stack.ha.assist import assist_intents
 from custom_components.voip_stack.llm import async_get_tools
-from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
+from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
 pytestmark = pytest.mark.ha
 EXAMPLES = Path(__file__).parents[1] / "examples/home-assistant/custom_sentences"
@@ -35,8 +38,12 @@ def contact_directory(hass, monkeypatch):
             registry.async_update_device(device.id, area_id=area.id)
             devices.append({"device_id": device.id, "name": name, "route_id": name.lower()})
         monkeypatch.setattr(assist_intents, "_voip_devices", AsyncMock(return_value=devices))
-        phonebook = er.async_get(hass).async_get_or_create("sensor", "voip_stack", "voip_stack_phonebook")
-        hass.states.async_set(phonebook.entity_id, "ready", {"roster_json": dump_roster_json(list(entries))})
+        # Assist reads the live directory, not the phonebook sensor attribute.
+        voip = MockConfigEntry(domain="voip_stack")
+        voip.add_to_hass(hass)
+        voip.runtime_data = VoipStackRuntime(
+            transport_config={}, assist_config={}, trunk_config={},
+            endpoints=EndpointRegistry(), phones=None, directory=PhoneDirectory(entries))
         return devices
 
     return configure

@@ -64,7 +64,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
         settings["pin_hash"] = await call.hass.async_add_executor_job(_pin_hash, pin) if pin else ""
     if settings.get("enabled"):
         from ..configuration.config_validation import mailbox_route_aliases, route_namespace_conflicts
-        from ..configuration.contact_config import contact_dicts
+        from ..configuration.store import manual_contact_dicts
         from .phonebook_services import _runtime_route_mappings
 
         mappings = _runtime_route_mappings(call.hass)
@@ -75,7 +75,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
                      "extension": endpoint.extension, "username": endpoint.username,
                      "voicemail": settings}
         if route_namespace_conflicts(candidate_mailbox_routes=mailbox_route_aliases(candidate),
-                                     existing=(*existing, *contact_dicts(entry))):
+                                     existing=(*existing, *manual_contact_dicts(entry))):
             raise ServiceValidationError("A mailbox address conflicts with an existing phone, contact or group")
     if not update_phone_subentry(call.hass, entry, endpoint.endpoint_id, {"voicemail": settings}):
         if phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id) is None:
