@@ -34,20 +34,51 @@ def sip_accounts(hass: HomeAssistant):
     return accounts
 
 
+def _contact_store(entry):
+    """The entry's contact store, or None before setup has attached one."""
+    return getattr(getattr(entry, "runtime_data", None), "contacts", None)
+
+
+def manual_contact_dicts(entry) -> list[dict]:
+    """Subentry contacts plus the manual contacts held in the contact store."""
+    from ...pbx.contacts.legacy import roster_record_from_contact
+    from ...pbx.contacts.model import MANUAL_SOURCE
+    from .contact_config import contact_dicts
+
+    rows = contact_dicts(entry)
+    store = _contact_store(entry)
+    if store is not None:
+        from ..contacts.runtime import current_book
+
+        book = current_book(entry)
+        rows.extend(
+            roster_record_from_contact(
+                contact, shared=True if book is None else book.is_shared(contact)
+            )
+            for contact in store.contacts(MANUAL_SOURCE)
+        )
+    return rows
+
+
 def phonebook_contact_dicts(hass: HomeAssistant) -> list[dict]:
     entry = config_entry(hass)
     if entry is None:
         return []
-    from .contact_config import contact_dicts
+    return manual_contact_dicts(entry)
 
-    return contact_dicts(entry)
+
+def manual_roster_entries_strict(hass: HomeAssistant):
+    """The current manual contacts; raises ValueError/TypeError when any is invalid."""
+    from ...pbx.plan.roster import parse_roster_json
+
+    return parse_roster_json(phonebook_contact_dicts(hass))
 
 
 def manual_roster_entries(hass: HomeAssistant):
-    from ...pbx.plan.roster import RosterError, parse_roster_json
+    from ...pbx.plan.roster import RosterError
 
     try:
-        return parse_roster_json(phonebook_contact_dicts(hass))
+        return manual_roster_entries_strict(hass)
     except (RosterError, ValueError, TypeError) as err:
         _LOGGER.warning("Ignoring invalid manual phonebook contacts in config entry: %s", err)
         return []
@@ -77,7 +108,26 @@ def store_manual_roster_entries(hass: HomeAssistant, entries) -> None:
     ]
     from .contact_writer import replace_contacts
 
-    replace_contacts(hass, entry, payload)
+    store = _contact_store(entry)
+    if store is None:
+        # No contact store before setup: every contact stays a subentry.
+        replace_contacts(hass, entry, payload)
+        return
+    from ...pbx.contacts.legacy import contact_from_roster_record, is_address_book_record
+    from ...pbx.contacts.model import MANUAL_SOURCE
+
+    region = store.settings().home_region
+    previous = {contact.id: contact for contact in store.contacts(MANUAL_SOURCE)}
+    book = [row for row in payload if is_address_book_record(row)]
+    converted = [
+        contact_from_roster_record(row, region=region, previous=previous.get(row["id"]))
+        for row in book
+    ]
+    if len({contact.id for contact in converted}) != len(converted):
+        raise ValueError("Contact IDs must be unique")
+    # Validate and write the subentry side first; it raises before any change.
+    replace_contacts(hass, entry, [row for row in payload if not is_address_book_record(row)])
+    store.replace_manual(converted)
 
 
 def update_sip_accounts(hass: HomeAssistant, accounts: list[dict]) -> None:

@@ -673,6 +673,7 @@ PY
       tests/test_frontend_popup_browser.py
       tests/test_frontend_document_presence_browser.py
       tests/test_provisioning_panel_browser.py
+      tests/test_contacts_panel_browser.py
       tests/test_frontend_cold_start.py
       tests/test_video_decoder_recovery_browser.py
       tests/test_browser_audio_startup.py

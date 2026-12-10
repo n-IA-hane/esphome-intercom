@@ -48,7 +48,7 @@ async def test_disabled_legacy_trunk_survives_real_migration_once(hass, version,
         data=legacy_data())
     entry.add_to_hass(hass)
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (7, 7)
+    assert (entry.version, entry.minor_version) == (8, 1)
     assert_preserved(entry)
     before = deepcopy(entry.as_dict())
     assert await async_migrate_entry(hass, entry)
@@ -101,7 +101,7 @@ async def test_retaining_disabled_trunk_keeps_explicit_empty_default(hass, versi
     assert entry.as_dict() == before
 
 
-@pytest.mark.parametrize("version,minor", [(6, 2), (7, 5), (7, 7)])
+@pytest.mark.parametrize("version,minor", [(6, 2), (7, 5), (7, 7), (8, 1)])
 async def test_invalid_legacy_probe_is_correctable_in_native_repair(hass, monkeypatch,
         version, minor):
     from custom_components import voip_stack
@@ -122,7 +122,7 @@ async def test_invalid_legacy_probe_is_correctable_in_native_repair(hass, monkey
     monkeypatch.setattr(voip_stack, "async_setup_entry", guarded_setup)
     hass.config.components.add("voip_stack")
     assert await hass.config_entries.async_setup(entry.entry_id) is False
-    assert entry.state is (ConfigEntryState.SETUP_ERROR if (version, minor) == (7, 7)
+    assert entry.state is (ConfigEntryState.SETUP_ERROR if (version, minor) == (8, 1)
                            else ConfigEntryState.MIGRATION_ERROR)
     issue_id = "duration_configuration_invalid_" + entry.entry_id
     issue = ir.async_get(hass).async_get_issue("voip_stack", issue_id)

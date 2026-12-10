@@ -100,6 +100,8 @@ TO_REDACT = {
     "trunk_username",
     "unique_id",
     "uri",
+    "url",
+    "collections",
     "username",
 }
 

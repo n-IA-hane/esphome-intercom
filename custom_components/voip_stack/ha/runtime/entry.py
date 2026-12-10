@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from .queues import EntryQueue, QueueRouting
     from ...pbx.call.application import ApplicationRoutePort
     from ...pbx.transfer import BlindTransferRouting
+    from ..contacts.store import ContactStore
+    from ..contacts.sync import SourceSyncManager
 
 
 @dataclass(slots=True)
@@ -101,6 +103,9 @@ class VoipStackRuntime:
     ldap_server: Any | None = None
     phone_services: Any | None = None
     queues: EntryQueue | None = None
+    contacts: ContactStore | None = None
+    contact_sync: SourceSyncManager | None = None
+    entry_address_book_signature: tuple[Any, ...] | None = field(default=None, repr=False)
 
     remove_mailbox: Callable[[str], Coroutine[Any, Any, None]] | None = None
     reconcile_trunks: Callable[[], Coroutine[Any, Any, None]] | None = None

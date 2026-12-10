@@ -62,6 +62,83 @@ def mapping_group_aliases(item: Mapping[str, Any]) -> set[str]:
     return normalized_aliases(mapping_group_values(item))
 
 
+class RouteOccupancy:
+    """The routes, groups, mailboxes and logins that existing mappings already own.
+
+    Built once and extended with ``add``, so many candidates can be checked
+    in linear time. ``conflicting_route`` is its one-candidate user.
+    ``owners`` names who holds a key, for messages.
+    """
+
+    def __init__(self, existing: Iterable[Mapping[str, Any]] = ()) -> None:
+        self.routes: set[str] = set()
+        self.groups: set[str] = set()
+        self.mailboxes: set[str] = set()
+        self.exact: set[str] = set()
+        self.usernames: set[str] = set()
+        self.explicit: set[str] = set()
+        self.owners: dict[str, str] = {}
+        self._features: list[tuple[str, Any, str]] = []
+        for item in existing:
+            self.add(item)
+
+    def add(self, item: Mapping[str, Any]) -> None:
+        if not isinstance(item, Mapping):
+            return
+        label = str(item.get("name") or item.get("id") or "").strip()
+        if parking := item.get("parking_feature_routes"):
+            self._features.append(("parking", parking, "parking"))
+        if item.get("mailbox_feature_routes"):
+            self._features.append(("mailbox", None, "voicemail"))
+        route_keys = mapping_route_aliases(item)
+        if item.get("group_id") and item.get("kind") in {"ring", "conference"}:
+            # A materialised group is the same route declared by its
+            # members. Its name may be reused as membership, not as a phone.
+            group_name = normalized_aliases((item.get("name"),))
+            self.groups.update(group_name)
+            route_keys -= group_name
+        self.routes.update(route_keys)
+        self.groups.update(mapping_group_aliases(item))
+        mailboxes = {value.casefold() for value in mailbox_route_aliases(item)}
+        self.mailboxes.update(mailboxes)
+        self.exact.update(str(value or "").strip().casefold()
+                          for value in (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item)))
+        self.explicit.update(str(item.get(field) or "").strip().casefold()
+                             for field in ("extension", "number"))
+        if item.get("group_id") or item.get("paging_group_id"):
+            self.explicit.add(str(item.get("name") or "").strip().casefold())
+        if existing_username := item.get("username"):
+            # The registrar compares logins even when a route has no alphanumeric key.
+            self.usernames.add(str(existing_username).strip().casefold())
+            self.owners.setdefault(str(existing_username).strip().casefold(), label)
+        for key in (*route_keys, *mapping_group_aliases(item), *mailboxes):
+            self.owners.setdefault(key, label)
+
+    def feature_conflict(self, values: Iterable[str]) -> str | None:
+        """The first value a parking or mailbox feature code already claims."""
+        values = tuple(values)
+        for kind, parking, _label in self._features:
+            for value in values:
+                if kind == "parking" and parse_parking_address(parking, value) is not None:
+                    return value
+                if kind == "mailbox" and parse_mailbox_address(value) is not None:
+                    return value
+        return None
+
+    def route_conflict(self, value: str) -> str | None:
+        """Who owns ``value`` as a phone/contact route, or None when it is free."""
+        for kind, parking, label in self._features:
+            if (parse_parking_address(parking, value) if kind == "parking" else parse_mailbox_address(value)) is not None:
+                return label
+        key = normalize_roster_key(value.casefold())
+        if key in self.routes or key in self.groups:
+            return self.owners.get(key, "")
+        folded = value.casefold()
+        if folded in self.usernames or folded in self.mailboxes:
+            return self.owners.get(folded, "")
+        return None
+
+
 def conflicting_route(
     *,
     candidate_routes: Iterable[object] = (),
@@ -88,42 +165,12 @@ def conflicting_route(
     for value in (*routes, *groups):
         if value.casefold() in mailbox_keys:
             return value
-    existing_routes: set[str] = set()
-    existing_groups: set[str] = set()
-    existing_mailboxes: set[str] = set()
-    existing_exact: set[str] = set()
-    existing_usernames: set[str] = set()
-    explicit_routes: set[str] = set()
-    for item in existing:
-        if not isinstance(item, Mapping):
-            continue
-        if parking := item.get("parking_feature_routes"):
-            for value in (*routes, *groups):
-                if parse_parking_address(parking, value) is not None:
-                    return value
-        if item.get("mailbox_feature_routes"):
-            for value in (*routes, *groups):
-                if parse_mailbox_address(value) is not None:
-                    return value
-        route_keys = mapping_route_aliases(item)
-        if item.get("group_id") and item.get("kind") in {"ring", "conference"}:
-            # A materialised group is the same route declared by its
-            # members. Its name may be reused as membership, not as a phone.
-            group_name = normalized_aliases((item.get("name"),))
-            existing_groups.update(group_name)
-            route_keys -= group_name
-        existing_routes.update(route_keys)
-        existing_groups.update(mapping_group_aliases(item))
-        existing_mailboxes.update(value.casefold() for value in mailbox_route_aliases(item))
-        existing_exact.update(str(value or "").strip().casefold()
-                              for value in (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item)))
-        explicit_routes.update(str(item.get(field) or "").strip().casefold()
-                               for field in ("extension", "number"))
-        if item.get("group_id") or item.get("paging_group_id"):
-            explicit_routes.add(str(item.get("name") or "").strip().casefold())
-        if existing_username := item.get("username"):
-            # The registrar compares logins even when a route has no alphanumeric key.
-            existing_usernames.add(str(existing_username).strip().casefold())
+    occupied = RouteOccupancy(existing)
+    if (feature := occupied.feature_conflict((*routes, *groups))) is not None:
+        return feature
+    existing_routes, existing_groups = occupied.routes, occupied.groups
+    existing_mailboxes, existing_exact = occupied.mailboxes, occupied.exact
+    existing_usernames, explicit_routes = occupied.usernames, occupied.explicit
     if username and username.casefold() in (existing_usernames | explicit_routes | {value.casefold() for value in groups}):
         return username
     unavailable_routes = existing_routes | existing_groups
@@ -171,7 +218,7 @@ def entry_route_mappings(
     include_features: bool = True,
 ) -> list[Mapping[str, Any]]:
     """Build the complete persisted routing namespace for flow validation."""
-    from .contact_config import contact_dicts
+    from .store import manual_contact_dicts
     from .account_records import phone_endpoint_id, phone_subentries, phone_subentry_data
     from ...pbx.account.phone_endpoint import EndpointKind
     from .const import CONF_ASSIST_EXTENSION, CONF_ASSIST_ENDPOINT_ENABLED
@@ -183,7 +230,7 @@ def entry_route_mappings(
         if current is not None and current.subentry_type == "phone":
             excluded.add(phone_endpoint_id(current))
     mappings: list[Mapping[str, Any]] = (
-        contact_dicts(entry) if entry is not None else list(data.get(CONF_PHONEBOOK_CONTACTS, []) or [])
+        manual_contact_dicts(entry) if entry is not None else list(data.get(CONF_PHONEBOOK_CONTACTS, []) or [])
     )
     if exclude_contact_id is not None:
         mappings = [item for item in mappings if item.get("id") != exclude_contact_id]

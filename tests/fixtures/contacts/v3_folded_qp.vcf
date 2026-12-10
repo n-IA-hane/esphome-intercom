@@ -1,0 +1,11 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:fold-1
+FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:J=C3=A9r=C3=B4me Folded Name
+N:Folded Name;J
+ érôme;;;
+TEL;TYPE=CELL:+961 70 
+ 123 456
+NOTE:A long note that is folded across
+  several physical lines in the file
+END:VCARD

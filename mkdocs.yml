@@ -43,6 +43,7 @@ nav:
       - Group devices and call queues: GROUPS_AND_QUEUES.md
       - Paging announcements: PAGING.md
       - Incoming numbers and DID routing: INBOUND_NUMBERS.md
+      - Contact sources and management: CONTACT_SOURCES.md
       - LDAP on desk phones: LDAP_PHONES.md
       - Managed phones: PHONE_PROVISIONING.md
       - Discovery by model: PHONE_DISCOVERY_MATRIX.md

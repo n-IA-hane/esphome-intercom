@@ -23,7 +23,7 @@ def physical_validation_runtime(hass, entry, account_drafts=None):
     """Overlay uncommitted accounts before building one immutable routing view."""
     from ...pbx.account.endpoint_registry import EndpointRegistry
     from .group_config import group_members, group_records
-    from .contact_config import contact_dicts
+    from .store import manual_contact_dicts
     from ...pbx.plan.phone_directory import PhoneDirectory
     from ...pbx.plan.directory_aliases import contact_key_reference, service_directory_reference
     from ...pbx.plan.roster import parse_roster_json
@@ -50,7 +50,7 @@ def physical_validation_runtime(hass, entry, account_drafts=None):
     directory = getattr(runtime, "directory", None)
     rows = {row.reference.endpoint_id or row.id: row for row in directory.snapshot()
             if contact_key_reference(row) is None and (row.service is None or row.service.kind is not DirectoryService.AUTOMATION)} if directory else {}
-    for contact in parse_roster_json(contact_dicts(entry)):
+    for contact in parse_roster_json(manual_contact_dicts(entry)):
         reference = (service_directory_reference(contact) if contact.addressing.service_label else
                      contact_key_reference(contact) or contact.reference.endpoint_id or contact.id)
         rows[reference] = replace(contact, reference=replace(contact.reference, endpoint_id=reference))

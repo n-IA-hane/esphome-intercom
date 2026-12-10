@@ -89,7 +89,7 @@ async def test_76_upgrade_preserves_saved_values_and_native_owners(hass):
     untouched = {row.subentry_id: deepcopy(row.as_dict()) for row in (saved, saved_contact, saved_page, phone, queue)}
 
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (7, 7)
+    assert (entry.version, entry.minor_version) == (8, 1)
     assert native_ids(hass, entry) == identities
     assert {identity: entry.subentries[identity].as_dict() for identity in untouched} == untouched
     assert entry.data["unrelated"] == parent["unrelated"]
@@ -188,7 +188,7 @@ async def test_interrupted_subentry_write_keeps_minor_version_and_retries(hass, 
     assert ir.async_get(hass).async_get_issue("voip_stack", issue_id)
     monkeypatch.setattr(hass.config_entries, "async_update_subentry", original)
     assert await async_migrate_entry(hass, entry)
-    assert entry.minor_version == 7
+    assert (entry.version, entry.minor_version) == (8, 1)
     assert second.data["metadata"]["automation_timeout"] == 30
     assert native_ids(hass, entry) == identities
     assert ir.async_get(hass).async_get_issue("voip_stack", issue_id) is None
@@ -235,7 +235,7 @@ async def test_real_73_identity_conflict_blocks_duration_and_trunk_migrations(ha
     devices.async_remove_device(conflict.id)
     await hass.async_block_till_done()
     assert await async_migrate_entry(hass, entry)
-    assert entry.minor_version == 7 and missing.data["metadata"]["automation_timeout"] == 30
+    assert (entry.version, entry.minor_version) == (8, 1) and missing.data["metadata"]["automation_timeout"] == 30
     assert pending_group.data["policy"] == {"overall_timeout": 0, "step_timeout": 15}
     assert pending_queue.data["policy"]["max_wait"] == 60
     assert "trunk_inbound_mode" not in pending_trunk.data
@@ -262,7 +262,7 @@ async def test_legacy_identity_upgrade_can_extend_a_group_before_duration_migrat
         "members": ["Other"], "policy": legacy_policy,
     })
     assert await async_migrate_entry(lab.hass, lab.entry)
-    assert lab.entry.minor_version == 7
+    assert (lab.entry.version, lab.entry.minor_version) == (8, 1)
     assert group.data["members"] == ["Other", "Box"]
     if kind == "ring":
         assert group.data["policy"]["overall_timeout"] == 0
@@ -310,7 +310,7 @@ async def test_queue_and_mailbox_migration_materializes_only_absent_values(hass)
     identities = native_ids(hass, entry)
     explicit = [deepcopy(row.as_dict()) for row in (explicit_queue, explicit_mailbox)]
     assert await async_migrate_entry(hass, entry)
-    assert entry.minor_version == 7 and native_ids(hass, entry) == identities
+    assert (entry.version, entry.minor_version) == (8, 1) and native_ids(hass, entry) == identities
     assert missing_queue.data["policy"] == {
         "max_wait": 81, "ring_timeout": 0, "no_agent_wait": 1, "retry_delay": 1, "wrap_up": 0,
     }

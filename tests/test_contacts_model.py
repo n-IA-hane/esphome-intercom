@@ -1,0 +1,77 @@
+"""Contact model and number normalization."""
+
+import pytest
+
+from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber
+from custom_components.voip_stack.pbx.contacts.numbers import (
+    caller_keys,
+    dialable,
+    normalize_number,
+    with_e164,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_display_name_fallbacks():
+    assert Contact(id="a", source_id="manual", name="", organization="ACME").display_name() == "ACME"
+    assert Contact(id="a", source_id="manual", name="", numbers=(ContactNumber("03 123 456"),)).display_name() == "03 123 456"
+
+
+def test_preferred_number_order():
+    n = (ContactNumber("1", label="home"), ContactNumber("2", label="cell"), ContactNumber("3", preferred=True))
+    assert Contact(id="a", source_id="s", name="x", numbers=n).preferred_number().raw == "3"
+    assert Contact(id="a", source_id="s", name="x", numbers=n[:2]).preferred_number().raw == "2"
+    assert Contact(id="a", source_id="s", name="x").preferred_number() is None
+
+
+def test_round_trip_dict():
+    c = Contact(id="a", source_id="s", name="x", categories=frozenset({"B", "A"}), share_override="hide")
+    assert Contact.from_dict(c.to_dict()) == c and c.to_dict()["categories"] == ["A", "B"]
+
+
+def test_round_trip_with_numbers():
+    c = Contact(
+        id="a", source_id="s", name="x", organization="o",
+        numbers=(ContactNumber("03 1", "+9613", "cell", True),),
+        sip_uris=("sip:x@h",), extension="12", enabled=False,
+        remote_uid="u", remote_etag="e",
+    )
+    assert Contact.from_dict(c.to_dict()) == c
+
+
+def test_normalize_local_and_international():
+    assert normalize_number("03 123 456", "LB") == "+9613123456"
+    assert normalize_number("+961 3 123 456", "LB") == "+9613123456"
+    assert normalize_number("00961 3 123456", "LB") == "+9613123456"
+    assert normalize_number("kitchen", "LB") == ""
+
+
+def test_caller_keys_forms():
+    assert caller_keys("9613123456", "LB")[-1] == "+9613123456"
+    assert caller_keys("03123456", "LB") == ("+9613123456",)
+    assert caller_keys("anonymous", "LB") == () and caller_keys("", "LB") == ()
+
+
+def test_dialable():
+    assert dialable("+961 (3) 123-456") == "+9613123456" and dialable("*97") == "*97" and dialable("1+2") == "12"
+
+
+def test_with_e164_fills_only_numbers():
+    out = with_e164((ContactNumber("03 123 456"), ContactNumber("kitchen")), "LB")
+    assert [n.e164 for n in out] == ["+9613123456", ""]
+
+
+def test_region_is_case_insensitive():
+    assert normalize_number("03 123 456", "lb") == "+9613123456"
+    assert normalize_number("+9613123456", "") == "+9613123456"
+
+
+def test_dialable_plus_only_leading():
+    assert dialable("ext+1") == "1"
+    assert dialable("(+961) 3") == "+9613"
+
+
+def test_caller_keys_rejects_letters():
+    assert caller_keys(" 1-800-FLOWERS", "US") == ()
+    assert caller_keys("Restricted", "LB") == () and caller_keys("UNAVAILABLE", "LB") == ()

@@ -1,0 +1,330 @@
+"""Persistent contact store: manual contacts plus per-source synced partitions.
+
+Manual contacts are authoritative. Synced partitions are a cache that a
+re-sync replaces. Share overrides for synced contacts live in a separate map
+so they survive a re-sync.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+import logging
+from typing import Any
+
+from homeassistant.helpers.storage import Store
+import phonenumbers
+
+from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact, ShareOverride
+
+_LOGGER = logging.getLogger(__name__)
+
+STORAGE_VERSION = 1
+_SAVE_DELAY = 1.0
+_ESP_RESERVE_RANGE = range(0, 57)
+_OVERRIDE_VALUES = ("inherit", "share", "hide")
+
+
+@dataclass(frozen=True, slots=True)
+class ContactSettings:
+    home_region: str
+    esp_reserve: int
+
+
+class ContactStore:
+    def __init__(self, hass, entry_id: str) -> None:
+        self._hass = hass
+        self._store: Store[dict[str, Any]] = Store(
+            hass,
+            STORAGE_VERSION,
+            f"voip_stack.contacts.{entry_id}",
+            private=True,
+            atomic_writes=True,
+        )
+        self._manual: dict[str, Contact] = {}
+        self._partitions: dict[str, dict[str, Contact]] = {}
+        self._overrides: dict[str, str] = {}
+        self._sync_state: dict[str, dict[str, str]] = {}
+        self._settings: dict[str, Any] = {}
+        self._subscribers: list[Callable[[], None]] = []
+        self._loaded = False
+
+    # -- loading / saving -------------------------------------------------
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load()
+        self._manual = {}
+        self._partitions = {}
+        self._overrides = {}
+        self._sync_state = {}
+        self._settings = {}
+        if isinstance(data, Mapping):
+            self._load_partitions(data.get("partitions"))
+            overrides = data.get("overrides")
+            if isinstance(overrides, Mapping):
+                self._overrides = {
+                    str(k): v for k, v in overrides.items() if v in ("share", "hide")
+                }
+            states = data.get("sync_state")
+            if isinstance(states, Mapping):
+                self._sync_state = {
+                    str(k): {str(a): str(b) for a, b in v.items()}
+                    for k, v in states.items()
+                    if isinstance(v, Mapping)
+                }
+            self._load_settings(data.get("settings"))
+        self._loaded = True
+
+    def _load_partitions(self, partitions: Any) -> None:
+        if not isinstance(partitions, Mapping):
+            return
+        for source_id, rows in partitions.items():
+            if not isinstance(rows, (list, tuple)):
+                continue
+            bucket: dict[str, Contact] = {}
+            for row in rows:
+                try:
+                    contact = Contact.from_dict(row)
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    _LOGGER.warning("Ignoring an invalid stored contact")
+                    continue
+                if contact.source_id != str(source_id):
+                    _LOGGER.warning("Ignoring a stored contact filed under the wrong source")
+                    continue
+                bucket[contact.id] = contact
+            if source_id == MANUAL_SOURCE:
+                self._manual = bucket
+            else:
+                self._partitions[str(source_id)] = bucket
+
+    def _load_settings(self, stored: Any) -> None:
+        if not isinstance(stored, Mapping):
+            return
+        region = stored.get("home_region")
+        if isinstance(region, str) and (
+            region == "" or region in phonenumbers.SUPPORTED_REGIONS
+        ):
+            self._settings["home_region"] = region
+        reserve = stored.get("esp_reserve")
+        if (
+            isinstance(reserve, int)
+            and not isinstance(reserve, bool)
+            and reserve in _ESP_RESERVE_RANGE
+        ):
+            self._settings["esp_reserve"] = reserve
+
+    def _require_loaded(self) -> None:
+        if not self._loaded:
+            raise RuntimeError("contact store not loaded")
+
+    def _snapshot(self) -> dict[str, Any]:
+        partitions = {
+            source: [c.to_dict() for c in bucket.values()]
+            for source, bucket in self._partitions.items()
+        }
+        partitions[MANUAL_SOURCE] = [c.to_dict() for c in self._manual.values()]
+        return {
+            "partitions": partitions,
+            "overrides": dict(self._overrides),
+            "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
+            "settings": dict(self._settings),
+        }
+
+    def _changed(self) -> None:
+        self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
+        for callback in tuple(self._subscribers):
+            try:
+                callback()
+            except Exception:
+                _LOGGER.exception("Contact store subscriber failed")
+
+    async def async_flush(self) -> None:
+        self._require_loaded()
+        await self._store.async_save(self._snapshot())
+
+    async def async_remove(self) -> None:
+        """Delete the storage file, including any pending delayed write."""
+        await self._store.async_remove()
+        self._manual, self._partitions = {}, {}
+        self._overrides, self._sync_state, self._settings = {}, {}, {}
+
+    def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
+        self._subscribers.append(callback)
+
+        def unsubscribe() -> None:
+            if callback in self._subscribers:
+                self._subscribers.remove(callback)
+
+        return unsubscribe
+
+    # -- reads --------------------------------------------------------------
+
+    def contacts(self, source_id: str | None = None) -> tuple[Contact, ...]:
+        if source_id == MANUAL_SOURCE:
+            return tuple(self._manual.values())
+        if source_id is not None:
+            return self._remote(self._partitions.get(source_id, {}))
+        out = list(self._manual.values())
+        for bucket in self._partitions.values():
+            out.extend(self._remote(bucket))
+        return tuple(out)
+
+    def _remote(self, bucket: Mapping[str, Contact]) -> tuple[Contact, ...]:
+        out = []
+        for contact in bucket.values():
+            override = self._overrides.get(contact.id)
+            out.append(replace(contact, share_override=override) if override else contact)
+        return tuple(out)
+
+    def settings(self) -> ContactSettings:
+        region = self._settings.get("home_region")
+        if region is None:
+            region = (self._hass.config.country or "").upper()
+        return ContactSettings(
+            home_region=region,
+            esp_reserve=int(self._settings.get("esp_reserve", DEFAULT_ESP_RESERVE)),
+        )
+
+    def sync_state(self, source_id: str) -> Mapping[str, str] | None:
+        state = self._sync_state.get(source_id)
+        return None if state is None else dict(state)
+
+    # -- settings -----------------------------------------------------------
+
+    def update_settings(
+        self, *, home_region: str | None = None, esp_reserve: int | None = None
+    ) -> None:
+        self._require_loaded()
+        if home_region is not None:
+            region = home_region.strip().upper()
+            if region and region not in phonenumbers.SUPPORTED_REGIONS:
+                raise ValueError(f"Unknown region code: {home_region}")
+        if esp_reserve is not None and (
+            isinstance(esp_reserve, bool) or esp_reserve not in _ESP_RESERVE_RANGE
+        ):
+            raise ValueError("esp_reserve must be between 0 and 56")
+        if home_region is not None:
+            self._settings["home_region"] = region
+        if esp_reserve is not None:
+            self._settings["esp_reserve"] = esp_reserve
+        self._changed()
+
+    # -- synced partitions --------------------------------------------------
+
+    def _check_source(self, source_id: str, contacts: tuple[Contact, ...] = ()) -> None:
+        self._require_loaded()
+        if source_id == MANUAL_SOURCE:
+            raise ValueError("The manual source is not a synced partition")
+        for contact in contacts:
+            if contact.source_id != source_id:
+                raise ValueError(
+                    f"Contact {contact.id} belongs to {contact.source_id}, not {source_id}"
+                )
+
+    def replace_partition(self, source_id: str, contacts: Iterable[Contact]) -> None:
+        rows = tuple(contacts)
+        self._check_source(source_id, rows)
+        fresh = {c.id: c for c in rows}
+        changed = self._partitions.get(source_id) != fresh
+        self._partitions[source_id] = fresh
+        prefix = f"{source_id}:"
+        for contact_id in [
+            k for k in self._overrides if k.startswith(prefix) and k not in fresh
+        ]:
+            del self._overrides[contact_id]
+            changed = True
+        if changed:
+            self._changed()
+
+    def apply_delta(
+        self,
+        source_id: str,
+        upserts: Iterable[Contact],
+        removed_uids: Iterable[str],
+    ) -> None:
+        rows = tuple(upserts)
+        self._check_source(source_id, rows)
+        removed = set(removed_uids)
+        existing = self._partitions.get(source_id, {})
+        gone = [c.id for c in existing.values() if c.remote_uid in removed]
+        fresh = [c for c in rows if existing.get(c.id) != c]
+        if not gone and not fresh:
+            return
+        bucket = self._partitions.setdefault(source_id, {})
+        for contact_id in gone:
+            del bucket[contact_id]
+        for contact in rows:
+            bucket[contact.id] = contact
+        self._changed()
+
+    def drop_partition(self, source_id: str) -> None:
+        self._check_source(source_id)
+        self._partitions.pop(source_id, None)
+        self._sync_state.pop(source_id, None)
+        prefix = f"{source_id}:"
+        for contact_id in [k for k in self._overrides if k.startswith(prefix)]:
+            del self._overrides[contact_id]
+        self._changed()
+
+    def clear_sync_state(self, source_id: str) -> None:
+        """Forget a source's sync state but keep its contacts. Not a book change: no notification."""
+        self._require_loaded()
+        if self._sync_state.pop(source_id, None) is not None:
+            self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
+
+    def set_sync_state(self, source_id: str, state: Mapping[str, str]) -> None:
+        self._require_loaded()
+        self._sync_state[source_id] = {str(k): str(v) for k, v in state.items()}
+        # Sync bookkeeping never changes the book: persist it, do not notify.
+        self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
+
+    # -- manual contacts ----------------------------------------------------
+
+    def _unique(self, contacts: Iterable[Contact]) -> dict[str, Contact]:
+        self._require_loaded()
+        out: dict[str, Contact] = {}
+        for contact in contacts:
+            if contact.source_id != MANUAL_SOURCE:
+                raise ValueError(f"Contact {contact.id} is not a manual contact")
+            if contact.id in out:
+                raise ValueError(f"Duplicate contact id: {contact.id}")
+            out[contact.id] = contact
+        return out
+
+    def upsert_manual(self, contacts: Iterable[Contact]) -> None:
+        incoming = self._unique(contacts)
+        self._manual.update(incoming)
+        self._changed()
+
+    def replace_manual(self, contacts: Iterable[Contact]) -> None:
+        self._manual = self._unique(contacts)
+        self._changed()
+
+    def remove_manual(self, ids: Iterable[str]) -> int:
+        self._require_loaded()
+        removed = 0
+        for contact_id in ids:
+            if self._manual.pop(contact_id, None) is not None:
+                removed += 1
+        self._changed()
+        return removed
+
+    # -- sharing ------------------------------------------------------------
+
+    def set_share_override(self, contact_id: str, value: ShareOverride) -> None:
+        self._require_loaded()
+        if value not in _OVERRIDE_VALUES:
+            raise ValueError(f"Invalid share override: {value}")
+        if contact_id in self._manual:
+            self._manual[contact_id] = replace(self._manual[contact_id], share_override=value)
+        elif contact_id in self._overrides or any(
+            contact_id in bucket for bucket in self._partitions.values()
+        ):
+            if value == "inherit":
+                self._overrides.pop(contact_id, None)
+            else:
+                self._overrides[contact_id] = value
+        else:
+            raise KeyError(contact_id)
+        self._changed()

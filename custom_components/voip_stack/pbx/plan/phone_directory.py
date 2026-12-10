@@ -4,11 +4,14 @@ from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from dataclasses import replace
 import logging
-from typing import overload
+from typing import TYPE_CHECKING, overload
 
 from .directory_aliases import contact_key_reference, directory_account_username
 from .roster import RosterEntry, RosterError, find_entry
 from ..account.identity import normalize_roster_key
+
+if TYPE_CHECKING:
+    from ..contacts.book import ContactBook
 
 _LOGGER = logging.getLogger(__name__)
 _PRIVATE_FIELDS = {"password", "auth_password", "secret", "token", "pin", "pin_hash", "authorization"}
@@ -40,6 +43,8 @@ class PhoneDirectory:
         self._public_aliases: dict[str, list[RosterEntry]] | None = None
         self._subscribers: set[Callable[[], None]] = set()
         self.generation = 0
+        self.contact_generation = 0
+        self._contact_book: "ContactBook | None" = None
         self._refresh_generation = 0
         self.closed = False
         self.advertise_host = ""
@@ -125,7 +130,23 @@ class PhoneDirectory:
             if row.enabled and not row.addressing.application
             and any(normalize_roster_key(value) == key for value in (row.id, row.extension, row.number) if value)
         ]
-        return matches[0].name if len(matches) == 1 else ""
+        if len(matches) == 1 and matches[0].name:
+            return matches[0].name
+        # Contacts only name callers. They are never routing rows.
+        return self._contact_book.caller_name(user) if self._contact_book is not None else ""
+
+    @property
+    def contact_book(self) -> "ContactBook | None":
+        return self._contact_book
+
+    def set_contact_book(self, book: "ContactBook | None") -> None:
+        """Attach the lookup-only contact book without touching routing rows.
+
+        ``generation`` stays put: LDAP record caching keys on it, and a book
+        change must not invalidate routing or directory projections.
+        """
+        self._contact_book = book
+        self.contact_generation += 1
 
     def begin_refresh(self) -> int:
         self._refresh_generation += 1

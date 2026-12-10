@@ -18,6 +18,9 @@ from ...core.task_cleanup import async_wait_for_cleanup, run_cleanup
 from ...core.task_runtime import create_deferred_task
 from ...core.utilities import ldap_codec as codec
 from ...core.utilities.ldap_dn import name_key, parse_name, parse_name_key
+from ...pbx.contacts.book import ContactBook, esp_contact_budget, ldap_contact_uid
+from ...pbx.contacts.model import MANUAL_SOURCE
+from ...pbx.contacts.numbers import dialable
 from ...pbx.plan.phone_directory import PhoneDirectory
 from ...pbx.plan.directory import DirectoryService
 from ...pbx.plan.roster import RosterEntry
@@ -33,6 +36,7 @@ _OPERATIONAL = {"supportedldapversion", "namingcontexts", "supportedcontrol", "s
 _RESPONSES = {"modifyRequest": "modifyResponse", "addRequest": "addResponse", "delRequest": "delResponse",
               "modDNRequest": "modDNResponse", "compareRequest": "compareResponse", "extendedReq": "extendedResp"}
 Authenticate = Callable[[str, bytes], Awaitable[object | None]]
+_UNRANKED = 1 << 30  # A manual row the book no longer ranks sorts after every ranked one.
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,8 +133,14 @@ class LdapDirectoryServer:
     def __init__(self, directory: PhoneDirectory, authenticate_callback: Authenticate, *,
                  base_dn: str = DEFAULT_BASE_DN, allow_anonymous: bool = False,
                  uri_for: Callable[[RosterEntry], str] | None = None, limits: Limits | None = None,
-                 authorize_callback=None, owner_callback=None, fault_callback=None) -> None:
+                 authorize_callback=None, owner_callback=None, fault_callback=None,
+                 contact_book: Callable[[], ContactBook | None] | None = None,
+                 number_uri: Callable[[str], str] | None = None,
+                 esp_reserve_for: Callable[[object], int | None] | None = None) -> None:
         self.directory = directory
+        self.contact_book = contact_book
+        self.number_uri = number_uri
+        self.esp_reserve_for = esp_reserve_for
         self.authenticate = authenticate_callback
         self.authorize = authorize_callback
         self.owner_current = owner_callback
@@ -217,6 +227,10 @@ class LdapDirectoryServer:
         if not task.cancelled() and task.exception() is not None:
             _LOGGER.warning("LDAP connection stopped (%s)", type(task.exception()).__name__)
 
+    def directory_state(self) -> tuple[int, int]:
+        """What cached records and paging cursors key on."""
+        return self.directory.generation, self.directory.contact_generation
+
     def username(self, bind_dn: str) -> str:
         # Account-name shorthand remains useful to ordinary SIP phones. The
         # published Bind DN is uid=<SIP username>,ou=accounts,<directory base>.
@@ -232,38 +246,96 @@ class LdapDirectoryServer:
         return groups[0][0][1]
 
     def records(self) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]]]]:
+        for dn, attributes, _rank in self.ranked_records():
+            yield dn, attributes
+
+    def ranked_records(self) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]], int | None]]:
+        """Every record with its share rank: None for internal rows."""
         self.validate_records()
         base_attributes = {"objectclass": (b"top", b"organizationalUnit")}
         for attribute, value in parse_name(self.base_dn)[0]:
             if attribute == "ou":
                 base_attributes["ou"] = (value.encode(),)
-        yield self.base_dn, base_attributes
+        yield self.base_dn, base_attributes, None
         for category in _CATEGORIES:
-            yield f"ou={category},{self.base_dn}", {"objectclass": (b"top", b"organizationalUnit"), "ou": (category.encode(),)}
+            yield f"ou={category},{self.base_dn}", {"objectclass": (b"top", b"organizationalUnit"), "ou": (category.encode(),)}, None
         yield from self._directory_records
 
     def validate_records(self):
         """Validate one immutable directory generation and notify its HA owner once."""
         generation = self.directory.generation
-        if self._record_generation == generation:
+        key = (generation, self.directory.contact_generation)
+        if self._record_generation == key:
             return self.record_faults
+        from ..contacts.runtime import is_ranked_row
+
+        book = self.contact_book() if self.contact_book is not None else None
         records, faults = [], {}
         for entry in self.directory.snapshot():
-            if not entry.enabled:
+            if not entry.enabled or not (entry.metadata or {}).get("directory_shared", True):
                 continue
             try:
                 record = self._record(entry)
             except (ValueError, UnicodeError, LDAPInvalidDnError):
                 faults[entry.reference.endpoint_id or entry.id] = entry.display_name
                 continue
-            if record is not None:
-                records.append(record)
+            if record is None:
+                continue
+            rank = None
+            if is_ranked_row(entry):
+                rank = book.share_rank(entry.id) if book is not None else None
+                if rank is None:
+                    rank = _UNRANKED
+            records.append((*record, rank))
+        if book is not None:
+            records.extend(self._remote_records(book))
         self._directory_records = tuple(records)
-        self._record_generation = generation
+        self._record_generation = key
         self.record_faults = faults
         if self.fault_callback is not None:
             self.fault_callback(generation, faults)
         return faults
+
+    def _remote_records(self, book):
+        """Shared remote contacts, in share order. A bad one is skipped, never a fault."""
+        from ..contacts.projection import is_publishable, remote_dial_target, remote_numbers
+
+        for rank, contact in enumerate(book.shared()):
+            if contact.source_id == MANUAL_SOURCE or not is_publishable(contact):
+                continue
+            number, sip_uri = remote_dial_target(contact)
+            name = contact.display_name()
+            if any(ord(char) < 32 or ord(char) == 127 for char in name):
+                continue  # The roster refuses these names too.
+            uid = ldap_contact_uid(contact)
+            attributes = {"objectclass": (b"top", b"organizationalRole", b"uidObject", b"labeledURIObject"),
+                          "uid": (uid.encode(),), "cn": (name.encode(),),
+                          "displayname": (name.encode(),), "ou": (b"contact",)}
+            given, _, surname = name.rpartition(" ")
+            attributes["givenname"] = ((given or name).encode(),)
+            attributes["sn"] = ((surname or name).encode(),)
+            numbers = remote_numbers(contact)
+            if numbers:
+                attributes["telephonenumber"] = tuple(value.encode() for value in numbers)
+            uri = sip_uri or (self.number_uri(number) if self.number_uri is not None else "")
+            if uri:
+                attributes["labeleduri"] = (uri.encode(),)
+            dn = f"uid={uid},ou=contact,{self.base_dn}"
+            try:
+                self._check_bounds(dn, attributes)
+            except ValueError:
+                _LOGGER.debug("Skipping a contact record over its byte budget")
+                continue
+            yield dn, attributes, rank
+
+    @staticmethod
+    def _check_bounds(dn, attributes):
+        value_bytes = [value for values in attributes.values() for value in values]
+        if (any(len(value) > codec.MAX_VALUE_BYTES for value in value_bytes)
+                or sum(map(len, value_bytes)) + len(dn.encode()) + 1024 > codec.MAX_PDU_BYTES):
+            # One invalid configured contact cannot poison a different
+            # filtered search. Config editors reject these bounds too.
+            raise ValueError('Directory record exceeds its byte budget')
 
     def _record(self, entry):
         """Bound one derived record without interrupting an unrelated search."""
@@ -289,19 +361,22 @@ class LdapDirectoryServer:
         given, _, surname = entry.display_name.rpartition(" ")
         attributes["givenname"] = ((given or entry.display_name).encode(),)
         attributes["sn"] = ((surname or entry.display_name).encode(),)
-        numbers = tuple(value.encode() for value in self.directory.dial_users(entry, (entry.extension, entry.number)))
+        dialed = list(self.directory.dial_users(entry, (entry.extension, entry.number)))
+        extra = [text for item in (entry.metadata or {}).get("contact_numbers") or ()
+                 if (text := dialable(str(item)))]
+        seen = {dialable(value) or value for value in dialed}
+        for text in extra:
+            if text not in seen:
+                seen.add(text)
+                dialed.append(text)
+        numbers = tuple(value.encode() for value in dialed)
         if numbers:
             attributes["telephonenumber"] = numbers
         uri = self.uri_for(entry) if self.uri_for is not None else entry.sip_uri
         if uri:
             attributes["labeleduri"] = (uri.encode(),)
         dn = f"uid={escape_rdn(identity)},ou={kind},{self.base_dn}"
-        value_bytes = [value for values in attributes.values() for value in values]
-        if (any(len(value) > codec.MAX_VALUE_BYTES for value in value_bytes)
-                or sum(map(len, value_bytes)) + len(dn.encode()) + 1024 > codec.MAX_PDU_BYTES):
-            # One invalid configured contact cannot poison a different
-            # filtered search. Config editors reject these bounds too.
-            raise ValueError('Directory record exceeds its byte budget')
+        self._check_bounds(dn, attributes)
         return dn, attributes
 
     @staticmethod
@@ -530,9 +605,40 @@ class _Connection:
             code = 34
         await self._send(codec.encode_result(request.message_id, "searchResDone", code, page_cookie=cookie), generation)
 
+    async def _budgeted(self, rows, request, base, reserve, deadline):
+        """Trim the filter-matched shared contacts to the managed ESP's budget.
+
+        Every internal row stays. The bound account's own row is not counted,
+        because the firmware skips it. Filters run first; the lowest-ranked
+        contacts that fit are kept and the original order is preserved.
+        """
+        rows = list(rows)
+        own = {name.casefold() for name in (self.endpoint_id, self.bind_username) if name}
+        internal = 0
+        ranked = []
+        for index, (dn, attributes, rank) in enumerate(rows):
+            if asyncio.get_running_loop().time() >= deadline:
+                break  # The paging loop reports the time limit.
+            name = parse_name_key(dn)
+            under = len(name) >= len(base) and name[-len(base):] == base
+            selected = name == base if request.scope == 0 else under and len(name) == len(base) + 1 if request.scope == 1 else under
+            if selected and matches(request.filter, attributes) is True:
+                if rank is not None:
+                    ranked.append((rank, index))
+                elif (uids := attributes.get("uid")) and not any(
+                        value.decode(errors="replace").casefold() in own for value in uids):
+                    # Containers carry no uid and the bound account is skipped
+                    # by the firmware: neither takes a slot.
+                    internal += 1
+            if index % 16 == 15:
+                await asyncio.sleep(0)
+        keep = {index for _rank, index in sorted(ranked)[:esp_contact_budget(internal, reserve)]}
+        dropped = {index for _rank, index in ranked} - keep
+        return [row for index, row in enumerate(rows) if index not in dropped]
+
     async def _search_directory(self, request, generation):
         now = asyncio.get_running_loop().time()
-        directory_generation = self.server.directory.generation
+        directory_generation = self.server.directory_state()
         signature = (request.base_dn, request.scope, request.deref_aliases, request.size_limit, request.time_limit,
                      request.types_only, request.filter, request.attributes)
         self._cursors = {key: value for key, value in self._cursors.items() if value[3] > now}
@@ -548,7 +654,8 @@ class _Connection:
         if paged and len(self._cursors) >= self.server.limits.cursors_per_connection:
             return 51, b""
         base = parse_name_key(request.base_dn)
-        rows = self.server.records()
+        rows = self.server.ranked_records()
+        reserve = self.server.esp_reserve_for(self.principal) if self.server.esp_reserve_for is not None else None
         limit = min(request.size_limit or self.server.limits.results, self.server.limits.results)
         page_limit = min(request.page_size, limit) if paged else limit
         seconds = min(request.time_limit or self.server.limits.search_seconds, self.server.limits.search_seconds)
@@ -556,13 +663,15 @@ class _Connection:
         matched = sent = 0
         base_exists = more = False
         code = 0
-        for index, (dn, attributes) in enumerate(rows):
+        if reserve is not None:
+            rows = await self._budgeted(rows, request, base, reserve, deadline)
+        for index, (dn, attributes, _rank) in enumerate(rows):
             if asyncio.get_running_loop().time() >= deadline:
                 code = 3
                 break
             if generation != self._generation or self._closed:
                 return 0, b"" if paged else None
-            if directory_generation != self.server.directory.generation:
+            if directory_generation != self.server.directory_state():
                 return 53, b"" if paged else None
             name = parse_name_key(dn)
             base_exists |= name == base

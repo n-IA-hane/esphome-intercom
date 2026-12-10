@@ -63,7 +63,10 @@ async def test_pbx_registry_migration_preserves_ids_names_and_other_owners(phone
     assert lab.entry.as_dict() == saved
     assert devices.async_get(device.id).config_subentry_id == identity
     assert await async_migrate_entry(lab.hass, lab.entry)
-    assert lab.entry.as_dict() == saved
+    # The 7.7 entry now also takes the 7 to 8 contact-store step; nothing else changes.
+    expected, actual = {**saved, "version": 8, "minor_version": 1}, lab.entry.as_dict()
+    expected.pop("modified_at"), actual.pop("modified_at")
+    assert actual == expected
     lab.hass.config_entries.async_remove_subentry(lab.entry, identity)
     await lab.hass.async_block_till_done()
     assert await async_migrate_entry(lab.hass, lab.entry)
