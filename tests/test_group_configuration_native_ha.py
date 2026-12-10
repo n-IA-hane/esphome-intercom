@@ -419,3 +419,47 @@ async def test_registrar_activation_is_immediate_and_later_global_off_uses_same_
     assert lab.runtime.transport_config[key] is False and lab.registrar.enabled is False
     assert lab.entry.data[key] is False and lab.entry.options[key] is False
     reload_entry.assert_not_awaited()
+
+
+@pytest.mark.parametrize("members,two_way,valid", [
+    ([], False, True), (["First", "Second"], False, True),
+    (["First"], True, True), ([], True, False),
+    (["First", "Second"], True, False), (["First"], "false", False),
+])
+def test_two_way_paging_group_validation(members, two_way, valid):
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group
+
+    data = {"name": "Intercom", "timeout": 120, "members": members}
+    assert normalize_paging_group(data)["two_way"] is False
+    if valid:
+        assert normalize_paging_group({**data, "two_way": two_way})["two_way"] is two_way
+    else:
+        with pytest.raises(ValueError):
+            normalize_paging_group({**data, "two_way": two_way})
+
+
+async def test_two_way_paging_form_persists_and_can_disable_mode(phone_lab):
+    lab = phone_lab
+    prepare_flows(lab)
+    _, first = add_account(lab, "First")
+    _, second = add_account(lab, "Second")
+    flows = lab.hass.config_entries.subentries
+    form = await flows.async_init((lab.entry.entry_id, "paging"), context={"source": "user"})
+    assert form["data_schema"]({"name": "Intercom"})["two_way"] is False
+    values = {"name": "Intercom", "members": [{"device": first.id}], "two_way": True}
+    result = await flows.async_configure(form["flow_id"], form["data_schema"](values))
+    assert result["type"] == "create_entry", result.get("errors")
+    row = next(row for row in lab.entry.subentries.values() if row.subentry_type == "paging")
+    assert row.data["two_way"] is True
+    form = await flows.async_init((lab.entry.entry_id, "paging"),
+        context={"source": "reconfigure", "subentry_id": row.subentry_id})
+    defaults = form["data_schema"]({})
+    assert defaults["two_way"] is True
+    members = [{"device": first.id}, {"device": second.id}]
+    result = await flows.async_configure(form["flow_id"], {**defaults, "members": members})
+    assert result["errors"] == {"base": "invalid_paging_group"}
+    assert row.data["members"] == ["First"]
+    result = await flows.async_configure(form["flow_id"], {**defaults, "members": members, "two_way": False})
+    assert result["type"] == "abort", result.get("errors")
+    assert row.data["two_way"] is False
+    assert row.data["members"] == ["First", "Second"]

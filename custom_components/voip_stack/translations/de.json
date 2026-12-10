@@ -1123,6 +1123,7 @@
         "user": {
           "title": "Paging group",
           "data": {
+            "two_way": "Zwei-Wege-Audio (Gegensprechanlage)",
             "name": "Name",
             "extension": "Extension",
             "members": "Ordered receivers",
@@ -1133,6 +1134,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
+            "two_way": "Bei Live-Anrufen wird das Mikrofon des Empfängers automatisch aktiviert. Erfordert genau einen Empfänger mit einem registrierten SIP-Kontakt und ohne Browser-Empfänger. Durchsagen bleiben einseitig.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
           }

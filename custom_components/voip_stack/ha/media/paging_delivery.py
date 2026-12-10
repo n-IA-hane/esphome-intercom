@@ -44,6 +44,7 @@ class PagingSink(Protocol):
     async def drain_output(self) -> None: ...
 
 
+
 @dataclass(slots=True)
 class _Output:
     media: PagingSink
@@ -63,12 +64,15 @@ class PagingDelivery:
         data: PagingSourceData,
         *,
         live_input: Callable[[], AudioStream] | None = None,
+        live_output: Callable[[AudioStream], Awaitable[None]] | None = None,
     ) -> None:
         self._hass = hass
         self._call = call
         self._status = status
         self._data = data
         self._live_input = live_input
+        self._live_output = live_output
+        self._source_ready = asyncio.Event()
         self._outputs: dict[OutputKey, _Output] = {}
         self._live_task: asyncio.Task[None] | None = None
         self._live_ended = False
@@ -81,6 +85,10 @@ class PagingDelivery:
         self._input_closed = asyncio.Event()
         self.deadline = 0.0
         self.source_error = ""
+
+    @property
+    def two_way(self) -> bool:
+        return self._live_output is not None
 
     @property
     def accepting(self) -> bool:
@@ -109,6 +117,10 @@ class PagingDelivery:
 
     async def drain(self) -> None:
         """Wait for the live caller to finish, then for every committed output."""
+        if self.two_way and self._live_task is not None:
+            await asyncio.wait((self._live_task, *self.output_tasks.values()),
+                               return_when=asyncio.FIRST_COMPLETED)
+            return
         if self._live_task is not None:
             await self._live_task
         await asyncio.gather(*self.output_tasks.values())
@@ -261,13 +273,28 @@ class PagingDelivery:
             async with aclosing(chunks):
                 await media.play_pcm_stream(chunks)
 
+        async def return_audio() -> None:
+            await self._source_ready.wait()
+            assert self._live_output is not None
+            from .local_call_media import LocalCallMedia
+            if not isinstance(media, LocalCallMedia):
+                raise RuntimeError("Two-way paging requires SIP media")
+            async with aclosing(media.input_pcm_stream()) as chunks:
+                await self._live_output(chunks)
+
         errors = media.counters["tx_error"]
         suppressed = media.counters["tx_suppressed"]
         task_key = f"{endpoint_id}:{candidate_id}"
         playback = self._call.spawn(play(), name=f"paging-output-playback:{task_key}")
         closed = self._call.spawn(media.closed.wait(), name=f"paging-output-closed:{task_key}")
+        reverse = self._call.spawn(return_audio(), name=f"paging-return:{task_key}") if self.two_way else None
+        tasks = (playback, closed) if reverse is None else (playback, closed, reverse)
         try:
-            done, _ = await asyncio.wait((playback, closed), return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if reverse is not None and reverse in done:
+                await reverse
+                client["status"] = "completed"
+                return
             if closed in done:
                 raise ConnectionError("The paging output ended")
             await playback
@@ -282,9 +309,9 @@ class PagingDelivery:
         except Exception as error:
             client.update(status="failed", reason=str(error))
         finally:
-            playback.cancel()
-            closed.cancel()
-            await asyncio.gather(playback, closed, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             try:
                 await output.close()
             except Exception as error:
@@ -309,6 +336,7 @@ class PagingDelivery:
         try:
             await self._call.answer()
             self._call.require_current()
+            self._source_ready.set()
             async with aclosing(source()) as chunks:
                 async for chunk in chunks:
                     view = memoryview(chunk)

@@ -99,6 +99,14 @@ def start_paging_application(hass, session, invite, contact, local_ip, *, previo
     config = paging_group_configs(manager.entry).get(identity)
     if config is None or not config.get("enabled", True):
         raise ServiceValidationError("The paging group is not available")
+    if config.get("two_way") is True:
+        if local_source is not None:
+            if local_source.validate() is not session:
+                raise ServiceValidationError("Two-way paging requires the current browser caller")
+        elif not getattr(invite, "authenticated_username", ""):
+            raise ServiceValidationError("Two-way paging requires an authenticated caller")
+        if invite.local_audio_direction != "sendrecv":
+            raise ServiceValidationError("Two-way paging requires full-duplex caller audio")
     try:
         timeout = validate_duration(config.get("timeout"), "announcement_timeout")
     except ValueError as error:
@@ -110,6 +118,6 @@ def start_paging_application(hass, session, invite, contact, local_ip, *, previo
                                            previous=previous, local_source=local_source,
                                            source_driver=source_driver, membership_change=membership_change)
     data = {"targets": [f"paging:{identity}"], "answer_timeout": config.get("answer_timeout"),
-            "timeout": timeout}
+            "timeout": timeout, "two_way": config.get("two_way") is True}
     manager.start(data, application=application)
     return application

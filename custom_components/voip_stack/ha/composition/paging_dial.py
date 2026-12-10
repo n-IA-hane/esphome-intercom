@@ -214,6 +214,8 @@ class PagingAccountDial:
         await self.prepare_contacts(runtime, policy)
         budget = resolve_ringing_timeout(runtime.transport_config, account=self.endpoint, override=self.answer_timeout)
         timeout = min(budget if budget is not None else float("inf"), max(.001, self.delivery.deadline - registry.clock.time()))
+        if self.delivery.two_way and (self.candidates.browser_legs or len(self.candidates.attempts) != 1):
+            raise ServiceValidationError("Two-way paging requires exactly one SIP contact")
         self.stage_sip()
         dial = DialAttempt(self.session, acceptance_limit=None, claims=tuple(self.candidates.claims.values()),
             offers=DocumentOffers(current=lambda leg: runtime.browser_documents.is_current(leg.presence_record), prepare=lambda leg, choice: prepare_browser_paging_output(application, leg, choice)),
@@ -224,7 +226,7 @@ class PagingAccountDial:
                 stage_browser_paging(application)
             offers, payloads = build_offer_candidates(attempts=self.candidates.attempts,
                 browser_legs=self.candidates.browser_legs, preflight_failures=self.candidates.preflight_failures,
-                dial_sip=lambda attempt: self.contacts[attempt.candidate_id].dial(self.endpoint.name, timeout),
+                dial_sip=lambda attempt: self.contacts[attempt.candidate_id].dial(self.endpoint.name, timeout, two_way=self.delivery.two_way),
                 close_sip=lambda attempt, _mode: self.contacts[attempt.candidate_id].close(),
                 adopt_sip=lambda attempt: self.commit_output(dial, attempt,
                     partial(self.contacts.__getitem__, attempt.candidate_id)),
