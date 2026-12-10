@@ -21,11 +21,16 @@ def normalize_paging_group(data, *, identity=""):
         raise ValueError("A paging group needs a name and an optional numeric extension")
     if len(members) > MAX_PAGING_TARGETS:
         raise ValueError("Select at most sixteen paging phones")
+    two_way = data.get("two_way", False)
+    if not isinstance(two_way, bool):
+        raise ValueError("Two-way paging must be a boolean")
+    if two_way and len(members) != 1:
+        raise ValueError("Two-way paging requires exactly one receiver")
     answer_timeout = validate_ringing_timeout(data.get("answer_timeout"), inherit=True)
     timeout = validate_duration(data.get("timeout"), "announcement_timeout")
     return {"paging_group_id": str(identity or data.get("paging_group_id") or uuid4().hex),
             "name": name, "extension": extension, "members": list(members),
-            "answer_timeout": answer_timeout, "timeout": timeout,
+            "answer_timeout": answer_timeout, "timeout": timeout, "two_way": two_way,
             "enabled": bool(data.get("enabled", True))}
 
 
