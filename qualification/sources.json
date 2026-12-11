@@ -11,8 +11,7 @@
     },
     "esphome-audio-stack": {
       "path": "../esphome-audio-stack",
-      "repository": "n-IA-hane/esphome-audio-stack",
-      "ref": "main"
+      "repository": "n-IA-hane/esphome-audio-stack"
     },
     "esphome-runtime-controller": {
       "path": "../esphome-runtime-controller",

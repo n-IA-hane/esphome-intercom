@@ -361,10 +361,12 @@ its C6 firmware/resource notes before changing LVGL or audio features.
 
 Download the maintained YAML for your exact board from the repository's `dev`
 branch. These profiles select the matching `@dev` device package and preview
-components, including the optional renderer and screenshot components.
-**Audio Stack uses `@main` in both preview and stable profiles.** Coordinated CI
-records its exact commit alongside the other component SHAs. This does not
-change the Home Assistant integration channel.
+components, including Audio Stack and the optional renderer and screenshot
+components. If you copied an earlier preview, check that
+`audio_stack_components_source` selects
+`github://n-IA-hane/esphome-audio-stack@dev`. Stable profiles keep `@main`.
+Coordinated CI records each exact commit for reproducible builds. The Home
+Assistant integration channel is independent.
 Keep the selected board's wiring, secrets and feature list. Updating HACS does
 not rebuild or upload ESP firmware.
 

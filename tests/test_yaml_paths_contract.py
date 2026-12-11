@@ -111,7 +111,7 @@ def test_global_selection_preserves_private_local_overrides(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize('channel', ['dev', 'main', 'v2026.12.0-dev', 'v2026.12.0'])
-def test_audio_remote_ref_is_main_and_local_roundtrip_preserves_the_path(tmp_path, channel):
+def test_audio_ref_follows_selected_channel_and_local_roundtrip_preserves_the_path(tmp_path, channel):
     tool = _load_yaml_paths()
     config = tmp_path / 'phone.yaml'
     url, checkout = tool.REPOS['audio_stack_components_source']
@@ -119,8 +119,12 @@ def test_audio_remote_ref_is_main_and_local_roundtrip_preserves_the_path(tmp_pat
     original = 'substitutions:\n  audio_stack_components_source: "' + local + '"\n'
     config.write_text(original)
     tool.rewrite_sources(config, channel)
-    assert config.read_text() == 'substitutions:\n  audio_stack_components_source: "' + url + '@main"\n'
+    assert config.read_text() == f'substitutions:\n  audio_stack_components_source: "{url}@{channel}"\n'
     assert list(tool.source_errors(config, channel, True)) == []
+    other_channel = "main" if channel == "dev" else "dev"
+    assert list(tool.source_errors(config, other_channel, True)) == [
+        f"source channel {channel}, expected {other_channel}"
+    ]
     tool.rewrite_sources(config, 'local')
     assert config.read_text() == original
 
@@ -201,7 +205,7 @@ def test_single_device_entrypoint_gets_all_local_and_remote_source_overrides(tmp
     tool.rewrite_yaml(config, 'dev')
     text = config.read_text()
     assert 'packages/devices/waveshare-p4-phone-jpeg.yaml@dev' in text
-    assert 'github://n-IA-hane/esphome-audio-stack@main' in text
+    assert 'github://n-IA-hane/esphome-audio-stack@dev' in text
     assert 'github://n-IA-hane/esphome-video-renderer@dev' in text
     assert 'github://n-IA-hane/esphome-screenshot@dev' in text
     assert 'github://n-IA-hane/esphome-esp-video-camera@dev' in text

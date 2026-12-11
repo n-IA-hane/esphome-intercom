@@ -33,13 +33,14 @@ def test_partial_manifest_is_rejected():
         module.requested_refs({'version': 1, 'components': {}}, 'dev')
 
 
-def test_audio_uses_its_catalog_ref_while_other_sources_follow_the_channel():
-    refs = module.requested_refs(None, 'dev')
-    assert refs['esphome-audio-stack'] == 'main'
-    assert all(ref == 'dev' for name, ref in refs.items() if name != 'esphome-audio-stack')
+@pytest.mark.parametrize("channel", ["dev", "main"])
+def test_audio_follows_the_coordinated_channel(channel):
+    refs = module.requested_refs(None, channel)
+    assert refs["esphome-audio-stack"] == channel
+    assert set(refs.values()) == {channel}
 
 
-def test_audio_resolution_records_main_and_replay_keeps_the_exact_sha(tmp_path, monkeypatch):
+def test_audio_resolution_uses_dev_and_old_receipts_keep_their_exact_sha(tmp_path, monkeypatch):
     requests = []
 
     def remote_revision(command, **kwargs):
@@ -49,10 +50,14 @@ def test_audio_resolution_records_main_and_replay_keeps_the_exact_sha(tmp_path, 
     monkeypatch.setattr(module.subprocess, 'check_output', remote_revision)
     receipt = module.resolve_sources(None, 'dev', 'b' * 40)
     audio = receipt['components']['esphome-audio-stack']
-    assert audio['ref'] == 'main' and audio['sha'] == 'a' * 40
-    assert all(command[-1] == ('refs/heads/main' if 'esphome-audio-stack.git' in command[3]
-                              else 'refs/heads/dev') for command in requests)
+    assert audio == {"repository": "n-IA-hane/esphome-audio-stack", "sha": "a" * 40}
+    assert all(command[-1] == 'refs/heads/dev' for command in requests)
+    # Older previews explicitly selected main. Replay the frozen component,
+    # including its original provenance, without resolving a branch again.
+    audio["ref"] = "main"
+    requests.clear()
     assert module.resolve_sources(receipt, 'dev', 'b' * 40) == receipt
+    assert not requests
 
     monkeypatch.setattr(module, 'git', lambda _path, *args: 'a' * 40 if args == ('rev-parse', 'HEAD') else '')
     assert module.checkout_sources(tmp_path / 'sources', receipt, 'dev', 'b' * 40) == receipt
