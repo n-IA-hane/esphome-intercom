@@ -142,13 +142,13 @@ class _EndpointRegistryStub:
 
 
 class CallRegistryEventContextTest(unittest.TestCase):
-    def test_debug_call_trace_names_parties_once_and_keeps_one_line(self) -> None:
+    def test_info_call_trace_names_parties_once_and_keeps_one_line(self) -> None:
         pbx_trace = _load_module("ha.diagnostics.pbx_trace")
         transactions = importlib.import_module(f"{PKG_NAME}.core.transactions")
         registry = _registry()
         trace = pbx_trace.CallStateTrace(registry)
         try:
-            with self.assertLogs(pbx_trace._LOGGER, level="DEBUG") as events:
+            with self.assertLogs(pbx_trace._LOGGER, level="INFO") as events:
                 for state in ("calling", "calling"):
                     registry.upsert("call123", state=state, caller="Test",
                                     callee="sip:430:private@pbx.invalid")
@@ -161,8 +161,8 @@ class CallRegistryEventContextTest(unittest.TestCase):
             trace.close()
         self.assertEqual(trace.states, {})
         self.assertEqual([item.getMessage() for item in events.records], [
-            "PBX | Test to 430: calling [call_id=call123]",
-            "PBX | Test to 430: in call [call_id=call123]",
+            "PBX | Call from Test to 430: calling [call_id=call123]",
+            "PBX | Call from Test to 430: answered [call_id=call123]",
         ])
 
     def test_physical_observation_is_adopted_by_materialised_call(self) -> None:

@@ -729,7 +729,7 @@ class SipRtpRelay:
             self._capture_buffers[side] = bytearray()
             self._capture_paths[side] = path
             self._capture_formats[side] = fmt
-            _LOGGER.info("SIP RTP debug capture prepared side=%s path=%s format=%s", side, path, fmt.wire_token())
+            _LOGGER.debug("SIP RTP debug capture prepared side=%s path=%s format=%s", side, path, fmt.wire_token())
 
     def _capture_pcm(self, side: str, pcm: bytes) -> None:
         buffer = self._capture_buffers.get(side)
@@ -785,7 +785,7 @@ class SipRtpRelay:
                     finally:
                         with contextlib.suppress(OSError):
                             temporary.unlink()
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         "SIP RTP debug capture wrote side=%s path=%s bytes=%d format=%s",
                         side,
                         path,

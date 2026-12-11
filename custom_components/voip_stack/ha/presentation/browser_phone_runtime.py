@@ -139,11 +139,16 @@ async def _async_save_browser_phone_store(
                                         endpoint_data=phone_subentry_data(subentry))
 
 
-def publish_browser_mailbox(hass, endpoint_id: str) -> None:
+def publish_browser_mailbox(hass, endpoint_id: str, *, revision: str | None = None) -> None:
     """Notify the same document projection on the initial refresh and on each archive event."""
     from ..directory.mailbox_snapshot import mailbox_snapshot
 
-    _browser_phone_store(hass, endpoint_id)["voicemail"] = mailbox_snapshot(hass, endpoint_id)
+    store = _browser_phone_store(hass, endpoint_id)
+    revision = revision or store.get("voicemail", {}).get("revision")
+    snapshot = mailbox_snapshot(hass, endpoint_id)
+    if revision:
+        snapshot["revision"] = revision
+    store["voicemail"] = snapshot
     _publish_account_state(hass, endpoint_id=endpoint_id)
 
 

@@ -766,7 +766,7 @@ class SipVideoRtpRelay:
             await self._stop_transcoding()
             self._close_resources()
             raise
-        _LOGGER.info(
+        _LOGGER.debug(
             "SIP video relay ready left=%s/%s right=%s/%s codec=%s",
             self.left_port,
             self.left_port + 1,
@@ -1006,7 +1006,7 @@ class SipVideoRtpRelay:
         was_started = self.started
         self.started = False
         if was_started:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP video relay stopped forwarded=%d rtcp=%d dropped=%d "
                 "transcoded_in=%d transcoded_out=%d",
                 self.forwarded,

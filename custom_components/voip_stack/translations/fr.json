@@ -4110,6 +4110,17 @@
         "pin": {
           "name": "Mailbox PIN",
           "description": "Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access."
+        },
+        "transcription_enabled": {
+          "name": "Transcrire les nouveaux messages",
+          "description": "Transcrit les nouveaux messages avec le moteur Home Assistant sélectionné. Désactivé par défaut."
+        },
+        "stt_entity_id": {
+          "name": "Moteur de reconnaissance vocale"
+        },
+        "stt_language": {
+          "name": "Langue de transcription",
+          "description": "Code de langue pris en charge par le moteur sélectionné."
         }
       }
     },

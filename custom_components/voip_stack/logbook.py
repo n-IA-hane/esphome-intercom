@@ -85,9 +85,15 @@ def _logical_calls(phone):
         if not call_id or row.get("state") == "terminated":
             continue
         key = (call_id, row.get("generation", 0))
-        phase = "answered" if row.get("state") == "confirmed" else "calling" if row.get("direction") == "initiator" else "ringing"
+        if row.get("state") == "confirmed":
+            phase = "held" if row.get("held") else "answered"
+        else:
+            phase = "calling" if row.get("direction") == "initiator" else "ringing"
         current = result.get(key)
-        if current is None or phase == "answered":
+        # One account can have several contacts for the same Call. An active
+        # confirmed contact wins over held contacts, which win over early ones.
+        if (current is None or phase == "answered"
+                or phase == "held" and current[0] not in {"answered", "held"}):
             result[key] = (phase, row)
     return result
 
@@ -148,7 +154,11 @@ def _account_activity(data):
         if key in before and before[key][0] == phase:
             continue
         details = occurrence if key == occurrence_key else {}
-        if phase == "answered":
+        if phase == "held":
+            message = _account_call_label(details, data.get("endpoint_id", ""), row) + " on hold"
+        elif phase == "answered" and key in before and before[key][0] == "held":
+            message = _account_call_label(details, data.get("endpoint_id", ""), row) + " resumed"
+        elif phase == "answered":
             winner = _party(details, "answered_by", "connected_party")
             message = _account_call_label(details, data.get("endpoint_id", ""), row) + " answered"
             if winner and winner != account_call_details(details, data.get("endpoint_id", ""), row)[1]:
@@ -173,6 +183,31 @@ def _account_terminal_message(occurrence, endpoint_id="", row=None):
         message += " · " + reason.replace("_", " ")
     message += _sip_code(occurrence)
     return message
+
+
+@callback
+def async_publish_pbx_activity(hass, runtime, message, accounts, context):
+    """Use native Recorder/Activity for the PBX and affected account devices.
+
+    The committed trace is already ordered and deduplicated. Do not retain
+    another history or publish an entry without a registered entity identity.
+    """
+    from homeassistant.components.logbook import async_log_entry
+    from homeassistant.helpers import entity_registry as er
+
+    if entity_id := shared_entity_ids(hass)["call_event"]:
+        async_log_entry(hass, "VoIP Stack", message, domain=DOMAIN,
+                        entity_id=entity_id, context=context)
+    registry = er.async_get(hass)
+    for identity in accounts:
+        endpoint = runtime.endpoints.get(identity)
+        if endpoint is None or not endpoint.supports_ha_client:
+            continue
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN,
+            f"phone_endpoint_{identity}_call_state")
+        if entity_id:
+            async_log_entry(hass, endpoint.name, message, domain=DOMAIN,
+                            entity_id=entity_id, context=context)
 
 
 @callback

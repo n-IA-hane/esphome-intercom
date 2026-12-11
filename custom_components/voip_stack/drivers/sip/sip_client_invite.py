@@ -653,7 +653,7 @@ class SipInviteTransactions:
                 except InviteSizeError as error:
                     return self._transport_failure(OSError(errno.EMSGSIZE, str(error)),
                         exchange.target, exchange.host, exchange.port)
-            _LOGGER.info("SIP initial request is %s bytes; selected %s per RFC 3261 section 18.1.1",
+            _LOGGER.debug("SIP initial request is %s bytes; selected %s per RFC 3261 section 18.1.1",
                          len(exchange.request), self.signaling_transport)
             if self._cancel_requested or self._closing or self._closed:
                 self._invite_transaction_active = False
@@ -1105,5 +1105,5 @@ class SipInviteTransactions:
         """Cancel now, or defer until the INVITE receives a provisional response."""
         sent_or_deferred = self.request_cancel()
         if sent_or_deferred and not self._received_provisional:
-            _LOGGER.info("SIP CANCEL deferred until provisional call_id=%s", self.dialog_ids.call_id)
+            _LOGGER.debug("SIP CANCEL deferred until provisional call_id=%s", self.dialog_ids.call_id)
         return sent_or_deferred

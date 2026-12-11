@@ -89,11 +89,14 @@ may still be needed to establish why a fault occurs.
 
 ## Follow one call in Home Assistant
 
-Open the account device's **Activity** to see who called and how the call
-ended. For a PBX-wide view, open the **VoIP Stack** device (model **PBX**).
+Open the account device's **Activity** for its calls, hold and resume, forwarding,
+parking, transfers and completed Home Assistant actions. The **VoIP Stack**
+device (model **PBX**) shows activity across accounts.
 
-At the logger's INFO level, search the Home Assistant log for `PBX | Call`
-to find the outcome and the parties. To see what made the routing decision:
+At INFO level, filter the Home Assistant log by `PBX |`. Use a call's
+`call_id` to follow it from routing through termination even during concurrent
+calls. HA's configured logging threshold applies. For SIP negotiation, RTP
+counters and media diagnostics, enable integration debug logging.
 
 1. Open **Settings > Devices & services > VoIP Stack**, then **Enable debug logging**.
 2. Reproduce the call once. Disable debug logging to download the log.

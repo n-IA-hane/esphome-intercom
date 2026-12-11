@@ -879,7 +879,7 @@ async def _run_video_session(
     active_sessions = require_runtime_data(hass).media.sessions_for("video")
     active_key = (session.call_id, endpoint_id)
     active_sessions[active_key] = session
-    _LOGGER.info(
+    _LOGGER.debug(
         "Browser phone video websocket attached call_id=%s local_rtp=%s remote=%s:%s format=%s direction=%s",
         session.call_id,
         session.local_rtp_port,
@@ -1010,7 +1010,7 @@ async def _run_video_session(
                 admission_duplicates=state.admission_duplicates,
             )
             store_counters(force=True)
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Browser phone video websocket detached call_id=%s counters=%s",
                 session.call_id,
                 counters,

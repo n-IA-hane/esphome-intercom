@@ -53,8 +53,8 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
     view = _load_audio_ws_runtime_module()
     audio_ws = _load_intercom_module("core.media.audio_ws")
     from .socket_document_test_inputs import connected_socket_document
-    caplog.set_level(logging.INFO, logger=view.__name__)
-    caplog.set_level(logging.INFO, logger=_load_intercom_module("drivers.sip.audio_media_leg").__name__)
+    caplog.set_level(logging.DEBUG, logger=view.__name__)
+    caplog.set_level(logging.DEBUG, logger=_load_intercom_module("drivers.sip.audio_media_leg").__name__)
     loop = asyncio.get_running_loop()
     remote = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote.bind(("127.0.0.1", 0))
@@ -182,11 +182,13 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
     # owner reports the wire facts; the document reports only its actual frames.
     assert any(f"SIP audio retired call_id={call_id} port={local_port} rtp_rx={len(durations)} "
                f"rtp_rx_bytes={expected_wire_bytes}" in row.message and
-               "drop_size=1 drop_error=0" in row.message for row in caplog.records)
+               "drop_size=1 drop_error=0" in row.message and row.levelno == logging.DEBUG
+               for row in caplog.records)
     ws_count = hass.store["ws_tx"]
     assert ws_count >= len(frames) and not hass.store.get("rtp_rx_packets", 0)
     assert any(f"Document audio detached call_id={call_id} participant={graph.source.leg.leg_id} "
-               f"ws_rx=0 ws_tx={ws_count}" in row.message for row in caplog.records)
+               f"ws_rx=0 ws_tx={ws_count}" in row.message and row.levelno == logging.DEBUG
+               for row in caplog.records)
     assert client.dialog is None and client.transport is None and not sessions
     assert any(request.method == "BYE" for request in requests)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reopened:

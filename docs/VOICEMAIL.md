@@ -86,10 +86,15 @@ message 1, selecting 1 does not silently play or delete the next message.
 Caller numbers are announced digit by digit, including leading zeroes. A named
 caller is announced by name; the stored caller identity remains unchanged.
 
-The SIP account card shows **Voicemail** when messages exist. Each row shows
-the caller and date. Selecting a row calls `*97` and selects that message.
-**Delete** uses the same call, waits for confirmation, then hangs up while
-keeping the list open. It refuses to replace an unrelated active call.
+The SIP account card, popup and Dashboard show **Voicemail** whenever the
+account has saved messages, including messages already read. Select an audio-only
+message to listen through `*97`. Its Delete button waits for confirmation from the
+mailbox call. A message with a transcript shows a preview. Open the preview to
+read the full text inside the card, or choose **Options → Listen** for the audio.
+Reading marks the message read. **Return** opens the list. **Delete** removes
+the selected message, its audio and its transcript. Deleting the last message
+closes the mailbox view. Reading or deleting from the text view works during
+another call.
 
 Registered SIP phones can subscribe to `message-summary`. RFC 3842 MWI reports
 new and old message counts through the existing SIP SUBSCRIBE/NOTIFY dialogs.
@@ -121,6 +126,20 @@ must supply both `mailbox` and `message_id`. These identify a saved message,
 not an active call.
 
 ### Optional transcription
+
+#### Save transcripts on new messages
+
+In the automation editor, choose **VoIP Stack: Set voicemail settings**, select
+the SIP account by name and enable automatic transcription. Select a Home
+Assistant STT entity and enter a language code it supports, such as `it`.
+Transcription is off by default. It runs after the recording is saved and
+preserves the unread count. Each mailbox keeps its own settings.
+
+A failed or timed-out job leaves the recording playable. At most two jobs use
+STT simultaneously and up to sixteen jobs can be outstanding across the archive.
+If all slots are occupied, the saved message records a queue-full failure.
+
+#### Transcribe one message in an automation
 
 Choose an existing HA STT entity, such as a configured Wyoming Whisper entity,
 and a language it supports. No STT provider is enabled automatically. This

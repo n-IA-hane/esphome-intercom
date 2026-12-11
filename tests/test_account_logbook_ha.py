@@ -213,8 +213,12 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
             async_determine_event_types(lab.hass, [entity_id], None), entity_ids=[entity_id], timestamp=True)
         return await recorder_mock.async_add_executor_job(processor.get_events, start, end)
 
-    global_rows = [row for row in await activity(global_call.entity_id) if row.get("message")]
+    pbx_rows = [row for row in await activity(global_call.entity_id) if row.get("message")]
+    # The PBX now also records committed progress; the terminal event's
+    # stable identity still selects exactly one summary per logical call.
+    global_rows = [row for row in pbx_rows if row.get("call_id")]
     assert len(global_rows) == 3
+    assert len([row for row in pbx_rows if row["message"].endswith(": answered")]) == 3
     assert [row["call_id"] for row in global_rows] == [case[0] for case in cases]
     assert [row["context_id"] for row in global_rows] == [event.context.id for event in captured]
     assert all(row["entity_id"] == global_call.entity_id and "state" not in row for row in global_rows)
@@ -236,3 +240,45 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     assert desk_rows[1]["message"] == "Incoming call from Test ended · local hangup"
     unsubscribe()
     remove_native()
+
+
+async def test_committed_operation_activity_is_native_and_account_scoped(phone_lab):
+    from custom_components.voip_stack.ha.configuration.phone_config import (
+        _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry,
+    )
+    from custom_components.voip_stack.pbx.call.activity import CallActivityKind
+
+    lab = phone_lab
+    for identity in ("source", "offered", "unrelated"):
+        _add_phone_subentry(lab.hass, lab.entry, title=identity, data=sip_account_phone_data(
+            {"username": identity, "password": "fixture-password", "display_name": identity},
+            endpoint_id=identity))
+    sync_registry_from_entry(lab.hass, lab.entry)
+    entities = er.async_get(lab.hass)
+    account_entities = {identity: entities.async_get_or_create("sensor", "voip_stack",
+        f"phone_endpoint_{identity}_call_state", config_entry=lab.entry)
+        for identity in ("source", "offered", "unrelated")}
+    pbx = entities.async_get_or_create("event", "voip_stack", "voip_stack_call_event",
+        config_entry=lab.entry)
+    captured = []
+    unsubscribe = lab.hass.bus.async_listen("logbook_entry", captured.append)
+    calls = lab.runtime.sip
+    context = Context()
+    with calls.state_operation():
+        session = calls.upsert("operation-activity", state="ringing", caller="source", callee="Door")
+        calls.bind_controller(session.call_id, context=context)
+        assert calls.claim_endpoint(session.call_id, "source", role="source")
+        assert calls.claim_endpoint(session.call_id, "offered", role="group_candidate")
+        session.record_activity(CallActivityKind.ACCOUNT_OFFERED, endpoint_id="offered", destination="Door")
+        session.record_activity(CallActivityKind.FORWARDING, destination="IVR")
+    await lab.hass.async_block_till_done()
+    operations = [event for event in captured if "Call offered to" in event.data["message"]
+                  or "Forwarding call to" in event.data["message"]]
+    offered = [event for event in operations if "Call offered to" in event.data["message"]]
+    forwarded = [event for event in operations if "Forwarding call to" in event.data["message"]]
+    assert {event.data["entity_id"] for event in offered} == {pbx.entity_id, account_entities["offered"].entity_id}
+    assert {event.data["entity_id"] for event in forwarded} == {pbx.entity_id, account_entities["source"].entity_id}
+    assert len(offered) == len(forwarded) == 2
+    assert all(event.context.id == context.id for event in operations)
+    unsubscribe()
+    await calls.terminate_call_wait(session.call_id, reason=TerminalReason.LOCAL_HANGUP)

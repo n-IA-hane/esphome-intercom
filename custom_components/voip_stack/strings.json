@@ -4111,6 +4111,17 @@
         "pin": {
           "name": "Mailbox PIN",
           "description": "Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access."
+        },
+        "transcription_enabled": {
+          "name": "Transcribe new messages",
+          "description": "Send new voicemail to the selected Home Assistant speech-to-text provider. Off by default."
+        },
+        "stt_entity_id": {
+          "name": "Speech-to-text provider"
+        },
+        "stt_language": {
+          "name": "Transcription language",
+          "description": "Language code supported by the selected provider."
         }
       }
     },

@@ -69,6 +69,7 @@ class ArchiveEntry(TypedDict):
     status: NotRequired[str]
     error: NotRequired[str]
     segments: list[ArchiveSegment]
+    transcription: NotRequired[dict[str, str]]
 
 
 class ArchiveError(RuntimeError):
@@ -522,6 +523,8 @@ class MediaArchive:
         self.recovery_faults: dict[str, str] = {}
         self._operations: set[asyncio.Task[object]] = set()
         self._close_task: asyncio.Task[None] | None = None
+        self._transcriptions: dict[str, asyncio.Task[None]] = {}
+        self._transcription_slots = asyncio.Semaphore(2)
 
     def _start_operation(self, operation: Callable[[], Awaitable[_T]], *, name: str) -> asyncio.Task[_T]:
         """Retain a filesystem transaction until disk I/O and its in-memory effects finish."""
@@ -681,6 +684,94 @@ class MediaArchive:
         entries = [entry for entry in self._entries.values() if entry["mailbox_id"] == mailbox_id and entry["kind"] == "voicemail"]
         return sum(not entry["read"] for entry in entries), sum(bool(entry["read"]) for entry in entries)
 
+    async def store_transcription(self, identity: str, mailbox_id: str, result: Mapping[str, str]) -> None:
+        """Atomically update the current message, never a stale copy or deleted ID."""
+        async with self._lock:
+            if self._close_task is not None:
+                raise ArchiveError("Media archive is closing")
+            entry = deepcopy(self._require(identity, mailbox_id))
+            if entry["kind"] != "voicemail":
+                raise ArchiveError("Transcription requires a voicemail message")
+            if result.get("status") not in {"complete", "failed"}:
+                raise ArchiveError("Invalid transcription state")
+            entry["transcription"] = dict(result)
+            path = self.root / f"{identity}.json"
+            async def commit() -> None:
+                if self._usage_dirty:
+                    await self._recount_usage(self._active)
+                old_size = await self.run_io(lambda: path.stat().st_size)
+                new_size = len(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
+                # The atomic replacement temporarily occupies both metadata files.
+                if (new_size > _METADATA_RESERVE - 8192
+                        or self._used + self._reserved + new_size > self.quota_bytes):
+                    raise ArchiveError("Transcription exceeds archive quota")
+                await self.run_io(_atomic_json, path, entry)
+                self._entries[identity] = entry
+                self._used += new_size - old_size
+            await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-transcription"))
+
+    async def schedule_transcription(self, identity: str, mailbox_id: str, *,
+                               language: str, timeout: float,
+                               transcribe: Callable[[], Awaitable[str]],
+                               on_committed: Callable[[], None] | None = None) -> asyncio.Task[None] | None:
+        """Own a bounded, post-recording STT job independent of the SIP call."""
+        if self._close_task is not None or identity in self._transcriptions:
+            return None
+        entry = self._require(identity, mailbox_id)
+        if entry["kind"] != "voicemail":
+            raise ArchiveError("Transcription requires a voicemail message")
+        if len(self._transcriptions) >= 16:
+            # Persist the refusal inline. A burst cannot create another queue of
+            # background tasks just to write failure statuses.
+            try:
+                await self.store_transcription(identity, mailbox_id, {
+                    "status": "failed", "language": language, "error": "queue_full",
+                })
+            except (ArchiveError, OSError):
+                if identity in self._entries and self._close_task is None:
+                    _LOGGER.warning("Unable to save transcription queue status for %s", identity)
+            else:
+                if on_committed is not None:
+                    on_committed()
+            _LOGGER.warning("Voicemail transcription queue full (message %s); audio retained", identity)
+            return None
+
+        async def run() -> None:
+            try:
+                async with asyncio.timeout(timeout):
+                    async with self._transcription_slots:
+                        message = await transcribe()
+                if len(json.dumps(message, ensure_ascii=False).encode()) > 32768:
+                    result = {"status": "failed", "language": language, "error": "transcript_too_large"}
+                else:
+                    result = {"status": "complete", "language": language, "text": message}
+            except TimeoutError:
+                result = {"status": "failed", "language": language, "error": "timeout"}
+            except Exception:
+                # Provider errors may include spoken text or credentials.
+                result = {"status": "failed", "language": language, "error": "provider_failed"}
+            try:
+                await self.store_transcription(identity, mailbox_id, result)
+            except (ArchiveError, OSError):
+                # Deletion, quota or a failing disk must never resurrect the message.
+                if identity in self._entries and self._close_task is None:
+                    _LOGGER.warning("Voicemail transcription was not saved (message %s)", identity)
+            else:
+                if on_committed is not None:
+                    on_committed()
+
+        task = create_deferred_task(run(), name=f"voip-stt-{identity}")
+        self._transcriptions[identity] = task
+
+        def finished(completed: asyncio.Task[None]) -> None:
+            if self._transcriptions.get(identity) is completed:
+                self._transcriptions.pop(identity)
+            if not completed.cancelled() and completed.exception() is not None:
+                _LOGGER.warning("Voicemail transcription job failed (message %s)", identity)
+
+        task.add_done_callback(finished)
+        return task
+
     async def mark_read(self, identity: str, mailbox_id: str, *,
                         on_committed: Callable[[], None] | None = None) -> None:
         """Notify the mailbox after both disk and the in-memory message reflect the read."""
@@ -745,6 +836,8 @@ class MediaArchive:
             async def commit() -> None:
                 await self.run_io(remove)
                 self._entries.pop(identity)
+                if job := self._transcriptions.get(identity):
+                    job.cancel()
                 try:
                     await self._recount_usage(self._active)
                 except OSError:
@@ -768,6 +861,10 @@ class MediaArchive:
         await async_wait_for_cleanup(self._close_task)
 
     async def _close(self) -> None:
+        jobs = tuple(self._transcriptions.values())
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
         # A writer can be preparing its journal under this lock before it is
         # visible in _active. Capture the full set after preparation finishes.
         async with self._lock:

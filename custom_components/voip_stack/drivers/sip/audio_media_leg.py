@@ -1156,7 +1156,7 @@ class AudioMediaLeg:
 
     async def _close_codecs(self) -> None:
         counters = self.counters
-        _LOGGER.info("SIP audio retired call_id=%s port=%d rtp_rx=%d rtp_rx_bytes=%d "
+        _LOGGER.debug("SIP audio retired call_id=%s port=%d rtp_rx=%d rtp_rx_bytes=%d "
             "rtp_tx=%d drop_size=%d drop_error=%d", self.contract.call_id, self.local_port,
             counters["rtp_rx"], counters["rtp_rx_bytes"], counters["rtp_tx"],
             counters["drop_payload_size"], counters["decode_error"] - counters["drop_payload_size"])

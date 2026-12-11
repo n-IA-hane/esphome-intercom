@@ -7,7 +7,8 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.exceptions import ServiceValidationError
 
-from .authorization import require_websocket_endpoint_read
+from .authorization import require_websocket_endpoint_control, require_websocket_endpoint_read
+from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ...core.media_archive import ArchiveError
 from ..media.mailbox import get_archive
 from ..runtime.entry import require_runtime_data
@@ -24,9 +25,17 @@ def _endpoint(hass, selector):
     return endpoint
 
 
+def _voicemail(archive, identity, endpoint_id):
+    message = archive.message(identity, endpoint_id)
+    if message["kind"] != "voicemail":
+        raise ArchiveError("The selected message is not a voicemail")
+    return message
+
+
 def _metadata(entry):
     return {"id": entry["id"], "caller": entry["caller"], "created_at": entry["created_at"],
             "read": entry["read"], "partial": entry["status"] == "partial",
+            **({"transcription": entry["transcription"]} if "transcription" in entry else {}),
             "duration": max((part["start"] + part["frames"] / part["sample_rate"]
                              for part in entry["segments"]), default=0)}
 
@@ -66,7 +75,7 @@ async def websocket_list(hass, connection, msg):
         if call_id := msg.get("call_id"):
             selections = await _call_selections(hass, call_id, endpoint.endpoint_id)
         unread, read = archive.counts(endpoint.endpoint_id)
-        messages = ([archive.message(msg["message_id"], endpoint.endpoint_id)] if msg.get("message_id")
+        messages = ([_voicemail(archive, msg["message_id"], endpoint.endpoint_id)] if msg.get("message_id")
                     else archive.list(endpoint.endpoint_id, offset=msg["offset"], limit=msg["limit"]))
         connection.send_result(msg["id"], {
             "unread": unread, "total": unread + read,
@@ -77,5 +86,34 @@ async def websocket_list(hass, connection, msg):
         connection.send_error(msg["id"], "mailbox_unavailable", str(err))
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "voip_stack/voicemail/message",
+    vol.Required("endpoint_id"): str,
+    vol.Required("message_id"): str,
+    vol.Required("action"): vol.In({"read", "delete"}),
+})
+@websocket_api.async_response
+async def websocket_message(hass, connection, msg):
+    try:
+        endpoint = _endpoint(hass, msg["endpoint_id"])
+        require_websocket_endpoint_control(hass, connection, endpoint)
+        identity = endpoint.endpoint_id
+        archive = await get_archive(hass)
+        entry = _voicemail(archive, msg["message_id"], identity)
+
+        def changed():
+            hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": identity, "message_id": entry["id"]})
+
+        if msg["action"] == "delete":
+            await archive.delete(entry["id"], identity, on_committed=changed)
+        elif not entry["read"]:
+            await archive.mark_read(entry["id"], identity, on_committed=changed)
+        unread, read = archive.counts(identity)
+        connection.send_result(msg["id"], {"unread": unread, "total": unread + read})
+    except (ValueError, ArchiveError, OSError, ServiceValidationError) as err:
+        connection.send_error(msg["id"], "mailbox_unavailable", str(err))
+
+
 def async_register_mailbox_api(hass):
     websocket_api.async_register_command(hass, websocket_list)
+    websocket_api.async_register_command(hass, websocket_message)

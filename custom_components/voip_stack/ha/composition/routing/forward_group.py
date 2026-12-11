@@ -601,7 +601,7 @@ class ForwardGroup:
             undo_endpoint = binding.bind_connection(receipt) if binding.bind_connection is not None else None
             self.dial_attempt.adopt(winner, participant, complete=False)
             if winner.pickup:
-                self.session.record_activity(CallActivityKind.PICKED_UP)
+                self.session.record_activity(CallActivityKind.PICKED_UP, endpoint_id=participant.endpoint_id)
             return undo_endpoint
 
         try:

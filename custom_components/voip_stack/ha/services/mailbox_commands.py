@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import aclosing
-
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
@@ -16,7 +13,7 @@ from ..configuration.entry import config_entry
 from ..configuration.mailbox_config import initial_mailbox_settings
 from ..configuration.phone_config import update_phone_subentry
 from ..media.mailbox import _pin_hash, async_remove_mailbox, get_archive, message_audio_reference
-from ..media.mailbox_actions import current_message, transcription_pcm
+from ..media.mailbox_actions import current_message, transcribe_message, transcription_provider
 from ..runtime.entry import require_runtime_data
 from .service_endpoints import async_require_phone_service_control
 from ..configuration.account_references import resolve_service_phone
@@ -43,13 +40,16 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
     if record is None:
         raise ServiceValidationError("Phone configuration is unavailable")
     settings = dict(record.data.get("voicemail", {}))
-    for key in ("enabled", "max_seconds"):
+    for key in ("enabled", "max_seconds", "transcription_enabled", "stt_entity_id", "stt_language"):
         if key in call.data:
             settings[key] = call.data[key]
     try:
         settings = initial_mailbox_settings(settings)
     except ValueError as error:
         raise ServiceValidationError(str(error)) from error
+    if settings.get("transcription_enabled") and any(
+            key in call.data for key in ("transcription_enabled", "stt_entity_id", "stt_language")):
+        transcription_provider(call.hass, settings["stt_entity_id"], settings["stt_language"])
     if call.data.get("clear_greeting"):
         settings["greeting_media"] = ""
     elif "greeting_media" in call.data:
@@ -109,32 +109,11 @@ async def selected_message(call):
 
 
 async def async_transcribe_voicemail(call):
-    from homeassistant.components import stt
-
     timeout = resolve_service_timeout(call.hass, "transcription_timeout", call.data.get("timeout"))
     archive, message = await selected_message(call)
-    engine = (stt.async_get_speech_to_text_entity(call.hass, call.data["stt_entity_id"])
-              if stt.DATA_COMPONENT in call.hass.data else None)
-    if engine is None or not engine.available:
-        raise ServiceValidationError("The selected speech-to-text entity is unavailable")
-    metadata = stt.SpeechMetadata(
-        language=call.data["language"], format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
-        bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
-        channel=stt.AudioChannels.CHANNEL_MONO,
-    )
-    if not engine.check_metadata(metadata):
-        raise ServiceValidationError("The speech-to-text entity must support the selected language and 16 kHz mono PCM")
-    try:
-        async with asyncio.timeout(timeout):
-            async with aclosing(transcription_pcm(archive, message)) as frames:
-                result = await engine.internal_async_process_audio_stream(metadata, frames)
-    except TimeoutError as err:
-        raise ServiceValidationError("Voicemail transcription timed out") from err
-    except (ArchiveError, OSError) as err:
-        raise ServiceValidationError("The recorded message is no longer available") from err
-    if result.result != stt.SpeechResultState.SUCCESS:
-        raise ServiceValidationError("The speech-to-text provider could not transcribe this message")
-    return {"text": result.text or "", "language": metadata.language,
+    language = call.data["language"]
+    text = await transcribe_message(call.hass, archive, message, call.data["stt_entity_id"], language, timeout)
+    return {"text": text, "language": language,
             "mailbox_id": message["mailbox_id"], "message_id": message["id"], "caller": message["caller"]}
 
 

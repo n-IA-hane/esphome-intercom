@@ -4111,6 +4111,17 @@
         "pin": {
           "name": "PIN da caixa postal",
           "description": "De 4 a 10 dígitos opcionais para acesso a partir de outra conta SIP. Um PIN vazio desativa esse acesso."
+        },
+        "transcription_enabled": {
+          "name": "Transcrever novas mensagens",
+          "description": "Envia novas mensagens de voz ao serviço de reconhecimento de fala selecionado no Home Assistant. Desativado por padrão."
+        },
+        "stt_entity_id": {
+          "name": "Serviço de reconhecimento de fala"
+        },
+        "stt_language": {
+          "name": "Idioma da transcrição",
+          "description": "Código de idioma aceito pelo serviço selecionado."
         }
       }
     },

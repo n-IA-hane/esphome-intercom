@@ -1114,7 +1114,7 @@ class SipServerDialogs:
                     sip.negotiate_uas_session_timer(request),
                     local_role="uas",
                 )
-                _LOGGER.info(
+                _LOGGER.debug(
                     "SIP in-dialog %s accepted call_id=%s remote_rtp=%s:%s audio_direction=%s",
                     request.method,
                     call_id,

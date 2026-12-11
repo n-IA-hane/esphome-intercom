@@ -70,7 +70,7 @@ class BrowserAudioReceiver:
                 counters["dtmf_rx_events"] += 1
             return None
         if not self.logged_first:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Browser phone RTP RX first packet call_id=%s from=%s:%s payload_type=%s expected=%s bytes=%d",
                 session.call_id,
                 addr[0],
@@ -102,7 +102,7 @@ class BrowserAudioReceiver:
         self.remote_host, self.remote_port = self.source
         remote_silence_resume = decoder.last_gap_ms > received_format.frame_ms * 2
         if not dtmf_send_lock.locked() and encoder.follow_received(received_format):
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP audio TX follows negotiated RX codec call_id=%s tx=%s",
                 session.call_id,
                 encoder.fmt.wire_token(),

@@ -251,7 +251,7 @@ class SipLocalOffers:
                 try:
                     if self.dialog is not current:
                         return settle()
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         "SIP TX re-INVITE call_id=%s offered=[%s]",
                         self.dialog_ids.call_id,
                         ", ".join(sdp.offered_media_descriptions(offer)),
@@ -665,7 +665,7 @@ class SipLocalOffers:
         if delayed:
             candidate.peer_supports_from_change = sip.supports_option(msg, "from-change")
         else:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP %s media selected call_id=%s tx=%s rx=%s answer=[%s]",
                 "provisional" if provisional else "200 OK", self.dialog_ids.call_id,
                 candidate.send_format.wire_token(), candidate.recv_format.wire_token(),

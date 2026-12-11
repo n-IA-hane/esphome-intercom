@@ -164,6 +164,9 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
         vol.Optional("pin"): PASSWORD_TEXT,
         vol.Optional("max_seconds"): vol.All(_finite_duration, vol.Range(
             min=MAILBOX_MAX_SECONDS_LIMITS[0], max=MAILBOX_MAX_SECONDS_LIMITS[1])),
+        vol.Optional("transcription_enabled"): cv.boolean,
+        vol.Optional("stt_entity_id"): cv.entity_id,
+        vol.Optional("stt_language"): SHORT_TEXT,
         vol.Exclusive("greeting_media", "greeting"): MediaSelector({"accept": ["audio/*"]}),
         vol.Exclusive("clear_greeting", "greeting"): cv.boolean,
     }, extra=vol.PREVENT_EXTRA)

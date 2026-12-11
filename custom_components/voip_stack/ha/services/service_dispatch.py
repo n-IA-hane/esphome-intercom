@@ -107,12 +107,15 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
             from ..runtime.errors import service_error
 
             try:
-                if name == "forward":
-                    from ..automation.automation_context import bind_forward_selection
+                from ..diagnostics.service_activity import account_service_activity
 
-                    call, selection = bind_forward_selection(call)
-                    return await handlers["forward"](call, selection=selection)
-                return await handlers[name](call)
+                with account_service_activity(call):
+                    if name == "forward":
+                        from ..automation.automation_context import bind_forward_selection
+
+                        call, selection = bind_forward_selection(call)
+                        return await handlers["forward"](call, selection=selection)
+                    return await handlers[name](call)
             except PlanAdmissionError as error:
                 raise service_error(error.detail, error.code, **error.values) from error
 

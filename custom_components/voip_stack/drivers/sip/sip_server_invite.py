@@ -1122,7 +1122,7 @@ class SipIncomingInvites:
                         ", ".join(fmt.wire_token() for fmt in self.supported_recv_formats),
                     )
                 return None
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP INVITE media selected call_id=%s tx=%s rx=%s offered=[%s]",
                 request.header("Call-ID"),
                 selected.send.wire_token(),
@@ -1166,7 +1166,7 @@ class SipIncomingInvites:
                 remote_video,
                 rtcp_mux=False,
             )
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP INVITE video negotiation call_id=%s enabled=%s selected=%s remote=%s",
                 request.header("Call-ID"),
                 self.enable_video,
