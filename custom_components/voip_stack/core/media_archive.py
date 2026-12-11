@@ -1,4 +1,4 @@
-"""Bounded WAV storage shared by mailboxes and call recordings.
+"""Bounded media storage shared by mailboxes and call recordings.
 
 SIP sessions own their recording handles. This module only owns queued disk
 writes, quota reservations and persisted media, with no signaling or audio
@@ -23,6 +23,7 @@ from uuid import uuid4
 import wave
 
 from .audio_format import AudioFormat, PcmFormat
+from . import mailbox_media
 from .task_cleanup import async_wait_for_cleanup, async_wait_for_owned_task
 from .task_runtime import create_deferred_task
 
@@ -70,6 +71,8 @@ class ArchiveEntry(TypedDict):
     error: NotRequired[str]
     segments: list[ArchiveSegment]
     transcription: NotRequired[dict[str, str]]
+    account_name: NotRequired[str]
+    audio_format: NotRequired[str]
 
 
 class ArchiveError(RuntimeError):
@@ -80,9 +83,9 @@ def _atomic_json(path: Path, data: Mapping[str, object]) -> None:
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     if len(raw) > _METADATA_RESERVE - 8192:
         raise ArchiveError("Recording metadata exceeds its bound")
-    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary = path.with_suffix(f".{uuid4().hex}.tmp")
     try:
-        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as stream:
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
@@ -92,6 +95,11 @@ def _atomic_json(path: Path, data: Mapping[str, object]) -> None:
 
 
 def _segment_path(root: Path, identity: str, name: str) -> Path:
+    if "/" in name and _IDENTITY.fullmatch(identity):
+        try:
+            return mailbox_media.media_path(root, name)
+        except ValueError as exc:
+            raise ArchiveError("Invalid published media path") from exc
     if not _IDENTITY.fullmatch(identity) or not re.fullmatch(re.escape(identity) + r"-(?:\d{3}|final)\.wav", name):
         raise ArchiveError("Invalid recording segment")
     path = root / name
@@ -112,6 +120,14 @@ def _validate_entry(data: object, identity: str) -> TypeGuard[ArchiveEntry]:
             or not isinstance(data.get("status", ""), str) or not isinstance(data.get("recovered", False), bool)
             or not isinstance(data.get("error", ""), str)):
         raise ArchiveError("Invalid recording state")
+    if "transcription" in data:
+        result = data["transcription"]
+        if (not isinstance(result, dict) or result.get("status") not in ("pending", "complete", "failed")
+                or not all(isinstance(value, str) for value in result.values())
+                or len(result.get("text", "").encode()) > 32768
+                or result.get("status") == "complete" and not result.get("text", "").strip()):
+            # A damaged optional transcript must not hide a playable recording.
+            data["transcription"] = {"status": "failed", "error": "invalid_transcript"}
     created = data.get("created_at", -1)
     if isinstance(created, str):
         # Older JSON imports accepted numeric text. Retain the validated
@@ -145,8 +161,9 @@ def _read_entry(path: Path, identity: str) -> ArchiveEntry:
 
 
 def _audio_bytes(root: Path, active: tuple[str, ...] = ()) -> int:
-    return sum(path.stat().st_size for path in root.iterdir()
-               if path.is_file() and not path.is_symlink() and path.name[:32] not in active) if root.exists() else 0
+    private = sum(path.stat().st_size for path in root.iterdir()
+                  if not path.is_symlink() and path.is_file() and path.name[:32] not in active) if root.exists() else 0
+    return private + mailbox_media.published_size(root)
 
 
 def _consolidate(root: Path, entry: ArchiveEntry) -> ArchiveEntry:
@@ -165,11 +182,48 @@ def _consolidate(root: Path, entry: ArchiveEntry) -> ArchiveEntry:
     return result
 
 
+def _publish_voicemail(root: Path, entry: ArchiveEntry, capacity: int) -> ArchiveEntry:
+    """Commit a readable path before releasing the original, recoverable WAV."""
+    result = deepcopy(entry)
+    segment = result["segments"][0]
+    source = _segment_path(root, entry["id"], segment["file"])
+    encoded = root / f".voicemail-{uuid4().hex}.opus"
+    audio = source
+    try:
+        if result.get("audio_format") == "opus":
+            try:
+                if capacity < 1024:
+                    raise ArchiveError("Insufficient quota for Opus conversion")
+                samples = mailbox_media.encode_opus(source, encoded, capacity)
+            except (ImportError, OSError, ValueError, RuntimeError):
+                _LOGGER.warning("Unable to encode voicemail %s as Opus, retaining WAV", entry["id"])
+                result["audio_format"] = "wav"
+            else:
+                segment.update(frames=samples, sample_rate=48000, sample_width=2, channels=1)
+                audio = encoded
+        name, published = mailbox_media.publish_audio(root, audio, result["account_name"],
+            result.get("caller", ""), result["created_at"])
+        segment["file"] = name
+        try:
+            _atomic_json(root / f'{entry["id"]}.json', result)
+        except BaseException:
+            published.unlink(missing_ok=True)
+            raise
+        try:
+            source.unlink()
+        except OSError:
+            _LOGGER.warning("Unable to remove the original recording for %s", entry["id"])
+        return result
+    finally:
+        if result.get("audio_format") == "opus" or entry.get("audio_format") == "opus":
+            encoded.unlink(missing_ok=True)
+
+
 def _load(root: Path, quota_bytes: int = 1024 ** 3) -> tuple[dict[str, ArchiveEntry], int, int]:
     entries: dict[str, ArchiveEntry] = {}
     errors = 0
     if not root.exists():
-        return entries, 0, 0
+        return entries, mailbox_media.published_size(root), 0
     for temporary in root.glob(".voicemail-*.tmp"):
         temporary.unlink()
     for pending in root.glob("*.pending.json"):
@@ -237,6 +291,13 @@ def _load(root: Path, quota_bytes: int = 1024 ** 3) -> tuple[dict[str, ArchiveEn
                 # fragments to remove. The final WAV is already authoritative.
                 for fragment in root.glob(f"{identity}-[0-9][0-9][0-9].wav"):
                     fragment.unlink()
+            if data.get("transcription", {}).get("status") == "pending":
+                # Never resend a private recording after an interrupted provider job.
+                data["transcription"] = {"status": "failed", "error": "interrupted"}
+                try:
+                    _atomic_json(metadata, data)
+                except OSError:
+                    _LOGGER.warning("Unable to persist interrupted transcription for %s", identity)
             entries[identity] = data
         except (OSError, ValueError, KeyError, TypeError, ArchiveError):
             errors += 1
@@ -538,7 +599,7 @@ class MediaArchive:
 
     async def load(self) -> None:
         async with self._lock:
-            if self._active:
+            if self._active or any(not job.done() for job in self._transcriptions.values()):
                 raise ArchiveError("Cannot reload an active archive")
             async def read() -> None:
                 entries, used, errors = await self.run_io(_load, self.root, self.quota_bytes)
@@ -602,7 +663,10 @@ class MediaArchive:
         self._reserved += count
         return True
 
-    async def begin(self, mailbox_id: str, *, kind: str = "voicemail", caller: str = "") -> ArchiveWriter:
+    async def begin(self, mailbox_id: str, *, kind: str = "voicemail", caller: str = "",
+                    account_name: str = "", audio_format: str = "wav") -> ArchiveWriter:
+        if audio_format not in {"wav", "opus"}:
+            raise ArchiveError("Unknown voicemail audio format")
         if kind not in {"voicemail", "recording"} or not 1 <= len(mailbox_id) <= 255:
             raise ArchiveError("Invalid recording destination")
         async with self._lock:
@@ -619,6 +683,8 @@ class MediaArchive:
             entry: ArchiveEntry = {"id": identity, "mailbox_id": mailbox_id, "kind": kind,
                      "caller": str(caller)[:255], "created_at": time.time(), "read": False,
                      "recovered": False, "status": "recording", "error": "", "segments": []}
+            if kind == "voicemail" and account_name:
+                entry.update(account_name=account_name, audio_format=audio_format)
             try:
                 creation = self._start_operation(lambda: self.run_io(_DiskRecording, self.root, entry),
                     name=f"voip-archive-create-{identity}")
@@ -656,6 +722,18 @@ class MediaArchive:
                 except (ArchiveError, OSError, ValueError):
                     writer._fail("finalization_failed")
                     writer.result = None
+            if writer.result and writer.result.get("account_name"):
+                capacity = 0
+                if writer.result.get("audio_format") == "opus":
+                    segment = writer.result["segments"][0]
+                    bound = 65536 + math.ceil(segment["frames"] / segment["sample_rate"]) * 10000
+                    capacity = max(0, min(bound, self.quota_bytes - self._used - self._reserved))
+                    self._reserve(capacity)
+                    writer.reserved += capacity
+                try:
+                    writer.result = await self.run_io(_publish_voicemail, self.root, writer.result, capacity)
+                except (OSError, ArchiveError, ValueError):
+                    _LOGGER.warning("Cannot publish voicemail %s in Media, retaining original WAV", writer.identity)
             try:
                 await self._recount_usage(identity for identity in self._active if identity != writer.identity)
             except OSError:
@@ -692,8 +770,12 @@ class MediaArchive:
             entry = deepcopy(self._require(identity, mailbox_id))
             if entry["kind"] != "voicemail":
                 raise ArchiveError("Transcription requires a voicemail message")
-            if result.get("status") not in {"complete", "failed"}:
+            if entry.get("transcription", {}).get("status") == "complete":
+                raise ArchiveError("The message already has a transcript")
+            if result.get("status") not in {"complete", "failed", "pending"}:
                 raise ArchiveError("Invalid transcription state")
+            if result.get("status") == "complete" and not result.get("text", "").strip():
+                raise ArchiveError("Empty voicemail transcription")
             entry["transcription"] = dict(result)
             path = self.root / f"{identity}.json"
             async def commit() -> None:
@@ -701,13 +783,32 @@ class MediaArchive:
                     await self._recount_usage(self._active)
                 old_size = await self.run_io(lambda: path.stat().st_size)
                 new_size = len(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
+                name = entry["segments"][0]["file"]
+                content = result["text"].encode() if "/" in name and result["status"] == "complete" else b""
                 # The atomic replacement temporarily occupies both metadata files.
                 if (new_size > _METADATA_RESERVE - 8192
-                        or self._used + self._reserved + new_size > self.quota_bytes):
+                        or not self._reserve(new_size + len(content))):
                     raise ArchiveError("Transcription exceeds archive quota")
-                await self.run_io(_atomic_json, path, entry)
+                def write():
+                    text = None
+                    if content:
+                        try:
+                            text = mailbox_media.media_path(self.root, name, text=True)
+                        except ValueError as exc:
+                            raise ArchiveError("Invalid transcript path") from exc
+                        mailbox_media.publish_text(text, content)
+                    try:
+                        _atomic_json(path, entry)
+                    except BaseException:
+                        if text is not None:
+                            text.unlink(missing_ok=True)
+                        raise
+                try:
+                    await self.run_io(write)
+                finally:
+                    self._reserved -= new_size + len(content)
                 self._entries[identity] = entry
-                self._used += new_size - old_size
+                self._used += new_size + len(content) - old_size
             await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-transcription"))
 
     async def schedule_transcription(self, identity: str, mailbox_id: str, *,
@@ -720,6 +821,8 @@ class MediaArchive:
         entry = self._require(identity, mailbox_id)
         if entry["kind"] != "voicemail":
             raise ArchiveError("Transcription requires a voicemail message")
+        if entry.get("transcription", {}).get("status") == "complete":
+            return None
         if len(self._transcriptions) >= 16:
             # Persist the refusal inline. A burst cannot create another queue of
             # background tasks just to write failure statuses.
@@ -738,15 +841,21 @@ class MediaArchive:
 
         async def run() -> None:
             try:
+                await self.store_transcription(identity, mailbox_id, {
+                    "status": "pending", "language": language})
                 async with asyncio.timeout(timeout):
                     async with self._transcription_slots:
                         message = await transcribe()
-                if len(json.dumps(message, ensure_ascii=False).encode()) > 32768:
+                if not message.strip():
+                    result = {"status": "failed", "language": language, "error": "empty_transcript"}
+                elif len(json.dumps(message, ensure_ascii=False).encode()) > 32768:
                     result = {"status": "failed", "language": language, "error": "transcript_too_large"}
                 else:
                     result = {"status": "complete", "language": language, "text": message}
             except TimeoutError:
                 result = {"status": "failed", "language": language, "error": "timeout"}
+            except (ArchiveError, OSError):
+                result = {"status": "failed", "language": language, "error": "storage_error"}
             except Exception:
                 # Provider errors may include spoken text or credentials.
                 result = {"status": "failed", "language": language, "error": "provider_failed"}
@@ -756,9 +865,15 @@ class MediaArchive:
                 # Deletion, quota or a failing disk must never resurrect the message.
                 if identity in self._entries and self._close_task is None:
                     _LOGGER.warning("Voicemail transcription was not saved (message %s)", identity)
-            else:
-                if on_committed is not None:
-                    on_committed()
+                    try:
+                        await self.store_transcription(identity, mailbox_id, {
+                            "status": "failed", "language": language, "error": "storage_error"})
+                    except (ArchiveError, OSError):
+                        return
+                else:
+                    return
+            if on_committed is not None:
+                on_committed()
 
         task = create_deferred_task(run(), name=f"voip-stt-{identity}")
         self._transcriptions[identity] = task
@@ -800,7 +915,11 @@ class MediaArchive:
     async def pcm_frames(self, identity: str, mailbox_id: str, index: int = 0) -> AsyncGenerator[bytes, None]:
         """Read one stored native format in bounded chunks outside the loop."""
         path = self.segment_path(identity, mailbox_id, index)
-        opening = self._start_operation(lambda: self.run_io(wave.open, str(path), "rb"),
+        async def open_stream():
+            if path.suffix == ".opus":
+                return await self.run_io(mailbox_media.OpusReader, path)
+            return await self.run_io(wave.open, str(path), "rb")
+        opening = self._start_operation(open_stream,
             name=f"voip-archive-open-{identity}")
         try:
             handle = await async_wait_for_owned_task(opening)
@@ -829,14 +948,21 @@ class MediaArchive:
         """Publish a completed deletion even if its initiating waiter has left."""
         async with self._lock:
             entry = self._require(identity, mailbox_id)
+            job = self._transcriptions.get(identity)
             def remove() -> None:
                 for segment in entry["segments"]:
+                    if "/" in segment["file"] and entry.get("transcription", {}).get("status") == "complete":
+                        try:
+                            text = mailbox_media.media_path(self.root, segment["file"], text=True)
+                        except ValueError as exc:
+                            raise ArchiveError("Invalid transcript path") from exc
+                        text.unlink(missing_ok=True)
                     _segment_path(self.root, identity, segment["file"]).unlink(missing_ok=True)
                 (self.root / f"{identity}.json").unlink(missing_ok=True)
             async def commit() -> None:
                 await self.run_io(remove)
                 self._entries.pop(identity)
-                if job := self._transcriptions.get(identity):
+                if job is not None:
                     job.cancel()
                 try:
                     await self._recount_usage(self._active)
@@ -845,6 +971,9 @@ class MediaArchive:
                 if on_committed is not None:
                     on_committed()
             await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-delete"))
+        # A late provider may still attempt to acquire the lock to save a result.
+        if job is not None:
+            await asyncio.gather(job, return_exceptions=True)
 
     async def remove_mailbox(self, mailbox_id: str) -> None:
         """Delete mailbox messages without touching separate call recordings."""

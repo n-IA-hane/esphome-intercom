@@ -4112,6 +4112,10 @@
           "name": "PIN della casella vocale",
           "description": "Da 4 a 10 cifre facoltative per l'accesso da un altro Account SIP. Un PIN vuoto disabilita tale accesso."
         },
+        "audio_format": {
+          "name": "Formato di registrazione",
+          "description": "Scegli WAV (predefinito) o Ogg Opus compresso per i nuovi messaggi."
+        },
         "transcription_enabled": {
           "name": "Trascrivi i nuovi messaggi",
           "description": "Invia i nuovi messaggi vocali al motore di riconoscimento vocale selezionato in Home Assistant. Disattivato per impostazione predefinita."

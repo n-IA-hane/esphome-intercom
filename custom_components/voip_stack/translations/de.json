@@ -4112,6 +4112,10 @@
           "name": "Mailbox-PIN",
           "description": "Optionale PIN mit 4 bis 10 Ziffern für den Zugriff von einem anderen SIP-Konto. Eine leere PIN deaktiviert diesen Zugriff."
         },
+        "audio_format": {
+          "name": "Aufnahmeformat",
+          "description": "WAV (Standard) oder komprimiertes Ogg Opus für neue Nachrichten wählen."
+        },
         "transcription_enabled": {
           "name": "Neue Nachrichten transkribieren",
           "description": "Neue Sprachnachrichten mit dem gewählten Home-Assistant-Dienst transkribieren. Standardmäßig deaktiviert."

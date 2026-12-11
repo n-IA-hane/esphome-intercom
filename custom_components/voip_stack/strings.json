@@ -4112,6 +4112,10 @@
           "name": "Mailbox PIN",
           "description": "Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access."
         },
+        "audio_format": {
+          "name": "Recording format",
+          "description": "Choose WAV (default) or compressed Ogg Opus for new messages."
+        },
         "transcription_enabled": {
           "name": "Transcribe new messages",
           "description": "Send new voicemail to the selected Home Assistant speech-to-text provider. Off by default."

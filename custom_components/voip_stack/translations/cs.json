@@ -4112,6 +4112,10 @@
           "name": "PIN schránky",
           "description": "Volitelných 4 až 10 číslic pro přístup z jiného účtu SIP. Prázdný PIN tento přístup zakáže."
         },
+        "audio_format": {
+          "name": "Formát nahrávky",
+          "description": "Pro nové zprávy vyberte WAV (výchozí) nebo komprimovaný Ogg Opus."
+        },
         "transcription_enabled": {
           "name": "Přepisovat nové zprávy",
           "description": "Odesílat nové hlasové zprávy vybrané službě rozpoznávání řeči v Home Assistant. Ve výchozím stavu vypnuto."

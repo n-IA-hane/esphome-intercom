@@ -40,7 +40,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
     if record is None:
         raise ServiceValidationError("Phone configuration is unavailable")
     settings = dict(record.data.get("voicemail", {}))
-    for key in ("enabled", "max_seconds", "transcription_enabled", "stt_entity_id", "stt_language"):
+    for key in ("enabled", "max_seconds", "audio_format", "transcription_enabled", "stt_entity_id", "stt_language"):
         if key in call.data:
             settings[key] = call.data[key]
     try:

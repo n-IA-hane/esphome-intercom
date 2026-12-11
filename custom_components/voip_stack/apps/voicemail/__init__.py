@@ -48,6 +48,8 @@ class DepositSettings:
     max_seconds: float
     greeting_timeout: float
     greeting_media: str = ""
+    account_name: str = ""
+    audio_format: str = "wav"
 
 
 async def recording_tone() -> AsyncGenerator[bytes, None]:
@@ -74,7 +76,8 @@ class VoicemailDeposit:
         try:
             self.call.require_current()
             writer = await self.services.archive.begin(self.mailbox_id,
-                caller=self.recorded_caller or self.call.facts.caller)
+                caller=self.recorded_caller or self.call.facts.caller,
+                account_name=self.settings.account_name, audio_format=self.settings.audio_format)
             self.writer = writer
             self.call.require_current()
             async def greet() -> None:

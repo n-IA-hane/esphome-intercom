@@ -594,3 +594,109 @@ async def test_transcription_capacity_records_the_rejection_and_preserves_audio(
     await archive.load()
     assert archive.message(identity, "kitchen")["transcription"] == {
         "status": "failed", "error": "queue_full", "language": "en"}
+
+
+@pytest.mark.parametrize("audio_format", ["wav", "opus"])
+async def test_readable_media_preserves_identity_pcm_and_transcript(archive, module, audio_format):
+    import math
+    pcm = struct.pack("<3200h", *(int(8000 * math.sin(i * 0.1728)) for i in range(3200)))
+    writer = await archive.begin("stable-id", caller="sip:+3912345@example.org",
+                                 account_name="My Kitchen", audio_format=audio_format)
+    assert writer.offer(pcm, module.AudioFormat(16000, frame_ms=20), offset=0)
+    entry = await writer.finish()
+    identity = entry["id"]
+    path = archive.segment_path(identity, "stable-id")
+    assert path.parent == archive.root.parent / "VoIP_Stack" / "My Kitchen"
+    assert path.name.startswith("+3912345-My Kitchen-")
+    assert path.suffix == "." + audio_format
+    assert path.read_bytes().startswith(b"OggS" if audio_format == "opus" else b"RIFF")
+    if audio_format == "opus":
+        assert b"OpusHead" in path.read_bytes()[:256]
+    decoded = b"".join([frame async for frame in archive.pcm_frames(identity, "stable-id")])
+    assert len(decoded) == (19200 if audio_format == "opus" else len(pcm))
+    assert any(decoded)
+    if audio_format == "wav":
+        assert decoded == pcm
+    await archive.store_transcription(identity, "stable-id", {"status": "complete", "text": "Dov’è il pacco?"})
+    text = path.parent / "txt" / (path.stem + ".txt")
+    assert text.read_text() == "Dov’è il pacco?"
+    assert archive._used == module._audio_bytes(archive.root)
+    await archive.load()
+    assert archive.message(identity, "stable-id")["transcription"]["status"] == "complete"
+    await archive.delete(identity, "stable-id")
+    assert not text.exists() and not path.exists()
+    assert archive._used == archive._reserved == 0
+
+
+async def test_publication_handles_collisions_rename_and_unsafe_names(archive, module, monkeypatch):
+    monkeypatch.setattr(module, "time", type("Clock", (), {
+        "time": staticmethod(lambda: 1777708800.0), "monotonic": staticmethod(module.time.monotonic)}))
+    paths = []
+    for _ in range(2):
+        writer = await archive.begin("stable-id", caller="sip:+39123:secret@example.test",
+                                     account_name="../My / Kitchen")
+        assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20))
+        entry = await writer.finish()
+        paths.append(archive.segment_path(entry["id"], "stable-id"))
+    assert paths[0].parent == archive.root.parent / "VoIP_Stack" / "My _ Kitchen"
+    assert paths[0].name.startswith("+39123-My _ Kitchen-")
+    assert paths[1].stem == paths[0].stem + "-2"
+    assert all(path.exists() for path in paths)
+    rebind = await archive.prepare_account_rebind({"stable-id": "new-identity"})
+    await rebind.commit()
+    await archive.load()
+    assert archive.segment_path(entry["id"], "new-identity") == paths[1]
+    await archive.remove_mailbox("new-identity")
+    assert not any(path.exists() for path in paths)
+
+
+async def test_publication_refuses_symlinks_and_foreign_paths(archive, module, tmp_path):
+    base = archive.root.parent / "VoIP_Stack"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base.mkdir()
+    (base / "Kitchen").symlink_to(outside, target_is_directory=True)
+    writer = await archive.begin("stable-id", caller="", account_name="Kitchen")
+    assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20))
+    entry = await writer.finish()
+    assert archive.segment_path(entry["id"], "stable-id").parent == archive.root
+    assert not list(outside.iterdir())
+    for name in ("../outside.wav", "/tmp/file.wav", "Kitchen/Caller-Kitchen-2026-01-01_00-00-00.wav"):
+        with pytest.raises(module.ArchiveError):
+            module._segment_path(archive.root, entry["id"], name)
+
+
+@pytest.mark.parametrize("reason", ["timeout", "empty_transcript", "transcript_too_large", "interrupted", "storage_error"])
+async def test_unavailable_transcript_keeps_playable_audio_and_unread_count(archive, module, reason):
+    writer = await archive.begin("id", caller="", account_name="Kitchen")
+    assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20))
+    entry = await writer.finish()
+    path = archive.segment_path(entry["id"], "id")
+    assert path.name.startswith("Unknown-Kitchen-")
+    original = path.read_bytes()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def transcribe():
+        started.set()
+        if reason in {"interrupted", "timeout"}:
+            await release.wait()
+        if reason == "storage_error":
+            archive.quota_bytes = archive._used + 2048
+            return "a" * 8000
+        return "a" * 33000 if reason == "transcript_too_large" else "   "
+
+    job = await archive.schedule_transcription(entry["id"], "id", language="it",
+        timeout=0.05 if reason == "timeout" else 10, transcribe=transcribe)
+    if reason == "interrupted":
+        await started.wait()
+        await archive.close()
+        assert job.done() and not archive._transcriptions
+    else:
+        await job
+    restored = module.MediaArchive(archive.root, asyncio.to_thread)
+    await restored.load()
+    assert restored.message(entry["id"], "id")["transcription"]["error"] == reason
+    assert path.read_bytes() == original and restored.counts("id") == (1, 0)
+    assert not list(path.parent.glob("txt/*"))
+    await restored.close()

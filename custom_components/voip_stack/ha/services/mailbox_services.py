@@ -9,7 +9,7 @@ from ...pbx.application import ApplicationFacts
 from ...pbx.call.application import AudioStream
 from ...apps.voicemail import MailboxAccess
 from ..media.announcement_media import async_audio_stream, tts_audio_output
-from ..configuration.const import EVENT_VOICEMAIL_CHANGED, EVENT_VOICEMAIL_RECEIVED
+from ..configuration.const import EVENT_VOICEMAIL_CHANGED, EVENT_VOICEMAIL_RECEIVED, EVENT_VOICEMAIL_TRANSCRIBED
 from ..media.mailbox import message_audio_reference, verify_pin
 from ..configuration.mailbox_config import mailbox_settings
 from ..configuration.duration_policy import resolve_service_timeout
@@ -74,12 +74,19 @@ class MailboxServices:
             language = str(settings["stt_language"])
             entity_id = str(settings["stt_entity_id"])
             timeout = resolve_service_timeout(self.__hass, "transcription_timeout", None)
+            def completed():
+                message = self.archive.message(entry["id"], identity)
+                self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED,
+                    {"endpoint_id": identity, "message_id": entry["id"]})
+                if message.get("transcription", {}).get("status") == "complete":
+                    self.__hass.bus.async_fire(EVENT_VOICEMAIL_TRANSCRIBED,
+                        {"mailbox_id": identity, "message_id": entry["id"]})
+
             await self.archive.schedule_transcription(
                 entry["id"], identity, language=language, timeout=timeout,
                 transcribe=lambda: transcribe_message(
                     self.__hass, self.archive, entry, entity_id, language, timeout),
-                on_committed=lambda: self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED,
-                    {"endpoint_id": identity, "message_id": entry["id"]}))
+                on_committed=completed)
 
     def changed(self, identity: str) -> None:
         self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": identity})

@@ -38,6 +38,8 @@ def validate_mailbox_settings(data) -> dict:
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not minimum <= value <= maximum or not math.isfinite(value)):
             raise ValueError(f"Mailbox message duration must be between {minimum} and {maximum} seconds")
+    if result.get("audio_format", "wav") not in ("wav", "opus"):
+        raise ValueError("Choose WAV or Opus for new voicemail messages")
     if "transcription_enabled" in result and not isinstance(result["transcription_enabled"], bool):
         raise ValueError("Invalid voicemail transcription setting")
     if result.get("transcription_enabled"):

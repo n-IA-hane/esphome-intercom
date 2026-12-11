@@ -137,7 +137,16 @@ preserves the unread count. Each mailbox keeps its own settings.
 
 A failed or timed-out job leaves the recording playable. At most two jobs use
 STT simultaneously and up to sixteen jobs can be outstanding across the archive.
-If all slots are occupied, the saved message records a queue-full failure.
+When all sixteen places are occupied, new recordings keep their audio and report
+that transcription is unavailable. Restarting Home Assistant interrupts unfinished
+jobs. The integration does not automatically send those recordings again.
+
+A completed transcript emits `voip_stack_voicemail_transcribed` with only
+`mailbox_id` and `message_id`. An event trigger can pass those two values to an
+action that uses the saved message. The earlier voicemail-received event still
+marks audio availability, which may precede the transcript. Reading from the
+card requires permission to control the selected phone. A metadata-only reader
+cannot request the transcript through the mailbox API.
 
 #### Transcribe one message in an automation
 
@@ -193,16 +202,34 @@ actions:
       message: "Recorded audio: {{ recording.media_source_id }}"
 ```
 
-Messages are stored directly under `voip_stack/` in HA's `local` media directory
-(or its first configured media directory when `local` is absent). The normal HA
-media source resolves these files using its existing authentication. VoIP Stack
-does not add a separate download server or a second audio player to the card.
+## Saved files and format
 
-If a call changes audio format while recording, finalization combines its
-working fragments into one WAV, preserving gaps and the highest recorded sample
-rate, channel count and bit depth. The working fragments are then removed.
-Listening, transcription and notification actions all use that same saved file.
-Deleting the message or permanently removing its phone removes the file.
+Choose **Recording format** in **Set voicemail settings**. New messages use
+WAV by default. Choose **Ogg Opus** for smaller, compressed recordings. In
+YAML the field is `audio_format` and its values are `wav` and `opus`.
+This setting affects future deposits in that mailbox. Listening through
+`*97`, transcription and `get_voicemail` all use the same saved recording.
+
+In HA's `local` media directory, or the first configured directory if `local`
+is absent, a new voicemail for Test with a saved transcript looks like this.
+
+```text
+VoIP_Stack/Test/+391234567890-Test-2026-12-08_16-27-04.opus
+VoIP_Stack/Test/txt/+391234567890-Test-2026-12-08_16-27-04.txt
+```
+
+The filename uses the caller, mailbox name and server time. Missing caller
+names use `Unknown`. Unsafe characters are replaced and a numeric suffix
+distinguishes messages saved in the same second. The text file uses UTF-8.
+Account renames preserve existing paths. Earlier WAV files and message
+metadata remain under `voip_stack/` so existing media references keep working.
+Use the message ID for automations and leave managed filenames unchanged.
+Access to files through HA Media follows Home Assistant's media permissions.
+
+When the incoming format changes during a call, VoIP Stack first combines
+the recorded fragments into one WAV, preserving gaps. If Opus conversion or
+publication fails, the original WAV remains playable. Deleting a message
+removes its audio and saved text together.
 
 ## Storage and deletion
 

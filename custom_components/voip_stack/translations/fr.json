@@ -4111,6 +4111,10 @@
           "name": "Mailbox PIN",
           "description": "Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access."
         },
+        "audio_format": {
+          "name": "Format d’enregistrement",
+          "description": "Choisissez WAV (par défaut) ou Ogg Opus compressé pour les nouveaux messages."
+        },
         "transcription_enabled": {
           "name": "Transcrire les nouveaux messages",
           "description": "Transcrit les nouveaux messages avec le moteur Home Assistant sélectionné. Désactivé par défaut."

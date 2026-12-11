@@ -1933,6 +1933,16 @@ set_voicemail_settings:
           max: 3600
           mode: box
           unit_of_measurement: s
+    audio_format:
+      name: Recording format
+      description: Choose WAV (default) or compressed Ogg Opus for new messages.
+      selector:
+        select:
+          options:
+            - label: WAV
+              value: wav
+            - label: Ogg Opus
+              value: opus
     transcription_enabled:
       name: Automatically transcribe voicemail
       description: Optional. Send newly saved messages to the configured Home Assistant speech-to-text provider. Off by default.

@@ -735,6 +735,13 @@
       "review": "existing core boundary; violations remain errors",
       "target": "core/imageattr.py"
     },
+    "core/mailbox_media.py": {
+      "component": "core.protocol",
+      "layer": "core",
+      "responsibility": "Publish readable voicemail paths and convert Ogg Opus through PyAV.",
+      "review": "existing core boundary; violations remain errors",
+      "target": "core/mailbox_media.py"
+    },
     "core/mailbox_wave.py": {
       "component": "core.protocol",
       "layer": "core",
@@ -822,7 +829,7 @@
     "core/media_archive.py": {
       "component": "core.protocol",
       "layer": "core",
-      "responsibility": "Bounded WAV storage shared by mailboxes and call recordings.",
+      "responsibility": "Bounded media storage shared by mailboxes and call recordings.",
       "review": "existing core boundary; violations remain errors",
       "target": "core/media_archive.py"
     },

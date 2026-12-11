@@ -1015,6 +1015,10 @@ picker (`device_id` in YAML). `enabled` defaults to false for a new mailbox;
 turning it on does not enable call forwarding. Omitted fields retain their
 current values, and renaming the phone preserves the mailbox identity.
 
+`audio_format` selects `wav` (default) or `opus` (Ogg Opus) for new messages.
+Existing audio and media references remain valid. See
+[Saved files and format](VOICEMAIL.md#saved-files-and-format).
+
 `transcription_enabled` enables automatic transcription for future deposits in
 this mailbox. Choose the native HA provider with `stt_entity_id` and set
 `stt_language` to a language supported by that entity. The account card shows

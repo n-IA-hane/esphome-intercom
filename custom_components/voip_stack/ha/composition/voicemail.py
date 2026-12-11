@@ -124,7 +124,8 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     if mode == "deposit":
         policy_settings = DepositSettings(settings["max_seconds"],
             resolve_service_timeout(hass, "voicemail_greeting_timeout"),
-            str(settings.get("greeting_media") or ""))
+            str(settings.get("greeting_media") or ""), account_name=label,
+            audio_format=str(settings.get("audio_format", "wav")))
         def factory(call):
             return VoicemailDeposit(call, services, identity, policy_settings,
                 recorded_caller=recorded_caller, skip_greeting=skip_greeting)

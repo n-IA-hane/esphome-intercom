@@ -2681,7 +2681,7 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
     page.evaluate("""() => {
       window.fullText = 'Delivery <script>literal text</script> ' + 'at the door. '.repeat(24);
       savedMessages.push({id:'text',caller:'Courier',read:false,created_at:2,
-        transcription:{status:'complete',text:fullText}});
+        transcription:{status:'complete',text:fullText.slice(0,120)}});
       window.messageActions=[];
       window.counts=()=>({enabled:true,available:true,total:savedMessages.length,
         new:savedMessages.filter(m=>!m.read).length,old:savedMessages.filter(m=>m.read).length});
@@ -2694,7 +2694,7 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
           if(request.action==='read') savedMessages.find(m=>m.id===request.message_id).read=true;
           else savedMessages=savedMessages.filter(m=>m.id!==request.message_id);
           push({voicemail:counts()});
-          return counts();
+          return {...counts(),text:request.include_text ? fullText : undefined};
         }
         return original(request);
       };
@@ -2738,7 +2738,7 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
     host.get_by_role("button", name="Delete", exact=True).click()
     expect(preview).to_have_count(0)
     expect(host.get_by_role("button", name="Voicemail", exact=True)).to_be_hidden()
-    assert page.evaluate("messageActions") == [["text", "read"], ["text", "delete"]]
+    assert page.evaluate("messageActions") == [["text", "read"], ["text", "read"], ["text", "delete"]]
     assert page.evaluate("originations") == []
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
     if surface == "popup":
@@ -2756,3 +2756,39 @@ def test_completed_transcript_refreshes_open_mailbox_without_count_change(popup_
     }""")
     expect(page.get_by_role("button", name="Read transcript: Fixture,")).to_be_visible()
     assert page.evaluate("mailboxCard._accountSnapshot.voicemail.new") == 1
+
+
+def test_transcript_read_after_remount_cannot_hold_controls_or_reveal_stale_text(popup_page):
+    page = popup_page
+    setup_mailbox(page)
+    page.evaluate("""() => {
+      const first=mailboxCard._mailboxMessages[0];
+      const original=hass.callWS;
+      hass.callWS=request=>request.type==="voip_stack/voicemail/message"
+        ? new Promise(resolve=>window.releaseRead=resolve) : original(request);
+      window.pending=mailboxCard._transcriptAction({...first,
+        transcription:{status:"complete",text:"old preview"}},"read");
+      mailboxCard.remove();
+      root.shadowRoot.append(mailboxCard);
+      releaseRead({total:1,text:"stale private text"});
+    }""")
+    page.evaluate("pending")
+    assert page.evaluate("mailboxCard._mailboxBusy") is False
+    assert page.evaluate("mailboxCard._mailboxOperation") is None
+    assert page.evaluate("mailboxCard._mailboxDetail") is None
+    assert "stale private text" not in page.evaluate("mailboxCard.shadowRoot.textContent")
+
+
+def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_page):
+    page = popup_page
+    setup_mailbox(page)
+    page.evaluate("""() => {
+      savedMessages[0].transcription={status:"complete",text:"A message"};
+      push({voicemail:{...current.voicemail,revision:"ready"}});
+    }""")
+    page.locator("summary").filter(has_text="Options").click()
+    page.get_by_role("button", name="Listen: Fixture,").click()
+    page.wait_for_function("!mailboxCard._mailboxBusy&&digits.join('')==='01#'")
+    assert page.evaluate("originations.map(data=>data.destination)") == ["*97"]
+    assert page.evaluate("cameraRequests") == 0
+    assert page.evaluate("services.some(s=>s.service==='hangup')") is False

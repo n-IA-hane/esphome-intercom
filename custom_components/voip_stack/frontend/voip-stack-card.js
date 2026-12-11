@@ -254,8 +254,20 @@ class VoipStackCard extends HTMLElement {
     this._render();
   }
 
+  _forgetMailboxContent() {
+    this._mailboxRequest++;
+    this._mailboxOperation = null;
+    this._mailboxBusy = false;
+    this._mailboxOpen = false;
+    this._mailboxMessages = [];
+    this._mailboxDetail = null;
+    this._mailboxOffset = this._mailboxTotal = 0;
+    this._renderMailbox();
+  }
+
   disconnectedCallback() {
     this._lifecycleGeneration++;
+    this._forgetMailboxContent();
     voipStackEngine.unregisterAccountView(this);
     this._videoCameraPending = null;
     window.removeEventListener("location-changed", this._answerLinkListener);
@@ -547,6 +559,7 @@ class VoipStackCard extends HTMLElement {
     } else if (!established || snapshot.call_id !== current?.call_id) {
       this._callDurationAnchor = null;
     }
+    if (current?.can_control !== false && snapshot.can_control === false) this._forgetMailboxContent();
     const mailboxChanged = ["new", "old", "total", "revision"].some(
       key => current?.voicemail?.[key] !== snapshot.voicemail?.[key],
     );
@@ -756,14 +769,8 @@ class VoipStackCard extends HTMLElement {
       this._resetDeviceBindings();
       this._accountStateLoaded = false;
       this._accountSnapshot = null;
-      this._mailboxOpen = false;
-      this._mailboxMessages = [];
-      this._mailboxDetail = null;
+      this._forgetMailboxContent();
       this._mailboxPlaybackScope = null;
-      this._mailboxOperation = null;
-      this._mailboxBusy = false;
-      this._mailboxOffset = this._mailboxTotal = 0;
-      this._mailboxRequest++;
       this._activeSessionDeviceId = null;
     }
     if (this._isPhonebookMode()) {
@@ -2684,14 +2691,20 @@ class VoipStackCard extends HTMLElement {
         .map((message) => [message.id, message])).values()];
       this._mailboxOffset = offset + messages.length;
       this._mailboxTotal = result.total || 0;
-      if (this._mailboxDetail && !this._mailboxMessages.some(item => item.id === this._mailboxDetail.id)) {
+      const listed = this._mailboxMessages.find(item => item.id === this._mailboxDetail?.id);
+      if (listed && !listed.transcription?.text) this._mailboxDetail = null;
+      if (this._mailboxDetail && !listed) {
         // A selected message can be on an older page after a refresh.
         if (this._mailboxOffset >= this._mailboxTotal) {
           this._mailboxDetail = null;
         } else {
           const selected = this._mailboxDetail.id;
           try {
-            await this._hass.callWS({type: "voip_stack/voicemail/list", endpoint_id: endpointId, message_id: selected});
+            const page = await this._hass.callWS({
+              type: "voip_stack/voicemail/list", endpoint_id: endpointId, message_id: selected});
+            if (request !== this._mailboxRequest) return;
+            if (!page.messages?.some(item => item.id === selected && item.transcription?.text) &&
+                this._mailboxDetail?.id === selected) this._mailboxDetail = null;
           } catch (error) {
             if (request !== this._mailboxRequest) return;
             if (error.code !== "mailbox_unavailable") throw error;
@@ -2707,7 +2720,10 @@ class VoipStackCard extends HTMLElement {
       }
       this._renderMailbox();
     } catch (err) {
-      if (request === this._mailboxRequest) this._showError(err.message || String(err));
+      if (request === this._mailboxRequest) {
+        this._forgetMailboxContent();
+        this._showError(err.message || String(err));
+      }
     }
   }
 
@@ -2802,24 +2818,25 @@ class VoipStackCard extends HTMLElement {
       this._lifecycleGeneration === generation && this._getAccountEndpointId() === endpoint;
     this._mailboxOperation = operation;
     this._mailboxBusy = true;
-    if (action === "read") this._mailboxDetail = message;
     this._renderMailbox();
     try {
-      if (action === "read" && message.read) return;
       const result = await this._hass.callWS({type: "voip_stack/voicemail/message",
-        endpoint_id: endpoint, message_id: message.id, action});
+        endpoint_id: endpoint, message_id: message.id, action, include_text: action === "read"});
       if (!current()) return;
-      if (action === "delete") {
+      if (action === "read" && result.text && this._mailboxOpen) {
+        this._mailboxDetail = {id: message.id, transcription: {text: result.text}};
+      } else if (action === "delete") {
         this._mailboxDetail = null;
         if (!result.total) this._mailboxOpen = false;
       }
     } catch (error) {
       if (current()) this._showError(error.message || String(error));
     } finally {
-      if (current()) {
+      if (this._mailboxOperation === operation) {
+        const refresh = current();
         this._mailboxOperation = null;
         this._mailboxBusy = false;
-        if (this._mailboxOpen) await this._loadMailbox();
+        if (refresh && this._mailboxOpen) await this._loadMailbox();
         if (this._getAccountEndpointId() === endpoint && this._lifecycleGeneration === generation) {
           this._renderMailbox();
           this._render();

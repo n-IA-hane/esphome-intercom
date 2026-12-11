@@ -127,7 +127,6 @@ async def test_transcription_uses_native_stt_and_preserves_message(mailbox_lab, 
 async def test_received_voicemail_automatically_transcribed_only_when_enabled(mailbox_lab, speech_entity, enabled):
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
-    from custom_components.voip_stack.ha.web.mailbox_api import _metadata
 
     lab = mailbox_lab
     await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
@@ -145,7 +144,7 @@ async def test_received_voicemail_automatically_transcribed_only_when_enabled(ma
         job = archive._transcriptions[message["id"]]
         await asyncio.wait_for(job, 5)
         assert speech_entity.received[0][1] == pcm
-        stored = _metadata(archive.message(message["id"], "kitchen"))
+        stored = archive.message(message["id"], "kitchen")
         assert stored["transcription"] == {
             "status": "complete", "language": "en", "text": "A package arrived"}
     else:
@@ -537,7 +536,11 @@ async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mai
             samples = struct.unpack(f"<{wav.getnframes()}h", wav.readframes(wav.getnframes()))
         assert sum(value == 2100 for value in samples) >= 300
         assert sum(3050 <= value <= 3150 for value in samples) >= 250
-        assert len(list(archive.root.glob("*.wav"))) == 1
+        path = archive.segment_path(entry["id"], "kitchen")
+        assert path.parent.name == "Kitchen"
+        assert path.parent.parent.name == "VoIP_Stack"
+        assert list(path.parent.glob("*.wav")) == [path]
+        assert not list(archive.root.glob("*.wav"))
     finally:
         unsub()
         unsub_saved()
@@ -1044,10 +1047,11 @@ async def test_feature_code_does_not_shadow_plain_numeric_extension(mailbox_lab)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("digits_transport", ["info", "rtp"])
+@pytest.mark.parametrize(("digits_transport", "message_format"), [("info", "wav"), ("rtp", "wav"), ("info", "opus")])
 @pytest.mark.parametrize("other_mailbox", [False, True])
 @pytest.mark.parametrize("mailbox_id", ["source", "esphome:fixture-device"])
-async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id):
+async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id, message_format):
+    import math
     import socket
     from homeassistant.components import tts
     from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -1082,10 +1086,14 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
     archive = await get_archive(lab.hass)
     messages = []
     for caller, value in (("Older", 1100), ("Newer", 2200)):
-        writer = await archive.begin(mailbox_id, caller=caller)
+        options = {"account_name": "Source", "audio_format": "opus"} if message_format == "opus" else {}
+        writer = await archive.begin(mailbox_id, caller=caller, **options)
+        samples = ([round(6000 * math.sin(2 * math.pi * value * i / 16000)) for i in range(3200)]
+                   if message_format == "opus" else [value] * 3200)
         for _ in range(10):
-            assert writer.offer(struct.pack("<3200h", *([value] * 3200)), AudioFormat(16000, frame_ms=20))
+            assert writer.offer(struct.pack("<3200h", *samples), AudioFormat(16000, frame_ms=20))
         messages.append(await writer.finish())
+        assert archive.segment_path(messages[-1]["id"], mailbox_id).suffix == "." + message_format
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
@@ -1143,7 +1151,16 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
             while True:
                 packet = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096))
                 if packet.payload_type == client.dialog.recv_format.payload_type and any(packet.payload):
-                    assert set(struct.unpack(f"!{len(packet.payload) // 2}h", packet.payload)) == {2200}
+                    samples = struct.unpack(f"!{len(packet.payload) // 2}h", packet.payload)
+                    if message_format == "opus":
+                        # Check the selected message's tone after Ogg decode, resampling and RTP.
+                        def amplitude(frequency):
+                            angle = 2 * math.pi * frequency / 16000
+                            return abs(sum(sample * complex(math.cos(angle*i), math.sin(angle*i))
+                                           for i, sample in enumerate(samples))) / len(samples)
+                        assert amplitude(2200) > max(1000, 5 * amplitude(1100))
+                    else:
+                        assert set(samples) == {2200}
                     break
         if not other_mailbox:
             assert not any("PIN" in text for text in spoken)
@@ -1489,7 +1506,8 @@ async def test_transcript_controls_update_only_selected_mailbox_message(
         assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
         identities.append((await writer.finish())["id"])
     selected, foreign, recording = identities
-    await archive.store_transcription(selected, "kitchen", {"status": "complete", "language": "it", "text": "Porta"})
+    text = "Porta " * 60
+    await archive.store_transcription(selected, "kitchen", {"status": "complete", "language": "it", "text": text})
 
     async def command(n, action, identity):
         await client.send_json({"id": n, "type": "voip_stack/voicemail/message", "endpoint_id": "kitchen",
@@ -1503,12 +1521,22 @@ async def test_transcript_controls_update_only_selected_mailbox_message(
         denied = await reader.receive_json()
         assert denied["error"]["code"] == "unauthorized"
     assert archive.counts("kitchen") == (1, 0)
+    await reader.send_json({"id": 3, "type": "voip_stack/voicemail/list",
+                            "endpoint_id": "kitchen", "message_id": selected})
+    listing = (await reader.receive_json())["result"]
+    assert "transcription" not in listing["messages"][0]
     await reader.close()
     assert (await command(1, "read", selected))["result"] == {"unread": 0, "total": 1}
     assert (await command(2, "read", selected))["result"]["total"] == 1
     assert (await command(3, "delete", foreign))["success"] is False
     assert (await command(4, "delete", recording))["success"] is False
-    assert (await command(5, "delete", selected))["result"] == {"unread": 0, "total": 0}
+    await client.send_json({"id": 5, "type": "voip_stack/voicemail/message", "endpoint_id": "kitchen",
+                            "message_id": selected, "action": "read", "include_text": True})
+    assert (await client.receive_json())["result"]["text"] == text
+    await client.send_json({"id": 6, "type": "voip_stack/voicemail/list", "endpoint_id": "kitchen"})
+    listing = (await client.receive_json())["result"]
+    assert listing["messages"][0]["transcription"]["text"] == text[:120]
+    assert (await command(7, "delete", selected))["result"] == {"unread": 0, "total": 0}
     assert archive.segment_path(foreign, "other").exists()
     assert archive.segment_path(recording, "kitchen").exists()
     await client.close()
@@ -1558,3 +1586,56 @@ async def test_keypad_visibility_is_explicit_and_never_renders_saved_pin_hash(ma
     rows = [r.getMessage() for r in caplog.records if r.name.endswith(".diagnostics.keypad")]
     digit = ' "0933"' if sensitive else ""
     assert rows == [f"[012] Desk -> PIN entered{digit} | Rejected"]
+
+
+@pytest.mark.parametrize("audio_format", ["wav", "opus"])
+async def test_media_archive_format_native_resolution_stt_and_id_only_event(
+    mailbox_lab, tmp_path, speech_entity, audio_format,
+):
+    from homeassistant.components import media_source
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_TRANSCRIBED
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+
+    lab = mailbox_lab
+    lab.hass.config.media_dirs = {"local": str(tmp_path / "media")}
+    assert await async_setup_component(lab.hass, "media_source", {"media_source": {}})
+    await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
+        "device_id": "mailbox-device", "transcription_enabled": True, "audio_format": audio_format,
+        "stt_entity_id": speech_entity.entity_id, "stt_language": "en",
+    }, blocking=True)
+    settings = mailbox_settings(lab.hass, "kitchen")
+    assert settings["audio_format"] == audio_format
+    archive = await get_archive(lab.hass)
+    writer = await archive.begin("kitchen", caller="+39123", account_name="My Kitchen",
+                                 audio_format=settings["audio_format"])
+    pcm = struct.pack("<3200h", *range(3200))
+    assert writer.offer(pcm, AudioFormat(16000, frame_ms=20), offset=0)
+    message = await writer.finish()
+    provider = MailboxServices(lab.hass, archive, {})
+    ready = []
+    unsubscribe = lab.hass.bus.async_listen(EVENT_VOICEMAIL_TRANSCRIBED, ready.append)
+    try:
+        await provider.received("kitchen", message)
+        await asyncio.wait_for(archive._transcriptions[message["id"]], 5)
+        await lab.hass.async_block_till_done()
+        assert [event.data for event in ready] == [{"mailbox_id": "kitchen", "message_id": message["id"]}]
+        metadata, stream = speech_entity.received[0]
+        assert metadata.sample_rate == 16000 and any(stream)
+        assert abs(len(stream) - len(pcm)) <= 640
+        result = await lab.hass.services.async_call("voip_stack", "get_voicemail", {
+            "mailbox": "mailbox-device", "message_id": message["id"],
+        }, blocking=True, return_response=True)
+        resolved = await media_source.async_resolve_media(lab.hass, result["media_source_id"], None)
+        assert resolved.path == Path(result["file_path"])
+        assert resolved.path.is_file() and resolved.path.suffix == "." + audio_format
+        assert resolved.mime_type.startswith("audio/")
+        assert resolved.path.parent == tmp_path / "media" / "VoIP_Stack" / "My Kitchen"
+        text = resolved.path.parent / "txt" / (resolved.path.stem + ".txt")
+        assert text.read_text() == "A package arrived"
+        assert archive.counts("kitchen") == (1, 0)
+    finally:
+        unsubscribe()

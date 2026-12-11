@@ -91,7 +91,7 @@ def message_audio_reference(hass, archive, message):
         raise ServiceValidationError("The message's media directory is unavailable")
     path = archive.segment_path(message["id"], message["mailbox_id"])
     return {"file_path": str(path), "media_source_id":
-            f"media-source://media_source/{quote(directory, safe='')}/voip_stack/{path.name}"}
+            f"media-source://media_source/{quote(directory, safe='')}/{path.relative_to(archive.root.parent).as_posix()}"}
 
 
 def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):

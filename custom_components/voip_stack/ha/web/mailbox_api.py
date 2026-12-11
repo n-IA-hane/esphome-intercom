@@ -7,7 +7,9 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.exceptions import ServiceValidationError
 
-from .authorization import require_websocket_endpoint_control, require_websocket_endpoint_read
+from .authorization import (
+    require_websocket_endpoint_control, require_websocket_endpoint_read, websocket_can_control_endpoint,
+)
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ...core.media_archive import ArchiveError
 from ..media.mailbox import get_archive
@@ -32,10 +34,15 @@ def _voicemail(archive, identity, endpoint_id):
     return message
 
 
-def _metadata(entry):
+def _metadata(entry, *, preview=False):
+    """List only a bounded preview, gated by the same permission as playback."""
+    transcription = entry.get("transcription") if preview else None
+    if transcription:
+        transcription = {"status": transcription["status"],
+                         "text": transcription.get("text", "")[:120]}
     return {"id": entry["id"], "caller": entry["caller"], "created_at": entry["created_at"],
             "read": entry["read"], "partial": entry["status"] == "partial",
-            **({"transcription": entry["transcription"]} if "transcription" in entry else {}),
+            **({"transcription": transcription} if transcription else {}),
             "duration": max((part["start"] + part["frames"] / part["sample_rate"]
                              for part in entry["segments"]), default=0)}
 
@@ -74,13 +81,16 @@ async def websocket_list(hass, connection, msg):
         selections = {}
         if call_id := msg.get("call_id"):
             selections = await _call_selections(hass, call_id, endpoint.endpoint_id)
+        endpoint = _endpoint(hass, msg["endpoint_id"])
+        require_websocket_endpoint_read(hass, connection, endpoint)
+        preview = websocket_can_control_endpoint(hass, connection, endpoint)
         unread, read = archive.counts(endpoint.endpoint_id)
         messages = ([_voicemail(archive, msg["message_id"], endpoint.endpoint_id)] if msg.get("message_id")
                     else archive.list(endpoint.endpoint_id, offset=msg["offset"], limit=msg["limit"]))
         connection.send_result(msg["id"], {
             "unread": unread, "total": unread + read,
             "selections": selections,
-            "messages": [_metadata(item) for item in messages],
+            "messages": [_metadata(item, preview=preview) for item in messages],
         })
     except (ValueError, ArchiveError, TimeoutError, ServiceValidationError) as err:
         connection.send_error(msg["id"], "mailbox_unavailable", str(err))
@@ -91,6 +101,7 @@ async def websocket_list(hass, connection, msg):
     vol.Required("endpoint_id"): str,
     vol.Required("message_id"): str,
     vol.Required("action"): vol.In({"read", "delete"}),
+    vol.Optional("include_text", default=False): bool,
 })
 @websocket_api.async_response
 async def websocket_message(hass, connection, msg):
@@ -99,6 +110,7 @@ async def websocket_message(hass, connection, msg):
         require_websocket_endpoint_control(hass, connection, endpoint)
         identity = endpoint.endpoint_id
         archive = await get_archive(hass)
+        require_websocket_endpoint_control(hass, connection, _endpoint(hass, identity))
         entry = _voicemail(archive, msg["message_id"], identity)
 
         def changed():
@@ -109,7 +121,11 @@ async def websocket_message(hass, connection, msg):
         elif not entry["read"]:
             await archive.mark_read(entry["id"], identity, on_committed=changed)
         unread, read = archive.counts(identity)
-        connection.send_result(msg["id"], {"unread": unread, "total": unread + read})
+        result = {"unread": unread, "total": unread + read}
+        if msg["action"] == "read" and msg.get("include_text"):
+            require_websocket_endpoint_control(hass, connection, _endpoint(hass, identity))
+            result["text"] = _voicemail(archive, entry["id"], identity).get("transcription", {}).get("text", "")
+        connection.send_result(msg["id"], result)
     except (ValueError, ArchiveError, OSError, ServiceValidationError) as err:
         connection.send_error(msg["id"], "mailbox_unavailable", str(err))
 
