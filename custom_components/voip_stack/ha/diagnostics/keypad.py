@@ -21,7 +21,7 @@ def keypad_progress(hass, generation, party, action, digits="", *, outcome=""):
     shown = visible_digits(hass, digits) if digits else ""
     detail = f' "{shown}"' if shown else ""
     suffix = f" | {outcome}" if outcome else ""
-    call_progress(_LOGGER, generation, "%s -> %s", party, action + detail + suffix)
+    call_progress(_LOGGER, generation, "%s: %s", action, (party or "Caller") + detail + suffix)
 
 
 @dataclass(slots=True)
@@ -29,8 +29,20 @@ class MenuChoice:
     """Combine the next explicit keypad route only within the collecting execution."""
 
     party: str
-    matched: bool = False
+    branch: str = ""
     target: str = ""
+
+    def observe_condition(self, matched: bool):
+        # HA's trace path identifies the exact Choose branch. This is diagnostic
+        # only. If a future script engine omits the path, emit separate facts.
+        from homeassistant.helpers.trace import trace_path_get
+        path = trace_path_get()
+        branch, _, condition = path.rpartition("/conditions/")
+        self.branch = (branch if matched and "/choose/" in branch and condition.isdecimal() else "")
+
+    def selected_branch(self):
+        from homeassistant.helpers.trace import trace_path_get
+        return bool(self.branch and trace_path_get().startswith(self.branch + "/sequence/"))
 
 
 def finish_choice(hass, execution):

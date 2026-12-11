@@ -8,7 +8,7 @@ from homeassistant.core import callback
 
 from ...apps.queue.coordinator import QueueEventKind
 from ..configuration.const import QUEUE_EVENT
-from ...core.trace import trace_call
+from ...core.trace import call_progress, trace_call
 from ..runtime.entry import runtime_data
 
 QUEUE_EVENT_VERSION = 1
@@ -40,10 +40,20 @@ def emit_queue_event(hass, payload):
         value = payload.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
             event[key] = float(value)
-    if kind in {"offer_started", "offer_ended"} and event.get("call_id") and _LOGGER.isEnabledFor(logging.DEBUG):
+    queue = event.get("queue_name") or queue_id
+    if kind == "entered":
+        call_progress(_LOGGER, generation, 'Queued: %s -> "%s"', event.get("caller_number") or "Caller", queue)
+    if kind == "exited" and event.get("destination"):
+        call_progress(_LOGGER, generation, 'Queue exit: "%s" -> %s | %s', queue,
+                      event["destination"], str(event.get("disposition") or "Forwarded").replace("_", " "))
+    if kind in {"offer_started", "offer_ended", "answered"} and event.get("call_id"):
         registry = runtime_data(hass)
         agent_id = event.get("endpoint_id")
         agent = registry.endpoints.get(agent_id) if registry and registry.endpoints and agent_id else None
+        name = agent.name if agent else agent_id
+        if kind == "answered":
+            call_progress(_LOGGER, generation, 'Queue answered: "%s" -> %s | Waited %s s',
+                          queue, name, round(event.get("wait_seconds", 0)))
         trace_call(_LOGGER, event["call_id"], "Queue %s: offer to %s (%s)",
                    event.get("queue_name") or queue_id, agent.name if agent else agent_id,
                    "ringing" if kind == "offer_started" else event.get("outcome"))

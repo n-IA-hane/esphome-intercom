@@ -284,4 +284,14 @@ def committed_choice(hass, record, target):
             or not target or execution.menu_choice.target != target):
         return None
     execution.menu_choice = None
-    return visible_digits(hass, execution.dtmf_result["digits"])
+    digits = execution.dtmf_result["digits"]
+    if target == digits:
+        # Collected input can itself be the dial string. Do not copy it to
+        # Recorder. The subsequent offer still names the actual called party.
+        from ..runtime.entry import runtime_data
+        from ...pbx.account.endpoint_registry import EndpointLookup
+
+        runtime = runtime_data(hass)
+        account = runtime.endpoints.resolve(target, namespace=EndpointLookup.EXTENSION) if runtime else None
+        target = account.name if account and account.name != digits else "Selected destination"
+    return visible_digits(hass, digits), target

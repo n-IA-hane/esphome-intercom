@@ -218,8 +218,8 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     # stable identity still selects exactly one summary per logical call.
     global_rows = [row for row in pbx_rows if row.get("call_id")]
     assert len(global_rows) == 3
-    assert [row["message"] for row in pbx_rows if " -> Answered by " in row["message"]] == [
-        "Test -> Answered by Waveshare P4 Touch", "Other -> Answered by Desk", "Test -> Answered by Desk",
+    assert [row["message"] for row in pbx_rows if row["message"].startswith("Answered:")] == [
+        "Answered: Test -> Waveshare P4 Touch", "Answered: Other -> Desk", "Answered: Test -> Desk",
     ]
     assert [row["call_id"] for row in global_rows] == [case[0] for case in cases]
     assert [row["context_id"] for row in global_rows] == [event.context.id for event in captured]
@@ -274,10 +274,10 @@ async def test_committed_operation_activity_is_native_and_account_scoped(phone_l
         session.record_activity(CallActivityKind.ACCOUNT_OFFERED, endpoint_id="offered", destination="Door")
         session.record_activity(CallActivityKind.FORWARDING, destination="IVR")
     await lab.hass.async_block_till_done()
-    operations = [event for event in captured if "Call offered to" in event.data["message"]
-                  or "Forwarding call to" in event.data["message"]]
-    offered = [event for event in operations if "Call offered to" in event.data["message"]]
-    forwarded = [event for event in operations if "Forwarding call to" in event.data["message"]]
+    operations = [event for event in captured if "Offered:" in event.data["message"]
+                  or "Forwarding:" in event.data["message"]]
+    offered = [event for event in operations if "Offered:" in event.data["message"]]
+    forwarded = [event for event in operations if "Forwarding:" in event.data["message"]]
     assert {event.data["entity_id"] for event in offered} == {pbx.entity_id, account_entities["offered"].entity_id}
     assert {event.data["entity_id"] for event in forwarded} == {pbx.entity_id, account_entities["source"].entity_id}
     assert len(offered) == len(forwarded) == 2

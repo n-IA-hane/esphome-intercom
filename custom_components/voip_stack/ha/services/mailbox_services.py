@@ -76,6 +76,9 @@ class MailboxServices:
             timeout = resolve_service_timeout(self.__hass, "transcription_timeout", None)
             def completed():
                 message = self.archive.message(entry["id"], identity)
+                status = message.get("transcription", {}).get("status", "unavailable")
+                keypad_progress(self.__hass, self._generation, self._party, "Transcription",
+                                outcome=status.capitalize())
                 self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED,
                     {"endpoint_id": identity, "message_id": entry["id"]})
                 if message.get("transcription", {}).get("status") == "complete":

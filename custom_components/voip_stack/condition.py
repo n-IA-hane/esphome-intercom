@@ -138,7 +138,7 @@ class DtmfResultCondition(Condition):
         )
 
         if execution is not None and execution.menu_choice is not None:
-            execution.menu_choice.matched = matched and "digits" in self._options
+            execution.menu_choice.observe_condition(matched and "digits" in self._options)
         return matched
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -14,12 +15,15 @@ from homeassistant.core import HomeAssistant
 from ...apps.paging import PagingState, PagingStatus
 from ...core.transactions import after_commit, on_rollback, preserve
 from ...core.audio_format import LOCAL_PCM_FORMAT
+from ...core.trace import call_progress
+from ..runtime.entry import require_runtime_data
 from ...core.audio_pcm import mix_pcm_frames
 from ...core.media.pcm_input import PcmInput
 from ...pbx.application import ApplicationCall
 from ...pbx.call.application import AudioStream
 from . import announcement_media
 
+_LOGGER = logging.getLogger(__name__)
 _CHUNK_BYTES = 4096
 _FANOUT_CHUNKS = 4
 type OutputKey = tuple[str, str]
@@ -300,6 +304,13 @@ class PagingDelivery:
         try:
             if self.two_way and media.can_receive:
                 output.reply = media.acquire_input()
+            target = require_runtime_data(self._hass).endpoints.get(endpoint_id)
+            recipient = target.name if target else endpoint_id
+            facts = self._call.facts
+            if output.reply is not None:
+                call_progress(_LOGGER, facts.generation, "Connected: %s <-> %s | Paging", facts.caller, recipient)
+            else:
+                call_progress(_LOGGER, facts.generation, "Listening: %s -> %s | Paging", facts.caller, recipient)
             done, _ = await asyncio.wait((playback, closed), return_when=asyncio.FIRST_COMPLETED)
             if closed in done:
                 raise ConnectionError("The paging output ended")

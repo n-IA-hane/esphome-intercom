@@ -228,13 +228,13 @@ async def test_info_follows_accepted_menu_choice_without_wire_or_private_details
             await _assert_destination(lab, menu, digits="1", index=0)
     lines = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.voip_stack")
              and r.getMessage().startswith("[001]")]
-    digit = ' "1"' if sensitive else ""
+    digit = ' pressed "1"' if sensitive else ""
     assert lines[:5] == [
-        '[001] Incoming call from 101 -> Incoming trunk "remote" (450) -> IVR "Wakeup-Caller"',
-        '[001] 101 -> Waiting for DTMF',
-        f'[001] 101 -> DTMF received{digit} -> Kitchen',
-        '[001] 101 -> Ringing Kitchen',
-        '[001] 101 <-> Kitchen | Connected',
+        '[001] Incoming: 101 -> Trunk "remote" (450) -> IVR "Wakeup-Caller"',
+        '[001] Waiting for DTMF: 101',
+        f'[001] DTMF: 101{digit} -> Kitchen',
+        '[001] Ringing: 101 -> Kitchen',
+        '[001] Connected: 101 <-> Kitchen',
     ]
-    assert len([line for line in lines if "Call ended" in line]) == 1
+    assert len([line for line in lines if "Ended:" in line]) == 1
     assert all("call_id=" not in line and "Timeout" not in line for line in lines)

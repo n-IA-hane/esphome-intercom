@@ -53,10 +53,10 @@ def call_end_message(event) -> str:
     status = f" ({code})" if code.isdecimal() and len(code) == 3 and code >= "300" else ""
     if code == "486":
         reason_text = "User busy"
-    label = {"failed": "Call failed", "missed": "Missed call",
-             "declined": "Call declined"}.get(event.get("type"), "Call ended")
+    label = {"failed": "Failed", "missed": "Missed",
+             "declined": "Declined"}.get(event.get("type"), "Ended")
     if reason_text:
-        label += " | " + _label(reason_text)
+        label += ": " + _label(reason_text)
     label += status
     seconds = event.get("duration_seconds")
     if isinstance(seconds, (float, int)) and 0 <= seconds < 1e10:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
@@ -12,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from ...apps.conference import Conference, ConferenceMember
 from ...apps.conference.room import ConferenceRoom as PcmConferenceRoom, ConferenceLeg, MixerAttachment, CONFERENCE_FORMAT
 from ...core.audio_format import AudioFormat
+from ...core.trace import call_progress
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.task_runtime import create_deferred_task
 from ..runtime.entry import (
@@ -58,6 +60,12 @@ class ConferenceRoom(PcmConferenceRoom):
             manager.retire_room(self)
 
     def _fire(self, event: str, call_id: str, *, generation: int | None = None, **extra: object) -> None:
+        if event in {"conference_participant_joined", "conference_participant_left"}:
+            session = call_registry(self.hass).get_session(call_id)
+            reference = generation or (session.generation if session else 0)
+            label = "Joined" if event == "conference_participant_joined" else "Left"
+            call_progress(logging.getLogger(__name__), reference, '%s: %s | Conference "%s" | %s present',
+                          label, extra.get("caller") or "Caller", self.name, extra.get("count", 0))
         fire_call_occurrence(self.hass, event, scope="conference", call_id=call_id,
             generation=generation, details={"room": self.name, **extra})
 

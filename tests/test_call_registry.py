@@ -161,8 +161,8 @@ class CallRegistryEventContextTest(unittest.TestCase):
             trace.close()
         self.assertEqual(trace.states, {})
         self.assertEqual([item.getMessage() for item in events.records], [
-            "[001] Test -> Calling 430",
-            "[001] Test -> Answered by 430",
+            "[001] Calling: Test -> 430",
+            "[001] Answered: Test -> 430",
         ])
 
     def test_physical_observation_is_adopted_by_materialised_call(self) -> None:

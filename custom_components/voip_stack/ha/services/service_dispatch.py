@@ -118,7 +118,7 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
                     if name == "forward":
                         from ...pbx.call.route_selection import DestinationSource
                         call, selection = bind_forward_selection(call)
-                        if choice is not None and (choice.matched or selection.source is DestinationSource.KEYPAD):
+                        if choice is not None and (choice.selected_branch() or selection.source is DestinationSource.KEYPAD):
                             choice.target = selection.destination
                         else:
                             finish_choice(hass, execution)
@@ -126,7 +126,8 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
                             return await handlers["forward"](call, selection=selection)
                         finally:
                             finish_choice(hass, execution)
-                    finish_choice(hass, execution)
+                    if not name.startswith(("get_", "list_")):
+                        finish_choice(hass, execution)
                     return await handlers[name](call)
             except PlanAdmissionError as error:
                 raise service_error(error.detail, error.code, **error.values) from error

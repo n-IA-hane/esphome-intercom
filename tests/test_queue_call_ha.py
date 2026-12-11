@@ -404,7 +404,9 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_queue_ringall_commits_one_agent_media_and_wraps_only_after_hangup(queue_lab):
+async def test_queue_ringall_commits_one_agent_media_and_wraps_only_after_hangup(queue_lab, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
     lab = queue_lab
     lab.phones[1].auto_answer = False
     client, audio = await dial_queue(lab)
@@ -413,6 +415,8 @@ async def test_queue_ringall_commits_one_agent_media_and_wraps_only_after_hangup
     assert session.metadata["dest_endpoint_id"] == "bedroom0"
     assert not lab.manager.waiting and not lab.manager.reservations
     assert not lab.manager.wrap_until
+    assert any('Queued:' in line and '"Reception"' in line for line in caplog.messages)
+    assert not any('Outgoing:' in line for line in caplog.messages)
     assert any(request.method == "CANCEL" for request in lab.phones[1].requests)
     dialog = client.dialog
     sample_count = dialog.send_format.audio_format.nominal_frame_bytes // 2

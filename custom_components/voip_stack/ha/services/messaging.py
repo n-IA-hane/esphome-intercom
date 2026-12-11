@@ -53,7 +53,9 @@ async def async_send_message(call):
         def current():
             return (sip_registrar(hass) is registrar and sip_endpoint_manager(hass) is manager
                     and registrar.enabled and registrar.accounts.get(username) is account and account.enabled
-                    and any(item is contact for item in registrar.registered_contacts(username)))
+                    and any(item.flow_key == contact.flow_key
+                            and item.capability_generation == contact.capability_generation
+                            for item in registrar.registered_contacts(username)))
 
         return await manager.async_message(contact, body, active=current)
 
@@ -61,7 +63,7 @@ async def async_send_message(call):
         requests = [group.create_task(deliver(contact)) for contact in contacts]
     statuses = [request.result() for request in requests]
     accepted = sum(200 <= status < 300 for status in statuses)
-    call_progress(_LOGGER, 0, "SIP message -> %s | Accepted by %s of %s clients",
+    call_progress(_LOGGER, 0, "SIP message: %s | Accepted by %s of %s clients",
                   phone.name, accepted, len(statuses))
     if not accepted:
         raise ServiceValidationError("No phone accepted the message (SIP " +

@@ -56,7 +56,7 @@ def account_service_activity(call: ServiceCall) -> Iterator[None]:
     action = call.service.replace("_", " ").capitalize()
     names = ", ".join(sorted(endpoint.name for identity in accounts
         if (endpoint := runtime.endpoints.get(identity)) is not None))
-    message = format_call_message("%s -> %s | Done", names, action)
+    message = format_call_message("%s: %s | Done", action, names)
     if call_id:
         call_progress(_LOGGER, session.generation if session else 0, "%s", message)
     else:

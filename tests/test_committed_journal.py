@@ -213,12 +213,12 @@ async def test_pbx_trace_publishes_only_committed_progress_and_operations(caplog
         calls.transition(session.call_id, state="in_call")
         await session.start_termination(sessions.TerminationIntent(sessions.TerminalReason.LOCAL_HANGUP))
     assert [row[2] for row in received] == [
-        "alice -> Ringing Door",
-        "alice -> Forwarding call to IVR",
-        "alice -> Parked in slot 701",
-        "alice -> Answered by Door",
-        "alice -> Door | On hold",
-        "alice -> Door | Resumed",
+        "Ringing: alice -> Door",
+        "Forwarding: alice -> IVR",
+        "Parked: alice -> Slot 701",
+        "Answered: alice -> Door",
+        "On hold: alice -> Door",
+        "Resumed: alice -> Door",
     ]
     assert [record.getMessage() for record in caplog.records
             if record.name.endswith(".pbx_trace")] == [

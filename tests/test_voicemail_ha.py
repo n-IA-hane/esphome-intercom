@@ -1564,10 +1564,10 @@ async def test_completed_service_activity_targets_account_and_omits_pin(mailbox_
                     {"device_id": "mailbox-device", "transcription_enabled": True}, **options)
             await lab.hass.async_block_till_done()
         rows = [e for e in events if e.data.get("entity_id") == sensor.entity_id]
-        assert [e.data["message"] for e in rows] == ["Kitchen -> Set voicemail settings | Done"]
+        assert [e.data["message"] for e in rows] == ["Set voicemail settings: Kitchen | Done"]
         assert rows[0].context.id == context.id
         assert [r.getMessage() for r in caplog.records if r.name.endswith(".service_activity")] == [
-            "PBX Kitchen -> Set voicemail settings | Done"]
+            "PBX Set voicemail settings: Kitchen | Done"]
     finally:
         remove()
 
@@ -1585,7 +1585,7 @@ async def test_keypad_visibility_is_explicit_and_never_renders_saved_pin_hash(ma
         assert not await service.verify_pin("0933", "invalid-hash")
     rows = [r.getMessage() for r in caplog.records if r.name.endswith(".diagnostics.keypad")]
     digit = ' "0933"' if sensitive else ""
-    assert rows == [f"[012] Desk -> PIN entered{digit} | Rejected"]
+    assert rows == [f"[012] PIN entered: Desk{digit} | Rejected"]
 
 
 @pytest.mark.parametrize("audio_format", ["wav", "opus"])

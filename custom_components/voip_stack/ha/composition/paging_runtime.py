@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import OrderedDict
 from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from ...apps.paging import Paging, PagingReport, PagingSettings, PagingState, PagingStatus, PagingUnavailable
 from ...core.task_cleanup import async_wait_for_cleanup
+from ...core.trace import call_progress
 from ...core.task_runtime import create_deferred_task
 from ...pbx.application import ApplicationCall, ApplicationRejected
 from ...pbx.call.causes import TerminalReason
@@ -31,6 +33,8 @@ from ..media.paging_delivery import PagingDelivery
 
 if TYPE_CHECKING:
     from ...pbx.call.application import ApplicationHost
+
+_LOGGER = logging.getLogger(__name__)
 
 MAX_PAGING_JOBS = 4
 _FINISHED_JOBS = 32
@@ -123,6 +127,10 @@ class PagingJob:
         preparation = await async_prepare_application_calls(self.manager.hass)
         self.policy.call.require_current()
         self.preparation = preparation
+        mode = "Two-way" if self.delivery.two_way else "One-way"
+        names = ", ".join(phone.name for phone in self.targets.values())
+        call_progress(_LOGGER, self.session.generation, 'Paging: %s -> "%s" -> %s | %s',
+                      self.session.caller, self.display_name, names, mode)
 
     async def admit(self, identity: str) -> bool:
         account = None
@@ -190,6 +198,8 @@ class PagingRuntime:
     def finished(self, job):
         self.jobs.pop(job.identity, None)
         self.completed[job.identity] = job.report()
+        call_progress(_LOGGER, job.session.generation, 'Paging ended: "%s" | %s',
+                      job.display_name, str(job.status.state).replace("_", " ").capitalize())
         while len(self.completed) > _FINISHED_JOBS:
             self.completed.popitem(last=False)
 
