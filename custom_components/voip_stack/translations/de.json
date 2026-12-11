@@ -4502,6 +4502,24 @@
           "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
+    },
+    "send_message": {
+      "name": "SIP-Nachricht senden",
+      "description": "Text oder Transkript an ein registriertes SIP-Konto senden. Der Empfang bestätigt nicht das Lesen.",
+      "fields": {
+        "device_id": {
+          "name": "Empfänger"
+        },
+        "message": {
+          "name": "Nachricht"
+        },
+        "mailbox": {
+          "name": "Quellpostfach"
+        },
+        "message_id": {
+          "name": "Nachrichten-ID"
+        }
+      }
     }
   }
 }

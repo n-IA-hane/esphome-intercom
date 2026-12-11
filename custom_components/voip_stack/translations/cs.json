@@ -4502,6 +4502,24 @@
           "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
+    },
+    "send_message": {
+      "name": "Odeslat zprávu SIP",
+      "description": "Odešle text nebo uložený přepis na registrovaný účet SIP. Přijetí nepotvrzuje přečtení.",
+      "fields": {
+        "device_id": {
+          "name": "Příjemce"
+        },
+        "message": {
+          "name": "Zpráva"
+        },
+        "mailbox": {
+          "name": "Zdrojová schránka"
+        },
+        "message_id": {
+          "name": "ID zprávy"
+        }
+      }
     }
   }
 }

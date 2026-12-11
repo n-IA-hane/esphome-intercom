@@ -37,12 +37,12 @@ def flat_fields(fields):
 def test_all_registered_actions_keep_supported_metadata_fields():
     actions = action_metadata()
     schemas = load_service_schemas()
-    assert len(actions) == 59
+    assert len(actions) == 60 and "send_message" in actions
     assert set(schemas) <= set(actions)
     # These actions register without a service schema or through the physical
     # phone owner. Icons are optional and are not the registration contract.
     assert set(actions) - set(schemas) == {
-        "capture_sip", "clear_contacts", "export_phonebook", "get_phone_provisioning_state",
+        "capture_sip", "clear_contacts", "get_phone_provisioning_state",
         "list_accounts", "provision_phone", "push_phonebook", "refresh_phone_profiles",
         "rotate_phone_provisioning_token",
     }

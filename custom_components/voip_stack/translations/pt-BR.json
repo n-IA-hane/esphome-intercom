@@ -4502,6 +4502,24 @@
           "description": "Somente para testes manuais ou para controlar outra chamada. Deixe vazio em automações iniciadas por um gatilho VoIP nativo."
         }
       }
+    },
+    "send_message": {
+      "name": "Enviar mensagem SIP",
+      "description": "Envia texto ou transcrição para uma conta SIP registrada. O recebimento não confirma a leitura.",
+      "fields": {
+        "device_id": {
+          "name": "Destinatário"
+        },
+        "message": {
+          "name": "Mensagem"
+        },
+        "mailbox": {
+          "name": "Caixa de origem"
+        },
+        "message_id": {
+          "name": "ID da mensagem"
+        }
+      }
     }
   }
 }

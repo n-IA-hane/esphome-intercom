@@ -179,6 +179,13 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
         vol.Optional("skip_greeting", default=False): cv.boolean,
     }, extra=vol.PREVENT_EXTRA)
 
+    hass.services.async_register(DOMAIN, "send_message", handler_for("send_message"),
+        schema=vol.Schema({
+            vol.Required("device_id"): IDENTIFIER_TEXT,
+            vol.Optional("message"): vol.All(str, vol.Length(min=1, max=4096)),
+            vol.Optional("mailbox"): IDENTIFIER_TEXT,
+            vol.Optional("message_id"): IDENTIFIER_TEXT,
+        }, extra=vol.PREVENT_EXTRA), supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "set_phone_settings", handler_for("set_phone_settings"), schema=set_phone_settings_schema)
     hass.services.async_register(DOMAIN, "set_voicemail_settings", handler_for("set_voicemail_settings"), schema=voicemail_settings_schema)
     hass.services.async_register(DOMAIN, "send_to_voicemail", handler_for("send_to_voicemail"), schema=send_voicemail_schema)

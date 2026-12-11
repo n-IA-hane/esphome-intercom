@@ -273,3 +273,15 @@ def bind_forward_selection(call: ServiceCall):
     data["destination"] = selection.destination
     return ServiceCall(call.hass, call.domain, call.service, data,
                        context=call.context, return_response=call.return_response), selection
+
+
+def committed_choice(hass, record, target):
+    from ..diagnostics.keypad import visible_digits
+
+    execution = current_execution.get()
+    if (execution is None or not execution.active or execution.token.call_id != record.call_id
+            or execution.token.generation != record.generation or execution.menu_choice is None
+            or not target or execution.menu_choice.target != target):
+        return None
+    execution.menu_choice = None
+    return visible_digits(hass, execution.dtmf_result["digits"])

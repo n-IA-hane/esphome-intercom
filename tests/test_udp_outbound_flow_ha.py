@@ -213,7 +213,7 @@ async def call_from_document(lab, endpoint, document_id, context, resources, dat
         await asyncio.gather(command, return_exceptions=True)
 
 
-async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120):
+async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120, expected_contacts=1):
     phone = phone or wire.a
     uri = f"sip:127.0.0.1:{wire.listener[1]}"
     contact = f"<{contact_uri or sip.SipUri(username, *phone.address)}>"
@@ -240,7 +240,9 @@ async def register_phone(wire, *, username="outbound-phone", outbound=True, phon
     if expires == 0:
         assert not wire.registrar.registered_contacts(username)
         return None
-    binding, = wire.registrar.registered_contacts(username)
+    contacts = wire.registrar.registered_contacts(username)
+    assert len(contacts) == expected_contacts
+    binding, = (item for item in contacts if (item.source_host, item.source_port) == phone.address)
     if discover:
         async with asyncio.timeout(2):
             while binding.capabilities is None:

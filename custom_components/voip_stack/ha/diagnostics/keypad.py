@@ -39,15 +39,3 @@ def finish_choice(hass, execution):
     choice, execution.menu_choice = execution.menu_choice, None
     keypad_progress(hass, execution.token.generation, choice.party, "DTMF received",
                     execution.dtmf_result["digits"])
-
-
-def committed_choice(hass, record, target):
-    from ..automation.automation_context import current_execution
-
-    execution = current_execution.get()
-    if (execution is None or not execution.active or execution.token.call_id != record.call_id
-            or execution.token.generation != record.generation or execution.menu_choice is None
-            or not target or execution.menu_choice.target != target):
-        return None
-    execution.menu_choice = None
-    return visible_digits(hass, execution.dtmf_result["digits"])

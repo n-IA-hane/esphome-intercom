@@ -4502,6 +4502,24 @@
           "description": "Solo per prove manuali o per controllare una chiamata diversa. Lascia vuoto nelle automazioni avviate da un trigger VoIP nativo."
         }
       }
+    },
+    "send_message": {
+      "name": "Invia messaggio SIP",
+      "description": "Invia testo o una trascrizione salvata a un account SIP registrato. La consegna non conferma la lettura.",
+      "fields": {
+        "device_id": {
+          "name": "Destinatario"
+        },
+        "message": {
+          "name": "Messaggio"
+        },
+        "mailbox": {
+          "name": "Casella di origine"
+        },
+        "message_id": {
+          "name": "ID messaggio"
+        }
+      }
     }
   }
 }

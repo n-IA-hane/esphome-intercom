@@ -19,6 +19,7 @@ async def register_native_services(hass: HomeAssistant) -> None:
     from ..automation.automation_call import async_play_media, async_tts_say, async_wait_for_dtmf, async_wait_unanswered
     from ..automation.dtmf_action import async_send_dtmf
     from ..services.external_call_access import async_set_external_call_access
+    from ..services.messaging import async_send_message
     from ..services.mailbox_commands import async_set_voicemail_settings
     from .voicemail import async_send_to_voicemail
     from ..services.mailbox_commands import async_transcribe_voicemail, async_get_voicemail
@@ -38,6 +39,7 @@ async def register_native_services(hass: HomeAssistant) -> None:
             **PHONE_COMMANDS,
             **phonebook_handlers,
             "set_external_call_access": async_set_external_call_access,
+            "send_message": async_send_message,
             "set_voicemail_settings": async_set_voicemail_settings,
             "send_to_voicemail": async_send_to_voicemail,
             "transcribe_voicemail": async_transcribe_voicemail,

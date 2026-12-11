@@ -250,6 +250,7 @@ class SipEndpointManager:
         self._lifecycle_lock = asyncio.Lock()
         self._start_task: asyncio.Task[bool] | None = None
         self._stop_task: asyncio.Task[None] | None = None
+        self._messaging: set[tuple] = set()
         self._stopping = False
         self._stopped = False
         self._attached_dialog_endpoints: set[Any] = set()
@@ -581,6 +582,30 @@ class SipEndpointManager:
         """Use the listener transport, including an already registered TCP flow."""
         endpoint = self._contact_endpoint(transport)
         return await endpoint.async_options(uri, addr, timeout=timeout) if endpoint is not None else None
+
+    async def async_message(self, binding, body: bytes, *, active, timeout=5.0) -> int:
+        """Deliver one RFC 3428 request on this registered client's signaling flow."""
+        from ...core.sip import SipUri
+
+        endpoint = self._contact_endpoint(binding.transport)
+        if endpoint is None or not active():
+            return 480
+        key = binding.flow_key
+        if key in self._messaging:
+            return 491
+        self._messaging.add(key)
+        try:
+            response = await endpoint.async_contact_request("MESSAGE", binding.contact_uri,
+                (binding.source_host, binding.source_port), headers=(("Content-Type", "text/plain;charset=UTF-8"),),
+                timeout=timeout, active=active, body=body,
+                recipient_uri=str(SipUri(binding.username, self.local_ip, self.port)))
+            return response.status_code if response is not None else 408
+        except ValueError:
+            return 513
+        except (OSError, ConnectionError):
+            return 503
+        finally:
+            self._messaging.discard(key)
 
     async def async_snom_check_sync(self, uri, addr, transport, *, active, on_sent, timeout=3.0):
         """Ask one registered flow to re-read its settings, without requesting a reboot."""

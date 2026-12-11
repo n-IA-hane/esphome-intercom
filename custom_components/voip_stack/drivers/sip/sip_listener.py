@@ -627,15 +627,23 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         return await self.async_contact_request("OPTIONS", uri, addr,
             headers=(("Accept", "application/sdp"),), timeout=timeout)
 
-    async def async_contact_request(self, method, uri, addr, *, headers, timeout, active=lambda: True, on_sent=None):
+    async def async_contact_request(self, method, uri, addr, *, headers, timeout, active=lambda: True,
+                                    on_sent=None, body=b"", recipient_uri=""):
         """Run an out-of-dialog request on a specific contact's existing flow."""
         ids = sip.SipDialogIds(call_id=sip.make_call_id(method.lower()), local_tag=sip.make_tag(),
             remote_tag="", cseq=1, branch=sip.make_branch())
         local_uri = str(sip.SipUri("voip-stack", self.local_ip, self.local_sip_port))
-        request_headers = sip.dialog_headers(request_uri=uri, local_uri=local_uri, remote_uri=uri,
+        request_headers = sip.dialog_headers(request_uri=uri, local_uri=local_uri, remote_uri=recipient_uri or uri,
             dialog=ids, method=method, contact_uri=local_uri, transport=self.signaling_transport)
+        if method == "MESSAGE":
+            # RFC 3428 sections 4 and 8. This request never creates a dialog.
+            request_headers = [(key, value) for key, value in request_headers
+                               if key.lower() not in {"contact", "allow", "supported"}]
         request_headers.extend(headers)
-        return await self._run_client_transaction(raw=sip.build_request(method, uri, request_headers),
+        raw = sip.build_request(method, uri, request_headers, body)
+        if method == "MESSAGE" and len(raw) > (1300 if self.signaling_transport == "UDP" else sip.MAX_SIP_MESSAGE_BYTES):
+            raise ValueError("SIP message is too large for the selected transport")
+        return await self._run_client_transaction(raw=raw,
             addr=addr, ids=ids, method=method, transport=self.signaling_transport,
             timeout=timeout, creating_dialog=True, response_addr=addr, active=active, on_sent=on_sent)
 

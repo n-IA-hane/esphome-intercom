@@ -4502,6 +4502,24 @@
           "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
         }
       }
+    },
+    "send_message": {
+      "name": "Envoyer un message SIP",
+      "description": "Envoyer un texte ou une transcription à un compte SIP enregistré. La réception ne confirme pas la lecture.",
+      "fields": {
+        "device_id": {
+          "name": "Destinataire"
+        },
+        "message": {
+          "name": "Message"
+        },
+        "mailbox": {
+          "name": "Boîte source"
+        },
+        "message_id": {
+          "name": "ID du message"
+        }
+      }
     }
   }
 }

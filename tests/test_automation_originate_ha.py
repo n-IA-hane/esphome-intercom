@@ -364,7 +364,9 @@ async def lab(hass, monkeypatch, socket_enabled):
     from custom_components.voip_stack.ha.services.pickup import async_pickup_call
     from custom_components.voip_stack.ha.services.phone_state import async_get_phone_state
     from custom_components.voip_stack.ha.services.external_call_access import async_set_external_call_access
+    from custom_components.voip_stack.ha.services.messaging import async_send_message
     await services.async_register_services(hass, {
+        "send_message": async_send_message,
         "call": voip_stack._handle_sip_call_target_service,
         "answer": voip_stack._handle_sip_answer_service,
         "decline": voip_stack._handle_sip_decline_service,

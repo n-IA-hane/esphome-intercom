@@ -1983,6 +1983,36 @@ set_voicemail_settings:
       selector:
         text:
           type: password
+send_message:
+  name: Send SIP message
+  description: Send text or a saved transcript to the registered SIP clients of one account. Acceptance does not confirm reading.
+  fields:
+    device_id:
+      name: Recipient
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    message:
+      name: Message
+      description: Leave empty when sending a saved transcript.
+      selector:
+        text:
+          multiline: true
+    mailbox:
+      name: Source mailbox
+      description: Select with a message ID to send its saved transcription.
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    message_id:
+      name: Message ID
+      selector:
+        text: {}
 get_voicemail:
   name: Get voicemail message
   description: Return the existing message file and HA media-source ID. Uses the message from a Voicemail received
