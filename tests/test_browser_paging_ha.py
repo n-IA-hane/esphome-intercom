@@ -394,35 +394,70 @@ async def test_paging_uses_existing_websocket_claim_and_rejects_other_media_clie
     application = await _answer(lab, phone, session)
     browser = Browser()
     owner = MediaWebSocketOwner(websocket=browser, user_id="fixture", client_id="browser-client-identity")
-    worker = None
-    try:
+
+    allow_release = asyncio.Event()
+
+    async def reject_other_client():
+        key = f"{phone.endpoint_id}|{session.call_id}|{owner.client_id}"
+        assert lab.runtime.media.owners_for("audio")[key] is owner
+        other = MediaWebSocketOwner(websocket=Browser(), user_id="fixture", client_id="another-browser-client")
+        with pytest.raises(WebSocketOwnerBusyError):
+            await async_claim_call_media_owner(lab.runtime.media, lab.calls, session.call_id,
+                phone.endpoint_id, other, channel="audio", timeout=1)
+        assert not owner.handoff_requested.is_set() and not owner.released.is_set()
+
+    async def serve_document():
+        # The HTTP request owns this context until its audio worker returns.
+        # The task requesting hangup must be free to wait for that release.
         async with async_media_websocket_session(lab.runtime.media, lab.calls, session.call_id, phone.endpoint_id,
             owner, channel="audio", timeout=1, shutdown_event=lab.runtime.media.shutdown,
             publish_state=lambda: None):
-            key = f"{phone.endpoint_id}|{session.call_id}|browser-client-identity"
-            assert lab.runtime.media.owners_for("audio")[key] is owner
-            other = MediaWebSocketOwner(websocket=Browser(), user_id="fixture", client_id="another-browser-client")
-            with pytest.raises(WebSocketOwnerBusyError):
-                await async_claim_call_media_owner(lab.runtime.media, lab.calls, session.call_id,
-                    phone.endpoint_id, other, channel="audio", timeout=1)
+            await reject_other_client()
+            media_session = audio_ws_view._active_softphone_media_session(
+                lab.hass, phone.endpoint_id, document_id=owner.client_id, call_id=session.call_id)
             application.playback.attach(browser)
-            media_session = audio_ws_view._active_softphone_media_session(lab.hass, phone.endpoint_id, document_id="browser-client-identity")
-            worker = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, media_session,
-                endpoint_id=phone.endpoint_id, playback=application.playback, handoff_requested=owner.handoff_requested))
-            browser.ready()
-            await task
-            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
-            await asyncio.wait_for(worker, 2)
+            try:
+                await audio_ws_view._run_audio_session(lab.hass, browser, media_session,
+                    endpoint_id=phone.endpoint_id, playback=application.playback,
+                    handoff_requested=owner.handoff_requested, document_owner=owner)
+            finally:
+                application.playback.detach(browser)
+            # Delay only the request's exit so we can observe the real barrier.
+            await allow_release.wait()
+
+    hangup = None
+    worker = asyncio.create_task(serve_document())
+    try:
+        browser.ready()
+        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(application.answer_task, 2)
+        await reject_other_client()
+
+        hangup = asyncio.create_task(lab.calls.terminate_call_wait(session.call_id,
+            intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup")))
+        await asyncio.wait_for(owner.handoff_requested.wait(), 2)
+        assert not hangup.done() and not owner.released.is_set()
+        allow_release.set()
+        await asyncio.wait_for(hangup, 2)
+        assert owner.released.is_set()
+        await asyncio.wait_for(worker, 2)
         assert not lab.runtime.media.owners_for("audio")
-        assert not lab.runtime.media.identity_locks
-        assert owner.released.is_set() and not lab.calls.sessions
+        assert not lab.runtime.media.identity_locks and not lab.calls.sessions
+        termination = await session.terminate(session.termination_intent)
+        assert not termination.errors, (termination.errors, session.task_failures)
+        assert not session.task_failures
+        resource = f"paging_output:{application.output.participant.leg_id}:{session.call_id}"
+        assert termination.closed_resources.count(resource) == 1
+        assert not session.cleanup_tasks and application.media.closed.is_set() and browser.closed
     finally:
+        allow_release.set()
+        if hangup is not None:
+            await asyncio.gather(hangup, return_exceptions=True)
         if session.live:
             await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         task.cancel()
-        if worker is not None:
-            worker.cancel()
-        await asyncio.gather(task, *([worker] if worker is not None else []), return_exceptions=True)
+        worker.cancel()
+        await asyncio.gather(task, worker, application.answer_task, return_exceptions=True)
 
 
 async def test_failed_browser_contract_send_immediately_closes_pending_media(browser_lab):

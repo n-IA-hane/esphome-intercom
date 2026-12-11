@@ -244,6 +244,8 @@ async def test_partial_account_admission_releases_locally_prepared_attempts(acco
 
 
 async def test_shared_browser_close_reports_an_unconfirmed_media_lease(account_lab, monkeypatch):
+    """A deliberately unresponsive request must leave one supervised teardown failure."""
+    from custom_components.voip_stack.pbx.call.task_results import CallTaskScope
     from custom_components.voip_stack.drivers.ws import browser_playback
     from custom_components.voip_stack.ha.web.websocket_owner import (
         MediaWebSocketOwner, async_claim_call_media_owner, async_release_media_owner,
@@ -266,6 +268,10 @@ async def test_shared_browser_close_reports_an_unconfirmed_media_lease(account_l
         with pytest.raises(ConnectionError, match="did not release"):
             await asyncio.wait_for(handle.output.close("test_output_close"), .5)
         assert owner.handoff_requested.is_set() and not owner.released.is_set()
+        failure, = session.task_failures
+        assert failure.scope is CallTaskScope.TEARDOWN
+        assert failure.task_name == f"paging-output-retire:{handle.output.participant.leg_id}"
+        assert failure.exception_type == "ConnectionError" and "did not release" in failure.detail
         assert session.live and session.control.application is application
         assert handle.media.closed.is_set() and handle.output.retired
         assert not application.outputs
