@@ -1140,7 +1140,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
-            "two_way": "Pour un appel en direct, chaque destinataire doit décrocher. Seul l’appelant entend les réponses. Les annonces enregistrées ou de synthèse vocale restent à sens unique.",
+            "two_way": "Pour un appel en direct, chaque destinataire doit décrocher. Seul l'appelant entend les réponses. Les annonces enregistrées ou de synthèse vocale restent à sens unique.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
           }
@@ -3769,7 +3769,7 @@
       "description": "Return the current central JSON phonebook privately to the administrator.",
       "fields": {
         "include_contacts": {
-          "name": "Inclure les carnets d’adresses",
+          "name": "Inclure les carnets d'adresses",
           "description": "Inclure les contacts du panneau et les contacts synchronisés, même privés."
         }
       }
@@ -4020,7 +4020,7 @@
     },
     "list_accounts": {
       "name": "List SIP Endpoint Accounts",
-      "description": "Afficher les comptes SIP locaux, les autorisations d’appel externe et les exceptions sans les mots de passe. Réservé aux administrateurs."
+      "description": "Afficher les comptes SIP locaux, les autorisations d'appel externe et les exceptions sans les mots de passe. Réservé aux administrateurs."
     },
     "capture_sip": {
       "name": "Capture SIP signaling",
@@ -4198,7 +4198,7 @@
           "description": "Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access."
         },
         "audio_format": {
-          "name": "Format d’enregistrement",
+          "name": "Format d'enregistrement",
           "description": "Choisissez WAV (par défaut) ou Ogg Opus compressé pour les nouveaux messages."
         },
         "transcription_enabled": {

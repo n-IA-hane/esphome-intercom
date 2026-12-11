@@ -617,9 +617,9 @@ async def test_readable_media_preserves_identity_pcm_and_transcript(archive, mod
     assert any(decoded)
     if audio_format == "wav":
         assert decoded == pcm
-    await archive.store_transcription(identity, "stable-id", {"status": "complete", "text": "Dov’è il pacco?"})
+    await archive.store_transcription(identity, "stable-id", {"status": "complete", "text": "Dov'è il pacco?"})
     text = path.parent / "txt" / (path.stem + ".txt")
-    assert text.read_text() == "Dov’è il pacco?"
+    assert text.read_text() == "Dov'è il pacco?"
     assert archive._used == module._audio_bytes(archive.root)
     await archive.load()
     assert archive.message(identity, "stable-id")["transcription"]["status"] == "complete"

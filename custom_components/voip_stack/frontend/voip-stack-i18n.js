@@ -1465,7 +1465,7 @@ const IT = {
   "Add SIP device contact": "Aggiungi contatto dispositivo SIP",
   "All sources": "Tutte le origini",
   "Manual": "Manuale",
-  "Integration contacts": "Contatti dell’integrazione",
+  "Integration contacts": "Contatti dell'integrazione",
   "SIP device": "Dispositivo SIP",
   "No contacts": "Nessun contatto",
   "{shown} of {total} contacts": "{shown} di {total} contatti",

@@ -1122,7 +1122,7 @@ that a speaker played audio or that somebody answered.
 Create an **Automation contact** named `Visitor greeting`. Use a spare
 extension for a test and route the door station to that contact when the
 recorded response is wanted. Upload a short recording under **Media > My
-media**, for example “Please leave your parcel by the door.”
+media**, for example "Please leave your parcel by the door."
 
 Copy [the visitor response](../examples/doorbell-visitor-response.yaml)
 into a new automation. In **Play audio to the caller**, choose your recording
