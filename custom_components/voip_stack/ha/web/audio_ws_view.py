@@ -464,7 +464,7 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
 
 async def _run_application_audio_session(hass, ws, session, *, endpoint_id, playback,
                                           handoff_requested=None):
-    """Deliver call-owned paging PCM, with no browser capture or RTP loopback."""
+    """Route admitted browser replies only to their call-owned paging mixer."""
     from ...drivers.ws.paging import BROWSER_PAGING_PCM
     media = session.application_playback
     registry = require_runtime_data(hass).sip
@@ -495,8 +495,18 @@ async def _run_application_audio_session(hass, ws, session, *, endpoint_id, play
                 if isinstance(payload, dict) and payload.get("type") == "audio_ready":
                     playback.ready(ws)
             elif msg.type == WSMsgType.BINARY:
-                # A recipient cannot inject microphone PCM into the announcement.
-                media.counters["drop_direction"] += 1
+                if (not media.can_receive or owner_session is None or not owner_session.live
+                        or not owner_session.owns(owner_token)
+                        or (handoff_requested is not None and handoff_requested.is_set())):
+                    media.counters["drop_direction"] += 1
+                    continue
+                try:
+                    pcm = decode_audio_frame(bytes(msg.data))
+                except (TypeError, ValueError):
+                    media.counters["drop_direction"] += 1
+                    continue
+                if not media.receive(ws, pcm):
+                    media.counters["drop_direction"] += 1
             elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
                 return
 
@@ -510,7 +520,7 @@ async def _run_application_audio_session(hass, ws, session, *, endpoint_id, play
             "rx_format": BROWSER_PAGING_PCM.wire_token(),
             "selected_tx_format": BROWSER_PAGING_PCM.wire_token(),
             "selected_rx_format": BROWSER_PAGING_PCM.wire_token(),
-            "audio_direction": "recvonly", "video_active": False})
+            "audio_direction": media.direction, "video_active": False})
         workers.start(output(), name="voip-paging-document-output")
         workers.start(controls(), name="voip-paging-document-control")
         workers.start(call_ended.wait(), name="voip-paging-call-end")

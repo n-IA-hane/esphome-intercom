@@ -1,4 +1,4 @@
-"""Bounded receive-only PCM transport for a paging document."""
+"""Bounded PCM transport for a paging document."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import asyncio
 
 from ...core.audio_format import LOCAL_PCM_FORMAT
 from ...core.audio_pcm import PcmFrameConverter
+from ...core.media.pcm_input import PcmInput
+from ...core.utilities.queue_utils import put_drop_oldest
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.task_runtime import create_deferred_task
 
@@ -18,13 +20,37 @@ _PLAYOUT_TAIL = 0.2
 class BrowserPagingMedia:
     """Bounded PCM output consumed by the existing authenticated media socket."""
 
-    def __init__(self, playback):
+    def __init__(self, playback, *, two_way=False):
         self.playback = playback
+        self.can_receive = two_way
+        self._reply_queue: asyncio.Queue[bytes] | None = None
         self.tx_queue = asyncio.Queue(maxsize=_OUTPUT_FRAMES)
         self.closed = asyncio.Event()
         self.can_send = True
         self.counters = {"tx_error": 0, "tx_suppressed": 0, "ws_tx": 0, "drop_direction": 0}
         self.last_output_deadline = 0.0
+
+    @property
+    def direction(self) -> str:
+        return "sendrecv" if self.can_receive else "recvonly"
+
+    def acquire_input(self) -> PcmInput:
+        """Only the committed page mixer can consume this document's replies."""
+        if not self.can_receive or self.closed.is_set() or self._reply_queue is not None:
+            raise RuntimeError("The paging document has no available input")
+        queue = self._reply_queue = asyncio.Queue(maxsize=_OUTPUT_FRAMES)
+
+        def release() -> None:
+            self._reply_queue = None
+
+        return PcmInput(queue, release)
+
+    def receive(self, connection: object, pcm: bytes) -> bool:
+        if (self._reply_queue is None or self.closed.is_set() or not self.playback.ready_for(connection)
+                or len(pcm) != BROWSER_PAGING_PCM.nominal_frame_bytes):
+            return False
+        put_drop_oldest(self._reply_queue, pcm)
+        return True
 
     async def while_open(self, operation):
         if self.closed.is_set():

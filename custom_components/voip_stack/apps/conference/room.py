@@ -13,6 +13,7 @@ from typing import Protocol, TYPE_CHECKING, runtime_checkable
 import numpy as np
 
 from ...core.audio_format import AudioFormat, LOCAL_PCM_FORMAT
+from ...core.audio_pcm import limit_pcm_sum
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.task_runtime import create_deferred_task
 from ...core.transactions import on_rollback, preserve
@@ -46,13 +47,7 @@ def mix_frames(frames: list[bytes]) -> list[bytes]:
     normalized = [frame if len(frame) == CONFERENCE_FRAME_BYTES else _silence() for frame in frames]
     decoded = np.stack([np.frombuffer(frame, dtype="<i2") for frame in normalized]).astype(np.int32)
     mixed = decoded.sum(axis=0, dtype=np.int32)[None, :] - decoded
-    peaks = np.maximum(mixed.max(axis=1), -mixed.min(axis=1) - 1)
-    outputs: list[bytes] = []
-    for row, peak in zip(mixed, peaks, strict=True):
-        if peak > 32767:
-            row = (row.astype(np.int64) * 32767) // int(peak)
-        outputs.append(np.clip(row, -32768, 32767).astype("<i2").tobytes())
-    return outputs
+    return [limit_pcm_sum(row) for row in mixed]
 
 
 @runtime_checkable

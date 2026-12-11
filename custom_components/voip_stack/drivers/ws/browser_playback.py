@@ -30,6 +30,10 @@ class BrowserPlayback:
             self._ready = True
             self._changed.set()
 
+    def ready_for(self, connection: object) -> bool:
+        """Only a live, admitted socket may supply audio to its own call."""
+        return self._ready and self._connection is connection
+
     def detach(self, connection: object) -> None:
         if self._connection is connection:
             self._connection = None

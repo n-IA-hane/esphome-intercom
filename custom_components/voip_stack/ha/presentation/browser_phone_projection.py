@@ -538,9 +538,9 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         "selected_tx_rtp_format": store.get("selected_tx_rtp_format", ""),
         "selected_rx_rtp_format": store.get("selected_rx_rtp_format", ""),
         "audio_mode": store.get("audio_mode", ""),
-        "audio_direction": "recvonly" if paging else store.get("audio_direction", "sendrecv"),
+        "audio_direction": session.metadata.get("audio_direction", "recvonly") if paging else store.get("audio_direction", "sendrecv"),
         "announcement_id": str(session.metadata.get("announcement_id") or "") if paging else "",
-        "answer_mode": "auto" if paging or source_callback else "",
+        "answer_mode": session.metadata.get("answer_mode", "auto") if paging else "auto" if source_callback else "",
         # The live Call leaves the registry before its terminal projection.
         # Its committed or bounded retired occurrence still owns the identity.
         "generation": occurrence["generation"],

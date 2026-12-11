@@ -14,6 +14,8 @@ from homeassistant.core import HomeAssistant
 from ...apps.paging import PagingState, PagingStatus
 from ...core.transactions import after_commit, on_rollback, preserve
 from ...core.audio_format import LOCAL_PCM_FORMAT
+from ...core.audio_pcm import mix_pcm_frames
+from ...core.media.pcm_input import PcmInput
 from ...pbx.application import ApplicationCall
 from ...pbx.call.application import AudioStream
 from . import announcement_media
@@ -34,12 +36,15 @@ class PagingSourceData(TypedDict, total=False):
 
 
 class PagingSink(Protocol):
-    """A prepared receive-only output that owns its PCM encoder and pacing."""
+    """A prepared paging output that owns its PCM encoder and pacing."""
 
     @property
     def closed(self) -> asyncio.Event: ...
     @property
     def counters(self) -> Mapping[str, int]: ...
+    @property
+    def can_receive(self) -> bool: ...
+    def acquire_input(self) -> PcmInput: ...
     async def play_pcm_stream(self, chunks: AudioStream) -> None: ...
     async def drain_output(self) -> None: ...
 
@@ -50,6 +55,7 @@ class _Output:
     close: Callable[[], Awaitable[None]]
     queue: asyncio.Queue[bytes | None] | None
     task: asyncio.Task[None] | None = None
+    reply: PcmInput | None = None
 
 
 class PagingDelivery:
@@ -63,12 +69,16 @@ class PagingDelivery:
         data: PagingSourceData,
         *,
         live_input: Callable[[], AudioStream] | None = None,
+        live_output: Callable[[AudioStream], Awaitable[None]] | None = None,
     ) -> None:
         self._hass = hass
         self._call = call
         self._status = status
         self._data = data
         self._live_input = live_input
+        self._live_output = live_output
+        self._source_ready = asyncio.Event()
+        self._reply_task: asyncio.Task[None] | None = None
         self._outputs: dict[OutputKey, _Output] = {}
         self._live_task: asyncio.Task[None] | None = None
         self._live_ended = False
@@ -81,6 +91,10 @@ class PagingDelivery:
         self._input_closed = asyncio.Event()
         self.deadline = 0.0
         self.source_error = ""
+
+    @property
+    def two_way(self) -> bool:
+        return self._live_output is not None
 
     @property
     def accepting(self) -> bool:
@@ -105,10 +119,25 @@ class PagingDelivery:
     def workers(self) -> tuple[asyncio.Task[None], ...]:
         """Capture the workers joined by the page's cancellation barrier."""
         tasks = tuple(self.output_tasks.values())
-        return tasks if self._live_task is None else (*tasks, self._live_task)
+        return tasks + tuple(task for task in (self._live_task, self._reply_task) if task is not None)
 
     async def drain(self) -> None:
         """Wait for the live caller to finish, then for every committed output."""
+        if self._reply_task is not None and self._live_task is not None:
+            # Admission is complete. A departing room must not end any other room.
+            listeners = set(self.output_tasks.values())
+            while listeners:
+                done, _ = await asyncio.wait(
+                    (self._live_task, self._reply_task, *listeners), return_when=asyncio.FIRST_COMPLETED
+                )
+                if self._reply_task in done:
+                    await self._reply_task
+                    return
+                if self._live_task in done:
+                    await self._live_task
+                    return
+                listeners.difference_update(done)
+            return
         if self._live_task is not None:
             await self._live_task
         await asyncio.gather(*self.output_tasks.values())
@@ -168,6 +197,8 @@ class PagingDelivery:
             )
             if self._live_input is not None and self._live_task is None:
                 self._live_task = self._call.spawn(self._broadcast_live(self._live_input), name="paging-live-source")
+                if self._live_output is not None:
+                    self._reply_task = self._call.spawn(self._return_audio(self._live_output), name="paging-return")
 
         on_rollback(withdraw)
         client["status"] = "playing"
@@ -267,6 +298,8 @@ class PagingDelivery:
         playback = self._call.spawn(play(), name=f"paging-output-playback:{task_key}")
         closed = self._call.spawn(media.closed.wait(), name=f"paging-output-closed:{task_key}")
         try:
+            if self.two_way and media.can_receive:
+                output.reply = media.acquire_input()
             done, _ = await asyncio.wait((playback, closed), return_when=asyncio.FIRST_COMPLETED)
             if closed in done:
                 raise ConnectionError("The paging output ended")
@@ -282,6 +315,9 @@ class PagingDelivery:
         except Exception as error:
             client.update(status="failed", reason=str(error))
         finally:
+            if output.reply is not None:
+                output.reply.close()
+                output.reply = None
             playback.cancel()
             closed.cancel()
             await asyncio.gather(playback, closed, return_exceptions=True)
@@ -289,6 +325,34 @@ class PagingDelivery:
                 await output.close()
             except Exception as error:
                 client.update(status="failed", reason=str(error))
+
+    async def _return_audio(self, send: Callable[[AudioStream], Awaitable[None]]) -> None:
+        """Only the live caller owns the return stream. Never feed replies into fanout."""
+        await self._source_ready.wait()
+        async with aclosing(self._mixed_replies()) as frames:
+            await send(frames)
+
+    async def _mixed_replies(self) -> AsyncGenerator[bytes, None]:
+        # Each attachment has already decoded and reframed to the same PCM clock.
+        period = LOCAL_PCM_FORMAT.frame_ms / 1000
+        deadline = self._call.time()
+        while self.accepting:
+            frames = []
+            for output in self._outputs.values():
+                if output.reply is None or output.media.closed.is_set() or not output.media.can_receive:
+                    continue
+                frame = output.reply.read_live_frame(max_backlog=_FANOUT_CHUNKS)
+                if frame is not None and len(frame) == LOCAL_PCM_FORMAT.nominal_frame_bytes:
+                    frames.append(frame)
+            if frames:
+                yield mix_pcm_frames(frames)
+            # The caller's media port sends silence on empty ticks. Skip late ticks
+            # instead of replaying a burst or holding up a different room.
+            now = self._call.time()
+            deadline += period
+            if deadline <= now:
+                deadline = now + period
+            await self._call.delay(deadline - now)
 
     async def _broadcast_chunk(self, chunk: bytes | None) -> None:
         for (endpoint_id, candidate_id), output in tuple(self._outputs.items()):
@@ -309,6 +373,7 @@ class PagingDelivery:
         try:
             await self._call.answer()
             self._call.require_current()
+            self._source_ready.set()
             async with aclosing(source()) as chunks:
                 async for chunk in chunks:
                     view = memoryview(chunk)

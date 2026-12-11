@@ -49,6 +49,7 @@ class BrowserPagingApplication(LocalCallApplication):
 
     owner: ClassVar[str] = "paging"
     endpoint_id: str = ""
+    two_way: bool = False
     outputs: dict[str, PreparedPagingOutput] = field(default_factory=dict)
     dial_attempt: DialAttempt | None = None
 
@@ -119,14 +120,17 @@ class PagingAccountDial:
             state="ringing", owner="paging", caller=self.display_name, callee=self.endpoint.name,
             route_kind="paging", endpoint_id=self.endpoint.endpoint_id, dest_endpoint_id=self.endpoint.endpoint_id,
             session_device_id=self.endpoint.device_id, application_ringing_owned=True,
-            announcement_id=self.announcement_id, answer_mode="auto", audio_direction="recvonly", application="paging")
+            announcement_id=self.announcement_id, application="paging",
+            answer_mode="manual" if self.delivery.two_way else "auto",
+            audio_direction="sendrecv" if self.delivery.two_way else "recvonly")
         self.initial_control = self.session.control
 
     def attach_application(self) -> BrowserPagingApplication:
         session = self.session
         application = BrowserPagingApplication(self.hass, session, None,
             RosterEntry(f"paging:{self.announcement_id}", name=self.display_name), self.preparation.local_ip,
-            endpoint_id=self.endpoint.endpoint_id, outgoing=True, resource_key=f"automation:{session.call_id}")
+            endpoint_id=self.endpoint.endpoint_id, outgoing=True, two_way=self.delivery.two_way,
+            resource_key=f"automation:{session.call_id}")
         session.add_resource(application.resource_key, application, application.close, stage=CleanupStage.MEDIA)
         session.control.bind_application(application)
         self.receipt = ApplicationCommitReceipt.capture(session, application)
@@ -224,7 +228,8 @@ class PagingAccountDial:
                 stage_browser_paging(application)
             offers, payloads = build_offer_candidates(attempts=self.candidates.attempts,
                 browser_legs=self.candidates.browser_legs, preflight_failures=self.candidates.preflight_failures,
-                dial_sip=lambda attempt: self.contacts[attempt.candidate_id].dial(self.endpoint.name, timeout),
+                dial_sip=lambda attempt: self.contacts[attempt.candidate_id].dial(
+                    self.endpoint.name, timeout, two_way=self.delivery.two_way),
                 close_sip=lambda attempt, _mode: self.contacts[attempt.candidate_id].close(),
                 adopt_sip=lambda attempt: self.commit_output(dial, attempt,
                     partial(self.contacts.__getitem__, attempt.candidate_id)),

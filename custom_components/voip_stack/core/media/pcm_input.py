@@ -20,6 +20,15 @@ class PcmInput:
         except asyncio.QueueShutDown:
             raise StopAsyncIteration from None
 
+    def read_live_frame(self, *, max_backlog: int) -> bytes | None:
+        """Take one frame on a mixer's clock without waiting for a silent peer."""
+        try:
+            while self._queue.qsize() > max_backlog:
+                self._queue.get_nowait()
+            return self._queue.get_nowait()
+        except (asyncio.QueueEmpty, asyncio.QueueShutDown):
+            return None
+
     def close(self) -> None:
         """Wake this reader without consuming frames queued for a successor."""
         release, self._release = self._release, None

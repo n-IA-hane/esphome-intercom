@@ -399,7 +399,8 @@ def projection_details(runtime, session, endpoint_id=""):
         details.update(scope="conference", room=metadata["conference_room"],
                        peer_name=metadata["conference_room"], target=session.callee)
     if metadata.get("announcement_id"):
-        details.update(answer_mode="auto", audio_direction="recvonly")
+        details.update(answer_mode=metadata.get("answer_mode", "auto"),
+                       audio_direction=metadata.get("audio_direction", "recvonly"))
     return details
 
 

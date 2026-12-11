@@ -18,6 +18,11 @@ const ACTIVE_PHONE_STATES = new Set([
   "calling", "remote_ringing", "ringing", "connecting", "in_call", "held", "terminating",
 ]);
 
+// Manual paging requires an explicit answer even on an auto-answer account.
+function automaticAnswerAllowed(state) {
+  return state.answer_mode !== "manual" && (state.auto_answer || state.answer_mode === "auto");
+}
+
 export class PhoneCommands {
   #operations = new Map();
   #answers = new Map();
@@ -148,7 +153,7 @@ export class PhoneCommands {
         (!Number.isSafeInteger(expected?.generation) || state.generation === expected.generation) &&
         (!Number.isSafeInteger(expected?.dial_id) || state.dial_id === expected.dial_id) &&
         state.can_control !== false && phoneCallPresentation(state).incoming &&
-        (!options.automatic || state.auto_answer || state.answer_mode === "auto");
+        (!options.automatic || automaticAnswerAllowed(state));
       if (!callId || !ringing(current)) throw new Error("This incoming call is no longer ringing.");
       const generation = current.generation;
       const dialId = current.dial_id;
@@ -171,7 +176,7 @@ export class PhoneCommands {
         }
         current = await this.accounts.read(owner);
         if (!sameOffer(current)) throw new AudioSetupSupersededError();
-        const wantsVideo = current.video_camera_send_enabled &&
+        const wantsVideo = !current.announcement_id && current.video_camera_send_enabled &&
           (typeof options.sendVideo === "boolean" ? options.sendVideo : this.media.cameraPreference?.() === true);
         sendVideo = Boolean(wantsVideo && options.videoPermission !== false);
         this.media.claim(callId, owner.endpoint_id);
@@ -208,7 +213,7 @@ export class PhoneCommands {
     const callId = String(snapshot?.call_id || "");
     const associated = this.document.associated(snapshot);
     if (!associated || !endpointId || !callId || snapshot.can_control === false || !phoneCallPresentation(snapshot).incoming ||
-        (!snapshot.auto_answer && snapshot.answer_mode !== "auto") || this.document.suspended() ||
+        !automaticAnswerAllowed(snapshot) || this.document.suspended() ||
         this.media.otherAccount(endpointId) || this.busy(endpointId)) return;
     const key = JSON.stringify([endpointId, callId, snapshot.generation, snapshot.dial_id]);
     if (this.#automatic.has(key)) return;

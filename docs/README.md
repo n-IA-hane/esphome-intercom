@@ -84,7 +84,7 @@ the supported functions.
 | Contextual routing recipes | [Automation cookbook](AUTOMATION_DIALPLAN.md) |
 | Ring and conference groups | [Groups](GROUPS.md) |
 | Native group devices, queues, operator state and metrics | [Groups and queues](GROUPS_AND_QUEUES.md) |
-| Finite messages and live one-way calls | [Paging](PAGING.md) |
+| Announcements and live one-way or two-way paging | [Paging](PAGING.md) |
 | Called-number extraction and routing | [Incoming numbers](INBOUND_NUMBERS.md) |
 | Desk-phone directory setup and TLS | [LDAP phones](LDAP_PHONES.md) |
 | Managed handsets, lines, keys and delivery | [Phone provisioning](PHONE_PROVISIONING.md) |

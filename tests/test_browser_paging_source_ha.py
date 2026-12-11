@@ -40,7 +40,8 @@ from tests.test_browser_paging_ha import Browser, _answer, _ringing, browser_lab
 pytestmark = pytest.mark.ha
 
 
-async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_caller(lab, monkeypatch):
+@pytest.mark.parametrize("two_way", [False, True])
+async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_caller(lab, monkeypatch, two_way):
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     accounts = []
     user = await lab.hass.auth.async_create_user("Paging document", group_ids=[GROUP_ID_ADMIN])
@@ -60,7 +61,7 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             metadata={"endpoint_id": endpoint.endpoint_id, "endpoint_kind": endpoint.kind.value, "local_ha": True}))
     bindings = lab.runtime.ha_bindings = HaCardBindings(lab.hass, entry, lab.runtime, lambda _changed: None)
     await bindings.async_start()
-    group = normalize_paging_group({"name": "Local paging", "extension": "402",
+    group = normalize_paging_group({"name": "Local paging", "extension": "402", "two_way": two_way,
         "members": [endpoint.endpoint_id for endpoint in accounts], "answer_timeout": 2, "timeout": 5}, identity="local-paging")
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="paging", title=group["name"],
         unique_id="paging:local-paging", data=group))
@@ -143,7 +144,8 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             seen_ids.update((state["call_id"], offered["call_id"]))
             assert state["direction"] == "outgoing" and not state["can_answer"]
             assert offered["direction"] == "incoming" and offered["can_answer"]
-            assert offered["audio_direction"] == "recvonly" and offered["answer_mode"] == "auto"
+            assert offered["audio_direction"] == ("sendrecv" if two_way else "recvonly")
+            assert offered["answer_mode"] == ("manual" if two_way else "auto")
             receiver_session = lab.calls.get_session(offered["call_id"])
             assert caller_session.participants.source_endpoint_id == accounts[0].endpoint_id
             application = await _answer(lab, accounts[1], receiver_session,
@@ -166,8 +168,11 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             count = fmt.nominal_frame_samples * fmt.channels
             sample = 6000 + cycle * 1000
             # Actual browser PCM traverses its permanent frame port, the
-            # application input and the recipient's receive-only WebSocket.
+            # application input and the recipient's exact WebSocket.
+            assert browser.contracts[0]["audio_direction"] == offered["audio_direction"]
+            reply = struct.pack("<h", -2500) * 320
             for _index in range(12):
+                browser.incoming.put_nowait(WSMessage(WSMsgType.BINARY, encode_audio_frame(reply), ""))
                 microphone.incoming.put_nowait(WSMessage(WSMsgType.BINARY,
                     encode_audio_frame(struct.pack(f"<{count}h", *([sample] * count))), ""))
                 await asyncio.sleep(fmt.frame_ms / 1000)
@@ -187,6 +192,12 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             # and quantizes this constant signal by one signed16bit unit.
             stable = [values for values in levels if all(abs(value - sample) <= 2 for value in values)]
             assert len(stable) >= 2, (sample, [(min(v), max(v)) for v in levels])
+            if two_way:
+                assert any(all(abs(value + 2500) <= 2 for value, in struct.iter_unpack("<h", frame))
+                           for frame in microphone.frames)
+            else:
+                assert not any(any(frame) for frame in microphone.frames)
+                assert application.media.counters["drop_direction"] == 12
             assert not any(event.get("endpoint_id") == accounts[0].endpoint_id
                 and event.get("direction") == "incoming" and event.get("state") == "ringing" for event in events)
             job = caller_session and next(iter(manager.jobs.values()))

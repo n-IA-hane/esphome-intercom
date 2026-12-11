@@ -961,8 +961,10 @@ answering client.
 A physical phone must permit trusted intercom or paging auto-answer from its
 PBX, or be answered within the applicable window. A phone that only rings has
 not played the announcement. A receiving HA card needs an active client able
-to play audio, but its ordinary **Auto Answer** setting can remain off. Paging
-does not open its microphone. A closed browser has no speaker for an
+to play audio, but its ordinary **Auto Answer** setting can remain off.
+Announcements never open its microphone. For a live intercom call where only
+the caller hears replies, enable [two-way audio](PAGING.md#two-way-audio-for-live-calls)
+on the paging group. A closed browser has no speaker for an
 announcement. A saved association alone does not keep a closed browser
 available; another live client can still make its account available. See [paging compatibility](PAGING.md#automatic-answer-and-compatibility).
 

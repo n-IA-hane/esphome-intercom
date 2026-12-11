@@ -96,16 +96,38 @@ announcement is a different dialplan destination. Calling that contact starts
 its incoming automation and waits for a routing decision. The originating
 card shows outgoing progress and offers **Hang up**.
 
-Call that extension from a SIP phone to make a live one-way announcement to
-the available target accounts.
-The originating phone supplies the audio; recipients do not send microphone
-audio back to it. Live speech uses the existing bounded live fanout without
-history. A late live recipient hears current speech, not a replay of earlier
-microphone audio.
+Dial the group from an authenticated SIP phone, an ESP phone or a browser
+client. Live paging is one-way by default. Each recipient hears the caller
+from the time they join. The caller's own account is excluded. Inbound trunk
+calls cannot start a page, including through forwarding.
+
+## Two-way audio for live calls
+
+Turn on **Two-way audio (intercom)** in the paging group editor to let the
+rooms answer back. Existing groups keep this option off. Choose up to sixteen
+accounts and use the same group extension as before. The caller needs a
+microphone and audio playback.
+
+For example, call **Upstairs** from the kitchen. The bedroom and study hear
+the kitchen. Only the kitchen hears their replies, including when both rooms
+speak together. Either room can leave while the other continues. Hanging up
+in the kitchen ends the page for everyone. The group's ringing and total
+duration limits still apply.
+
+Each recipient must accept the live call. Use **Answer** on a browser client
+and allow microphone access. Its saved **Auto Answer** setting does not answer
+this page. A SIP phone receives an audio-only offer with `Answer-Mode: Manual`
+and `sendrecv`. A phone can answer with `recvonly` to listen without sending
+audio. Configure phones to respect manual answering and check their local
+settings before use. The PBX cannot verify physical microphone controls on a
+third-party handset. See [RFC 5373 section 7.4](https://www.rfc-editor.org/rfc/rfc5373#section-7.4).
+
+**VoIP Stack: Announce** always sends one-way audio, including when targeting
+a group with two-way live calls.
 
 ## Automatic answer and compatibility
 
-VoIP Stack requests per-call automatic answer with the standard
+For one-way pages and announcements, VoIP Stack requests per-call automatic answer with the standard
 `Answer-Mode: Auto` header. A phone must support and authorize this behavior.
 This request does not change its persistent autoanswer setting. A physical
 phone must permit trusted intercom or paging auto-answer from the configured

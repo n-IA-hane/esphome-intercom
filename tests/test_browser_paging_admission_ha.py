@@ -54,3 +54,28 @@ async def test_shutdown_wakes_blocked_frame_admission_and_rejects_later_frames()
         await media._enqueue_frame(frame)
     assert media.tx_queue.empty()
     await media.tx_queue.join()
+
+
+async def test_manual_reply_accepts_only_live_ready_socket_and_bounded_pcm():
+    from custom_components.voip_stack.drivers.ws.browser_playback import BrowserPlayback
+
+    playback = BrowserPlayback()
+    media = BrowserPagingMedia(playback, two_way=True)
+    old, current = object(), object()
+    frame = bytes(BROWSER_PAGING_PCM.nominal_frame_bytes)
+    playback.attach(old)
+    playback.ready(old)
+    assert not media.receive(old, frame)  # No committed output yet.
+    reader = media.acquire_input()
+    playback.attach(current)
+    assert not media.receive(old, frame) and not media.receive(current, frame)
+    playback.ready(current)
+    assert not media.receive(old, frame)
+    assert not media.receive(current, frame[:-1])
+    for index in range(16):
+        assert media.receive(current, bytes([index]) * len(frame))
+    assert [reader.read_live_frame(max_backlog=4)[0] for _ in range(4)] == [12, 13, 14, 15]
+    assert reader.read_live_frame(max_backlog=4) is None
+    reader.close()
+    assert not media.receive(current, frame)
+    await media.stop()

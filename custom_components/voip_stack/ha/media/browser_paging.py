@@ -1,4 +1,4 @@
-"""Receive-only browser paging through the existing call and WebSocket owners."""
+"""Browser paging through the existing call and WebSocket owners."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ class PagingDocuments(Protocol):
     hass: HomeAssistant
     session: CallSession
     endpoint_id: str
+    two_way: bool
     outputs: dict[str, PreparedPagingOutput]
     dial_attempt: DialAttempt | None
 
@@ -145,7 +146,7 @@ async def prepare_browser_paging_output(application, candidate, _choice):
     if application.output_for(candidate.media_client_id) is not None:
         raise RuntimeError("This document already has a paging output")
     playback = BrowserPlayback()
-    media = BrowserPagingMedia(playback)
+    media = BrowserPagingMedia(playback, two_way=application.two_way)
     leg_id = candidate.candidate_id
     with SessionHandoff(registry, session):
         registry.observe_leg(session.call_id, leg_id, kind=LegKind.BROWSER, role='browser_phone',
@@ -159,7 +160,7 @@ async def prepare_browser_paging_output(application, candidate, _choice):
             "media_client_id": candidate.media_client_id, "leg_id": leg_id,
             "application_playback": media, "browser_playback": playback,
             "media_transport": "websocket", "document_scoped": True,
-            "audio_direction": "recvonly", "video_direction": "inactive"}
+            "audio_direction": media.direction, "video_direction": "inactive"}
         output = PreparedPagingOutput(application, candidate, participant, media, playback,
             descriptor, dial.operation, controller_grant)
         application.outputs[candidate.media_client_id] = output

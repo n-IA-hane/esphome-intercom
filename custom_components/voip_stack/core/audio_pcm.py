@@ -19,6 +19,22 @@ _RESAMPLER_TAPS_PER_PHASE = 24
 _KAISER_BETA = 9.0
 _ROLLOFF = 0.945
 
+def limit_pcm_sum(samples: NDArray[np.int32]) -> bytes:
+    """Keep unity gain until a summed mono frame would exceed signed 16-bit PCM."""
+    peak = max(int(samples.max()), -int(samples.min()) - 1)
+    if peak > 32767:
+        samples = (samples.astype(np.int64) * 32767) // peak
+    return np.clip(samples, -32768, 32767).astype("<i2").tobytes()
+
+
+def mix_pcm_frames(frames: list[bytes]) -> bytes:
+    """Mix simultaneous s16le inputs for one destination with no feedback path."""
+    if len(frames) == 1:
+        return frames[0]
+    decoded = np.stack([np.frombuffer(frame, dtype="<i2") for frame in frames])
+    return limit_pcm_sum(decoded.sum(axis=0, dtype=np.int32))
+
+
 def _decode_frame(data: bytes, fmt: AudioFormat) -> np.ndarray:
     """Decode PCM bytes to a float64 array shaped (channels, samples)."""
     stride = fmt.container_bytes_per_sample * fmt.channels

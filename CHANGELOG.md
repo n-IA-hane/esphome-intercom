@@ -2,6 +2,11 @@
 
 ## 2026.12.1-dev
 
+- Add optional two-way audio for live paging groups, based on
+  [James Talmage's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/184).
+  Recipients answer individually. Only the caller hears their replies.
+  Announcements and existing groups keep their one-way behavior.
+
 - Restore hands-free account calls started by HA actions without requiring
   global Auto answer. Request automatic answering on the calling leg for that
   call only, then connect the destination through the same retained client.

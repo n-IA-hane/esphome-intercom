@@ -512,6 +512,19 @@ if (scenario === "presence") {
   assert.equal(tracks[0].stops, 1);
   assert.equal(engine.localMediaCallIdFor(owner.endpoint_id), "");
   assert.equal(contacts.size, 1);
+} else if (scenario === "paging_manual_reply") {
+  engine.setCameraSendPreference(true);
+  ring({answer_mode: "manual", announcement_id: "paging", audio_direction: "sendrecv",
+    auto_answer: true, video_camera_send_enabled: true});
+  await turn(); await turn();
+  assert.equal(services.length, 0, "An account preference cannot answer an intercom page");
+  assert.equal(tracks.length, 0, "The microphone stays off before Answer");
+  await engine.answerPhone(owner, {...state});
+  assert.equal(services.length, 1);
+  assert.equal(services[0].service, "answer");
+  assert.equal(services[0].data.send_video, false);
+  assert.equal(tracks.length, 1);
+  assert.equal(state.auto_answer, true);
 } else if (scenario === "paging_no_capture") {
   release();
   ring({answer_mode: "auto", announcement_id: "paging", audio_direction: "recvonly",
