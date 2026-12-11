@@ -62,17 +62,23 @@ async def assert_station_pcm(browser, native, expected, evidence):
     feed = asyncio.create_task(feed_browser_tone(browser, capture))
     frames = []
     try:
+        # The independent station sends exactly 800 ms of mono s16le source
+        # samples. The document output forwards complete quanta without
+        # clocking silence, so count samples rather than decoder callbacks.
+        source_samples, remainder = divmod(len(expected), 2)
+        assert not remainder and source_samples * 1000 == 800 * wire.sample_rate
+        frame_count, remainder = divmod(source_samples * playback.sample_rate,
+                                        wire.sample_rate * playback.nominal_frame_samples)
+        assert not remainder and frame_count == 40
         async with asyncio.timeout(4):
-            while sum(len(pcm) for pcm, _fmt in decoded) < len(expected):
+            for _ in range(frame_count):
                 frame = decode_audio_frame(await browser.frames.get())
                 assert len(frame) == playback.nominal_frame_bytes
                 frames.append(frame)
-        # Render the final decoded packet through the real connection clock.
-        async with asyncio.timeout(1):
-            for _ in range(5):
-                frame = decode_audio_frame(await browser.frames.get())
-                assert len(frame) == playback.nominal_frame_bytes
-                frames.append(frame)
+        # Keep observing the live connection for five more frame periods.
+        # Neither a repeated final packet nor fabricated padding may arrive.
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(browser.frames.get(), 5 * playback.frame_ms / 1000)
         assert not errors
         actual = b"".join(pcm for pcm, _fmt in decoded)
         assert actual == expected
