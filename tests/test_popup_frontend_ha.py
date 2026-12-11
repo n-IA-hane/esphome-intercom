@@ -192,6 +192,15 @@ async def test_popup_global_registration_without_lovelace(monkeypatch):
     assert panel.config["_panel_custom"]["name"] == "voip-stack-popup-settings"
     assert panel.config["_panel_custom"]["module_url"] == popup_urls[0]
     assert panel.config["_panel_custom"]["embed_iframe"] is False
+    contacts = hass.data[frontend.DATA_PANELS]["voip-stack-contacts"]
+    assert contacts.sidebar_title == "Contacts"
+    assert contacts.sidebar_icon == "mdi:card-account-phone"
+    assert contacts.require_admin is True
+    assert contacts.config["_panel_custom"]["name"] == "voip-stack-contacts"
+    assert contacts.config["_panel_custom"]["embed_iframe"] is False
+    assert contacts.config["_panel_custom"]["module_url"].startswith(
+        f"{module.URL_BASE}/voip-stack-contacts.js?v="
+    )
 
 
 async def test_shared_setup_reload_refreshes_assets_without_recreating_services(hass, monkeypatch):

@@ -3111,6 +3111,10 @@
       "component": "core.protocol",
       "layer": "core"
     },
+    "drivers/contacts": {
+      "component": "drivers.contacts",
+      "layer": "drivers"
+    },
     "drivers/esp": {
       "component": "drivers.esp",
       "layer": "drivers"
@@ -3141,6 +3145,10 @@
     },
     "ha/configuration": {
       "component": "ha.configuration",
+      "layer": "ha"
+    },
+    "ha/contacts": {
+      "component": "ha.contacts",
       "layer": "ha"
     },
     "ha/device": {
@@ -3193,6 +3201,10 @@
     },
     "pbx/call": {
       "component": "pbx.call",
+      "layer": "pbx"
+    },
+    "pbx/contacts": {
+      "component": "pbx.contacts",
       "layer": "pbx"
     },
     "pbx/dial": {

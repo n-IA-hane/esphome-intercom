@@ -1235,6 +1235,13 @@ clear_contacts:
 export_phonebook:
   name: Export Phonebook
   description: Return the current central JSON phonebook privately to the administrator.
+  fields:
+    include_contacts:
+      name: Include address books
+      description: Also return panel contacts and synchronized contacts, including unshared entries.
+      default: false
+      selector:
+        boolean:
 push_phonebook:
   name: Refresh phone directory
   description: Refresh the shared Home Assistant phone directory and request an LDAP refresh on configured physical

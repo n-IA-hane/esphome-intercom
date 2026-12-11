@@ -22,6 +22,7 @@ from ..entities.endpoint_device import async_ensure_endpoint_device
 from ..runtime.entry import VoipStackConfigEntry, VoipStackRuntime, registration_data, runtime_data as _runtime_data
 from ..configuration.contact_config import contact_dicts
 from ..web.websocket_api import async_register_websocket_api
+from .contact_commands import async_register_contact_websocket
 from ..presentation.browser_phone_runtime import _async_load_browser_phone_store
 from ..configuration.migrations import async_ensure_duration_policies
 from .native_services import register_native_services as _async_register_services
@@ -85,6 +86,7 @@ async def _async_setup_shared(hass: HomeAssistant, config: dict | None = None) -
     registration.initialized = True
 
     async_register_websocket_api(hass)
+    async_register_contact_websocket(hass)
     from ..web.mailbox_api import async_register_mailbox_api
 
     async_register_mailbox_api(hass)
@@ -218,6 +220,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             previous_runtime.browser_phone_states if previous_runtime is not None else {}
         ),
     )
+    # Load the contact store before anything reads manual contacts: the
+    # directory, validation and the phonebook coordinator all consume it.
+    from ..contacts.store import ContactStore
+
+    contact_store = ContactStore(hass, entry.entry_id)
+    await contact_store.async_load()
+    entry.runtime_data.contacts = contact_store
+    # A reload must not lose a pending debounced write.
+    entry.async_on_unload(contact_store.async_flush)
     # HA invokes these callbacks when setup fails too. Capture this instance
     # before any listener, task or socket can be acquired by later setup.
     _register_runtime_shutdown(hass, entry)
@@ -228,6 +239,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     from .phonebook import entry_phonebook
     coordinator = entry_phonebook(hass, entry.runtime_data)
     entry.async_on_unload(coordinator.close)
+    from ..contacts.sync import SourceSyncManager, address_book_signature, default_adapter_for
+
+    sync_manager = SourceSyncManager(hass, entry, contact_store, default_adapter_for(hass))
+    entry.runtime_data.contact_sync = sync_manager
+    entry.runtime_data.entry_address_book_signature = address_book_signature(entry)
+    # Registered after the store flush: unload runs these last-in first-out, so
+    # a running sync is cancelled before the store is flushed.
+    entry.async_on_unload(sync_manager.async_stop)
+    # Check persisted source ownership before the first directory projection.
+    await sync_manager.async_start()
+    from ..contacts.runtime import async_attach_contacts
+    async_attach_contacts(hass, entry, entry.runtime_data)
     from .queue.queue_manager import async_setup_queues
 
     await async_setup_queues(hass, entry)
@@ -473,6 +496,11 @@ async def async_remove_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -
         await store.async_remove()
     if runtime is not None:
         runtime.entry_stores = ()
+    # The contact store holds the manual contacts and the synced address books.
+    from ..contacts.store import ContactStore
+
+    contacts = getattr(runtime, "contacts", None) or ContactStore(hass, entry.entry_id)
+    await contacts.async_remove()
     bucket = hass.data.get(DOMAIN)
     if not isinstance(bucket, dict):
         return

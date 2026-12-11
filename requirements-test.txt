@@ -5,6 +5,8 @@ hypothesis==6.165.0
 Jinja2==3.1.6
 # Independent LDAP client used by shared directory and ESP host witnesses.
 ldap3==2.9.1
+# Phone number normalization for contacts (manifest.json).
+phonenumbers==9.0.45
 numpy==2.3.2
 pytest==9.0.3
 pytest-asyncio==1.4.0

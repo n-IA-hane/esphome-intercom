@@ -655,9 +655,22 @@ class EspHomeProvisioner:
         config = self._directory_config
         if config is None:
             return None
+        # Retain the old bind DN unless shared address books require an ESP view.
+        # Binding an ordinary desk phone to this same SIP account stays unlimited.
+        book = getattr(self.runtime.directory, "contact_book", None)
+        scope = "espbooks" if book is not None and book.shared() else "accounts"
         return dict(server=host, port=config["ldap_port"], base_dn=config["base_dn"],
-            bind_dn=f"uid={{username}},ou=accounts,{config['base_dn']}",
+            bind_dn=f"uid={{username}},ou={scope},{config['base_dn']}",
             account_id=MANAGED_ACCOUNT_ID, tls=config["tls"], enabled=config["enabled"])
+
+    def _contact_signature(self, directory):
+        """What the contact book shows an ESP, so book-only changes reach it."""
+        from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
+        from ..contacts.projection import shared_set_signature
+
+        store = getattr(self.runtime, "contacts", None)
+        reserve = store.settings().esp_reserve if store is not None else DEFAULT_ESP_RESERVE
+        return shared_set_signature(directory.contact_book, reserve)
 
     async def _deliver_directory_refresh(self, phone, native):
         revision, session = self._revision, ProvisioningActions.capture(native)
@@ -680,11 +693,13 @@ class EspHomeProvisioner:
         if (self._directory_config is not None and self._directory_config["enabled"]
                 and directory is not None and not directory.closed and "refresh_ldap_directory" in by_name):
             generation = directory.generation
-            signature = hashlib.sha256(f"{self._directory_epoch}:{generation}".encode()).digest()
+            contacts = self._contact_signature(directory)
+            signature = hashlib.sha256(f"{self._directory_epoch}:{generation}:{contacts}".encode()).digest()
             if delivered.get("refresh_ldap_directory") != signature and self._current(phone, session, revision):
                 await session.execute(by_name["refresh_ldap_directory"], {})
                 if (self._current(phone, session, revision)
-                        and self.runtime.directory is directory and directory.generation == generation and not directory.closed):
+                        and self.runtime.directory is directory and directory.generation == generation and not directory.closed
+                        and self._contact_signature(directory) == contacts):
                     delivered["refresh_ldap_directory"] = signature
                     self._delivered[phone.device_id] = (session, delivered)
 

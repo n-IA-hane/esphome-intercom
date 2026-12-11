@@ -9,6 +9,7 @@ pytest-homeassistant[bluetooth] @ git+https://github.com/home-assistant/core.git
 
 # Runtime requirements of the custom integration (manifest.json).
 dnspython==2.8.0
+phonenumbers==9.0.45
 pyasn1==0.6.5
 
 # Dependencies of the HA TTS modules exercised directly by the suite.

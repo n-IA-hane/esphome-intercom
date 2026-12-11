@@ -51,6 +51,39 @@ def validate_contact_namespace(
         occupied.append(_entry_mapping(entry))
 
 
+_CONFLICT_FIELDS = ("id", "name", "extension", "number")
+
+
+def bulk_namespace_conflicts(
+    entries: Iterable[RosterEntry],
+    *,
+    existing: Iterable[Mapping[str, object]],
+    existing_manual: Iterable[RosterEntry] = (),
+) -> list[tuple[int, str, str]]:
+    """Per-entry route conflicts of many contacts, in one linear pass.
+
+    Returns ``(index, field, owner)`` for each entry that shadows a route owned
+    by ``existing``, by ``existing_manual`` or by an earlier accepted entry of
+    the same batch. A conflicting entry claims nothing, so it never blocks a
+    later one. ``field`` is the first of id, name, extension, number that
+    conflicts and ``owner`` is the display name of whoever holds the route.
+    """
+    from .config_validation import RouteOccupancy
+
+    occupied = RouteOccupancy([*existing, *(_entry_mapping(item) for item in existing_manual)])
+    conflicts: list[tuple[int, str, str]] = []
+    for index, entry in enumerate(entries):
+        mapping = _entry_mapping(entry)
+        for field in _CONFLICT_FIELDS:
+            value = str(mapping[field] or "").strip()
+            if value and (owner := occupied.route_conflict(value)) is not None:
+                conflicts.append((index, field, owner))
+                break
+        else:
+            occupied.add(mapping)
+    return conflicts
+
+
 class ContactProfileError(ValueError):
     """A contact's explicit SIP compatibility settings are inconsistent."""
 

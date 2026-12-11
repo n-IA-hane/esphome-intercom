@@ -915,7 +915,7 @@ async def test_v4_migration_marks_existing_phone_bootstrap_as_complete(
 
     assert await async_migrate_entry(hass, entry)
 
-    assert entry.version == 7 and entry.minor_version == VoipStackConfigFlow.MINOR_VERSION
+    assert (entry.version, entry.minor_version) == (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (7, 7)
     assert entry.data[CONF_INITIAL_PHONE_CREATED] is True
     assert not entry.subentries
 
@@ -973,6 +973,78 @@ async def test_native_add_contact_flow_creates_only_a_contact(hass):
     assert not contacts[0]["extension"]
     async with _native_contact_events(hass, entry):
         _assert_native_contact_owner(hass, entry, contacts[0]["id"])
+
+
+async def _entry_with_contact_store(hass):
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+
+    _prepare_integration_dependencies(hass)
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=7, minor_version=7)
+    entry.add_to_hass(hass)
+    store = ContactStore(hass, entry.entry_id)
+    await store.async_load()
+    entry.runtime_data = VoipStackRuntime(entry_transport_config(entry), {}, {}, EndpointRegistry(), MagicMock(),
+                                          contacts=store)
+    return entry, store
+
+
+async def _submit_contact(hass, entry, values, *, kind="contact"):
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "contact"), context={"source": "user"},
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"type": kind})
+    return await hass.config_entries.subentries.async_configure(result["flow_id"], values)
+
+
+async def test_native_add_contact_flow_keeps_a_plain_contact_in_its_subentry(hass):
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    entry, store = await _entry_with_contact_store(hass)
+    result = await _submit_contact(hass, entry, {"name": "Pizza", "extension": "55", "number": "+12025550123"})
+    assert result["type"] == "create_entry"
+    (pizza,) = contact_dicts(entry)
+    assert (pizza["id"], pizza["name"], pizza["extension"]) == ("Pizza", "Pizza", "55")
+    assert pizza["number"] == "+12025550123"
+    assert store.contacts(MANUAL_SOURCE) == ()
+    # The same name is a routing conflict, so the form re-opens instead of overwriting.
+    again = await _submit_contact(hass, entry, {"name": "Pizza", "number": "+12025550199"})
+    assert again["type"] == "form" and again["errors"] == {"base": "invalid_contact"}
+    assert contact_dicts(entry) == [pizza] and store.contacts(MANUAL_SOURCE) == ()
+
+
+async def test_native_add_contact_flow_keeps_device_contacts_as_subentries(hass):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    entry, store = await _entry_with_contact_store(hass)
+    dahua = await _submit_contact(hass, entry, {
+        "name": "Doorbell", "sip_uri": "sip:8001@192.0.2.20", "sip_profile": "dahua"})
+    assert dahua["type"] == "create_entry"
+    assert [row.title for row in entry.subentries.values()] == ["Doorbell"]
+    assert store.contacts(MANUAL_SOURCE) == ()
+
+
+async def test_native_reconfigure_of_a_contact_subentry_stays_a_subentry(hass):
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    entry, store = await _entry_with_contact_store(hass)
+    hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="contact", title="Legacy", unique_id="contact:Legacy",
+        data={"id": "Legacy", "name": "Legacy", "number": "+12025550123", "extension": "", "address": "",
+              "sip_uri": "", "port": 0, "enabled": True, "ha_bridge": False, "metadata": {}}))
+    row = next(iter(entry.subentries.values()))
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "contact"), context={"source": "reconfigure", "subentry_id": row.subentry_id})
+    result = await hass.config_entries.subentries.async_configure(
+        form["flow_id"], {**form["data_schema"]({}), "number": "+12025550188"})
+    assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
+    assert entry.subentries[row.subentry_id].data["number"] == "+12025550188"
+    assert store.contacts(MANUAL_SOURCE) == ()
 
 
 async def test_native_cookbook_triggers_and_conditions_validate(hass, tmp_path):
@@ -1212,7 +1284,7 @@ async def test_retired_native_phones_migrate_without_removing_supported_phones(h
     )
 
     assert await async_migrate_entry(hass, entry)
-    assert entry.version == 7 and entry.minor_version == VoipStackConfigFlow.MINOR_VERSION
+    assert (entry.version, entry.minor_version) == (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (7, 7)
     assert dict(entry.data) == {
         'sip_port': 5060, 'sip_registrar_enabled': True,
         'default_ringing_timeout': 37, 'max_dialog_subscription_expires': 90,

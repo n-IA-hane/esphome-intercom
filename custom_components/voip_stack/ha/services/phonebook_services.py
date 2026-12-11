@@ -34,6 +34,24 @@ async def _async_directory_json(hass: Any) -> str:
     return dump_roster_json(entries)
 
 
+def _exported_contacts(hass: Any) -> list[dict[str, Any]]:
+    """Manual and synced contacts with source and share fields, never credentials.
+
+    Kept apart from ``roster_json``: ``set_contacts`` restores that roster, and
+    a restore must not turn synced contacts into manual ones.
+    """
+    from ..runtime.entry import runtime_data
+
+    store = getattr(runtime_data(hass), "contacts", None)
+    if store is None:
+        return []
+    from ..configuration.entry import config_entry
+    from ..contacts.runtime import export_contacts
+
+    entry = config_entry(hass)
+    return export_contacts(entry, store) if entry is not None else []
+
+
 def _runtime_route_mappings(hass: Any) -> list[Mapping[str, Any]]:
     from ..configuration.mailbox_config import mailbox_settings
 
@@ -104,6 +122,24 @@ def _store_administrator_contacts(hass, entries, *, group_commands=()):
     commit()
 
 
+def _current_manual_entries(hass):
+    """Read the manual contacts that add/remove rewrite, failing closed.
+
+    A rewrite writes back everything it read. If the saved set does not parse,
+    reading it as empty would delete every stored contact, so refuse instead.
+    """
+    from homeassistant.exceptions import HomeAssistantError
+    from ..configuration.store import manual_roster_entries_strict
+
+    try:
+        return manual_roster_entries_strict(hass)
+    except (ValueError, TypeError) as err:
+        raise HomeAssistantError(
+            "The saved contacts cannot be read, so they were left unchanged. "
+            "Correct or remove the invalid contact first, or replace them with set_contacts."
+        ) from err
+
+
 def _new_contact_data(hass, data):
     """Materialize a missing duration at the administrator input boundary."""
     metadata = dict(data.get("metadata") or {})
@@ -138,7 +174,7 @@ def build_phonebook_service_handlers(
         entry_keys.discard("")
         entries = [
             item
-            for item in manual_roster_entries(hass)
+            for item in _current_manual_entries(hass)
             if not entry_keys
             & {
                 normalize_roster_key(getattr(item, "id", "")),
@@ -160,7 +196,7 @@ def build_phonebook_service_handlers(
         hass = call.hass
         name = str(call.data["name"]).strip()
         wanted = name.lower()
-        entries = manual_roster_entries(hass)
+        entries = _current_manual_entries(hass)
         before = len(entries)
         entries = [
             item
@@ -196,10 +232,13 @@ def build_phonebook_service_handlers(
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook manual contacts cleared")
 
-    async def export_phonebook(call: ServiceCall) -> dict[str, str]:
+    async def export_phonebook(call: ServiceCall) -> dict[str, Any]:
         roster_json = await _async_directory_json(call.hass)
         _LOGGER.info("Phonebook exported (%d bytes)", len(roster_json))
-        return {"roster_json": str(roster_json)}
+        result: dict[str, Any] = {"roster_json": str(roster_json)}
+        if call.data.get("include_contacts", False):
+            result["contacts"] = _exported_contacts(call.hass)
+        return result
 
     async def push_phonebook(call: ServiceCall) -> None:
         hass = call.hass

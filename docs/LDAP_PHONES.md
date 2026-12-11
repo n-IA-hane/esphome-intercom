@@ -100,8 +100,11 @@ the result. The directory advertises its naming context in the standard root
 DSE.
 
 Each published entry includes `uid`, `cn` and `ou`. `telephoneNumber` contains
-the configured extension and/or external number when present. `labeledURI`
-provides the canonical SIP address through HA. A callable entry without a
+the configured extension and/or external number when present. A manual contact
+with several numbers lists its extension, then its preferred number, then its
+other numbers. The other numbers are for display and caller ID only; they are
+not routing aliases. `labeledURI` provides the canonical SIP address through HA.
+A callable entry without a
 numeric extension may therefore require the phone's URI-dialing support;
 assign an extension if that client can dial only numeric LDAP results.
 
@@ -119,6 +122,54 @@ Maintained ESP firmware with the native `configure_directory` and
 existing ESPHome API provisioning path. Availability of those actions must be
 checked in the running firmware; configuring the HA listener alone does not
 prove that an ESP has received a new directory snapshot.
+
+## Contacts from address books and ESP limits
+
+Contacts synced from an [external address book](CONTACT_SOURCES.md) are
+published only when the book's sharing mode or the contact's own override
+shares them. Manual contacts are shared by default. Contacts that are not
+shared are left out of every search, so a personal address book is not exposed
+to phones. The same shared set feeds the phonebook sensor and the dashboard
+cards.
+
+A shared synced contact is a record under `ou=contact`:
+
+- `uid` is a generated 21-character identifier that starts with `c`, not the
+  name, so it stays within firmware limits. It is stable for that contact.
+- `cn` and `displayName` hold the display name.
+- `telephoneNumber` is multi-valued, with the **preferred number first**. ESP
+  firmware reads only the first value, so keep the number you want dialed first
+  on the server. Other clients can offer every value.
+- `labeledURI` is the preferred number routed through Home Assistant as a SIP
+  URI. A contact with no number has its own SIP address instead.
+
+A client dials the number or URI, never the name. Home Assistant does not
+route a synced contact's name.
+
+### Limits for ESP phones
+
+Managed ESP firmware holds at most 64 total entries. When panel or remote
+contacts are shared, HA provisions the bind DN
+`uid=<username>,ou=espbooks,<directory base>` for managed ESP clients.
+The ordinary `ou=accounts` bind on the same SIP account retains its full
+directory. Both use the same credentials and authorization. The ESP view
+keeps internal entries and estimates room for shared contacts.
+
+```text
+budget = 64 - internal entries - static contact reserve
+```
+
+Search filters apply first, then the budget trims the shared contacts in
+priority order: manual contacts, then address books in precedence order, then
+by name. The phone's own row is not counted. The reserve defaults to 8 and can
+be 0 to 56, set in the Contacts panel. Account for local contacts and any smaller firmware limit when setting it. If internal entries alone fill the space
+after the reserve, no shared contacts are sent.
+
+A desk phone or other client is not a managed ESP phone and gets the full shared
+set. The result limit of 256 applies to each search, and paged results continue
+past it. The panel warns when more than 256 contacts are shared. For
+the settings and the panel summary, see
+[the ESP contact limit](CONTACT_SOURCES.md#the-esp-contact-limit).
 
 ## Compatibility and troubleshooting
 

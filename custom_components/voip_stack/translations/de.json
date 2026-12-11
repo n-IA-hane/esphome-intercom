@@ -1145,6 +1145,67 @@
         "reconfigure_successful": "Paging group updated"
       }
     },
+    "address_book": {
+      "entry_type": "Address book",
+      "initiate_flow": {
+        "user": "Add address book",
+        "reconfigure": "Edit address book"
+      },
+      "title": "Address book",
+      "step": {
+        "user": {
+          "title": "Address book connection",
+          "description": "Copy contacts one way from a CardDAV server. The server stays the master copy. Synced contacts name callers and can be dialed; they never create phones, devices or entities.",
+          "data": {
+            "url": "Server or address book URL",
+            "username": "Username",
+            "password": "Password",
+            "verify_tls": "Verify the server certificate",
+            "allow_http": "Allow unencrypted HTTP"
+          },
+          "data_description": {
+            "url": "A server address finds the address books for you. A direct address book URL is also accepted. Do not put the username or password in the URL.",
+            "password": "Leave empty when editing to keep the saved password.",
+            "verify_tls": "Turn this off only for a server with a self-signed certificate.",
+            "allow_http": "Required for an http:// address. Credentials are then sent without encryption."
+          }
+        },
+        "collections": {
+          "title": "Choose address books",
+          "description": "This server has more than one address book. Select the ones to sync.",
+          "data": {
+            "collections": "Address books"
+          }
+        },
+        "options": {
+          "title": "Sync options",
+          "data": {
+            "interval_minutes": "Sync interval (minutes)",
+            "share_mode": "Share with phones",
+            "share_categories": "Shared categories",
+            "enabled": "Enabled"
+          },
+          "data_description": {
+            "interval_minutes": "From 5 minutes to 24 hours (1440 minutes).",
+            "share_mode": "Caller ID only keeps these contacts off phone screens. They still name callers.",
+            "share_categories": "Used only when sharing by category. Contacts in any listed category are shared.",
+            "enabled": "Turning this off removes the synced contacts until it is turned on again."
+          }
+        }
+      },
+      "error": {
+        "cannot_connect": "Could not read an address book from this address. Check the address and that the server is reachable.",
+        "invalid_auth": "The server rejected the username or password.",
+        "tls_error": "The secure connection failed. Check the certificate, or turn off certificate verification for a self-signed server.",
+        "http_not_allowed": "An http:// address needs Allow unencrypted HTTP turned on.",
+        "password_required": "Enter the password again. A saved password is only kept for the same server and username.",
+        "no_collection_selected": "Select at least one address book."
+      },
+      "abort": {
+        "reconfigure_successful": "Address book updated",
+        "already_configured": "This address book is already configured for this username."
+      }
+    },
     "physical_phone": {
       "entry_type": "Physisches SIP-Telefon",
       "initiate_flow": {
@@ -1607,6 +1668,13 @@
         "voicemail": "Anrufbeantworter",
         "hangup": "Anruf beenden",
         "mailbox_for": "Anrufbeantworter von {name}"
+      }
+    },
+    "address_book_share_mode": {
+      "options": {
+        "caller_id_only": "Caller ID only",
+        "all": "All contacts",
+        "categories": "Selected categories"
       }
     }
   },
@@ -3687,7 +3755,13 @@
     },
     "export_phonebook": {
       "name": "Telefonbuch exportieren",
-      "description": "Gibt das aktuelle zentrale JSON-Telefonbuch ausschließlich an den Administrator zurück."
+      "description": "Gibt das aktuelle zentrale JSON-Telefonbuch ausschließlich an den Administrator zurück.",
+      "fields": {
+        "include_contacts": {
+          "name": "Adressbücher einschließen",
+          "description": "Kontakte aus dem Bereich und synchronisierte Kontakte einschließlich privater Einträge zurückgeben."
+        }
+      }
     },
     "push_phonebook": {
       "name": "Telefonbuch aktualisieren",

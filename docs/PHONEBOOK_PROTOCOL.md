@@ -12,10 +12,12 @@ For behavior-level routing examples, see
 
 ## If you only want to edit contacts
 
-Use the integration's **Add contact** flow or the phonebook UI first. This page
-is the wire-format reference for custom firmware and integrations, not a request
-to replace your whole roster JSON by hand. See [basic concepts](CONCEPTS.md)
-for the difference between a phone, contact, extension and external number.
+Use the **Contacts** panel in the sidebar, or the integration's **Add contact**
+flow, first. This page is the wire-format reference for custom firmware and
+integrations, not a request to replace your whole roster JSON by hand. See
+[basic concepts](CONCEPTS.md) for the difference between a phone, contact,
+extension and external number, and [contact sources](CONTACT_SOURCES.md) for
+address books, import and sharing.
 
 ## Standard LDAP directory
 
@@ -51,8 +53,9 @@ retains its last valid snapshot; administrative disabling is a separate action.
 HA Repairs reports listener or TLS setup failures.
 
 Phone `uid` values are the literal SIP account username, up to 64 UTF-8 bytes.
-Other entries use their public route identity, up to 1024 UTF-8 bytes. Their
-encoded SIP URI is limited to 2048 bytes. HA device IDs associate provisioning
+Other entries use their public route identity, up to 1024 UTF-8 bytes. Contacts
+from an external address book use a short generated `uid` of 21 characters
+instead of their name. Their encoded SIP URI is limited to 2048 bytes. HA device IDs associate provisioning
 records; they are not SIP usernames or LDAP phone UIDs.
 
 Entries retain their phone, group or service kind. Only eligible phone entries
@@ -180,6 +183,11 @@ and media capabilities. ESPHome DeviceInfo identifies associated hardware and AP
 controls; native camera entities remain available for previews. Hardware API
 availability alone does not make an account callable.
 
+The sensor and the LDAP directory publish only the **shared set** of contacts
+(see [contact store and sharing](#contact-store-and-sharing)). A contact that is
+not shared never appears in `roster_json`, `phonebook` or the count, because any
+Home Assistant user can read sensor state.
+
 The sensor keeps its existing entity ID, unique ID, count state and `roster_json`
 attribute. Its diagnostic `phonebook` attribute uses six fields per entry:
 `name|SIP username|host|SIP port|RTP port|transport`. RTP port `0` means that no
@@ -251,17 +259,32 @@ Group membership uses the same roster metadata for every endpoint type:
 Central roster services:
 
 - `voip_stack.add_contact`: add or replace one manual central
-  contact. `name` is the only required field.
+  contact. `name` is the only required field. New contacts are saved as
+  native subentries.
 - `voip_stack.remove_contact`: remove one manual central contact
   through its required `name` input, which may match the contact name, stable
   ID, extension or number.
 - `voip_stack.set_contacts`: replace manual contacts from a JSON
-  roster document.
-- `voip_stack.clear_contacts`: clear manual central contacts.
+  roster document. This replaces the contact store's manual contacts and the
+  contact subentries together, Automation contacts included.
+- `voip_stack.clear_contacts`: clear manual central contacts from both places.
+  Contacts synced from an address book are not touched.
+
 - `voip_stack.push_phonebook`: request a central directory rebuild and
   synchronization of any changed managed LDAP generation.
 - `voip_stack.export_phonebook`: return the current roster privately in the
-  administrator-only service response for diagnostics/backup.
+  administrator-only service response for diagnostics/backup. `roster_json`
+  holds the directory rows, including manual contacts that are not shared. It
+  does not include contacts synced from an address book, so restoring it with
+  `set_contacts` never turns synced contacts into manual ones. With `include_contacts: true`, the additional
+  `contacts` list includes panel contacts and synchronized contacts with their
+  `source_id`, `source_title`, `share_override` and `shared` fields. No
+  response field ever holds credentials.
+
+`add_contact` and `remove_contact` rewrite the whole saved set. If the saved
+contacts cannot be read, for example because one is invalid, they refuse with an
+error and change nothing instead of reading the set as empty. Correct or remove
+the invalid contact, or replace everything with `set_contacts`.
 
 ESPHome also exposes native API actions such as
 `esphome.<slug>_add_contact`, `esphome.<slug>_remove_contact` and
@@ -290,6 +313,42 @@ the selected callee through an RFC 4916 connected-identity UPDATE. This lets a
 caller that dialed an extension show the canonical destination name. Peers that
 do not support the in-dialog UPDATE keep the original dialed identity without
 affecting the call.
+
+## Contact store and sharing
+
+Native contacts keep their subentries. A private Home Assistant store holds
+contacts created or imported through the panel, one cache per CardDAV source,
+sharing overrides, the home region and the managed ESP reserve. Existing
+automation references remain valid. Only contacts of an unchanged source are
+retained across synchronization errors.
+
+Each kind of entry has a different role:
+
+| Contacts | Routing | Caller ID | Published |
+| --- | --- | --- | --- |
+| Accounts, ESP phones, groups, services, SIP device and Automation contacts | Yes | Yes | Always |
+| Manual contacts | Yes, by name, extension and number | Yes | By default (`all`) |
+| Synced contacts | No | Yes | Only when shared (`caller_id_only` by default) |
+
+A synced contact is a lookup and callable record only. `resolve()` and the
+other routing lookups never return it, ring groups, forwarding, phone keys and
+automations cannot select it, and it raises no name conflicts. A client that
+shows one dials its **preferred number**, or its SIP URI when it has no number.
+Its roster entry has `number` (or `sip_uri`) but no `extension` or `address`, and
+`metadata.endpoint_kind` is `contact` with `metadata.contact_source` naming its
+source. Never dial its name.
+
+Sharing is decided per contact: its override (`share` or `hide`), otherwise
+its source's mode. The modes are `caller_id_only`, `all` and `categories`. The
+manual source is always `all`. See
+[contact sources](CONTACT_SOURCES.md#share-contacts-with-phones).
+
+Caller lookup reads only in-memory data, with no network call in the INVITE
+path. It first keeps today's literal match, then matches the caller's E.164
+form against every enabled contact. Internal entries win, then manual contacts,
+then address books in precedence order. Two different contacts with the same
+number in one tier give no name. Assist uses the directory and shared contacts.
+Contacts marked **Caller ID only** are excluded from Assist dialing.
 
 ## Routing
 

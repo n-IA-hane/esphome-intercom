@@ -209,9 +209,9 @@ def reconcile_group_records(hass, entry, *, replaced=()):
                 if endpoint_id not in group[1]:
                     group[1].append(endpoint_id)
     if migrating or conference_migrating:
-        from .contact_config import contact_dicts
+        from .store import manual_contact_dicts
         from ...pbx.account.membership import membership_names
-        for contact in contact_dicts(entry):
+        for contact in manual_contact_dicts(entry):
             metadata = contact.get('metadata') or {}
             for kind, field, target in (("ring", "ring_group", contact_group_destination(contact)),
                                        ("conference", "conference_group", str(contact.get("id") or contact.get("name") or ""))):
@@ -239,7 +239,7 @@ def reconcile_group_records(hass, entry, *, replaced=()):
         preferred = data.get("policy", {}).get("agent_order", ())
         data["members"] = list(dict.fromkeys((*preferred, *legacy)))
         data = normalize_group_data(data, identity=data.get("group_id", item.subentry_id),
-                                    legacy_policy=entry.version < 7 or entry.minor_version < 7)
+                                    legacy_policy=(entry.version, entry.minor_version) < (7, 7))
         hass.config_entries.async_update_subentry(entry, item, data=data)
     occupied = {(record["kind"], normalize_roster_key(record["name"])) for record in records.values()}
     for (kind, key), (name, members) in declared.items():
@@ -305,11 +305,11 @@ def sync_group_devices(hass, entry):
 
 def group_roster_entries(hass, entry):
     from .account_records import phone_subentries, phone_endpoint_id
-    from .contact_config import contact_dicts
     from .group_devices import group_device_enabled
+    from .store import manual_contact_dicts
 
     ringing = {phone_endpoint_id(row) for row in phone_subentries(entry) if row.data.get("conference_ring")}
-    ringing.update(str(row.get("id") or row.get("name") or "") for row in contact_dicts(entry)
+    ringing.update(str(row.get("id") or row.get("name") or "") for row in manual_contact_dicts(entry)
                    if (row.get("metadata") or {}).get("conference_ring"))
     for identity, data in group_records(entry).items():
         if data["kind"] not in {"ring", "conference"}:
@@ -339,7 +339,7 @@ async def async_apply_group_updates(hass, entry, previous=None):
         if old_name:
             replaced.add((data["kind"], normalize_roster_key(old_name)))
         data = normalize_group_data(data, identity=data.get("group_id", item.subentry_id),
-                                    legacy_policy=entry.version < 7 or entry.minor_version < 7)
+                                    legacy_policy=(entry.version, entry.minor_version) < (7, 7))
         hass.config_entries.async_update_subentry(entry, item, data=data)
     rewrite_conference_references(hass, entry, previous or {})
     reconcile_group_records(hass, entry, replaced=replaced)

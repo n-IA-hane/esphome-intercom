@@ -565,7 +565,9 @@ contact editor. Explicit audio choices require the Dahua profile. They do not
 alter registration state or fabricate a User-Agent. See the
 [Dahua setup and comparison guide](DAHUA.md) for direct and trunk examples.
 
-Add or replace one manual central contact.
+Add or replace one manual central contact. New contacts keep their native
+integration rows. An existing panel contact retains its storage location when
+the updated fields are compatible.
 
 Useful fields:
 
@@ -585,21 +587,42 @@ Useful fields:
 The action exposes one required field named `name`; its value may match the
 manual contact's name, stable ID, extension or number.
 
+`add_contact` and `remove_contact` rewrite the whole saved set. If the saved
+contacts cannot be read, they fail with an error and change nothing. Correct or
+remove the invalid contact, or replace everything with `set_contacts`.
+
 ### `voip_stack.set_contacts`
 
-Replace all manual contacts with a JSON roster document.
+Replace all manual contacts with a JSON roster document. This acts on both
+places that hold manual contacts: panel contacts in the contact store and the
+contact subentries, Automation contacts included. A document without a contact
+removes it from either. Contacts synced from an address book are never changed.
 
 Dynamic ESP, HA and registered SIP endpoint entries are not manual contacts and
 are rebuilt from their live sources.
 
 ### `voip_stack.clear_contacts`
 
-Clear manual contacts only.
+Clear manual contacts only, from both the contact store and the contact
+subentries, Automation contacts included. Contacts synced from an address book
+and every other roster entry are kept.
 
 ### `voip_stack.export_phonebook`
 
 Return the current central JSON phonebook in the administrator-only service
 response. The roster is never broadcast on the Home Assistant event bus.
+
+- `roster_json` holds the directory rows, including manual contacts that are
+  not shared. It does not include contacts synced from an address book, so
+  restoring it with `set_contacts` never turns synced contacts into manual
+  ones.
+- With `include_contacts: true`, `contacts` also lists panel and synchronized
+  contacts, including unshared entries. Each item has the
+  contact fields plus `source_id`, `source_title` (the address book title, or
+  `manual`), `share_override` and `shared` (whether phones and cards see it).
+
+Neither field ever includes credentials. For the shared set that phones and
+cards see, see [contact sources](CONTACT_SOURCES.md#share-contacts-with-phones).
 
 ### `voip_stack.push_phonebook`
 

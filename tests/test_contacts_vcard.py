@@ -1,0 +1,171 @@
+"""vCard and CSV contact parsing."""
+
+from pathlib import Path
+
+import pytest
+
+from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+from custom_components.voip_stack.pbx.contacts.vcard import (
+    cards_to_contacts,
+    parse_contacts_csv,
+    parse_vcards,
+)
+
+pytestmark = pytest.mark.unit
+
+FIXTURES = Path(__file__).parent / "fixtures" / "contacts"
+GOOD_CARD = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Good\r\nTEL:123\r\nEND:VCARD\r\n"
+
+
+def read(name: str) -> str:
+    return (FIXTURES / name).read_bytes().decode("utf-8")
+
+
+def test_apple_group_becomes_category():
+    contacts = cards_to_contacts(
+        parse_vcards(read("apple_groups.vcf"))[0], source_id="ab1", region="LB"
+    )
+    mom = next(c for c in contacts if c.name == "Mom")
+    assert "Intercom" in mom.categories and all(c.name != "Intercom" for c in contacts)
+    assert mom.id == "ab1:" + mom.remote_uid
+    dad = next(c for c in contacts if c.name == "Dad Smith")
+    assert "Intercom" in dad.categories  # member uid has an :ABPerson suffix
+    assert dad.sip_uris == ("sip:dad@example.com",)
+    assert dad.organization == "Smith Co"
+    stranger = next(c for c in contacts if c.name == "Stranger")
+    assert "Intercom" not in stranger.categories
+    assert mom.numbers[0].e164 == "+9613123456"
+
+
+def test_manual_source_uses_plain_uid():
+    cards = parse_vcards(GOOD_CARD)[0]
+    contact = cards_to_contacts(cards, source_id=MANUAL_SOURCE, region="")[0]
+    assert contact.id == contact.remote_uid == cards[0].uid
+
+
+def test_v3_folded_and_quoted_printable():
+    cards, errors = parse_vcards(read("v3_folded_qp.vcf"))
+    assert errors == [] and cards[0].name == "Jérôme Folded Name"
+    assert cards[0].numbers[0].raw == "+961 70 123 456"
+
+
+def test_tel_uri_and_garbage_values():
+    cards, errors = parse_vcards(read("v4_tel_uri.vcf"))
+    nums = [n.raw for n in cards[0].numbers]
+    assert "+961-3-123456" in nums and "" not in nums and len(cards) == 2
+    assert nums == ["+961-3-123456"]
+    assert errors == []
+    assert cards[0].uid == "urn:uuid:11111111-2222-4333-8444-555555555555"
+    assert cards[0].categories == {"Staff", "Beirut"}
+    assert cards[1].numbers[0].preferred and cards[1].numbers[0].label == "home"
+
+
+def test_missing_uid_is_stable_hash():
+    a = parse_vcards(read("v4_tel_uri.vcf"))[0][1]
+    b = parse_vcards(read("v4_tel_uri.vcf"))[0][1]
+    assert a.uid == b.uid and len(a.uid) == 40
+
+
+def test_n_composes_name_when_fn_empty():
+    card = parse_vcards("BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Jane;;;\r\nEND:VCARD\r\n")[0][0]
+    assert card.name == "Jane Doe"
+
+
+def test_pref_and_type_labels():
+    card = parse_vcards(
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nTEL;TYPE=CELL:1\r\nTEL;TYPE=WORK,PREF:2\r\nEND:VCARD\r\n"
+    )[0][0]
+    assert [(n.label, n.preferred) for n in card.numbers] == [("cell", False), ("work", True)]
+
+
+def test_csv_google_export():
+    cards, errors = parse_contacts_csv(read("google_export.csv"))
+    assert errors == [] and cards[0].numbers and cards[0].name
+    ada = cards[0]
+    assert ada.name == "Ada Lovelace" and ada.organization == "Analytical Engines"
+    assert [(n.raw, n.label) for n in ada.numbers] == [
+        ("+44 20 7946 0958", "cell"),
+        ("020 7946 0000", "work"),
+        ("020 7946 0001", "work"),
+    ]
+    assert ada.categories == {"Friends"}
+    assert cards[1].numbers[0].label == "home"
+
+
+def test_csv_outlook_export():
+    text = (
+        "First Name,Last Name,Company,Mobile Phone,Home Phone,Business Phone,Categories\r\n"
+        "Jo,Bloggs,Acme,0501234567,,0412345678,Family; Work\r\n"
+    )
+    cards, errors = parse_contacts_csv(text)
+    assert errors == [] and cards[0].name == "Jo Bloggs" and cards[0].organization == "Acme"
+    assert [(n.raw, n.label) for n in cards[0].numbers] == [
+        ("0501234567", "cell"),
+        ("0412345678", "work"),
+    ]
+    assert cards[0].categories == {"Family", "Work"}
+
+
+def test_csv_empty_and_blank_rows():
+    assert parse_contacts_csv("") == ([], [])
+    cards, errors = parse_contacts_csv("Name,Phone 1 - Value\r\n,\r\n")
+    assert cards == [] and errors == []
+
+
+def test_broken_card_reports_error_and_keeps_others():
+    cards, errors = parse_vcards("BEGIN:VCARD\r\nFN:A\r\n" + GOOD_CARD)
+    assert len(cards) == 1 and len(errors) == 1
+
+
+def test_unterminated_last_card_reports_error():
+    cards, errors = parse_vcards(GOOD_CARD + "BEGIN:VCARD\r\nFN:B\r\n")
+    assert len(cards) == 1 and len(errors) == 1
+
+
+def test_group_matches_urn_uuid_card_uid():
+    text = (
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Pal\r\nUID:urn:uuid:abc\r\nTEL:111\r\nEND:VCARD\r\n"
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Crew\r\nUID:g1\r\nX-ADDRESSBOOKSERVER-KIND:group\r\n"
+        "X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:abc\r\nEND:VCARD\r\n"
+    )
+    contacts = cards_to_contacts(parse_vcards(text)[0], source_id="s", region="")
+    assert [c.name for c in contacts] == ["Pal"]
+    assert contacts[0].categories == {"Crew"}
+
+
+def test_duplicate_ids_get_suffix_in_input_order():
+    card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Same\r\nEND:VCARD\r\n"
+    cards, errors = parse_vcards(card * 3)
+    assert errors == []
+    ids = [c.id for c in cards_to_contacts(cards, source_id="s", region="")]
+    base = ids[0]
+    assert ids == [base, base + "~2", base + "~3"]
+    assert len(set(ids)) == 3
+
+
+def test_duplicate_csv_rows_get_distinct_ids():
+    cards, _ = parse_contacts_csv("Name\r\nSame\r\nSame\r\n")
+    ids = [c.id for c in cards_to_contacts(cards, source_id="s", region="")]
+    assert len(set(ids)) == 2 and ids[1] == ids[0] + "~2"
+
+
+def test_csv_google_primary_marker_and_system_labels():
+    text = (
+        "Name,Labels,Phone 1 - Label,Phone 1 - Value\r\n"
+        "Zed,* myContacts ::: * starred ::: Family,* Mobile,0501112222\r\n"
+    )
+    cards, errors = parse_contacts_csv(text)
+    assert errors == []
+    assert [(n.label, n.preferred) for n in cards[0].numbers] == [("cell", True)]
+    assert cards[0].categories == {"Family"}
+
+
+def test_lf_only_bom_lowercase_group_prefix_quoted_type_and_qp_soft_break():
+    text = (
+        "﻿begin:vcard\nversion:3.0\nuid:lf-1\nfn;charset=utf-8;encoding=quoted-printable:"
+        "J=C3=A9r=\n=C3=B4me\nitem1.tel;type=\"cell,voice\":+961 3 123456\nend:vcard\n"
+    )
+    cards, errors = parse_vcards(text)
+    assert errors == [] and len(cards) == 1
+    assert cards[0].name == "Jérôme"
+    assert [(n.raw, n.label) for n in cards[0].numbers] == [("+961 3 123456", "cell")]

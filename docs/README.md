@@ -44,6 +44,7 @@ explains how to carry settings from an older YAML into the new device packages.
 | Set up call handling with practical examples | [Illustrated PBX walkthrough](PBX_WORKFLOWS.md) |
 | Learn the complete everyday workflow | [User guide](USER_GUIDE.md) |
 | Share contacts and see ringing, busy and available phones | [LDAP directory](PHONEBOOK_PROTOCOL.md) and [SIP busy lamps](USER_GUIDE.md#busy-lamps-on-sip-phones) |
+| Sync an address book, import contacts and choose what phones show | [Contact sources](CONTACT_SOURCES.md) |
 | Choose a compact card, operator Dashboard or call popup | [Card views](USER_GUIDE.md#choose-a-card-view) and [global popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views) |
 | View interface illustrations and the Android screen recording | [Media examples](MEDIA_EXAMPLES.md) |
 | Build greetings, keypad menus and call routing in the HA editor | [Automation as dialplan cookbook](AUTOMATION_DIALPLAN.md) |

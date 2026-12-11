@@ -162,10 +162,11 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         async_sync_extension_issues(self.hass, rows)
         self._report_name_conflicts(rows)
         phonebook = ",".join(compact_rows)
-        roster_json = dump_roster_json(rows)
+        published = self._published_rows(rows)
+        roster_json = dump_roster_json(published)
         changed = self.phonebook != phonebook or self.roster_json != roster_json
         if changed:
-            self.phonebook, self.roster_json, self.count = phonebook, roster_json, len(rows)
+            self.phonebook, self.roster_json, self.count = phonebook, roster_json, len(published)
             from ..presentation.action_descriptions import async_update_phone_service_selectors
 
             await async_update_phone_service_selectors(self.hass, self.runtime.directory)
@@ -175,6 +176,31 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         if changed and self._current() and self.runtime.phone_provisioning is not None:
             # Deliver LDAP configuration/refresh commands, never directory rows.
             self.runtime.phone_provisioning.schedule()
+
+    def _published_rows(self, rows):
+        """The shared set only: what handsets see is what dashboard cards see.
+
+        Hidden manual contacts and caller-ID-only remote contacts stay out of
+        the sensor. Any HA user can read sensor state, so a personal address
+        book must not leak into it.
+        """
+        from ...pbx.plan.roster import parse_roster_json
+        from ..contacts.projection import is_publishable, remote_roster_entry
+        from ...pbx.contacts.model import MANUAL_SOURCE
+
+        published = [row for row in rows if (row.metadata or {}).get("directory_shared", True)]
+        directory = self.runtime.directory
+        book = directory.contact_book if directory is not None else None
+        if book is not None:
+            for contact in book.shared():
+                if contact.source_id == MANUAL_SOURCE or not is_publishable(contact):
+                    continue
+                try:
+                    # One entry at a time: a bad remote contact must never stop the sensor.
+                    published.extend(parse_roster_json([remote_roster_entry(contact)]))
+                except ValueError:  # RosterError
+                    _LOGGER.debug("Skipping a remote contact the roster cannot hold")
+        return published
 
     @callback
     def _report_name_conflicts(self, entries) -> None:

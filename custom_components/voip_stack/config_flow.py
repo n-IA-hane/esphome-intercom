@@ -127,10 +127,11 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         from .ha.configuration.trunk_flow import TrunkSubentryFlowHandler
         from .ha.configuration.paging_flow import PagingSubentryFlowHandler
         from .ha.configuration.group_flow import GroupSubentryFlowHandler
+        from .ha.contacts.address_book_flow import AddressBookSubentryFlowHandler
 
         result = {PHONE_SUBENTRY_TYPE: PhoneSubentryFlowHandler, "contact": ContactSubentryFlowHandler,
                 "trunk": TrunkSubentryFlowHandler, "paging": PagingSubentryFlowHandler,
-                "group": GroupSubentryFlowHandler}
+                "group": GroupSubentryFlowHandler, "address_book": AddressBookSubentryFlowHandler}
         from .ha.configuration.physical_phone import PHYSICAL_PHONE_SUBENTRY_TYPE, provisioning_enabled
         if provisioning_enabled(config_entry):
             from .ha.configuration.physical_phone_flow import PhysicalPhoneSubentryFlowHandler
