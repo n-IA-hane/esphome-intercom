@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
 import logging
 import re
 
@@ -40,7 +42,7 @@ def call_progress(logger: logging.Logger, generation: int, message: str, *args: 
         logger.info("%s %s", prefix, format_call_message(message, *args))
 
 
-def call_end_message(event) -> str:
+def call_end_message(event: Mapping[str, Any]) -> str:
     """Format the sole terminal occurrence. A SIP success is not a hangup cause."""
     reason = str(event.get("terminal_reason") or event.get("reason") or "")
     code = str(event.get("sip_status_code") or event.get("code") or "")
@@ -57,7 +59,7 @@ def call_end_message(event) -> str:
         "488": "Incompatible media", "503": "Service unavailable", "603": "Declined",
     }.get(code, reason_text)
     label = {"failed": "Failed", "missed": "Missed",
-             "declined": "Declined"}.get(event.get("type"), "Ended")
+             "declined": "Declined"}.get(str(event.get("type") or ""), "Ended")
     if reason_text:
         label += ": " + _label(reason_text)
     label += status

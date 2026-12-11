@@ -23,7 +23,8 @@ def limit_pcm_sum(samples: NDArray[np.int32]) -> bytes:
     """Keep unity gain until a summed mono frame would exceed signed 16-bit PCM."""
     peak = max(int(samples.max()), -int(samples.min()) - 1)
     if peak > 32767:
-        samples = (samples.astype(np.int64) * 32767) // peak
+        scaled = (samples.astype(np.int64) * 32767) // peak
+        return scaled.astype("<i2").tobytes()
     return np.clip(samples, -32768, 32767).astype("<i2").tobytes()
 
 

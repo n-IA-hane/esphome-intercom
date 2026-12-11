@@ -199,7 +199,7 @@ def _publish_voicemail(root: Path, entry: ArchiveEntry, capacity: int) -> Archiv
                 _LOGGER.warning("Unable to encode voicemail %s as Opus, retaining WAV", entry["id"])
                 result["audio_format"] = "wav"
             else:
-                segment.update(frames=samples, sample_rate=48000, sample_width=2, channels=1)
+                segment.update({"frames": samples, "sample_rate": 48000, "sample_width": 2, "channels": 1})
                 audio = encoded
         name, published = mailbox_media.publish_audio(root, audio, result["account_name"],
             result.get("caller", ""), result["created_at"])
@@ -684,7 +684,7 @@ class MediaArchive:
                      "caller": str(caller)[:255], "created_at": time.time(), "read": False,
                      "recovered": False, "status": "recording", "error": "", "segments": []}
             if kind == "voicemail" and account_name:
-                entry.update(account_name=account_name, audio_format=audio_format)
+                entry.update({"account_name": account_name, "audio_format": audio_format})
             try:
                 creation = self._start_operation(lambda: self.run_io(_DiskRecording, self.root, entry),
                     name=f"voip-archive-create-{identity}")
@@ -789,7 +789,7 @@ class MediaArchive:
                 if (new_size > _METADATA_RESERVE - 8192
                         or not self._reserve(new_size + len(content))):
                     raise ArchiveError("Transcription exceeds archive quota")
-                def write():
+                def write() -> None:
                     text = None
                     if content:
                         try:
@@ -915,7 +915,7 @@ class MediaArchive:
     async def pcm_frames(self, identity: str, mailbox_id: str, index: int = 0) -> AsyncGenerator[bytes, None]:
         """Read one stored native format in bounded chunks outside the loop."""
         path = self.segment_path(identity, mailbox_id, index)
-        async def open_stream():
+        async def open_stream() -> mailbox_media.OpusReader | wave.Wave_read:
             if path.suffix == ".opus":
                 return await self.run_io(mailbox_media.OpusReader, path)
             return await self.run_io(wave.open, str(path), "rb")

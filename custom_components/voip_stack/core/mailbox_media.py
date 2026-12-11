@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from datetime import datetime
 import errno
 import os
@@ -96,7 +96,7 @@ def encode_opus(source: Path, target: Path, capacity: int) -> int:
     import av
 
     class Output:
-        def write(self, data):
+        def write(self, data: bytes) -> int:
             if stream.tell() + len(data) > capacity:
                 raise OSError(errno.ENOSPC, "Opus conversion exceeds archive quota")
             return stream.write(data)
@@ -133,7 +133,7 @@ class OpusReader:
         self.frames = self._decode()
         self.pending = bytearray()
 
-    def _decode(self) -> Iterator[bytes]:
+    def _decode(self) -> Generator[bytes, None, None]:
         import av
 
         converter = av.AudioResampler(format="s16", layout="mono", rate=48000)
