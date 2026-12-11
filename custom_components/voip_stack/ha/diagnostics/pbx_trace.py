@@ -170,7 +170,7 @@ class CallStateTrace:
                 self.emit(record, "On hold: %s -> %s", (caller, peer))
             elif state == "in_call" and previous == "held":
                 self.emit(record, "Resumed: %s -> %s", (caller, peer))
-            elif state == "in_call" and not answered and not service and not joined:
+            elif state == "in_call" and not answered and not service:
                 self.emit(record, "Answered: %s -> %s", (caller, peer))
 
         for activity in record.activities:
