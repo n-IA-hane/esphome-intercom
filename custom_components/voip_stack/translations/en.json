@@ -439,12 +439,14 @@
             "data": {
               "outbound_caller_id": "Outgoing caller number",
               "outbound_caller_name": "Outgoing caller name",
-              "allow_external_calls": "Can call external numbers"
+              "allow_external_calls": "Can call external numbers",
+              "external_call_allowed_numbers": "Allowed number exceptions"
             },
             "data_description": {
               "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
               "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
-              "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available."
+              "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
+              "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
             }
           },
           "settings": {
@@ -548,7 +550,8 @@
       "duration_invalid": "Enter a duration within the displayed range.",
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
-      "trunk_section_invalid": "Check the fields in this section."
+      "trunk_section_invalid": "Check the fields in this section.",
+      "invalid_external_number": "Enter one number per row, using digits and an optional leading +."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigured successfully.",
@@ -640,12 +643,14 @@
               "data": {
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
-                "allow_external_calls": "Can call external numbers"
+                "allow_external_calls": "Can call external numbers",
+                "external_call_allowed_numbers": "Allowed number exceptions"
               },
               "data_description": {
                 "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
                 "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
-                "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available."
+                "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
+                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
               }
             },
             "settings": {
@@ -727,12 +732,14 @@
               "data": {
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
-                "allow_external_calls": "Can call external numbers"
+                "allow_external_calls": "Can call external numbers",
+                "external_call_allowed_numbers": "Allowed number exceptions"
               },
               "data_description": {
                 "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
                 "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
-                "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available."
+                "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
+                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
               }
             },
             "settings": {
@@ -770,7 +777,8 @@
         "phone_groups_invalid": "Select existing groups. Create a new group with Add group in VoIP Stack settings.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled."
+        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "invalid_external_number": "Enter one number per row, using digits and an optional leading +."
       },
       "abort": {
         "reconfigure_successful": "Phone reconfigured successfully.",
@@ -1352,12 +1360,14 @@
               "data": {
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
-                "allow_external_calls": "Can call external numbers"
+                "allow_external_calls": "Can call external numbers",
+                "external_call_allowed_numbers": "Allowed number exceptions"
               },
               "data_description": {
                 "outbound_caller_id": "Caller number to show on outgoing calls. Leave empty to use the usual identity. The outgoing line may apply its own caller ID.",
                 "outbound_caller_name": "Caller name to show on outgoing calls. Leave empty to use the usual name. The outgoing line may replace it.",
-                "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available."
+                "allow_external_calls": "Allow this account to make outgoing calls through SIP trunks. Internal and incoming calls remain available.",
+                "external_call_allowed_numbers": "When external calls are off, allow these exact numbers. Enter one per row with digits and an optional leading +. Keep leading zeros."
               }
             },
             "settings": {
@@ -1426,7 +1436,8 @@
         "phone_line_has_keys": "Reassign or remove keys using this line before removing the association.",
         "phone_ldap_mode_unsupported": "This phone profile does not support the configured LDAP connection mode.",
         "invalid_phone_key_order": "Choose each existing key exactly once.",
-        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone."
+        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+        "invalid_external_number": "Enter one number per row, using digits and an optional leading +."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -4009,7 +4020,7 @@
     },
     "list_accounts": {
       "name": "List SIP Endpoint Accounts",
-      "description": "Return configured local SIP endpoint accounts without passwords to the administrator who called this service."
+      "description": "List local SIP accounts, their external call permissions and number exceptions without passwords. Administrators only."
     },
     "capture_sip": {
       "name": "Capture SIP signaling",

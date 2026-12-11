@@ -439,12 +439,14 @@
             "data": {
               "outbound_caller_id": "Číslo odchozího volajícího",
               "outbound_caller_name": "Jméno odchozího volajícího",
-              "allow_external_calls": "Může volat na externí čísla"
+              "allow_external_calls": "Může volat na externí čísla",
+              "external_call_allowed_numbers": "Povolené výjimky pro čísla"
             },
             "data_description": {
               "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
               "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
-              "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+              "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
+              "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
             }
           },
           "settings": {
@@ -548,7 +550,8 @@
       "duration_invalid": "Zadejte dobu v uvedeném rozsahu.",
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
-      "trunk_section_invalid": "Zkontrolujte pole v této části."
+      "trunk_section_invalid": "Zkontrolujte pole v této části.",
+      "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
@@ -640,12 +643,14 @@
               "data": {
                 "outbound_caller_id": "Číslo odchozího volajícího",
                 "outbound_caller_name": "Jméno odchozího volajícího",
-                "allow_external_calls": "Může volat na externí čísla"
+                "allow_external_calls": "Může volat na externí čísla",
+                "external_call_allowed_numbers": "Povolené výjimky pro čísla"
               },
               "data_description": {
                 "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
                 "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
-                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
+                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
               }
             },
             "settings": {
@@ -727,12 +732,14 @@
               "data": {
                 "outbound_caller_id": "Číslo odchozího volajícího",
                 "outbound_caller_name": "Jméno odchozího volajícího",
-                "allow_external_calls": "Může volat na externí čísla"
+                "allow_external_calls": "Může volat na externí čísla",
+                "external_call_allowed_numbers": "Povolené výjimky pro čísla"
               },
               "data_description": {
                 "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
                 "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
-                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
+                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
               }
             },
             "settings": {
@@ -770,7 +777,8 @@
         "phone_groups_invalid": "Vyberte existující skupiny. Novou skupinu vytvořte přes Přidat skupinu v nastavení VoIP Stack.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled."
+        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku."
       },
       "abort": {
         "reconfigure_successful": "Telefon byl úspěšně překonfigurován.",
@@ -1352,12 +1360,14 @@
               "data": {
                 "outbound_caller_id": "Číslo odchozího volajícího",
                 "outbound_caller_name": "Jméno odchozího volajícího",
-                "allow_external_calls": "Může volat na externí čísla"
+                "allow_external_calls": "Může volat na externí čísla",
+                "external_call_allowed_numbers": "Povolené výjimky pro čísla"
               },
               "data_description": {
                 "outbound_caller_id": "Číslo zobrazované u odchozích hovorů. Prázdné pole použije obvyklou identitu. Odchozí linka může nastavit vlastní číslo.",
                 "outbound_caller_name": "Jméno zobrazované u odchozích hovorů. Prázdné pole použije obvyklé jméno. Odchozí linka ho může nahradit.",
-                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné."
+                "allow_external_calls": "Povolit tomuto účtu odchozí hovory přes SIP trunky. Interní a příchozí hovory zůstávají dostupné.",
+                "external_call_allowed_numbers": "Při zákazu externích hovorů povolit pouze tato přesná čísla. Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku. Zachovejte počáteční nuly."
               }
             },
             "settings": {
@@ -1426,7 +1436,8 @@
         "phone_line_has_keys": "Před odebráním přiřazení změňte nebo odstraňte tlačítka používající tuto linku.",
         "phone_ldap_mode_unsupported": "Tento profil telefonu nepodporuje nastavený režim připojení LDAP.",
         "invalid_phone_key_order": "Choose each existing key exactly once.",
-        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone."
+        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+        "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -4009,7 +4020,7 @@
     },
     "list_accounts": {
       "name": "Vypsat účty SIP",
-      "description": "Vrátí nastavené místní účty SIP bez hesel správci, který tuto službu zavolal."
+      "description": "Zobrazí místní účty SIP, oprávnění k externím hovorům a povolené výjimky bez hesel. Pouze pro správce."
     },
     "capture_sip": {
       "name": "Zachytit signalizaci SIP",

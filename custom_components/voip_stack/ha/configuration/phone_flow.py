@@ -43,6 +43,7 @@ from .phone_config import (
     validate_phone_subentry_data,
 )
 from ...pbx.account.phone_endpoint import EndpointKind, OfflinePolicy
+from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, validate_external_numbers
 from ...drivers.sip.sip_registrar import generate_password, normalize_username
 from .form_fields import _group_route_values, flatten_form_sections, SectionedSchema
 
@@ -51,7 +52,7 @@ ACCOUNT_FORM_SECTIONS = {
                 "ringing_timeout", "inherit_ringing_timeout"},
     "membership": {CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP,
                    CONF_PHONE_CONFERENCE_RING},
-    "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls"},
+    "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS},
     "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
                  CONF_PHONE_AUTO_ANSWER, "voicemail_enabled"},
 }
@@ -186,6 +187,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         fields.update({
             vol.Required("allow_external_calls", default=permission_default):
                 BooleanSelector(),
+            vol.Optional(EXTERNAL_CALL_ALLOWED_NUMBERS, default=list(current.get(EXTERNAL_CALL_ALLOWED_NUMBERS, ()))):
+                TextSelector(TextSelectorConfig(multiple=True)),
             vol.Optional("outbound_caller_id", default=policy.outbound_caller_id): TextSelector(),
             vol.Optional("outbound_caller_name", default=policy.outbound_caller_name): TextSelector(),
             vol.Required(CONF_PHONE_AUTO_ANSWER, default=bool(current.get(CONF_PHONE_AUTO_ANSWER, False))): BooleanSelector(),
@@ -461,6 +464,16 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
             self._external_call_access_initial = not bool(external_call_denied(
                 self._get_entry().data, str(current.get(CONF_PHONE_ENDPOINT_ID) or "")))
+        if EXTERNAL_CALL_ALLOWED_NUMBERS in user_input:
+            try:
+                numbers = validate_external_numbers(user_input[EXTERNAL_CALL_ALLOWED_NUMBERS])
+            except ValueError:
+                errors[EXTERNAL_CALL_ALLOWED_NUMBERS] = "invalid_external_number"
+            else:
+                if numbers:
+                    data[EXTERNAL_CALL_ALLOWED_NUMBERS] = list(numbers)
+                else:
+                    data.pop(EXTERNAL_CALL_ALLOWED_NUMBERS, None)
         if "allow_external_calls" in user_input:
             allowed = user_input["allow_external_calls"]
             if type(allowed) is not bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+import re
 from typing import TYPE_CHECKING
 
 from ..call.origin import CallPermissions
@@ -40,21 +41,42 @@ def outbound_trunk_identity(
 
 
 EXTERNAL_CALL_BLOCKED_ENDPOINTS = "external_call_blocked_endpoints"
+EXTERNAL_CALL_ALLOWED_NUMBERS = "external_call_allowed_numbers"
+_LITERAL_NUMBER = re.compile(r"\+?[0-9]+")
 
 
-def external_call_denied(config: Mapping[str, object], *endpoint_ids: str, session: CallSession | None = None) -> str:
+def validate_external_numbers(values: object) -> tuple[str, ...]:
+    """Accept individual numbers only. Leading zeros and the plus sign are significant."""
+    if not isinstance(values, (tuple, list)) or any(
+        not isinstance(value, str) or not _LITERAL_NUMBER.fullmatch(value) for value in values
+    ):
+        raise ValueError("Expected a list of digits with an optional leading +")
+    return tuple(dict.fromkeys(values))
+
+
+def external_call_denied(
+    config: Mapping[str, object], *endpoint_ids: str, session: CallSession | None = None,
+    permissions: CallPermissions | None = None, number: str = "",
+) -> str:
     """Return a restricted stable phone identity, never match caller display text."""
     blocked = config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())
     if not isinstance(blocked, Collection):
         raise TypeError("Blocked endpoint identities must be a collection")
-    return CallPermissions.for_session(session).denied(
-        tuple(identity for identity in blocked if isinstance(identity, str)), *endpoint_ids)
+    authority = permissions if permissions is not None else CallPermissions.for_session(session)
+    exceptions = config.get(EXTERNAL_CALL_ALLOWED_NUMBERS)
+    if isinstance(exceptions, Mapping) and number and _LITERAL_NUMBER.fullmatch(number):
+        # Exempt only the accounts that explicitly allow this exact destination.
+        # Registration-only and every other inherited restriction still apply.
+        blocked = tuple(identity for identity in blocked if not (
+            isinstance(identity, str) and isinstance(values := exceptions.get(identity), (tuple, list))
+            and number in values))
+    return authority.denied(tuple(identity for identity in blocked if isinstance(identity, str)), *endpoint_ids)
 
 
 def registry_external_call_denied(config: Mapping[str, object], calls: CallRegistryOperations | None,
-                                  call_id: str, *endpoint_ids: str) -> str:
+                                  call_id: str, *endpoint_ids: str, number: str = "") -> str:
     """Follow canonical call owners, including source links expressed as legs."""
-    if denied := external_call_denied(config, *endpoint_ids):
+    if denied := external_call_denied(config, *endpoint_ids, number=number):
         return denied
     seen = set()
     while calls is not None and call_id:
@@ -65,7 +87,7 @@ def registry_external_call_denied(config: Mapping[str, object], calls: CallRegis
         session = calls.get_session(session_id)
         if session is None:
             break
-        if denied := external_call_denied(config, session=session):
+        if denied := external_call_denied(config, session=session, number=number):
             return denied
         call_id = session.relations.source_call_id
     return ""

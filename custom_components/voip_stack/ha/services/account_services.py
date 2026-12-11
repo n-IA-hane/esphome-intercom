@@ -144,6 +144,8 @@ def build_account_service_handlers(
                 "username": item.get("username", ""),
                 "display_name": item.get("display_name", ""),
                 "enabled": bool(item.get("enabled", True)),
+                "allow_external_calls": bool(item.get("allow_external_calls", True)),
+                "external_call_allowed_numbers": list(item.get("external_call_allowed_numbers", ())),
                 "extension": str(item.get("extension") or ""),
                 "conference_group": str(item.get("conference_group") or ""),
                 "conference_ring": bool(item.get("conference_ring", False)),

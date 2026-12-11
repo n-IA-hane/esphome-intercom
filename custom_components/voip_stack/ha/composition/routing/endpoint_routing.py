@@ -14,7 +14,7 @@ from ....pbx.plan.peer import Peer
 from ....pbx.plan.roster import RosterEntry, find_entry
 from ....pbx.plan.directory_aliases import peer_for_target, same_route_name
 from ....pbx.plan.routing import RouteAction, RouteDecision, RouteReason
-from ....pbx.plan.router import resolve_ha_router
+from ....pbx.plan.router import explicit_trunk_route, resolve_ha_router
 from ...runtime.entry import endpoint_directory, preferred_browser_phone, sip_trunk, runtime_data
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,10 +44,7 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
         explicit, dial_target = parse_public_trunk_destination(hass, target)
         if explicit:
             selected = select_call_trunk(hass, requested=explicit, endpoint_id=source_endpoint_id)
-            return RouteDecision(RouteAction.TRUNK if selected.available else RouteAction.REJECT,
-                target=dial_target, trunk_id=selected.identity, source="trunk",
-
-                reason=RouteReason.TRUNK_UNAVAILABLE if not selected.available else RouteReason.EXPLICIT_ROUTE)
+            return explicit_trunk_route(dial_target, entries, selected.identity, trunk_ready=selected.available)
 
     from ..parking import resolve_parking_route
     parking = resolve_parking_route(hass, target)

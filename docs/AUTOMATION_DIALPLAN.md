@@ -2137,9 +2137,22 @@ data:
   allowed: false
 ```
 
-All phones start allowed. The restriction survives HA restarts and renames.
-It blocks new external trunk calls, including forwarding and transfer attempts
-through HA; current calls continue and incoming/internal calls still work.
+All accounts start allowed. The restriction survives HA restarts and renames.
+Under **Outgoing caller ID**, add **Allowed number exceptions** if selected
+numbers must remain reachable during restricted hours. Enter one exact number
+per row, for example `0039061234`. Zeros and an initial `+` matter. For a
+contact name, the PBX checks the actual number it will dial. Forwarding and
+transfers keep each account's restrictions. Current, incoming and internal
+calls continue.
+
+To monitor changes, use a State trigger on the account's call state sensor
+and select the `allow_external_calls` attribute. The attribute stays false
+during a permitted exception. The `external_call_exception_count` attribute
+shows how many exceptions are configured. Only an administrator can use
+`voip_stack.list_accounts` to read the numbers.
+
+Keep an independent way to place emergency calls. VoIP Stack has not been
+validated for emergency calling.
 This does not control calls a physical phone sends directly to another PBX.
 Only administrators and automations can change the setting.
 

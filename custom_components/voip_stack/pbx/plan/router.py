@@ -132,6 +132,25 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
     return RouteDecision(RouteAction.REJECT, target=target, reason=RouteReason.ROUTE_NOT_FOUND)
 
 
+def explicit_trunk_route(
+    target: str, entries: list[RosterEntry], trunk_id: str, *, trunk_ready: bool,
+) -> RouteDecision:
+    """Resolve a contact number once before checking or dialing an explicit line."""
+    if not trunk_ready:
+        return RouteDecision(RouteAction.REJECT, target=target, trunk_id=trunk_id,
+                             source="trunk", reason=RouteReason.TRUNK_UNAVAILABLE)
+    # Explicit lines also accept short provider numbers and service codes.
+    # Only a configured contact alias needs translation.
+    if classify_target(target) is TargetClass.NAME and not looks_public_number(target):
+        route = resolve_ha_router(target, entries, trunk_ready=True)
+        if route.action is RouteAction.TRUNK:
+            target = route.target
+        elif route.reason in {RouteReason.AMBIGUOUS_DESTINATION, RouteReason.TARGET_DISABLED}:
+            return route
+    return RouteDecision(RouteAction.TRUNK, target=target, trunk_id=trunk_id,
+                         source="trunk", reason=RouteReason.EXPLICIT_ROUTE)
+
+
 def _route_ha_entry(entry: RosterEntry, target: str, *, trunk_ready: bool) -> RouteDecision:
     if not entry.enabled:
         return RouteDecision(RouteAction.REJECT, target=target, reason=RouteReason.TARGET_DISABLED, entry=entry)

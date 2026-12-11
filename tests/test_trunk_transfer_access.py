@@ -259,3 +259,29 @@ async def test_remote_replaces_preserves_the_explicit_gruu_and_dialog_tags(hass)
     assert lab.retained.refer.await_args.args[0] is target
     assert target.replaces.call_id == "remote-consultation"
     await close_plan(lab)
+
+
+@pytest.mark.parametrize("target,permitted", [
+    ("sip:001234@provider.example", True), ("sip:1234@provider.example", False),
+    ("sip:001234@192.0.2.1", True), ("sip:outside@192.0.2.1", True),
+    ("sip:alias@192.0.2.1", False), ("sip:0012345@provider.example", False),
+    ("sip:trunk.home.991234@192.0.2.1", False),
+])
+async def test_refer_and_plan_match_only_resolved_trunk_numbers(hass, target, permitted):
+    lab = dialog_runtime(hass, entries=[RosterEntry("outside", sip_uri="sip:001234@provider.example"),
+                                       RosterEntry("alias", number="991234")])
+    lab.runtime.trunk_config["trunk_allowed_ips"] = ["127.0.0.1/32"]
+    lab.runtime.transport_config["external_call_allowed_numbers"] = {"restricted": ["001234"]}
+    try:
+        result = await sip_transfer.async_transfer_target(lab.runtime, lab.session.call_id,
+            remote_replaces(target), source_client=lab.operator, directory_reader=routing_snapshot)
+        assert result.accepted is permitted
+        assert lab.retained.refer.await_count == int(permitted)
+        if not permitted:
+            assert result.status == 403
+        resolve_target(lab, "outside")
+        with pytest.raises(PlanAdmissionError) as caught:
+            resolve_target(lab, "alias")
+        assert caught.value.cause is TerminalReason.FORBIDDEN
+    finally:
+        await close_plan(lab)

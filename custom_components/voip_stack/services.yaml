@@ -1602,8 +1602,7 @@ disable_account:
         text: null
 list_accounts:
   name: List SIP Endpoint Accounts
-  description: Return configured local SIP endpoint accounts without passwords to the administrator who called this
-    service.
+  description: List local SIP accounts, their external call permissions and number exceptions without passwords. Administrators only.
 capture_sip:
   name: Capture SIP signaling
   description: Administrator diagnostic action. Start before a test call, then stop to obtain a temporary download

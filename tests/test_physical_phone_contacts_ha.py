@@ -14,9 +14,11 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.parametrize("allowed,exceptions", [
+    (True, ()), (False, ()), (True, ("003905512345",)), (False, ("3905512345",)),
+])
 @pytest.mark.parametrize("previously_provisioned", [False, True])
-async def test_programmed_contact_uses_current_route_permissions_and_duplex_media(trunks, allowed, previously_provisioned):
+async def test_programmed_contact_uses_current_route_permissions_and_duplex_media(trunks, allowed, exceptions, previously_provisioned):
     from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
@@ -45,7 +47,9 @@ async def test_programmed_contact_uses_current_route_permissions_and_duplex_medi
     assert key["dial_target"] == entry.number
     legacy_user = "contact+" + sha256(b"contact:customer").hexdigest()[:20]
     dial_target = legacy_user if previously_provisioned else key["dial_target"]
-    if not allowed:
+    if exceptions:
+        state.runtime.transport_config["external_call_allowed_numbers"] = {"source": exceptions}
+    if not allowed or exceptions:
         state.runtime.transport_config["external_call_blocked_endpoints"] = ["source"]
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))

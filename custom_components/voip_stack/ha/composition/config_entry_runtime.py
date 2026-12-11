@@ -197,9 +197,8 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
         runtime.entry_membership_signature = memberships_now
         if runtime.queues is not None:
             runtime.queues.refresh()
-    runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = tuple(
-        entry.data.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())
-    )
+    from ..configuration.account_policy import apply_external_call_policy
+    apply_external_call_policy(runtime, entry)
     from ..configuration.config import entry_transport_config
     runtime.transport_config["default_ringing_timeout"] = entry.data.get("default_ringing_timeout")
     transport_config = entry_transport_config(entry)

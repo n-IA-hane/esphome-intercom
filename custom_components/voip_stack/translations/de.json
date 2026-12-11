@@ -439,12 +439,14 @@
             "data": {
               "outbound_caller_id": "Ausgehende Rufnummer",
               "outbound_caller_name": "Ausgehender Anrufername",
-              "allow_external_calls": "Kann externe Nummern anrufen"
+              "allow_external_calls": "Kann externe Nummern anrufen",
+              "external_call_allowed_numbers": "Erlaubte Ausnahmen"
             },
             "data_description": {
               "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
               "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
-              "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+              "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
+              "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
             }
           },
           "settings": {
@@ -548,7 +550,8 @@
       "duration_invalid": "Eine Dauer im angezeigten Bereich eingeben.",
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
-      "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen."
+      "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen.",
+      "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben."
     },
     "abort": {
       "reconfigure_successful": "VoIP-Stack erfolgreich neu konfiguriert.",
@@ -640,12 +643,14 @@
               "data": {
                 "outbound_caller_id": "Ausgehende Rufnummer",
                 "outbound_caller_name": "Ausgehender Anrufername",
-                "allow_external_calls": "Kann externe Nummern anrufen"
+                "allow_external_calls": "Kann externe Nummern anrufen",
+                "external_call_allowed_numbers": "Erlaubte Ausnahmen"
               },
               "data_description": {
                 "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
                 "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
-                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
+                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
               }
             },
             "settings": {
@@ -727,12 +732,14 @@
               "data": {
                 "outbound_caller_id": "Ausgehende Rufnummer",
                 "outbound_caller_name": "Ausgehender Anrufername",
-                "allow_external_calls": "Kann externe Nummern anrufen"
+                "allow_external_calls": "Kann externe Nummern anrufen",
+                "external_call_allowed_numbers": "Erlaubte Ausnahmen"
               },
               "data_description": {
                 "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
                 "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
-                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
+                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
               }
             },
             "settings": {
@@ -770,7 +777,8 @@
         "phone_groups_invalid": "Vorhandene Gruppen auswählen. Neue Gruppen über Gruppe hinzufügen in den VoIP-Stack-Einstellungen erstellen.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled."
+        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben."
       },
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
@@ -1352,12 +1360,14 @@
               "data": {
                 "outbound_caller_id": "Ausgehende Rufnummer",
                 "outbound_caller_name": "Ausgehender Anrufername",
-                "allow_external_calls": "Kann externe Nummern anrufen"
+                "allow_external_calls": "Kann externe Nummern anrufen",
+                "external_call_allowed_numbers": "Erlaubte Ausnahmen"
               },
               "data_description": {
                 "outbound_caller_id": "Rufnummer für ausgehende Anrufe. Leer lassen, um die übliche Identität zu verwenden. Die ausgehende Leitung kann eine eigene Rufnummer vorgeben.",
                 "outbound_caller_name": "Name für ausgehende Anrufe. Leer lassen, um den üblichen Namen zu verwenden. Die ausgehende Leitung kann ihn ersetzen.",
-                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar."
+                "allow_external_calls": "Diesem Konto ausgehende Anrufe über SIP-Trunks erlauben. Interne und eingehende Anrufe bleiben verfügbar.",
+                "external_call_allowed_numbers": "Bei gesperrten externen Anrufen sind nur diese exakten Nummern erlaubt. Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang. Führende Nullen bleiben erhalten."
               }
             },
             "settings": {
@@ -1426,7 +1436,8 @@
         "phone_line_has_keys": "Tasten dieser Leitung vor dem Entfernen der Zuordnung neu zuweisen oder entfernen.",
         "phone_ldap_mode_unsupported": "Dieses Telefonprofil unterstützt den konfigurierten LDAP-Verbindungsmodus nicht.",
         "invalid_phone_key_order": "Choose each existing key exactly once.",
-        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone."
+        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+        "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -4009,7 +4020,7 @@
     },
     "list_accounts": {
       "name": "SIP-Konten der Endpunkte auflisten",
-      "description": "Gibt dem aufrufenden Administrator die konfigurierten lokalen SIP-Konten ohne Passwörter zurück."
+      "description": "Lokale SIP-Konten, Berechtigungen für externe Anrufe und erlaubte Ausnahmen ohne Passwörter auflisten. Nur für Administratoren."
     },
     "capture_sip": {
       "name": "SIP-Signalisierung mitschneiden",

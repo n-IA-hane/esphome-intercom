@@ -439,12 +439,14 @@
             "data": {
               "outbound_caller_id": "Número de saída",
               "outbound_caller_name": "Nome de saída",
-              "allow_external_calls": "Pode ligar para números externos"
+              "allow_external_calls": "Pode ligar para números externos",
+              "external_call_allowed_numbers": "Números permitidos como exceção"
             },
             "data_description": {
               "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
               "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
-              "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis."
+              "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
+              "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
             }
           },
           "settings": {
@@ -548,7 +550,8 @@
       "duration_invalid": "Informe uma duração dentro do intervalo indicado.",
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
-      "trunk_section_invalid": "Verifique os campos desta seção."
+      "trunk_section_invalid": "Verifique os campos desta seção.",
+      "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
@@ -640,12 +643,14 @@
               "data": {
                 "outbound_caller_id": "Número de saída",
                 "outbound_caller_name": "Nome de saída",
-                "allow_external_calls": "Pode ligar para números externos"
+                "allow_external_calls": "Pode ligar para números externos",
+                "external_call_allowed_numbers": "Números permitidos como exceção"
               },
               "data_description": {
                 "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
                 "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
-                "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis."
+                "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
+                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
               }
             },
             "settings": {
@@ -727,12 +732,14 @@
               "data": {
                 "outbound_caller_id": "Número de saída",
                 "outbound_caller_name": "Nome de saída",
-                "allow_external_calls": "Pode ligar para números externos"
+                "allow_external_calls": "Pode ligar para números externos",
+                "external_call_allowed_numbers": "Números permitidos como exceção"
               },
               "data_description": {
                 "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
                 "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
-                "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis."
+                "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
+                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
               }
             },
             "settings": {
@@ -770,7 +777,8 @@
         "phone_groups_invalid": "Selecione grupos existentes. Para criar um grupo, use Adicionar grupo nas configurações do VoIP Stack.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled."
+        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -1352,12 +1360,14 @@
               "data": {
                 "outbound_caller_id": "Número de saída",
                 "outbound_caller_name": "Nome de saída",
-                "allow_external_calls": "Pode ligar para números externos"
+                "allow_external_calls": "Pode ligar para números externos",
+                "external_call_allowed_numbers": "Números permitidos como exceção"
               },
               "data_description": {
                 "outbound_caller_id": "Número do chamador mostrado nas chamadas de saída. Deixe em branco para usar a identidade habitual. A linha de saída pode definir seu próprio número.",
                 "outbound_caller_name": "Nome do chamador mostrado nas chamadas de saída. Deixe em branco para usar o nome habitual. A linha de saída pode substituí-lo.",
-                "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis."
+                "allow_external_calls": "Permita que esta conta faça chamadas de saída pelos troncos SIP. Chamadas internas e recebidas continuam disponíveis.",
+                "external_call_allowed_numbers": "Com chamadas externas bloqueadas, permita somente estes números exatos. Insira um por linha com dígitos e um + inicial opcional. Mantenha os zeros à esquerda."
               }
             },
             "settings": {
@@ -1426,7 +1436,8 @@
         "phone_line_has_keys": "Reatribua ou remova as teclas que usam esta linha antes de remover a associação.",
         "phone_ldap_mode_unsupported": "Este perfil de telefone não oferece suporte ao modo de conexão LDAP configurado.",
         "invalid_phone_key_order": "Choose each existing key exactly once.",
-        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone."
+        "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
+        "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -4009,7 +4020,7 @@
     },
     "list_accounts": {
       "name": "Listar contas SIP",
-      "description": "Retorna as contas SIP locais configuradas sem senhas ao administrador que chamou este serviço."
+      "description": "Listar contas SIP locais, permissões de chamadas externas e exceções sem senhas. Somente para administradores."
     },
     "capture_sip": {
       "name": "Capturar sinalização SIP",

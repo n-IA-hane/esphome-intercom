@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from ....drivers.sip.sip_listener import SipInvite
 
 from ....core import sip
+from ....pbx.call.causes import TerminalReason
 from ....pbx.dial.dial_fork import DialDisposition, DialOutcome, LegCloseMode, reduce_dial_failures
 from ....pbx.plan.dial_plan import RingPolicy
 from ...configuration.duration_policy import resolve_service_timeout
@@ -30,7 +31,7 @@ from .endpoint_routing import EndpointRouteResolver
 from .group_candidates import GroupOfferSource, GroupCandidates, async_prepare_account_candidates
 from ....drivers.sip.admission import phone_refusal_response
 from ....pbx.plan.targets import resolve_phone_target
-from ...sip.trunk_access import admit_selection
+from ...sip.trunk_access import admit_selection, external_number
 from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg
 from .ring_group_fork import build_offer_candidates
 from ....pbx.plan.routing import RouteAction
@@ -159,8 +160,11 @@ class LocalAccountRedirect:
             runtime = require_runtime_data(self.hass)
             registration_only = self.session.routing_permissions.registration_only_caller
             if (decision.action is RouteAction.TRUNK or is_any_trunk_uri(runtime, decision.sip_uri)) and (
-                    registration_only or call_external_call_denied(runtime, self.session.call_id, self.source_endpoint_id)):
-                failures.append(RedirectRefusal.FORBIDDEN.outcome(detail="external_calls_disabled"))
+                    registration_only or call_external_call_denied(
+                        runtime, self.session.call_id, self.source_endpoint_id, *path,
+                        *resolution.forwarded_endpoint_ids, number=external_number(decision))):
+                failures.append(RedirectRefusal.FORBIDDEN.outcome(
+                    detail="external_calls_disabled", cause=TerminalReason.FORBIDDEN))
                 continue
             failure = phone_refusal_response(target, self.invite.call_id)
             if failure is not None:

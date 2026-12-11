@@ -7,6 +7,11 @@
   Recipients answer individually. Only the caller hears their replies.
   Announcements and existing groups keep their one-way behavior.
 
+- Allow selected external numbers while an account's external calls are
+  blocked. Resolve number contacts on explicitly selected lines before checking
+  access. Expose the permission and exception count to automations, and the
+  full list in the administrator's `list_accounts` response.
+
 - Restore hands-free account calls started by HA actions without requiring
   global Auto answer. Request automatic answering on the calling leg for that
   call only, then connect the destination through the same retained client.

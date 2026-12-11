@@ -439,12 +439,14 @@
             "data": {
               "outbound_caller_id": "Numero in uscita",
               "outbound_caller_name": "Nome in uscita",
-              "allow_external_calls": "Può chiamare numeri esterni"
+              "allow_external_calls": "Può chiamare numeri esterni",
+              "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
             },
             "data_description": {
               "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
               "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
-              "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili."
+              "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
+              "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
             }
           },
           "settings": {
@@ -548,7 +550,8 @@
       "duration_invalid": "Inserisci una durata nell'intervallo indicato.",
       "trunk_destination_invalid": "Seleziona una destinazione VoIP Stack esistente.",
       "advanced_policy_invalid": "Correggi i valori delle impostazioni avanzate.",
-      "trunk_section_invalid": "Controlla i campi di questa sezione."
+      "trunk_section_invalid": "Controlla i campi di questa sezione.",
+      "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",
@@ -640,12 +643,14 @@
               "data": {
                 "outbound_caller_id": "Numero in uscita",
                 "outbound_caller_name": "Nome in uscita",
-                "allow_external_calls": "Può chiamare numeri esterni"
+                "allow_external_calls": "Può chiamare numeri esterni",
+                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
               },
               "data_description": {
                 "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
                 "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
-                "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili."
+                "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
+                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
               }
             },
             "settings": {
@@ -727,12 +732,14 @@
               "data": {
                 "outbound_caller_id": "Numero in uscita",
                 "outbound_caller_name": "Nome in uscita",
-                "allow_external_calls": "Può chiamare numeri esterni"
+                "allow_external_calls": "Può chiamare numeri esterni",
+                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
               },
               "data_description": {
                 "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
                 "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
-                "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili."
+                "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
+                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
               }
             },
             "settings": {
@@ -770,7 +777,8 @@
         "phone_groups_invalid": "Seleziona gruppi esistenti. Per crearne uno usa Aggiungi gruppo nelle impostazioni di VoIP Stack.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled."
+        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale."
       },
       "abort": {
         "reconfigure_successful": "Telefono riconfigurato.",
@@ -1352,12 +1360,14 @@
               "data": {
                 "outbound_caller_id": "Numero in uscita",
                 "outbound_caller_name": "Nome in uscita",
-                "allow_external_calls": "Può chiamare numeri esterni"
+                "allow_external_calls": "Può chiamare numeri esterni",
+                "external_call_allowed_numbers": "Numeri esterni consentiti come eccezioni"
               },
               "data_description": {
                 "outbound_caller_id": "Numero del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare l'identità abituale. La linea in uscita può applicare il proprio numero.",
                 "outbound_caller_name": "Nome del chiamante da mostrare nelle chiamate in uscita. Lascia vuoto per usare il nome abituale. La linea in uscita può sostituirlo.",
-                "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili."
+                "allow_external_calls": "Consenti a questo account di effettuare chiamate in uscita tramite i trunk SIP. Le chiamate interne e in ingresso restano disponibili.",
+                "external_call_allowed_numbers": "Quando le chiamate esterne sono bloccate, consenti solo questi numeri esatti. Inserisci un numero per riga con sole cifre e un eventuale + iniziale. Mantieni gli zeri iniziali."
               }
             },
             "settings": {
@@ -1426,7 +1436,8 @@
         "phone_line_has_keys": "Riassegna o rimuovi i tasti che usano questa linea prima di eliminare l'associazione.",
         "phone_ldap_mode_unsupported": "Questo profilo del telefono non supporta la modalità di connessione LDAP configurata.",
         "invalid_phone_key_order": "Seleziona ogni tasto esistente esattamente una volta.",
-        "invalid_phone_admin_credentials": "Inserisci credenziali amministrative valide per questo telefono."
+        "invalid_phone_admin_credentials": "Inserisci credenziali amministrative valide per questo telefono.",
+        "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale."
       },
       "abort": {
         "configure_pbx_first": "Configura prima il PBX e abilita il provisioning dei telefoni fisici.",
@@ -4009,7 +4020,7 @@
     },
     "list_accounts": {
       "name": "Elenca Account SIP",
-      "description": "Restituisce gli Account SIP locali configurati, senza password, all'amministratore che ha chiamato questo servizio."
+      "description": "Elenca gli account SIP locali con i permessi di chiamata esterna e i numeri consentiti come eccezioni, senza password. Solo per amministratori."
     },
     "capture_sip": {
       "name": "Acquisisci segnalazione SIP",

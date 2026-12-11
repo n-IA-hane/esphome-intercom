@@ -222,7 +222,7 @@ class EndpointDialer:
 
             access_runtime = require_runtime_data(self.hass)
             if (policy.use_trunk_flow or is_any_trunk_uri(access_runtime, str(uri))) and (registration_only or call_external_call_denied(
-                access_runtime, invite.call_id if invite is not None else source_call_id
+                access_runtime, invite.call_id if invite is not None else source_call_id, number=uri.user
             )):
                 _LOGGER.info("External call denied for group or forward member=%s", member)
                 return None

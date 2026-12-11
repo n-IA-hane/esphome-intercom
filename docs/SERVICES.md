@@ -139,10 +139,24 @@ recreating a phone creates a new identity with the default permission.
 Administrators and automations can change this setting; ordinary users cannot
 restore their own access through the service.
 
-Blocking external access prevents new trunk legs from that phone, including
-forwards and transfers through HA. An already established call continues.
-Internal calls and incoming calls remain available. A restricted phone taking
-part in a call cannot use that call to create a new external trunk leg.
+Blocking external access prevents new trunk legs from that account unless
+the resolved number is an exact match in **Allowed number exceptions**.
+Existing calls continue. Internal and incoming calls remain available.
+The action changes the permission without changing the saved exceptions.
+
+Set exceptions in the SIP account editor under **Outgoing caller ID**. Enter
+one number per row using digits and an optional leading `+`. Keep leading
+zeros. For example, `0039061234` and `+39061234` require separate entries.
+Spaces, prefixes with wildcards, patterns and service codes are rejected.
+An empty list keeps all external numbers blocked while the permission is off.
+Every restricted account involved in a transfer or forward must allow the
+resolved number. A destination selected by keypad input still needs explicit
+permission to leave the PBX.
+
+The account's call state sensor exposes `allow_external_calls` and
+`external_call_exception_count` as attributes. The list itself is private.
+VoIP Stack has not been validated for emergency calling. Keep an independent
+way to call emergency services.
 
 A restricted call can still transfer to a known internal phone. SIP REFER to
 an HA group or Automation contact is rejected for restricted calls: the other
@@ -690,7 +704,10 @@ once in the administrator-only action response.
 ### `voip_stack.list_accounts`
 
 Return configured accounts without passwords in the administrator-only action
-response.
+response. Each entry in `accounts` includes the unrestricted permission
+`allow_external_calls` and the saved list `external_call_allowed_numbers`.
+An empty list means no exceptions. When `allow_external_calls` is true the
+list is retained for the next time external calls are restricted.
 
 ## Automation route service
 

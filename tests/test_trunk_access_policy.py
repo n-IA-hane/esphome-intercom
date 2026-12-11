@@ -153,3 +153,34 @@ def test_forwarded_call_retains_registration_only_origin_without_other_blocked_e
 ])
 def test_trunk_recognition_uses_routing_authority_not_caller_text(uri, config, target, expected):
     assert trunk_identity.is_trunk_uri(uri, config, target) is expected
+
+
+@pytest.mark.parametrize("target,permitted", [
+    ("0039061234", True), ("+39061234", True), ("39061234", False), ("061234", False),
+    ("00390612340", False), ("003906123", False), ("0039061234#123", False),
+    ("0039061234 ", False), ("٠٠٣٩٠٦١٢٣٤", False), ("", False), ("+39061234\n", False),
+])
+def test_external_number_exceptions_are_exact_for_every_restricted_subject(target, permitted):
+    cfg = {policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS: ["desk", "operator"],
+           "external_call_allowed_numbers": {"desk": ["0039061234", "+39061234"]}}
+    assert policy.external_call_denied(cfg, "desk", number=target) == ("" if permitted else "desk")
+    assert policy.external_call_denied(cfg, "desk", "operator", number=target) == ("operator" if permitted else "desk")
+    assert policy.external_call_denied(cfg, "desk") == "desk"
+
+
+def test_external_number_exceptions_cannot_promote_registration_only_or_skip_previous_calls():
+    runtime = _runtime({"child": {"source_endpoint_id": "desk", "source_call_id": "parent"},
+                        "parent": {"source_endpoint_id": "operator"},
+                        "legacy": {"registration_only_caller": "legacy"}},
+                       {policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS: ["desk", "operator"],
+                        "external_call_allowed_numbers": {"desk": ["0123"], "legacy": ["0123"]}})
+    assert trunk_access.call_external_call_denied(runtime, "child", number="0123") == "operator"
+    runtime.transport_config["external_call_allowed_numbers"]["operator"] = ["0123"]
+    assert trunk_access.call_external_call_denied(runtime, "child", number="0123") == ""
+    assert trunk_access.call_external_call_denied(runtime, "legacy", number="0123") == "legacy"
+
+
+@pytest.mark.parametrize("bad", ["123", 123, ["+"], ["*12"], ["12 34"], ["+1,2"], ["009-03"], ["123\n"], ["١٢٣"], [123]])
+def test_external_number_config_rejects_non_literal_digits(bad):
+    with pytest.raises(ValueError):
+        policy.validate_external_numbers(bad)

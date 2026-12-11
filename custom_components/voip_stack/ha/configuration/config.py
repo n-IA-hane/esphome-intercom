@@ -34,7 +34,7 @@ from .const import (
     VOIP_STACK_SIP_PORT,
 )
 from ..runtime.entry import runtime_data
-from ...pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS, inbound_trunk_destination
+from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, EXTERNAL_CALL_BLOCKED_ENDPOINTS, inbound_trunk_destination
 
 
 def entry_assist_config(entry: ConfigEntry | None = None) -> dict:
@@ -60,8 +60,11 @@ def entry_transport_config(entry: ConfigEntry | None = None) -> dict:
     if entry is not None:
         policy[AUDIO_RTCP_MIN_INTERVAL] = AUDIO_RTCP_INTERVAL_FIELD.validate(data[AUDIO_RTCP_MIN_INTERVAL])
         policy[LOCAL_REDIRECT_MAX_HOPS] = LOCAL_REDIRECT_HOPS_FIELD.validate(data[LOCAL_REDIRECT_MAX_HOPS])
+    from .account_records import account_number_exceptions
+
     return {
         **policy,
+        EXTERNAL_CALL_ALLOWED_NUMBERS: account_number_exceptions(entry),
         EXTERNAL_CALL_BLOCKED_ENDPOINTS: tuple(data.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())),
         CONF_REGISTRAR_ENABLED: bool(data.get(CONF_REGISTRAR_ENABLED, False)),
         "default_ringing_timeout": data.get("default_ringing_timeout"),

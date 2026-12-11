@@ -67,6 +67,7 @@ TO_REDACT = {
     "membership_pending",
     "name",
     "number",
+    "external_call_allowed_numbers",
     "offline_forward_target",
     "origin_entry_id",
     "outbound_proxy",

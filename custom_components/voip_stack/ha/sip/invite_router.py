@@ -17,7 +17,7 @@ from ...drivers.sip.admission import (
 
 from ...drivers.sip.admission import route_refusal_response
 
-from .trunk_access import admit_selection
+from .trunk_access import admit_selection, external_number, is_any_trunk_uri
 
 from ..runtime.entry import integration_services as _integration_services
 
@@ -30,10 +30,10 @@ from collections.abc import Awaitable
 from homeassistant.core import HomeAssistant
 
 from ...pbx.plan.trunk_policy import external_call_denied
-from ...drivers.sip.trunk_identity import is_trunk_uri, trunk_available
+from ...drivers.sip.trunk_identity import trunk_available
 from ...core import sdp as sip_sdp  # noqa: F401 - Preserve the routing adapter's public module export.
 from ...pbx.call.call_scope import pending_routes as _pending_routes
-from ..runtime.entry import endpoint_directory, preferred_browser_phone, sip_trunk
+from ..runtime.entry import endpoint_directory, preferred_browser_phone, require_runtime_data, sip_trunk
 from ..directory.account_selection import initial_ha_phone
 from ..configuration.const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
@@ -145,8 +145,10 @@ async def route_invite(
         invite = replace(invite, target_route=dial_target, target=dial_target,
                          outbound_trunk_id=requested_trunk)
 
-        decision = RouteDecision(RouteAction.TRUNK, target=dial_target,
-                                 trunk_id=requested_trunk, source="trunk")
+        from ...pbx.plan.router import explicit_trunk_route
+
+        # Actual line availability is checked after the automation route window.
+        decision = explicit_trunk_route(dial_target, roster_entries, requested_trunk, trunk_ready=True)
     else:
         # The trusted trunk's configured DID owner already selected and
         # normalized its destination. An intentionally empty DID must not
@@ -315,10 +317,10 @@ async def route_invite(
         not force_browser_phone and decision.action is RouteAction.TRUNK and trunk_ready
     )
     if not force_browser_phone and (registration_only or external_call_denied(
-        runtime.config, source_endpoint_id, session=registry.get_session(invite.call_id)
+        runtime.config, source_endpoint_id, session=registry.get_session(invite.call_id), number=external_number(decision)
     )) and (
         decision.action is RouteAction.TRUNK
-        or is_trunk_uri(decision.sip_uri, trunk_cfg, getattr(trunk, "active_registrar_target", None))
+        or is_any_trunk_uri(require_runtime_data(hass), decision.sip_uri)
     ):
         return refuse_invite(TerminalReason.FORBIDDEN, detail='external_calls_disabled')
     if invalid_target := phone_refusal_response(target_endpoint, invite.call_id):

@@ -166,8 +166,13 @@ async def test_forbidden_automation_retarget_never_constructs_media_or_sip(brows
         detach()
 
 
-@pytest.mark.parametrize("blocked", [False, True])
-async def test_normal_account_mobility_policy_keeps_external_call_permission(browser_route_lab, monkeypatch, blocked):
+@pytest.mark.parametrize("blocked,exceptions", [
+    (False, None), (True, None), (True, ("12345", "0012345")), (True, ("123456", "12345")),
+    (False, ("12345", "12345")),
+])
+async def test_normal_account_mobility_policy_keeps_external_call_permission(
+    browser_route_lab, monkeypatch, blocked, exceptions
+):
     from custom_components.voip_stack.drivers.sip import sip_client
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
@@ -175,7 +180,12 @@ async def test_normal_account_mobility_policy_keeps_external_call_permission(bro
     lab, source = browser_route_lab
     lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
         "always": {"kind": "contact", "target": "12345"}}))
-    if blocked:
+    if exceptions:
+        lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = (source.endpoint_id, "bedroom0")
+        lab.runtime.transport_config["external_call_allowed_numbers"] = {
+            source.endpoint_id: [exceptions[0]], "bedroom0": [exceptions[1]],
+        }
+    elif blocked:
         lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ("bedroom0",)
     clients = Mock(wraps=sip_client.SipCallClient)
     monkeypatch.setattr(sip_client, "SipCallClient", clients)

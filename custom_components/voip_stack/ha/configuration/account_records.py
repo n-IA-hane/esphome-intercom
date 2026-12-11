@@ -72,6 +72,18 @@ def phone_endpoint_id(subentry: ConfigSubentry) -> str:
     return legacy
 
 
+def account_number_exceptions(entry: ConfigEntry | None) -> dict[str, tuple[str, ...]]:
+    """Project exceptions from the owning account. A deleted login cannot donate them to a new one."""
+    from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, validate_external_numbers
+
+    limits = {}
+    if entry is not None:
+        for row in phone_subentries(entry):
+            if values := row.data.get(EXTERNAL_CALL_ALLOWED_NUMBERS):
+                limits[phone_endpoint_id(row)] = validate_external_numbers(values)
+    return limits
+
+
 def phone_subentry_data(subentry: ConfigSubentry) -> dict[str, Any]:
     """Project the canonical identity into the existing public data contract."""
     return {**subentry.data, CONF_PHONE_ENDPOINT_ID: phone_endpoint_id(subentry)}

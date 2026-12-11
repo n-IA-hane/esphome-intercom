@@ -701,6 +701,7 @@ def sync_registry_from_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]]:
     """Expose registrar accounts through the legacy service/storage contract."""
+    from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, external_call_denied
     accounts: list[dict[str, Any]] = []
     from .group_records import project_phone_memberships
     for subentry in phone_subentries(entry):
@@ -713,6 +714,8 @@ def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]
                 "display_name": data.get(CONF_PHONE_NAME, subentry.title),
                 "password": data.get(CONF_PHONE_PASSWORD, ""),
                 "enabled": bool(data.get(CONF_PHONE_ENABLED, True)),
+                "allow_external_calls": not external_call_denied(entry.data, phone_endpoint_id(subentry)),
+                EXTERNAL_CALL_ALLOWED_NUMBERS: list(data.get(EXTERNAL_CALL_ALLOWED_NUMBERS, ())),
                 "extension": data.get(CONF_PHONE_EXTENSION, ""),
                 "conference_group": data.get(CONF_PHONE_CONFERENCE_GROUP, ""),
                 "conference_ring": bool(

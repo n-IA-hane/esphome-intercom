@@ -13,10 +13,24 @@ if TYPE_CHECKING:
     from ..runtime.entry import VoipStackRuntime
 
 
-def call_external_call_denied(runtime: VoipStackRuntime, call_id: str, *endpoint_ids: str) -> str:
+def external_number(decision: routing.RouteDecision) -> str:
+    """Return the resolved trunk user, never the incoming alias or its display name."""
+    from ...core.sip import parse_sip_uri
+
+    if decision.action is routing.RouteAction.TRUNK:
+        return decision.target
+    if decision.sip_uri:
+        try:
+            return parse_sip_uri(decision.sip_uri).user
+        except ValueError:
+            pass
+    return ""
+
+
+def call_external_call_denied(runtime: VoipStackRuntime, call_id: str, *endpoint_ids: str, number: str = "") -> str:
     """Preserve the restriction through existing call/group ownership links."""
     config = getattr(runtime, "transport_config", {}) or {}
-    return registry_external_call_denied(config, getattr(runtime, "sip", None), call_id, *endpoint_ids)
+    return registry_external_call_denied(config, getattr(runtime, "sip", None), call_id, *endpoint_ids, number=number)
 
 
 def is_any_trunk_uri(runtime: VoipStackRuntime, uri: str) -> bool:

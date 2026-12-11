@@ -119,7 +119,8 @@ async def test_refer_uses_the_retained_leg_selection_and_rejects_external_target
         await registry.request_termination(call.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP))
 
 
-async def test_real_redirect_admission_uses_leg_selection_before_retiring_the_original_offer(monkeypatch):
+@pytest.mark.parametrize("restricted_redirect", [False, True])
+async def test_real_redirect_admission_uses_leg_selection_before_retiring_the_original_offer(monkeypatch, restricted_redirect):
     forward = _runtime()
     runtime = require_runtime_data(forward.hass)
     runtime.directory = PhoneDirectory()
@@ -129,14 +130,17 @@ async def test_real_redirect_admission_uses_leg_selection_before_retiring_the_or
     registry = runtime.sip
     call = registry.upsert("C1", state="ringing", owner="bridge",
         origin="trunk", inbound_trunk_id="provider")
-    selected = DestinationSelection.collected("111")
+    selected = DestinationSelection.collected("111", allow_external_numbers=restricted_redirect)
+    if restricted_redirect:
+        runtime.transport_config["external_call_blocked_endpoints"] = ["local-phone"]
+        runtime.transport_config["external_call_allowed_numbers"] = {"local-phone": ["12025550129"]}
     original = SimpleNamespace(endpoint_id="local-phone", trunk_id="", redirect_path=(),
         selection=selected, client=SimpleNamespace(
             last_redirect_contacts=("<sip:12025550123@provider.example>",)))
-    close = AsyncMock()
+    close = AsyncMock(side_effect=AssertionError("Rejected redirect must preserve the ringing offer"))
     route_future = asyncio.get_running_loop().create_future()
     redirect = LocalAccountRedirect(forward.hass, runtime.transport_config, "127.0.0.1",
-        call, registry, runtime.endpoints, None, SimpleNamespace(), [], [], "", route_future,
+        call, registry, runtime.endpoints, None, SimpleNamespace(call_id=call.call_id), [], [], "", route_future,
         [original], [], lambda _legs: None, None, 5, on_leg_close=close)
     monkeypatch.setattr(EndpointRouteResolver, "route", lambda *_args:
                         RouteDecision(RouteAction.TRUNK, target="12025550123"))
@@ -144,7 +148,7 @@ async def test_real_redirect_admission_uses_leg_selection_before_retiring_the_or
     try:
         outcome = await redirect.follow(original, AsyncMock())
         assert outcome.status == 403
-        assert outcome.reason == "collected_external_destination_denied"
+        assert outcome.reason == ("external_calls_disabled" if restricted_redirect else "collected_external_destination_denied")
         assert outcome.terminal_reason is TerminalReason.FORBIDDEN
         assert original.selection is selected
         close.assert_not_awaited()

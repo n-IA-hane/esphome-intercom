@@ -20,7 +20,7 @@ from homeassistant.exceptions import ServiceValidationError
 from ..directory.directory_runtime import routing_snapshot
 
 from ...pbx.plan.trunk_policy import external_call_denied
-from ..sip.trunk_access import is_any_trunk_uri
+from ..sip.trunk_access import external_number, is_any_trunk_uri
 from ...drivers.sip.trunk_identity import trunk_available
 from ..web.authorization import async_require_service_admin
 from ..configuration.config import (
@@ -226,7 +226,7 @@ async def _async_resolve_browser_call_route(
     if route.reason is RouteReason.TRUNK_UNAVAILABLE:
         raise trunk_selection.unavailable_error()
     policy_endpoint_ids = getattr(resolved, "forwarded_endpoint_ids", ())
-    if external_call_denied(cfg, endpoint_id, *policy_endpoint_ids) and (
+    if external_call_denied(cfg, endpoint_id, *policy_endpoint_ids, number=external_number(route)) and (
         route.action is RouteAction.TRUNK
         or is_any_trunk_uri(require_runtime_data(hass), route.sip_uri)
     ):

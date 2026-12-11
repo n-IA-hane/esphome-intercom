@@ -233,6 +233,10 @@ class PhoneEndpointCallStateSensor(PhoneEndpointEntity, SensorEntity):
             payload["direction"] = "outgoing" if payload["direction"] == "initiator" else "incoming"
         self._attr_extra_state_attributes = endpoint_call_state_attributes(
             self.endpoint, payload)
+        # Expose account permission changes to native automations without publishing numbers.
+        for key in ("allow_external_calls", "external_call_exception_count"):
+            if key in phone:
+                self._attr_extra_state_attributes[key] = phone[key]
 
     @staticmethod
     def _idle_state(endpoint) -> str:

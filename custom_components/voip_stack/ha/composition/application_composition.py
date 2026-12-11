@@ -22,7 +22,8 @@ from .voicemail import enter_voicemail_application, prepare_voicemail_applicatio
 from ...pbx.plan.plan import ApplicationDisposition, ApplicationRegistry, Plan
 from ...pbx.plan.routing import RouteAction, admit_selection
 from ..runtime.entry import require_runtime_data
-from ..sip.trunk_access import is_any_trunk_uri
+from ..sip.trunk_access import external_number, is_any_trunk_uri
+from ...pbx.plan.trunk_policy import external_call_denied
 from .queue.queue_services import prepare_queue_admission
 
 
@@ -64,7 +65,7 @@ def compose_plan(hass, resolver, local_ip, *, applications=None, dial=None, ring
                 raise PlanAdmissionError(TerminalReason.INVALID_INPUT,
                     "The SIP destination is malformed", code="destination_uri_invalid") from error
         decision = admit_selection(selection, decision, is_external_uri=is_external_uri)
-        if permissions.denied(runtime.transport_config.get("external_call_blocked_endpoints", ())) and (
+        if external_call_denied(runtime.transport_config, permissions=permissions, number=external_number(decision)) and (
                 decision.action is RouteAction.TRUNK or is_external_uri(decision.sip_uri)):
             from ...pbx.plan.errors import PlanAdmissionError
             from ...pbx.call.causes import TerminalReason

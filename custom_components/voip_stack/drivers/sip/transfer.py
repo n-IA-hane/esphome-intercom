@@ -38,7 +38,7 @@ class SipTransferPorts:
     servers: Sequence[SipEndpointManager | SipUdpEndpoint]
     listener_address: tuple[str, int] | None
     routing: BlindTransferRouting | None
-    restricted: Callable[[str], bool]
+    restricted: Callable[[str, str], bool]
     is_trunk_uri: Callable[[str], bool]
     directory: Callable[[], Sequence[RosterEntry]]
 
@@ -78,18 +78,24 @@ def dialed_target(listener_address: tuple[str, int] | None, target_uri: str) -> 
 
 def external_transfer_denied(ports: SipTransferPorts, call_id, target, remote_uri, local_uri=""):
     """Restrict an actual delegated REFER, which cannot carry local authority."""
-    if not ports.restricted(call_id):
+    if not ports.restricted(call_id, ""):
         return False
-    if ports.is_trunk_uri(target.uri):
-        return True
     uri = sip.parse_sip_uri(target.uri)
+    if ports.is_trunk_uri(target.uri):
+        return ports.restricted(call_id, uri.user)
     entries = ports.directory()
     local = sip.parse_sip_uri(local_uri) if local_uri else None
     local_target = bool(local and sip.sip_endpoints_equal(uri.host, uri.port, local.host, local.port))
     if local_target:
         route = resolve_ha_router(uri.user, entries, trunk_ready=True)
-        return (route.action in {RouteAction.TRUNK, RouteAction.GROUP}
-            or route.action.is_local_application or ports.is_trunk_uri(route.sip_uri))
+        if route.action is RouteAction.TRUNK:
+            return ports.restricted(call_id, route.target)
+        # A delegated REFER loses the original caller's policy. An unresolved
+        # PBX alias can be dialable by the peer through another named line.
+        if route.action in {RouteAction.GROUP, RouteAction.REJECT} or route.action.is_local_application:
+            return True
+        return ports.is_trunk_uri(route.sip_uri) and ports.restricted(
+            call_id, sip.parse_sip_uri(route.sip_uri).user)
     if not ports.is_trunk_uri(remote_uri):
         return False
     entry = find_entry(entries, uri.user)

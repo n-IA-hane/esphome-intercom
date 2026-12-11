@@ -221,8 +221,13 @@ async def esp_phones(trunks, monkeypatch):
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
-async def test_two_esp_actions_use_independent_lines_and_real_duplex_rtp(trunks, esp_phones):
+@pytest.mark.parametrize("restricted", [False, True])
+async def test_two_esp_actions_use_independent_lines_and_real_duplex_rtp(trunks, esp_phones, restricted):
     runtime = trunks
+    if restricted:
+        config = runtime.runtime.transport_config
+        config["external_call_blocked_endpoints"] = [p.identity for p in esp_phones]
+        config["external_call_allowed_numbers"] = {p.identity: ["12345"] for p in esp_phones}
     responses = await asyncio.gather(*(
         runtime.hass.services.async_call('voip_stack', 'call', {
             'device_id': phone.endpoint.device_id, 'destination': 'External', 'trunk_id': identity},
@@ -246,6 +251,7 @@ async def test_two_esp_actions_use_independent_lines_and_real_duplex_rtp(trunks,
         await runtime.hass.loop.sock_sendto(phone.audio, packet, (dialog.remote_rtp_host, dialog.remote_rtp_port))
         received, _ = await asyncio.wait_for(runtime.phones[index].audio.get(), 3)
         assert set(struct.unpack('!320h', rtp.parse_packet(received).payload)) == {2000+index*500}
+        assert sip.parse_sip_uri(runtime.phones[index].invites[0].uri).user == "12345"
         peer_port = int(re.search(rb'm=audio (\d+)', runtime.phones[index].invites[0].body)[1])
         packet = rtp.build_packet(rtp.RtpPacket(runtime.phones[index].payload_type, 1, 320, 951+index,
             struct.pack('!320h', *([3000+index*500]*320))))
@@ -461,4 +467,19 @@ async def test_second_native_command_cannot_replace_the_firmware_pending_intent(
     assert len(trunks.phones[0].invites) == 1 and not trunks.phones[1].invites
     assert trunks.calls.get_session(client.dialog_ids.call_id).metadata['outbound_trunk_id'] == 'home'
     await client.terminate()
+    await idle(trunks)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_restricted_esp_named_line_cannot_dial_a_different_contact(trunks, esp_phones):
+    phone = esp_phones[0]
+    config = trunks.runtime.transport_config
+    config["external_call_blocked_endpoints"] = [phone.identity]
+    config["external_call_allowed_numbers"] = {phone.identity: ["12345"]}
+    await trunks.hass.services.async_call("voip_stack", "call", {
+        "device_id": phone.endpoint.device_id, "destination": "Other", "trunk_id": "work"},
+        blocking=True)
+    assert await phone.tasks[-1] == "sip_403"
+    assert phone.client.last_sip_status_code == 403
+    assert not any(peer.invites for peer in trunks.phones)
     await idle(trunks)

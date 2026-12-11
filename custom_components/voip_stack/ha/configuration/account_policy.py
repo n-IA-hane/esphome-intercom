@@ -2,9 +2,22 @@
 
 from homeassistant.exceptions import ServiceValidationError
 
-from .account_records import phone_subentry_by_endpoint_id
+from .account_records import account_number_exceptions, phone_subentry_by_endpoint_id
 from ..runtime.entry import runtime_data
-from ...pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
+from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, EXTERNAL_CALL_BLOCKED_ENDPOINTS
+
+
+def apply_external_call_policy(runtime, entry) -> None:
+    """Replace the two projections together without interrupting active calls."""
+    config = runtime.transport_config
+    blocked = tuple(entry.data.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ()))
+    numbers = account_number_exceptions(entry)
+    if blocked == config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS) and numbers == config.get(EXTERNAL_CALL_ALLOWED_NUMBERS):
+        return
+    config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = blocked
+    config[EXTERNAL_CALL_ALLOWED_NUMBERS] = numbers
+    if observer := runtime.services.get("phone_state"):
+        observer.refresh(dialogs=observer.dialogs)
 
 
 def async_update_external_call_access(hass, entry, endpoint_id: str, allowed: bool) -> None:
@@ -32,4 +45,4 @@ def async_update_external_call_access(hass, entry, endpoint_id: str, allowed: bo
         hass.config_entries.async_update_entry(entry, data=data)
     # Permission changes affect new legs without replacing an active transport.
     if runtime is not None:
-        runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = tuple(sorted(blocked))
+        apply_external_call_policy(runtime, entry)

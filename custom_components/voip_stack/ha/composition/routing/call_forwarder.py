@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...sip.trunk_access import admit_selection, check_selection
+from ...sip.trunk_access import admit_selection, check_selection, external_number
 from ....pbx.call.causes import TerminalReason
 from ....core.task_cleanup import async_wait_for_owned_task
 from ....pbx.call.operations import CallOperation, OperationRevoked
@@ -306,9 +306,9 @@ class _ForwardAdmission:
                 limit=8,
             )
 
-    def check_external_route(self, decision):
+    def check_external_route(self, decision, *forwarding_accounts):
         if not registry_external_call_denied(
-            self.runtime.config, self.registry, self.request.call_id
+            self.runtime.config, self.registry, self.request.call_id, *forwarding_accounts, number=external_number(decision)
         ):
             return
         from ...runtime.entry import require_runtime_data
@@ -544,12 +544,13 @@ class _ForwardAdmission:
                     f"destination {target} cannot receive the call: {refusal.detail}",
                     "destination_not_forwardable", destination=target,
                     cause=refusal.cause)
-            return resolution.decision
+            return resolution
 
-        decision = resolve_destination(destination, selected_destination)
+        resolution = resolve_destination(destination, selected_destination)
+        decision = resolution.decision
         if self.pickup_claim is not None:
             self.validate_pickup()
-        self.check_external_route(decision)
+        self.check_external_route(decision, *resolution.forwarded_endpoint_ids)
         from ...directory.account_dialing import account_dial_decision
         from ....pbx.plan.dial_plan import RingPolicy
 

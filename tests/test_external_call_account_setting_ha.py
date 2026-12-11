@@ -182,6 +182,7 @@ async def test_account_rename_keeps_permission_on_the_admitted_native_identity(h
 
     entry, _ = phones
     row = account(hass, entry, "old-account")
+    hass.config_entries.async_update_subentry(entry, row, data={**row.data, "external_call_allowed_numbers": ["0123"]})
     hass.config_entries.async_update_entry(entry, data={**entry.data, BLOCKED: ["old-account", "other-account"]})
     monkeypatch.setattr(hass.config_entries, "async_reload", AsyncMock(return_value=True))
     result = await hass.config_entries.subentries.async_init((entry.entry_id, "phone"),
@@ -193,4 +194,65 @@ async def test_account_rename_keeps_permission_on_the_admitted_native_identity(h
     assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
     assert set(entry.data[BLOCKED]) == {"renamed-account", "other-account"}
     assert entry.subentries[row.subentry_id].unique_id == "phone:renamed-account"
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    assert entry_transport_config(entry)["external_call_allowed_numbers"] == {"renamed-account": ("0123",)}
     assert "allow_external_calls" not in entry.subentries[row.subentry_id].data
+
+
+async def test_external_number_exceptions_native_editor_and_admin_list(hass, phones):
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+
+    entry, _ = phones
+    key = "external_call_allowed_numbers"
+    flow = await hass.config_entries.subentries.async_init((entry.entry_id, "phone"), context={"source": SOURCE_USER})
+    inputs = {"name": "Public desk", "username": "desk", "password": "isolated-editor-password",
+              "identity": {"allow_external_calls": False, key: ["+39*", "123"]}}
+    error = await hass.config_entries.subentries.async_configure(flow["flow_id"], inputs)
+    assert error["type"] == "form" and error["errors"][key] == "invalid_external_number"
+    assert not entry.subentries
+    numbers = ["0039061234", "+39061234"]
+    inputs["identity"][key] = [*numbers, numbers[0]]
+    saved = await hass.config_entries.subentries.async_configure(flow["flow_id"], inputs)
+    assert saved["type"] == "create_entry"
+    (row,) = entry.subentries.values()
+    assert row.data[key] == numbers and entry.data[BLOCKED] == ["desk"]
+    assert entry_transport_config(entry)[key] == {"desk": tuple(numbers)}
+    result = await hass.services.async_call("voip_stack", "list_accounts", {}, blocking=True, return_response=True)
+    (listed,) = result["accounts"]
+    assert listed["allow_external_calls"] is False
+    assert listed[key] == numbers
+    again = await hass.config_entries.subentries.async_init((entry.entry_id, "phone"),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": row.subentry_id})
+    assert again["data_schema"]({"identity": {}})[key] == numbers
+    await hass.config_entries.subentries.async_configure(again["flow_id"], {
+        "name": "Public desk", "username": "desk", "password": "", "identity": {key: []}})
+    assert key not in entry.subentries[row.subentry_id].data and entry.data[BLOCKED] == ["desk"]
+
+
+async def test_external_permission_state_updates_without_exposing_private_numbers(hass, phones):
+    from custom_components.voip_stack.sensor import PhoneEndpointCallStateSensor
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+
+    entry, registry = phones
+    compose_call_runtime(hass, entry.runtime_data).activate()
+    identity = "phone-sip_account"
+    row = account(hass, entry, identity)
+    hass.config_entries.async_update_subentry(entry, row,
+        data={**row.data, "external_call_allowed_numbers": ["0001", "002"]})
+    entity = PhoneEndpointCallStateSensor(hass, registry.require(identity), registry)
+    platform = EntityPlatform(hass=hass, logger=logging.getLogger(__name__), domain="sensor",
+        platform_name="voip_stack", platform=None, scan_interval=timedelta(seconds=30), entity_namespace=None)
+    platform.config_entry = entry
+    await platform.async_add_entities([entity])
+    try:
+        for allowed in (True, False, True):
+            await hass.services.async_call("voip_stack", "set_external_call_access",
+                {"device_id": "device-sip_account", "allowed": allowed}, blocking=True)
+            await hass.async_block_till_done()
+            attributes = hass.states.get(entity.entity_id).attributes
+            assert attributes["allow_external_calls"] is allowed
+            assert attributes["external_call_exception_count"] == 2
+            assert "external_call_allowed_numbers" not in attributes
+    finally:
+        await platform.async_reset()
+        await entry.runtime_data.services.shutdown(entry.runtime_data.sip)

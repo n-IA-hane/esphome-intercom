@@ -137,6 +137,8 @@ def _phone_projection(hass, runtime, endpoint, dialogs, paging):
         )
         calls.append(value)
     from .account_fields import ha_phone_device_fields
+    from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, external_call_denied
+    config = runtime.transport_config
     return {
         "schema_version": 1,
         "endpoint_id": endpoint.endpoint_id,
@@ -147,6 +149,8 @@ def _phone_projection(hass, runtime, endpoint, dialogs, paging):
         "kind": endpoint.kind.value,
         "availability": endpoint.availability.value,
         "dnd": endpoint.dnd,
+        "allow_external_calls": not external_call_denied(config, endpoint.endpoint_id),
+        "external_call_exception_count": len(config.get(EXTERNAL_CALL_ALLOWED_NUMBERS, {}).get(endpoint.endpoint_id, ())),
         "queues": list(endpoint.queues),
         "ring_group": endpoint.ring_group,
         "conference_group": endpoint.conference_group,

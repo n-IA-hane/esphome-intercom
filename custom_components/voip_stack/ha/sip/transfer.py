@@ -19,7 +19,7 @@ def transfer_ports(runtime, *, directory_reader=routing_snapshot) -> SipTransfer
         listener_address=((str(listener.local_ip), int(runtime.transport_config.get("sip_port", 5060)))
                           if listener is not None else None),
         routing=runtime.blind_transfer_route,
-        restricted=lambda identity: bool(call_external_call_denied(runtime, identity)),
+        restricted=lambda identity, number: bool(call_external_call_denied(runtime, identity, number=number)),
         is_trunk_uri=partial(is_any_trunk_uri, runtime),
         directory=partial(directory_reader, runtime),
     )

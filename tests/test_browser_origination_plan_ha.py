@@ -348,3 +348,25 @@ async def test_registered_application_receives_native_document_source(
     assert not lab.calls.sessions
     assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     assert not lab.runtime.media.owners_for("audio")
+
+
+@pytest.mark.parametrize("destination", ["00441234567890", "sip:00441234567890@provider.example"])
+async def test_restricted_browser_can_resolve_one_explicit_exception(hass, hass_admin_user, destination):
+    lab = plan_runtime(hass, blocked=True)
+    lab.runtime.trunk_config["trunk_allowed_ips"] = ["127.0.0.1/32"]
+    endpoint = caller(lab, hass_admin_user)
+    cfg = lab.runtime.transport_config
+    cfg["external_call_allowed_numbers"] = {endpoint.endpoint_id: ["00441234567890"]}
+    try:
+        resolved = await browser_originate._async_resolve_browser_call_route(
+            command(hass, hass_admin_user, destination), endpoint_id=endpoint.endpoint_id,
+            browser_endpoint=endpoint, routing_scope={})
+        assert resolved.route.target == destination
+        assert cfg["external_call_blocked_endpoints"] == [endpoint.endpoint_id]
+        with pytest.raises(ServiceValidationError) as raised:
+            await browser_originate._async_resolve_browser_call_route(
+                command(hass, hass_admin_user, destination.replace("0044", "44")), endpoint_id=endpoint.endpoint_id,
+                browser_endpoint=endpoint, routing_scope={})
+        assert raised.value.translation_key == "external_calls_disabled"
+    finally:
+        await close_plan(lab)
