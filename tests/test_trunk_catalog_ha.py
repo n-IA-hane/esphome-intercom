@@ -802,7 +802,11 @@ def test_trunk_destination_picker_uses_real_phone_names(hass, catalog, monkeypat
     assert _trunk_target_choices(hass, catalog, {})[1] == ''
 
 
-async def test_home_assistant_stop_unregisters_owned_trunk_binding(hass, catalog, registrar):
+async def test_home_assistant_stop_unregisters_owned_trunk_binding(hass, catalog, registrar, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    row = next(item for item in catalog.subentries.values() if item.data["trunk_id"] == "home")
+    hass.config_entries.async_update_subentry(catalog, row, title="Office provider")
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
     from custom_components.voip_stack.ha.composition.integration import _register_runtime_shutdown
     peer, port = registrar
@@ -817,6 +821,7 @@ async def test_home_assistant_stop_unregisters_owned_trunk_binding(hass, catalog
     try:
         assert await client.wait_for_registration(timeout=2)
         assert len(peer.contacts) == 1
+        assert 'PBX Trunk registered: "Office provider"' in caplog.messages
         _register_runtime_shutdown(hass, catalog)
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()

@@ -57,6 +57,7 @@ def create_trunk_client(hass: HomeAssistant, cfg: dict, *, local_ip: str, trunk_
     from homeassistant.helpers.dispatcher import async_dispatcher_send
     from ..runtime.entry import sip_trunk
     from .trunk_config import TRUNK_UPDATE_SIGNAL
+    from .trunk_names import trunk_display_name
 
     client = SipTrunkClient(
         config=trunk_client_config(cfg), local_ip=local_ip,
@@ -75,7 +76,7 @@ def create_trunk_client(hass: HomeAssistant, cfg: dict, *, local_ip: str, trunk_
                 registered = client.registered
                 call_progress(logging.getLogger(__name__), 0, 'Trunk %s: "%s"',
                               "registered" if registered else "disconnected",
-                              cfg.get("name") or trunk_id or "Default")
+                              trunk_display_name(hass, trunk_id) or cfg.get("name") or "Default")
             async_dispatcher_send(hass, TRUNK_UPDATE_SIGNAL, trunk_id)
 
     client.on_state_change = changed
