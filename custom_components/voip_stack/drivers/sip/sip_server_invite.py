@@ -1015,7 +1015,7 @@ class SipIncomingInvites:
             )
             return replace(initial, codec_policy=policy)
         except Exception as err:
-            _LOGGER.info("SIP initial INVITE parse failed: %s", err)
+            _LOGGER.debug("SIP initial INVITE parse failed: %s", err)
             return None
 
 
@@ -1114,7 +1114,7 @@ class SipIncomingInvites:
                         offered = ", ".join(sdp.offered_media_descriptions(request.body))
                     except Exception as err:
                         offered = f"unparseable SDP media: {err}"
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         "SIP INVITE rejected: no compatible PCM media in SDP call_id=%s offered=[%s] local_send=[%s] local_recv=[%s]",
                         call_id,
                         offered,
@@ -1233,5 +1233,5 @@ class SipIncomingInvites:
                 **remote_video_target.as_remote_video_fields(),
             )
         except Exception as err:
-            _LOGGER.info("SIP INVITE parse failed: %s", err)
+            _LOGGER.debug("SIP INVITE parse failed: %s", err)
             return None

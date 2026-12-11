@@ -233,7 +233,7 @@ class SipLocalOffers:
                 except InviteSizeError as error:
                     exchange.blocked_by = LocalOfferBlock.TRANSPORT_UNAVAILABLE
                     exchange.reason = str(error)
-                    _LOGGER.info("SIP re-INVITE not sent: %s", error)
+                    _LOGGER.debug("SIP re-INVITE not sent: %s", error)
                     return settle()
                 except (TypeError, ValueError, sdp.SdpError, sip.SipError):
                     _LOGGER.exception(
@@ -563,7 +563,7 @@ class SipLocalOffers:
         try:
             contact_target = sip.contact_target_uri(msg)
         except (TypeError, ValueError, sip.SipError):
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP 200 OK has invalid Contact; retaining original remote target"
             )
         else:
@@ -587,7 +587,7 @@ class SipLocalOffers:
             route_set = sip.record_route_set(msg, reverse=True)
         except (TypeError, ValueError, sip.SipError):
             route_set = self._preloaded_route_set()
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP 200 OK has invalid Record-Route; retaining configured route"
             )
         else:
@@ -648,7 +648,7 @@ class SipLocalOffers:
             try:
                 candidate = self._initial_answer_dialog(msg, target, route)
             except PayloadConflict as error:
-                _LOGGER.info("SIP answer payload lifetime conflict: %s", error)
+                _LOGGER.debug("SIP answer payload lifetime conflict: %s", error)
                 return reject()
             if candidate is None:
                 return reject()
@@ -735,7 +735,7 @@ class SipLocalOffers:
                 offered = ", ".join(sdp.offered_media_descriptions(msg.body))
             except Exception as err:
                 offered = f"unparseable SDP media: {err}"
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP 200 OK rejected: no compatible answer media offered=[%s] error=%s",
                 offered,
                 negotiation_error or "none",

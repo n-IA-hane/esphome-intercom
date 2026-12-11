@@ -549,7 +549,7 @@ class FfmpegVideoTranscoder:
                     )):
                         raise
                     await process.wait()
-                    _LOGGER.info("FFmpeg input port pair already in use, selecting another pair")
+                    _LOGGER.debug("FFmpeg input port pair already in use, selecting another pair")
                     continue
                 break
             send_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -77,7 +77,7 @@ async def prepare_document_offer(
         updated_remote_direction = (
             str(updated_video.direction) if updated_video else "none"
         )
-        _LOGGER.info(
+        _LOGGER.debug(
             "SIP video re-INVITE rejected call_id=%s reason=%s "
             "old_direction=%s new_direction=%s old_tx=%s new_tx=%s "
             "old_rx=%s new_rx=%s",

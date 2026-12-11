@@ -108,7 +108,7 @@ class CallDigits:
 
         digit = parse_sip_info_digit(request.header("Content-Type"), request.body)
         if not digit:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP INFO ignored call_id=%s content_type=%s",
                 request.header("Call-ID"),
                 request.header("Content-Type") or "-",
@@ -135,12 +135,6 @@ class CallDigits:
                 event(side, digit, duration)
             else:
                 callback(side, digit, "sip_info")
-            _LOGGER.info(
-                "SIP in-call INFO DTMF RX call_id=%s digit=%s transport=%s",
-                call_id,
-                digit,
-                transport,
-            )
             return
         if relay is not None or registry.resource_for(session_id, "softphone_media"):
             session = registry.sessions.get(registry.resolve_session_id(call_id))
@@ -153,18 +147,8 @@ class CallDigits:
                 digit=digit,
                 transport="sip_info",
             )
-            _LOGGER.info(
-                "SIP local in-call INFO DTMF RX call_id=%s digit=%s transport=%s",
-                call_id,
-                digit,
-                transport,
-            )
             return
-        _LOGGER.info(
-            "SIP INFO DTMF arrived outside active call call_id=%s digit=%s",
-            call_id,
-            digit,
-        )
+        _LOGGER.debug("SIP INFO DTMF arrived outside active call call_id=%s", call_id)
 
     def bind_bridge(
         self,

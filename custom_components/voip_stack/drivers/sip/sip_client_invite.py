@@ -169,7 +169,7 @@ class SipInviteTransactions:
         ):
             return None
         self._retry_after_used = True
-        _LOGGER.info(
+        _LOGGER.debug(
             "SIP %s Retry-After=%s, retrying INVITE once",
             message.status_code,
             message.header("Retry-After"),
@@ -629,7 +629,7 @@ class SipInviteTransactions:
                 # request was sent; DNS, lifecycle and response timeouts do not qualify.
                 if not exchange.tcp_setup_allows_udp_fallback():
                     return self._transport_failure(exchange.selection_error("TCP"), exchange.target, exchange.host, exchange.port)
-                _LOGGER.info("SIP request transport fallback call_id=%s bytes=%s from=TCP to=UDP "
+                _LOGGER.debug("SIP request transport fallback call_id=%s bytes=%s from=TCP to=UDP "
                              "reason=connection_failed_before_send", self.dialog_ids.call_id, len(exchange.request))
                 self.signaling_transport = "UDP"
                 exchange.udp_fallback_used = True
@@ -829,7 +829,7 @@ class SipInviteTransactions:
                 body=self._pending_invite_body,
             )
         except Exception as err:
-            _LOGGER.info("SIP digest auth failed to build INVITE response: %s", err)
+            _LOGGER.debug("SIP digest auth failed to build INVITE response: %s", err)
             self._invite_transaction_active = False
             return sip.sip_failure_reason(msg.status_code)
         self.dialog_ids.cseq += 1
@@ -1040,7 +1040,7 @@ class SipInviteTransactions:
             not self._invite_transaction_active
             or not self._pending_request_uri
         ):
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP CANCEL skipped: no active INVITE call_id=%s transport=%s pending_uri=%s",
                 self.dialog_ids.call_id,
                 self.signaling_transport,

@@ -399,7 +399,7 @@ class PreparedIncomingPickup:
         self.admission.release(self.registry, self.session)
         if self.on_connected is not None:
             self.on_connected(receipt)
-        self.session.record_activity(CallActivityKind.PICKED_UP, endpoint_id=self.leg.endpoint_id)
+        self.session.record_activity(CallActivityKind.PICKED_UP, activity_account=self.leg.endpoint_id)
 
     async def commit(self) -> None:
         """Publish once and let the accepted connection finish under its owner."""

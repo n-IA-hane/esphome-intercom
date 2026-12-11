@@ -875,12 +875,12 @@ class SipRtpRelay:
         try:
             accepted = bool(await callback(source_side, digit, duration_ms))
             if not accepted:
-                _LOGGER.info("SIP INFO DTMF fallback not accepted source=%s digit=%s", source_side, digit)
+                _LOGGER.debug("SIP INFO DTMF fallback not accepted source=%s", source_side)
             return accepted
         except asyncio.CancelledError:
             raise
         except Exception:
-            _LOGGER.exception("SIP INFO DTMF fallback failed source=%s digit=%s", source_side, digit)
+            _LOGGER.exception("SIP INFO DTMF fallback failed source=%s", source_side)
             return False
 
 

@@ -120,7 +120,7 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     if (registry.get_session(session.call_id, generation=generation) is not session
             or not session.live or session.control is not control or session.revision != revision):
         raise ServiceValidationError("The call changed before voicemail could take control")
-    services = MailboxServices(hass, archive, voice)
+    services = MailboxServices(hass, archive, voice, generation=generation, party=recorded_caller)
     if mode == "deposit":
         policy_settings = DepositSettings(settings["max_seconds"],
             resolve_service_timeout(hass, "voicemail_greeting_timeout"),

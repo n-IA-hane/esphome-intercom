@@ -390,6 +390,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_DEBUG_MODE, default=defaults[CONF_DEBUG_MODE]
                 ): BooleanSelector(),
                 vol.Required(
+                    "show_sensitive_data", default=existing.get("show_sensitive_data", False)
+                ): BooleanSelector(),
+                vol.Required(
                     CONF_MEDIA_CAPTURE, default=defaults[CONF_MEDIA_CAPTURE]
                 ): BooleanSelector(),
                 vol.Required(

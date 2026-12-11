@@ -112,6 +112,9 @@ class AutomationCall(LocalCallApplication):
         return await self._invoke(self.policy.run_operation(self._action(call), operation, timeout=timeout))
 
     async def _play_announcement(self, call, stream_factory):
+        from ..diagnostics.keypad import keypad_progress
+        keypad_progress(self.hass, self.session.generation, self.session.caller,
+                        "Playing speech" if call.service == "tts_say" else "Playing audio")
         await self._invoke(self.policy.play(self._action(call), stream_factory,
             timeout=resolve_service_timeout(self.hass, "media_timeout", call.data.get("timeout"))))
 
@@ -132,6 +135,9 @@ class AutomationCall(LocalCallApplication):
         execution = current_execution.get()
         if execution is not None:
             execution.dtmf_result = None
+        from ..diagnostics.keypad import MenuChoice, keypad_progress
+        party = self.session.metadata.get("caller_number") or self.session.caller
+        keypad_progress(self.hass, self.session.generation, party, "Waiting for DTMF")
         result = await self._invoke(self.policy.collect(self._action(call), DigitPolicy(
             maximum=int(call.data.get("max_digits", DEFAULT_MENU_INPUT.maximum)),
             terminator=str(call.data.get("terminator", DEFAULT_MENU_INPUT.terminator)),
@@ -139,6 +145,13 @@ class AutomationCall(LocalCallApplication):
             inter_digit_timeout=call.data.get("inter_digit_timeout", DEFAULT_MENU_INPUT.inter_digit_timeout))))
         if execution is not None:
             execution.dtmf_result = result
+        digits = result.get("digits", "")
+        if digits and execution is not None and execution.token == self.session.token:
+            execution.menu_choice = MenuChoice(party)
+        else:
+            keypad_progress(self.hass, self.session.generation, party,
+                            "DTMF received" if digits else "No digits entered", digits,
+                            outcome="Timeout" if not digits and result.get("status") == "timeout" else "")
         return result
 
     async def send_dtmf(self, call):

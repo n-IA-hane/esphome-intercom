@@ -214,3 +214,27 @@ async def test_no_input_takes_the_completed_empty_branch_without_forwarding(lab)
         assert not menu.acquisition.current and menu.session.dtmf_input.active is None
         assert lab.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0) == menu.previous_listeners
         assert_call_resources_released(lab)
+
+
+@pytest.mark.parametrize("sensitive", [False, True])
+async def test_info_follows_accepted_menu_choice_without_wire_or_private_details(lab, caplog, sensitive):
+    import logging
+
+    entry = lab.hass.config_entries.async_entries(DOMAIN)[0]
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "show_sensitive_data": sensitive})
+    with caplog.at_level(logging.INFO):
+        async with _menu_call(lab) as menu:
+            await _send_complete_choice(lab, menu, "1", interval=.1)
+            await _assert_destination(lab, menu, digits="1", index=0)
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.voip_stack")
+             and r.getMessage().startswith("[001]")]
+    digit = ' "1"' if sensitive else ""
+    assert lines[:5] == [
+        '[001] Incoming call from 101 -> Incoming trunk "remote" (450) -> IVR "Wakeup-Caller"',
+        '[001] 101 -> Waiting for DTMF',
+        f'[001] 101 -> DTMF received{digit} -> Kitchen',
+        '[001] 101 -> Ringing Kitchen',
+        '[001] 101 <-> Kitchen | Connected',
+    ]
+    assert len([line for line in lines if "Call ended" in line]) == 1
+    assert all("call_id=" not in line and "Timeout" not in line for line in lines)

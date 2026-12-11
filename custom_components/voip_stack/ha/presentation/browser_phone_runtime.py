@@ -362,7 +362,7 @@ def _set_browser_phone_call_state(
         payload["terminal_reason"] = store["terminal_reason"]
     if terminal and store.get("last_terminal_dialed_target"):
         payload["dialed_target"] = store["last_terminal_dialed_target"]
-    _LOGGER.info(
+    _LOGGER.debug(
         "Browser phone state=%s call_id=%s direction=%s caller=%s callee=%s peer=%s reason=%s event=%s",
         state,
         canonical.get("call_id", ""),
@@ -431,7 +431,7 @@ def _set_sip_bridge_call_state(
         for key, value in extra.items()
         if value not in (None, "") or key in _CLEARABLE_PROJECTION_TEXT_FIELDS
     })
-    _LOGGER.info(
+    _LOGGER.debug(
         "SIP bridge state=%s call_id=%s dest_call_id=%s caller=%s callee=%s target=%s reason=%s event=%s",
         state,
         call_id,

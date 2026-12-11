@@ -18,9 +18,11 @@ from ..runtime.entry import require_runtime_data
 
 
 class MailboxServices:
-    __slots__ = ("__hass", "__voice", "archive")
+    __slots__ = ("__hass", "__voice", "archive", "_generation", "_party")
 
-    def __init__(self, hass: HomeAssistant, archive: MediaArchive, voice: Mapping[str, str]) -> None:
+    def __init__(self, hass: HomeAssistant, archive: MediaArchive, voice: Mapping[str, str], *,
+                 generation: int = 0, party: str = "") -> None:
+        self._generation, self._party = generation, party
         self.__hass, self.archive, self.__voice = hass, archive, dict(voice)
 
     def audio(self, reference: str) -> AudioStream:
@@ -49,11 +51,19 @@ class MailboxServices:
         return MailboxAccess(bool(settings.get("enabled")), str(settings.get("pin_hash") or ""))
 
     async def verify_pin(self, pin: str, encoded: str) -> bool:
-        return await self.__hass.async_add_executor_job(verify_pin, pin, encoded)
+        from ..diagnostics.keypad import keypad_progress
+
+        accepted = await self.__hass.async_add_executor_job(verify_pin, pin, encoded)
+        keypad_progress(self.__hass, self._generation, self._party, "PIN entered", pin,
+                        outcome="Accepted" if accepted else "Rejected")
+        return accepted
 
     async def received(self, identity: str, entry: ArchiveEntry) -> None:
         duration = max(segment["start"] + segment["frames"] / segment["sample_rate"]
             for segment in entry["segments"])
+        from ..diagnostics.keypad import keypad_progress
+        keypad_progress(self.__hass, self._generation, self._party, "Voicemail saved",
+                        outcome=f"{duration:.1f} s")
         self.__hass.bus.async_fire(EVENT_VOICEMAIL_RECEIVED, {
             "mailbox_id": identity, "message_id": entry["id"], "caller": entry["caller"],
             "duration": duration, "partial": entry["status"] == "partial",

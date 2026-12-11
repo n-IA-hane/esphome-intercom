@@ -228,7 +228,7 @@ async def async_decline_browser_call(
     )
     if preanswered_item is not None:
         final_response_sent = bool(preanswered_item.get("final_response_sent", True))
-        _LOGGER.info(
+        _LOGGER.debug(
             "SIP declined %s trunk call_id=%s reason=%s",
             "answered" if final_response_sent else "early-media",
             call_id,
@@ -247,7 +247,7 @@ async def async_decline_browser_call(
         _LOGGER.warning("sip_decline: no pending SIP call %s", call_id or "(current)")
         return
 
-    _LOGGER.info(
+    _LOGGER.debug(
         "SIP declined call_id=%s status=%s reason=%s app_reason=%s",
         call_id,
         status,

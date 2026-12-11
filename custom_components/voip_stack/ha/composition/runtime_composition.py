@@ -82,7 +82,9 @@ def compose_call_runtime(hass, runtime):
 
             return trunk_display_name(hass, identity) or identity
 
+        from ..diagnostics.keypad import committed_choice
         trace = CallStateTrace(calls, publish=publish_activity,
+            menu_choice=lambda record, target: committed_choice(hass, record, target),
             endpoint_name=endpoint_name, trunk_name=trunk_name)
         services.adopt("call_trace", trace, closer=trace.close)
     bind_state_publisher(hass, calls)

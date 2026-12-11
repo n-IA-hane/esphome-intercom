@@ -16,7 +16,8 @@
           "sip_registrar_enabled": "Povolit místní účty SIP",
           "trunk_enabled": "Povolit volitelný SIP trunk",
           "default_ringing_timeout": "Výchozí doba vyzvánění",
-          "max_dialog_subscription_expires": "Maximální platnost předplatného BLF"
+          "max_dialog_subscription_expires": "Maximální platnost předplatného BLF",
+          "show_sensitive_data": "Zobrazovat citlivé údaje (DTMF, PIN atd.)"
         },
         "data_description": {
           "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu automaticky přijímá SIP signalizaci přes UDP i TCP.",
@@ -30,7 +31,8 @@
           "sip_registrar_enabled": "Přijímat REGISTER z lokálních SIP koncových bodů, jako jsou VoIP telefony, Zoiper, Linphone nebo baresip, pomocí účtů spravovaných službami VoIP Stack.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
-          "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts."
+          "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
+          "show_sensitive_data": "Zadané číslice a kódy PIN budou v uložených protokolech čitelné. V aktivitách zůstanou skryté."
         },
         "sections": {
           "advanced": {

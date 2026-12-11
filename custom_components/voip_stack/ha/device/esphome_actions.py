@@ -65,12 +65,7 @@ async def async_call_action(
         blocking=True,
         context=context,
     )
-    _LOGGER.info(
-        "ESP SIP phone %s action=%s data=%s",
-        device.get("name"),
-        action,
-        data or {},
-    )
+    _LOGGER.debug("ESP SIP phone %s action=%s", device.get("name"), action)
 
 
 def has_action(hass: HomeAssistant, device: dict, action: str) -> bool:

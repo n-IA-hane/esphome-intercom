@@ -1536,9 +1536,25 @@ async def test_completed_service_activity_targets_account_and_omits_pin(mailbox_
                     {"device_id": "mailbox-device", "transcription_enabled": True}, **options)
             await lab.hass.async_block_till_done()
         rows = [e for e in events if e.data.get("entity_id") == sensor.entity_id]
-        assert [e.data["message"] for e in rows] == ["Kitchen completed voip_stack.set_voicemail_settings"]
+        assert [e.data["message"] for e in rows] == ["Kitchen -> Set voicemail settings | Done"]
         assert rows[0].context.id == context.id
         assert [r.getMessage() for r in caplog.records if r.name.endswith(".service_activity")] == [
-            "PBX | Kitchen completed voip_stack.set_voicemail_settings"]
+            "PBX Kitchen -> Set voicemail settings | Done"]
     finally:
         remove()
+
+
+@pytest.mark.parametrize("sensitive", [False, True])
+async def test_keypad_visibility_is_explicit_and_never_renders_saved_pin_hash(mailbox_lab, caplog, sensitive):
+    import logging
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+
+    lab = mailbox_lab
+    entry = config_entry(lab.hass)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "show_sensitive_data": sensitive})
+    service = MailboxServices(lab.hass, None, {}, generation=12, party="Desk")
+    with caplog.at_level(logging.INFO):
+        assert not await service.verify_pin("0933", "invalid-hash")
+    rows = [r.getMessage() for r in caplog.records if r.name.endswith(".diagnostics.keypad")]
+    digit = ' "0933"' if sensitive else ""
+    assert rows == [f"[012] Desk -> PIN entered{digit} | Rejected"]

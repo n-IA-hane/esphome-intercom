@@ -1,0 +1,53 @@
+"""Keep input scoped to one HA execution and out of Recorder and wire logs."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import logging
+
+from ...core.trace import call_progress
+from ..configuration.entry import config_entry
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def visible_digits(hass, digits):
+    entry = config_entry(hass)
+    return digits if entry is not None and entry.data.get("show_sensitive_data") is True else ""
+
+
+def keypad_progress(hass, generation, party, action, digits="", *, outcome=""):
+    """Read the entry at emission time. Never copy digits into the activity journal."""
+    shown = visible_digits(hass, digits) if digits else ""
+    detail = f' "{shown}"' if shown else ""
+    suffix = f" | {outcome}" if outcome else ""
+    call_progress(_LOGGER, generation, "%s -> %s", party, action + detail + suffix)
+
+
+@dataclass(slots=True)
+class MenuChoice:
+    """Combine the next explicit keypad route only within the collecting execution."""
+
+    party: str
+    matched: bool = False
+    target: str = ""
+
+
+def finish_choice(hass, execution):
+    if execution is None or execution.menu_choice is None:
+        return
+    choice, execution.menu_choice = execution.menu_choice, None
+    keypad_progress(hass, execution.token.generation, choice.party, "DTMF received",
+                    execution.dtmf_result["digits"])
+
+
+def committed_choice(hass, record, target):
+    from ..automation.automation_context import current_execution
+
+    execution = current_execution.get()
+    if (execution is None or not execution.active or execution.token.call_id != record.call_id
+            or execution.token.generation != record.generation or execution.menu_choice is None
+            or not target or execution.menu_choice.target != target):
+        return None
+    execution.menu_choice = None
+    return visible_digits(hass, execution.dtmf_result["digits"])

@@ -140,6 +140,8 @@ class VoipCallTrigger(Trigger):
                 _LOGGER.exception("Call automation execution failed")
                 result = None
             finally:
+                from .ha.diagnostics.keypad import finish_choice
+                finish_choice(self._hass, execution)
                 execution.active = False
                 if execution.route_window is not None:
                     execution.route_window.complete(execution.route_actor)
@@ -452,6 +454,8 @@ class PhoneStateTrigger(Trigger):
                 if execution is not None:
 
                     def finished(_task):
+                        from .ha.diagnostics.keypad import finish_choice
+                        finish_choice(self._hass, execution)
                         execution.active = False
 
                     task.add_done_callback(finished)

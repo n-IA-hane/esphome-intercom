@@ -27,7 +27,7 @@ from ...pbx.call.observations import CallState
 from ...pbx.call.causes import TerminalReason
 from ...drivers.sip.outcomes import terminal_reason_fields
 from ...drivers.sip.outcomes import sip_public_state as _sip_public_state
-from ...core.trace import trace_call
+from ...core.trace import call_end_message, call_progress
 
 _LOGGER = logging.getLogger("custom_components.voip_stack.websocket_api")
 
@@ -250,19 +250,7 @@ def fire_call_event(
     ):
         fire_with_call_context(hass, SIP_INCOMING_CALL_EVENT, event, context)
     if terminal_summary and registry.claim_terminal_summary(call_id):
-        trace_call(
-            _LOGGER,
-            call_id,
-            "Call %s: %s to %s (%s)",
-            event["type"],
-            event.get("caller"),
-            event.get("connected_party")
-            or event.get("answered_by")
-            or event.get("callee")
-            or event.get("dialed_target"),
-            event.get("terminal_reason") or event.get("reason") or event["state"],
-            level=logging.INFO,
-        )
+        call_progress(_LOGGER, event.get("generation", 0), "%s", call_end_message(event))
         from ..runtime.entity_identity import shared_entity_ids
 
         # Recorder filters raw identity before its Logbook describer runs.

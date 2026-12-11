@@ -161,8 +161,8 @@ class CallRegistryEventContextTest(unittest.TestCase):
             trace.close()
         self.assertEqual(trace.states, {})
         self.assertEqual([item.getMessage() for item in events.records], [
-            "PBX | Call from Test to 430: calling [call_id=call123]",
-            "PBX | Call from Test to 430: answered [call_id=call123]",
+            "[001] Test -> Calling 430",
+            "[001] Test -> Answered by 430",
         ])
 
     def test_physical_observation_is_adopted_by_materialised_call(self) -> None:

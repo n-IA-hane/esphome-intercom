@@ -238,7 +238,7 @@ class PreparedTransferConnection:
                 connected_party=self.connected_party,
                 retire=self.migration.retire if self.migration is not None else None,
                 publish=lambda _relay: self.original.record_activity(CallActivityKind.TRANSFERRED,
-                    destination=self.connected_party, endpoint_id=self.destination_driver.endpoint_id))
+                    destination=self.connected_party, activity_account=self.destination_driver.endpoint_id))
         commit_operations(self.operations, mutate)
         if prepared.receipt is None:
             raise RuntimeError("Transfer publication did not capture its connection")

@@ -126,7 +126,7 @@ class DtmfResultCondition(Condition):
     def _async_check(self, **kwargs):
         execution = current_execution.get()
         result = execution.dtmf_result if execution is not None else None
-        return (
+        matched = (
             result is not None
             and (result["status"] in {"received", "timeout"}
                  if self._options["status"] == "completed"
@@ -136,6 +136,10 @@ class DtmfResultCondition(Condition):
                 or result["digits"] == self._options["digits"]
             )
         )
+
+        if execution is not None and execution.menu_choice is not None:
+            execution.menu_choice.matched = matched and "digits" in self._options
+        return matched
 
 
 class PhoneStateCondition(Condition):

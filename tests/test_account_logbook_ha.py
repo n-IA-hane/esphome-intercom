@@ -218,7 +218,9 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     # stable identity still selects exactly one summary per logical call.
     global_rows = [row for row in pbx_rows if row.get("call_id")]
     assert len(global_rows) == 3
-    assert len([row for row in pbx_rows if row["message"].endswith(": answered")]) == 3
+    assert [row["message"] for row in pbx_rows if " -> Answered by " in row["message"]] == [
+        "Test -> Answered by Waveshare P4 Touch", "Other -> Answered by Desk", "Test -> Answered by Desk",
+    ]
     assert [row["call_id"] for row in global_rows] == [case[0] for case in cases]
     assert [row["context_id"] for row in global_rows] == [event.context.id for event in captured]
     assert all(row["entity_id"] == global_call.entity_id and "state" not in row for row in global_rows)

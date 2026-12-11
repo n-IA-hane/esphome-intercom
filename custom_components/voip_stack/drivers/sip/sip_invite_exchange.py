@@ -170,7 +170,7 @@ class InviteExchange:
                 return True
             except (ConnectionError, OSError, RuntimeError) as err:
                 self.selection_errors.append(err)
-                SIP_CLIENT_LOGGER.info(
+                SIP_CLIENT_LOGGER.debug(
                     "SIP initial target unavailable %s:%s transport=%s call_id=%s "
                     "error_type=%s errno=%s elapsed_ms=%.1f error=%s",
                     selected_host,

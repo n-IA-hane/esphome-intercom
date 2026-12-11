@@ -97,7 +97,7 @@ class VoicemailDeposit:
             def record(pcm: bytes, format: AudioFormat) -> None:
                 writer.offer(pcm, format, offset=self.call.time() - started)
             self.detach_capture = self.call.capture(record)
-            self.call.record(CallActivityKind.VOICEMAIL_RECORDING, endpoint_id=self.mailbox_id)
+            self.call.record(CallActivityKind.VOICEMAIL_RECORDING, activity_account=self.mailbox_id)
             try:
                 failed = self.call.spawn(writer.failed.wait(), name="voicemail-writer-failure")
                 await self.call.wait_operation(failed, timeout=self.settings.max_seconds or None)

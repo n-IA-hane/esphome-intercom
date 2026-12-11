@@ -63,6 +63,9 @@ def publish_dtmf_event(
     from .trunk_events import add_trunk_names
 
     add_trunk_names(hass, payload)
+    if session.owner not in {"automation", "voicemail"}:
+        from ..diagnostics.keypad import keypad_progress
+        keypad_progress(hass, session.generation, payload["source"], "DTMF received", digit)
     context = registry.ha_context(call_id)
     if context is None:
         hass.bus.async_fire(SIP_DTMF_EVENT, payload)

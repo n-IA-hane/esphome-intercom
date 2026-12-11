@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from ...core.trace import format_call_message, trace_call
+from ...core.trace import call_progress, format_call_message, trace_call
 from ...pbx.call.activity import CallActivityKind
 from ...pbx.call.phases import LegPhase, SessionPhase
 
@@ -27,8 +27,8 @@ def activity_accounts(snapshot, activity):
     if activity.kind in _EXPLICIT_ACCOUNT:
         return (activity.endpoint_id,) if activity.endpoint_id else ()
     accounts = participating_accounts(snapshot)
-    if activity.endpoint_id:
-        accounts.add(activity.endpoint_id)
+    if account := activity.activity_account or activity.endpoint_id:
+        accounts.add(account)
     return tuple(sorted(accounts))
 
 
@@ -46,7 +46,8 @@ def operation_message(snapshot, activity, endpoint_name):
     """Describe only accepted operation facts, not an inferred SIP result."""
     kind = activity.kind
     destination = activity.destination or activity.target or activity.called_extension or snapshot.callee
-    account = endpoint_name(activity.endpoint_id) if activity.endpoint_id else destination
+    identity = activity.activity_account or activity.endpoint_id
+    account = endpoint_name(identity) if identity else destination
     if kind is CallActivityKind.ACCOUNT_OFFERED:
         if activity.destination and activity.destination != account:
             return "Call offered to %s via %s", (account, activity.destination)
@@ -56,11 +57,11 @@ def operation_message(snapshot, activity, endpoint_name):
     if kind is CallActivityKind.TRANSFERRED:
         return "Call transferred to %s", (destination,)
     if kind is CallActivityKind.PICKED_UP:
-        return ("Call picked up by %s", (account,)) if activity.endpoint_id else ("Call picked up", ())
+        return ("Picked up by %s", (account,)) if identity else ("Call picked up", ())
     if kind is CallActivityKind.PARKED:
-        return "Call parked in slot %s", (activity.slot,)
+        return "Parked in slot %s", (activity.slot,)
     if kind is CallActivityKind.AUTOMATION_REQUESTED:
-        return "Automation requested for %s", (destination,)
+        return 'Automation "%s"', (destination,)
     if kind is CallActivityKind.ROUTE_REQUESTED:
         return "Route requested for %s", (activity.dialed_target or destination,)
     if kind is CallActivityKind.VOICEMAIL_RECORDING:
@@ -68,7 +69,7 @@ def operation_message(snapshot, activity, endpoint_name):
     if kind is CallActivityKind.VOICEMAIL_MENU_READY:
         return "Voicemail menu ready for %s", (account,)
     if kind is CallActivityKind.PARTICIPANT_RELEASED:
-        return "Participant %s released: %s", (account, str(activity.cause or "").replace("_", " "))
+        return "%s left | %s", (account, str(activity.cause or "Disconnected").replace("_", " "))
     return None
 
 
@@ -79,16 +80,17 @@ class CallStateTrace:
     Recorder owns history; the existing terminal occurrence owns call endings.
     """
 
-    def __init__(self, registry, *, publish=None, endpoint_name=None, trunk_name=None):
+    def __init__(self, registry, *, publish=None, endpoint_name=None, trunk_name=None, menu_choice=None):
         self.registry = registry
         self.publish = publish
         self.endpoint_name = endpoint_name or str
         self.trunk_name = trunk_name or str
+        self.menu_choice = menu_choice
         self.states = {}
         self.unsubscribe = registry.subscribe_committed(self.changed)
 
     def emit(self, record, message, args, accounts=()):
-        trace_call(_LOGGER, record.call_id, message, *args, level=logging.INFO)
+        call_progress(_LOGGER, record.generation, message, *args)
         if self.publish is not None:
             self.publish(record, format_call_message(message, *args), accounts)
 
@@ -108,37 +110,79 @@ class CallStateTrace:
             state = "in_call"
         if snapshot.phase is SessionPhase.HELD:
             state = "held"
-        previous, answered = self.states.get(token, ("", False))
-        self.states[token] = (state, answered or state in {"in_call", "held"})
-        labels = {
-            "routing": "routing",
-            "calling": "calling",
-            "ringing": "ringing",
-            "remote_ringing": "remote ringing",
-            "connecting": "connecting",
-            "held": "on hold",
-        }
-        label = labels.get(state)
-        if state == "in_call":
-            label = "resumed" if previous == "held" else None if answered else "answered"
-        if label and state != previous:
-            facts = dict(snapshot.event_facts)
-            caller = snapshot.caller
-            callee = facts.get("called_number") or snapshot.callee
-            inbound = facts.get("inbound_trunk_id")
-            if inbound:
-                self.emit(record, "Incoming call from %s to %s via %s: %s",
-                          (caller, callee, self.trunk_name(inbound), label))
-            else:
-                self.emit(record, "Call from %s to %s: %s", (caller, callee, label))
+        facts = dict(snapshot.event_facts)
+        details = dict(dict(snapshot.projection_facts).get("", ()))
+        inbound = facts.get("inbound_trunk_id")
+        outbound = facts.get("outbound_trunk_id")
+        caller = (facts.get("caller_number") if inbound else None) or snapshot.caller
+        destination = snapshot.callee or facts.get("called_number")
+        previous, answered, last_line, last_pair, last_ringing = self.states.get(token, ("", False, "", None, ()))
+        line = (inbound, outbound)
+        if not previous:
+            trace_call(_LOGGER, record.call_id, "[%s] Call started", f"{record.generation:03d}")
+        joined = tuple(leg for leg in snapshot.legs if leg.phase is LegPhase.ANSWERED)
+        target = facts.get("dest_endpoint_id")
+        peer = (self.endpoint_name(target) if target else
+                details.get("connected_party") or details.get("answered_by") or destination)
+        ringing = tuple(dict.fromkeys(self.endpoint_name(leg.endpoint_id) for leg in snapshot.legs
+                        if leg.phase is LegPhase.RINGING and leg.endpoint_id and leg.role == "callee"))
+        pair = None
+        if (state == "in_call" and snapshot.answer_committed and len(joined) == 2
+                and snapshot.owner not in {"paging", "conference", "voicemail", "automation", "queue"}):
+            pair = (caller, peer)
+        self.states[token] = (state, answered or state in {"in_call", "held"}, line, pair, ringing)
+        route = snapshot.route_kind
+        service = {"automation": "IVR", "conference": "Conference", "queue": "Queue",
+                   "ring_group": "Ring group", "paging": "Paging", "voicemail": "Voicemail"}.get(route)
+        if inbound and (not previous or line != last_line):
+            number = facts.get("called_number")
+            target = f'{service} "{destination}"' if service else destination
+            line_name = self.trunk_name(inbound)
+            label = f'"{line_name}" ({number})' if number and number != destination else f'"{line_name}"'
+            self.emit(record, "Incoming call from %s -> Incoming trunk %s -> %s", (caller, label, target))
+        if outbound and (not previous or line != last_line):
+            self.emit(record, '%s -> Outgoing trunk "%s" -> %s',
+                      (caller, self.trunk_name(outbound), destination))
+        if ringing and ringing != last_ringing:
+            self.emit(record, "%s -> Ringing %s", (caller, ", ".join(ringing)))
+        if pair and pair != last_pair:
+            self.emit(record, "%s <-> %s | %s", (*pair, "Resumed" if previous == "held" else "Connected"))
+        elif state != previous:
+            if state == "calling" and not inbound and not outbound:
+                self.emit(record, "%s -> Calling %s", (caller, destination))
+            elif (state in {"ringing", "remote_ringing"} and previous not in {"ringing", "remote_ringing"}
+                  and not service and not ringing and not (snapshot.owner == "router" and not snapshot.legs)):
+                self.emit(record, "%s -> Ringing %s", (caller, destination))
+            elif state == "held":
+                self.emit(record, "%s -> %s | On hold", (caller, peer))
+            elif state == "in_call" and previous == "held":
+                self.emit(record, "%s -> %s | Resumed", (caller, peer))
+            elif state == "in_call" and not answered and not service:
+                self.emit(record, "%s -> Answered by %s", (caller, peer))
 
         for activity in record.activities:
+            if inbound and service == "IVR" and activity.kind is CallActivityKind.AUTOMATION_REQUESTED:
+                continue
+            if activity.kind is CallActivityKind.FORWARDING and self.menu_choice is not None:
+                digits = self.menu_choice(record, activity.destination)
+                if digits is not None:
+                    choice = f'DTMF received "{digits}"' if digits else "DTMF received"
+                    call_progress(_LOGGER, record.generation, "%s -> %s -> %s", caller, choice, activity.destination)
+                    if self.publish is not None:
+                        self.publish(record, format_call_message("%s -> DTMF received -> %s", caller,
+                            activity.destination), activity_accounts(snapshot, activity))
+                    continue
             if (description := operation_message(snapshot, activity, self.endpoint_name)) is not None:
                 message, args = description
-                # Context is essential when several calls are active in INFO.
-                self.emit(record, "%s to %s: " + message,
-                          (snapshot.caller, snapshot.callee, *args),
-                          activity_accounts(snapshot, activity))
+                accounts = activity_accounts(snapshot, activity)
+                if activity.kind is CallActivityKind.ACCOUNT_OFFERED:
+                    # An offer has not rung yet. Preserve it for account Activity
+                    # without repeating every INVITE on the user's call timeline.
+                    if self.publish is not None:
+                        self.publish(record, format_call_message("%s -> " + message, caller, *args), accounts)
+                    trace_call(_LOGGER, record.call_id, message, *args)
+                else:
+                    self.emit(record, "%s -> " + message, (caller, *args), accounts)
 
     def close(self):
         self.unsubscribe()

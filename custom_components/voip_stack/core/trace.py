@@ -31,3 +31,36 @@ def trace_call(logger: logging.Logger, call_id: str, message: str, *args: object
     if logger.isEnabledFor(level):
         logger.log(level, "PBX | " + message + " [call_id=%s]",
                    *(_label(value) for value in args), _label(call_id))
+
+
+def call_progress(logger: logging.Logger, generation: int, message: str, *args: object) -> None:
+    """One user-facing fact, keyed by the PBX's existing monotonic call generation."""
+    if logger.isEnabledFor(logging.INFO):
+        prefix = f"[{generation:03d}]" if isinstance(generation, int) and generation > 0 else "PBX"
+        logger.info("%s %s", prefix, format_call_message(message, *args))
+
+
+def call_end_message(event) -> str:
+    """Format the sole terminal occurrence. A SIP success is not a hangup cause."""
+    reason = str(event.get("terminal_reason") or event.get("reason") or "")
+    code = str(event.get("sip_status_code") or event.get("code") or "")
+    reason_text = {
+        "busy": "User busy", "busy_here": "User busy", "no_answer": "No answer",
+        "local_hangup": "Local hangup", "remote_hangup": "Remote hangup",
+        "media_timeout": "Audio timed out", "cancelled": "Cancelled",
+        "media_incompatible": "Incompatible media", "forbidden": "Access denied",
+    }.get(reason, reason.replace("_", " ").strip().capitalize())
+    status = f" ({code})" if code.isdecimal() and len(code) == 3 and code >= "300" else ""
+    if code == "486":
+        reason_text = "User busy"
+    label = {"failed": "Call failed", "missed": "Missed call",
+             "declined": "Call declined"}.get(event.get("type"), "Call ended")
+    if reason_text:
+        label += " | " + _label(reason_text)
+    label += status
+    seconds = event.get("duration_seconds")
+    if isinstance(seconds, (float, int)) and 0 <= seconds < 1e10:
+        hours, remainder = divmod(int(seconds), 3600)
+        minutes, seconds = divmod(remainder, 60)
+        label += f" | Duration {hours:02}:{minutes:02}:{seconds:02}"
+    return label

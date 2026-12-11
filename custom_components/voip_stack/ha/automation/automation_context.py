@@ -6,6 +6,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 import logging
 from typing import Any
+
+from ..diagnostics.keypad import MenuChoice
 from uuid import uuid4
 
 from homeassistant.core import ServiceCall
@@ -28,6 +30,7 @@ class CallExecution:
     controller: str = field(default_factory=lambda: uuid4().hex)
     active: bool = True
     dtmf_result: dict[str, Any] | None = None
+    menu_choice: MenuChoice | None = None
     ringing_guard: tuple[int, str] | None = None
     route_actor: object | None = None
     route_window: RouteProposalWindow | None = None

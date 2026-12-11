@@ -9,7 +9,7 @@ import logging
 
 from homeassistant.core import ServiceCall
 
-from ...core.trace import format_call_message, trace_call
+from ...core.trace import format_call_message, call_progress
 from ..runtime.entry import runtime_data
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,12 +49,16 @@ def account_service_activity(call: ServiceCall) -> Iterator[None]:
     from ...logbook import async_publish_pbx_activity
 
     # Arguments may contain PINs, digits, speech or private routing data.
-    action = f"{call.domain}.{call.service}"
+    if call.service in {"answer", "call", "hangup", "forward", "transfer", "park", "pickup",
+                        "wait_for_dtmf", "tts_say", "play_media", "wait_unanswered"}:
+        # The call journal owns the actual outcome, including pending and failed offers.
+        return
+    action = call.service.replace("_", " ").capitalize()
     names = ", ".join(sorted(endpoint.name for identity in accounts
         if (endpoint := runtime.endpoints.get(identity)) is not None))
-    message = format_call_message("%s completed %s", names, action)
+    message = format_call_message("%s -> %s | Done", names, action)
     if call_id:
-        trace_call(_LOGGER, call_id, "%s completed %s", names, action, level=logging.INFO)
+        call_progress(_LOGGER, session.generation if session else 0, "%s", message)
     else:
-        _LOGGER.info("PBX | %s", message)
+        _LOGGER.info("PBX %s", message)
     async_publish_pbx_activity(call.hass, runtime, message, sorted(accounts), call.context)

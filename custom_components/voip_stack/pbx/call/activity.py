@@ -32,6 +32,7 @@ class CallActivityFacts(TypedDict, total=False):
     destination: str
     source: str
     endpoint_id: str
+    activity_account: str
     slot: str
     called_extension: str
     caller_route: str
@@ -58,6 +59,7 @@ class CallActivity:
     destination: str = ""
     source: str = ""
     endpoint_id: str = ""
+    activity_account: str = ""
     slot: str = ""
     called_extension: str = ""
     caller_route: str = ""
