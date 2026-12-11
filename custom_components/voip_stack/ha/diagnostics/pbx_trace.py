@@ -52,11 +52,17 @@ def operation_message(snapshot, activity, endpoint_name):
     if kind is CallActivityKind.ACCOUNT_OFFERED:
         return "Offered: %s -> %s", (caller, account)
     if kind is CallActivityKind.FORWARDING:
+        if caller == destination:
+            return None
         return "Forwarding: %s -> %s", (caller, destination)
     if kind is CallActivityKind.TRANSFERRED:
         return "Transferred: %s -> %s", (caller, account)
     if kind is CallActivityKind.PICKED_UP:
-        return "Picked up: %s -> %s", (caller, account)
+        parked = next((fact.slot for fact in reversed(snapshot.activities)
+                       if fact.kind is CallActivityKind.PARKED and fact.slot), None)
+        if parked:
+            return "Picked up: %s -> Slot %s", (account, parked)
+        return ("Picked up: %s", (account,)) if caller == account else ("Picked up: %s -> %s", (caller, account))
     if kind is CallActivityKind.PARKED:
         return "Parked: %s -> Slot %s", (caller, activity.slot)
     if kind is CallActivityKind.AUTOMATION_REQUESTED:
@@ -115,7 +121,7 @@ class CallStateTrace:
         # A saved outgoing line can be present even on a purely local call.
         # The selected route, not the preference, tells us a trunk is in use.
         outbound = facts.get("outbound_trunk_id") if snapshot.route_kind == "trunk" else None
-        caller = (facts.get("caller_number") if inbound else None) or snapshot.caller
+        caller = (facts.get("caller_number") if inbound else None) or snapshot.caller or "Caller"
         destination = snapshot.callee or facts.get("called_number")
         previous, answered, last_line, last_pair, last_ringing = self.states.get(token, ("", False, "", None, ()))
         line = (inbound, outbound)
@@ -128,13 +134,15 @@ class CallStateTrace:
         ringing = tuple(dict.fromkeys(self.endpoint_name(leg.endpoint_id) for leg in snapshot.legs
                         if leg.phase is LegPhase.RINGING and leg.endpoint_id and leg.role == "callee"))
         pair = None
-        if (state == "in_call" and snapshot.answer_committed and len(joined) == 2
+        if (state == "in_call" and snapshot.answer_committed and len(joined) == 2 and caller != peer
                 and snapshot.owner not in {"paging", "conference", "voicemail", "automation", "queue"}):
             pair = (caller, peer)
         self.states[token] = (state, answered or state in {"in_call", "held"}, line, pair, ringing)
         route = snapshot.route_kind
         service = {"automation": "IVR", "conference": "Conference", "queue": "Queue",
                    "ring_group": "Ring group", "paging": "Paging", "voicemail": "Voicemail"}.get(route)
+        if service in {"Ring group", "Conference"} and not inbound and not previous:
+            self.emit(record, '%s: %s -> "%s"', (service, caller, destination))
         if inbound and (not previous or inbound != last_line[0]):
             number = facts.get("called_number")
             target = f'{service} "{destination}"' if service else destination
@@ -146,8 +154,12 @@ class CallStateTrace:
                       (caller, self.trunk_name(outbound), destination))
         if ringing and ringing != last_ringing:
             self.emit(record, "Ringing: %s -> %s", (caller, ", ".join(ringing)))
+        transferred = next((item for item in record.activities if item.kind is CallActivityKind.TRANSFERRED), None)
         if pair and pair != last_pair:
-            self.emit(record, "%s: %s <-> %s", ("Resumed" if previous == "held" else "Connected", *pair))
+            if transferred:
+                self.emit(record, "Transferred: %s <-> %s", pair, activity_accounts(snapshot, transferred))
+            else:
+                self.emit(record, "%s: %s <-> %s", ("Resumed" if previous == "held" else "Connected", *pair))
         elif state != previous:
             if state == "calling" and not inbound and not outbound:
                 self.emit(record, "Calling: %s -> %s", (caller, destination))
@@ -158,10 +170,12 @@ class CallStateTrace:
                 self.emit(record, "On hold: %s -> %s", (caller, peer))
             elif state == "in_call" and previous == "held":
                 self.emit(record, "Resumed: %s -> %s", (caller, peer))
-            elif state == "in_call" and not answered and not service:
+            elif state == "in_call" and not answered and not service and not joined:
                 self.emit(record, "Answered: %s -> %s", (caller, peer))
 
         for activity in record.activities:
+            if activity is transferred and pair and pair != last_pair:
+                continue
             if inbound and service == "IVR" and activity.kind is CallActivityKind.AUTOMATION_REQUESTED:
                 continue
             if activity.kind is CallActivityKind.FORWARDING and self.menu_choice is not None:
@@ -181,7 +195,7 @@ class CallStateTrace:
                 message, args = description
                 accounts = activity_accounts(snapshot, activity)
                 if (activity.kind is CallActivityKind.ACCOUNT_OFFERED
-                        or (activity.kind is CallActivityKind.PARTICIPANT_RELEASED and activity.cause == "cancelled")):
+                        or (activity.kind is CallActivityKind.PARTICIPANT_RELEASED and activity.cause in {"cancelled", "forwarded"})):
                     # An offer has not rung yet. Preserve it for account Activity
                     # without repeating every INVITE on the user's call timeline.
                     if self.publish is not None:

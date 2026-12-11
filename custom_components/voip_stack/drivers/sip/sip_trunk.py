@@ -1364,7 +1364,7 @@ class SipTrunkClient:
                         except ValueError:
                             self._flow_timer = 25.0
                         self._ensure_keepalive_task()
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         "SIP trunk registered server=%s transport=%s expires=%ss status=%s %s",
                         self.config.server,
                         self.transport_name,
@@ -1373,7 +1373,7 @@ class SipTrunkClient:
                         msg.reason,
                     )
                 else:
-                    _LOGGER.info(
+                    _LOGGER.debug(
                         "SIP trunk registration ended server=%s transport=%s status=%s %s",
                         self.config.server,
                         self.transport_name,

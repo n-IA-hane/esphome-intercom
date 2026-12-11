@@ -41,7 +41,7 @@ def _branch(name, *actions):
 
 
 @asynccontextmanager
-async def _menu_call(lab, *, extension="222", timeout=3, gap=.35):
+async def _menu_call(lab, *, extension="222", timeout=3, gap=.35, reject_branch=False):
     from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
     from custom_components.voip_stack.ha.configuration.phone_config import (
         phone_subentry_by_endpoint_id,
@@ -82,6 +82,11 @@ async def _menu_call(lab, *, extension="222", timeout=3, gap=.35):
         ], "default": _branch("extension", {"action": "voip_stack.forward", "data": {
             "use_collected_digits": True, "on_failure": "terminate"}})},
     ]
+    if reject_branch:
+        # The digit matches but a second condition blocks the route.
+        actions[1]["choose"][0]["conditions"].append({"condition": "template", "value_template": "{{ false }}"})
+        actions[1]["default"] = _branch("fallback", {"action": "voip_stack.forward", "data": {
+            "destination": "Study", "on_failure": "terminate"}})
     actions = await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(actions))
     script = Script(lab.hass, actions, "Pause completes the IVR choice", DOMAIN)
     runs, outcomes, received_digits = [], [], []
@@ -238,3 +243,29 @@ async def test_info_follows_accepted_menu_choice_without_wire_or_private_details
     ]
     assert len([line for line in lines if "Ended:" in line]) == 1
     assert all("call_id=" not in line and "Timeout" not in line for line in lines)
+
+
+async def test_failed_choose_condition_keeps_default_route_separate_from_digit(lab, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        async with _menu_call(lab, reject_branch=True) as menu:
+            await _send_complete_choice(lab, menu, "1", interval=.1)
+            await asyncio.wait_for(lab.phones[1].answered.wait(), 3)
+            assert menu.outcomes[0]["branch"] == "fallback"
+            await menu.caller.terminate()
+            await asyncio.wait_for(menu.session.terminated.wait(), 3)
+    assert "[001] DTMF received: 101" in caplog.messages
+    assert "[001] Forwarding: 101 -> Study" in caplog.messages
+    assert "[001] DTMF: 101 -> Study" not in caplog.messages
+
+
+async def test_keypad_extension_is_named_instead_of_copying_input_to_activity(lab, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        async with _menu_call(lab) as menu:
+            await _send_complete_choice(lab, menu, "222", interval=.2)
+            await _assert_destination(lab, menu, digits="222", index=1)
+    assert "[001] DTMF: 101 -> Study" in caplog.messages
+    assert "[001] DTMF: 101 -> 222" not in caplog.messages

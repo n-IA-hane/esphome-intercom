@@ -136,3 +136,25 @@ async def test_registered_tcp_message_uses_same_connection_and_no_dialog(trunks)
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+async def test_renewal_keeps_the_same_authenticated_delivery(messaging):
+    wire = messaging
+    original, = wire.registrar.registered_contacts("outbound-phone")
+    task = asyncio.create_task(deliver(wire, message="Refresh while waiting"))
+    try:
+        initial, _ = await wire.a.receive("MESSAGE")
+        renewed = await register_phone(wire, outbound=False, discover=False, cseq=3)
+        assert renewed is not original
+        assert renewed.flow_key == original.flow_key
+        assert renewed.capability_generation == original.capability_generation
+        repeated, address = await wire.a.receive("MESSAGE")
+        assert repeated.header("Call-ID") == initial.header("Call-ID")
+        assert repeated.header("Via") == initial.header("Via")
+        wire.a.respond(repeated, address)
+        assert (await task)["accepted"] == 1
+        assert not wire.manager._messaging
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

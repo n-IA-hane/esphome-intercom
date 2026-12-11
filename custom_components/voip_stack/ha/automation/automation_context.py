@@ -289,9 +289,12 @@ def committed_choice(hass, record, target):
         # Collected input can itself be the dial string. Do not copy it to
         # Recorder. The subsequent offer still names the actual called party.
         from ..runtime.entry import runtime_data
-        from ...pbx.account.endpoint_registry import EndpointLookup
+        from ...pbx.account.endpoint_registry import EndpointAmbiguousError
 
         runtime = runtime_data(hass)
-        account = runtime.endpoints.resolve(target, namespace=EndpointLookup.EXTENSION) if runtime else None
+        try:
+            account = runtime.endpoints.by_extension(target) if runtime else None
+        except EndpointAmbiguousError:
+            account = None
         target = account.name if account and account.name != digits else "Selected destination"
     return visible_digits(hass, digits), target

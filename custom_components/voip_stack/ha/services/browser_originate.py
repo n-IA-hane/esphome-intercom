@@ -230,6 +230,8 @@ async def _async_resolve_browser_call_route(
         route.action is RouteAction.TRUNK
         or is_any_trunk_uri(require_runtime_data(hass), route.sip_uri)
     ):
+        from ...core.trace import call_progress
+        call_progress(_LOGGER, 0, "Blocked: %s -> %s | External calls disabled", local_name, external_number(route) or target)
         raise _service_error("External calls are disabled for this phone", "external_calls_disabled")
     return _BrowserCallResolution(
         plan=plan, target=target, dialed_target=dialed_target, local_name=local_name,

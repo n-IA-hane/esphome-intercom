@@ -1564,10 +1564,10 @@ async def test_completed_service_activity_targets_account_and_omits_pin(mailbox_
                     {"device_id": "mailbox-device", "transcription_enabled": True}, **options)
             await lab.hass.async_block_till_done()
         rows = [e for e in events if e.data.get("entity_id") == sensor.entity_id]
-        assert [e.data["message"] for e in rows] == ["Set voicemail settings: Kitchen | Done"]
+        assert [e.data["message"] for e in rows] == ["Voicemail settings updated: Kitchen"]
         assert rows[0].context.id == context.id
         assert [r.getMessage() for r in caplog.records if r.name.endswith(".service_activity")] == [
-            "PBX Set voicemail settings: Kitchen | Done"]
+            "PBX Voicemail settings updated: Kitchen"]
     finally:
         remove()
 

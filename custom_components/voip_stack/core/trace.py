@@ -51,8 +51,11 @@ def call_end_message(event) -> str:
         "media_incompatible": "Incompatible media", "forbidden": "Access denied",
     }.get(reason, reason.replace("_", " ").strip().capitalize())
     status = f" ({code})" if code.isdecimal() and len(code) == 3 and code >= "300" else ""
-    if code == "486":
-        reason_text = "User busy"
+    reason_text = {
+        "403": "Access denied", "404": "Destination not found", "408": "No response",
+        "480": "Temporarily unavailable", "486": "User busy",
+        "488": "Incompatible media", "503": "Service unavailable", "603": "Declined",
+    }.get(code, reason_text)
     label = {"failed": "Failed", "missed": "Missed",
              "declined": "Declined"}.get(event.get("type"), "Ended")
     if reason_text:

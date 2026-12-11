@@ -53,10 +53,19 @@ def account_service_activity(call: ServiceCall) -> Iterator[None]:
                         "wait_for_dtmf", "tts_say", "play_media", "wait_unanswered"}:
         # The call journal owns the actual outcome, including pending and failed offers.
         return
-    action = call.service.replace("_", " ").capitalize()
+    action = {
+        "set_voicemail_settings": "Voicemail settings updated",
+        "set_dnd": "Do not disturb updated",
+        "set_auto_answer": "Auto answer updated",
+        "set_phone_settings": "Phone settings updated",
+        "send_to_voicemail": "Sent to voicemail",
+        "start_recording": "Recording started",
+        "stop_recording": "Recording stopped",
+        "set_external_call_access": "External call access updated",
+    }.get(call.service, call.service.replace("_", " ").capitalize())
     names = ", ".join(sorted(endpoint.name for identity in accounts
         if (endpoint := runtime.endpoints.get(identity)) is not None))
-    message = format_call_message("%s: %s | Done", action, names)
+    message = format_call_message("%s: %s", action, names)
     if call_id:
         call_progress(_LOGGER, session.generation if session else 0, "%s", message)
     else:

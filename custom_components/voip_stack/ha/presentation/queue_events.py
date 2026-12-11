@@ -42,8 +42,12 @@ def emit_queue_event(hass, payload):
             event[key] = float(value)
     queue = event.get("queue_name") or queue_id
     if kind == "entered":
-        call_progress(_LOGGER, generation, 'Queued: %s -> "%s"', event.get("caller_number") or "Caller", queue)
-    if kind == "exited" and event.get("destination"):
+        runtime = runtime_data(hass)
+        owner = runtime.sip if runtime else None
+        session = owner.get_session(event["call_id"]) if owner and event.get("call_id") else None
+        caller = event.get("caller_number") or (session.caller if session else "") or "Caller"
+        call_progress(_LOGGER, generation, 'Queued: %s -> "%s"', caller, queue)
+    if kind == "exited" and event.get("destination") and event.get("disposition") != "completed":
         call_progress(_LOGGER, generation, 'Queue exit: "%s" -> %s | %s', queue,
                       event["destination"], str(event.get("disposition") or "Forwarded").replace("_", " "))
     if kind in {"offer_started", "offer_ended", "answered"} and event.get("call_id"):

@@ -101,6 +101,9 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             return
         endpoint_registry = runtime.endpoints
         endpoint = endpoint_registry.by_username(username)
+        from ...core.trace import call_progress
+        call_progress(_LOGGER, 0, "%s: %s", "Registered" if registered else "Unregistered",
+                      endpoint.name if endpoint is not None else username)
         if endpoint is not None:
             recompute_account_availability(hass, endpoint.endpoint_id)
         create_runtime_task(hass, _refresh_directory(hass))

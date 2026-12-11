@@ -63,8 +63,19 @@ def create_trunk_client(hass: HomeAssistant, cfg: dict, *, local_ip: str, trunk_
         local_sip_port=int(transport_config(hass)["sip_port"]), trunk_id=trunk_id,
     )
 
+    registered = False
+
     def changed():
+        nonlocal registered
         if sip_trunk(hass, trunk_id or None) is client:
+            if client.config.register and client.registered != registered:
+                import logging
+                from ...core.trace import call_progress
+
+                registered = client.registered
+                call_progress(logging.getLogger(__name__), 0, 'Trunk %s: "%s"',
+                              "registered" if registered else "disconnected",
+                              cfg.get("name") or trunk_id or "Default")
             async_dispatcher_send(hass, TRUNK_UPDATE_SIGNAL, trunk_id)
 
     client.on_state_change = changed

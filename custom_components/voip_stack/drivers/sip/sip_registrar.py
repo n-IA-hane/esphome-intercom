@@ -708,7 +708,7 @@ class SipRegistrar:
         }
         for username_key, username in affected.items():
             if username_key not in remaining:
-                _LOGGER.info(
+                _LOGGER.debug(
                     "SIP registrar removed final binding for closed %s flow user=%s",
                     wanted_transport,
                     username,
@@ -1168,7 +1168,7 @@ class SipRegistrar:
                 len(prepared),
             )
         else:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "SIP registrar unregistered final contact user=%s transport=%s",
                 account.username,
                 transport.upper(),
@@ -1248,7 +1248,7 @@ class SipRegistrar:
         }
         for wanted, username in previously_registered.items():
             if wanted not in still_registered:
-                _LOGGER.info("SIP registrar expired final binding user=%s", username)
+                _LOGGER.debug("SIP registrar expired final binding user=%s", username)
                 self._notify_registration_change(username, False)
         return bool(expired)
 

@@ -322,6 +322,11 @@ async def route_invite(
         decision.action is RouteAction.TRUNK
         or is_any_trunk_uri(require_runtime_data(hass), decision.sip_uri)
     ):
+        from ...core.trace import call_progress
+        blocked = registry.get_session(invite.call_id)
+        call_progress(_LOGGER, blocked.generation if blocked else 0,
+                      "Blocked: %s -> %s | External calls disabled",
+                      source_endpoint.name if source_endpoint else "Caller", external_number(decision) or "External line")
         return refuse_invite(TerminalReason.FORBIDDEN, detail='external_calls_disabled')
     if invalid_target := phone_refusal_response(target_endpoint, invite.call_id):
         return invalid_target

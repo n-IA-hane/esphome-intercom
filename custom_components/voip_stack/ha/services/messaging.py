@@ -34,7 +34,10 @@ async def async_send_message(call):
         if transcript.get("status") != "complete":
             raise ServiceValidationError("This voicemail has no completed transcript")
         text = transcript.get("text", "")
-    body = text.encode("utf-8")
+    try:
+        body = text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ServiceValidationError("Enter valid UTF-8 message text") from error
     if not text.strip() or len(body) > 4096 or b"\x00" in body:
         raise ServiceValidationError("Enter a nonempty message of up to 4096 UTF-8 bytes")
     registrar = sip_registrar(hass)
