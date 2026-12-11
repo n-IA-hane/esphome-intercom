@@ -1585,7 +1585,7 @@ async def test_completed_service_activity_targets_account_and_omits_pin(mailbox_
         rows = [e for e in events if e.data.get("entity_id") == sensor.entity_id]
         assert [e.data["message"] for e in rows] == ["Voicemail settings updated: Kitchen"]
         assert rows[0].context.id == context.id
-        assert [r.getMessage() for r in caplog.records if r.name.endswith(".service_activity")] == [
+        assert [r.getMessage() for r in caplog.records if r.name == "voip_stack" and "Voicemail settings" in r.getMessage()] == [
             "PBX Voicemail settings updated: Kitchen"]
     finally:
         remove()
@@ -1602,7 +1602,7 @@ async def test_keypad_visibility_is_explicit_and_never_renders_saved_pin_hash(ma
     service = MailboxServices(lab.hass, None, {}, generation=12, party="Desk")
     with caplog.at_level(logging.INFO):
         assert not await service.verify_pin("0933", "invalid-hash")
-    rows = [r.getMessage() for r in caplog.records if r.name.endswith(".diagnostics.keypad")]
+    rows = [r.getMessage() for r in caplog.records if r.name == "voip_stack" and "PIN entered" in r.getMessage()]
     digit = ' "0933"' if sensitive else ""
     assert rows == [f"[012] PIN entered: Desk{digit} | Rejected"]
 

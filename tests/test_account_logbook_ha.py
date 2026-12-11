@@ -284,3 +284,32 @@ async def test_committed_operation_activity_is_native_and_account_scoped(phone_l
     assert all(event.context.id == context.id for event in operations)
     unsubscribe()
     await calls.terminate_call_wait(session.call_id, reason=TerminalReason.LOCAL_HANGUP)
+
+
+def test_compact_progress_keeps_ha_format_levels_and_source_filters(caplog):
+    import logging
+    from homeassistant.util.logging import HomeAssistantLogFormatter, LOG_FORMAT
+    from custom_components.voip_stack.core.trace import call_progress, trace_call
+
+    source = logging.getLogger("custom_components.voip_stack.ha.diagnostics.pbx_trace")
+    formatter = HomeAssistantLogFormatter(LOG_FORMAT)
+    initial = tuple(logging.getLogger().handlers)
+    with caplog.at_level(logging.WARNING, logger=source.name):
+        call_progress(source, 1, "Hidden")
+    with caplog.at_level(logging.DEBUG, logger=source.name):
+        def omit_cancelled(record):
+            return "Cancelled" not in record.getMessage()
+        source.addFilter(omit_cancelled)
+        try:
+            call_progress(source, 1, "Cancelled")
+            call_progress(source, 1, "Connected: %s <-> %s", "101", "Kitchen")
+            trace_call(source, "test-dialog", "Media ready")
+        finally:
+            source.removeFilter(omit_cancelled)
+    assert tuple(logging.getLogger().handlers) == initial
+    records = [r for r in caplog.records if r.name in {source.name, "voip_stack"}]
+    assert [r.getMessage() for r in records] == [
+        "[001] Connected: 101 <-> Kitchen", "PBX | Media ready [call_id=test-dialog]",
+    ]
+    assert formatter.format(records[0]).endswith(" [voip_stack] [001] Connected: 101 <-> Kitchen")
+    assert formatter.format(records[1]).endswith(f" [{source.name}] PBX | Media ready [call_id=test-dialog]")

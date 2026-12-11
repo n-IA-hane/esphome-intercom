@@ -231,7 +231,7 @@ async def test_info_follows_accepted_menu_choice_without_wire_or_private_details
         async with _menu_call(lab) as menu:
             await _send_complete_choice(lab, menu, "1", interval=.1)
             await _assert_destination(lab, menu, digits="1", index=0)
-    lines = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.voip_stack")
+    lines = [r.getMessage() for r in caplog.records if r.name == "voip_stack"
              and r.getMessage().startswith("[001]")]
     digit = ' pressed "1"' if sensitive else ""
     assert lines[:5] == [

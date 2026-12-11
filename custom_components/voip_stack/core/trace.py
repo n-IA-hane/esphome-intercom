@@ -39,7 +39,12 @@ def call_progress(logger: logging.Logger, generation: int, message: str, *args: 
     """One user-facing fact, keyed by the PBX's existing monotonic call generation."""
     if logger.isEnabledFor(logging.INFO):
         prefix = f"[{generation:03d}]" if isinstance(generation, int) and generation > 0 else "PBX"
-        logger.info("%s %s", prefix, format_call_message(message, *args))
+        # Keep the originating logger's levels, HA filters and handler chain.
+        # Only this INFO record gets the short display name in HA's formatter.
+        path, line, function, _ = logger.findCaller(stacklevel=2)
+        record = logger.makeRecord("voip_stack", logging.INFO, path, line, "%s %s",
+                                   (prefix, format_call_message(message, *args)), None, function)
+        logger.handle(record)
 
 
 def call_end_message(event: Mapping[str, Any]) -> str:

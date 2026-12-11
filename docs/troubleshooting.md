@@ -93,7 +93,13 @@ Open the account device's **Activity** for its calls, hold and resume, forwardin
 parking, transfers and completed Home Assistant actions. The **VoIP Stack**
 device (model **PBX**) shows activity across accounts.
 
-Each INFO line starts with a short call reference and the event. Search for
+In the raw Home Assistant log, search for `[voip_stack]` to find call progress.
+Home Assistant supplies the timestamp, severity and thread. For example,
+`[voip_stack] [001] Connected: 101 <-> Kitchen` follows that header.
+Keep using `custom_components.voip_stack` for log levels and filters. DEBUG
+messages retain the full module name.
+
+Each call line starts with a short call reference and the event. Search for
 `[001]` to isolate the first call in a PBX run. References restart when the
 PBX restarts. Use the timestamp to distinguish different runs.
 

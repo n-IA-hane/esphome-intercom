@@ -221,7 +221,7 @@ async def test_pbx_trace_publishes_only_committed_progress_and_operations(caplog
         "Resumed: alice -> Door",
     ]
     assert [record.getMessage() for record in caplog.records
-            if record.name.endswith(".pbx_trace")] == [
+            if record.name == "voip_stack"] == [
         f"[{row[1]:03d}] {row[2]}" for row in received
     ]
     assert not trace.states

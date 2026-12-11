@@ -66,8 +66,5 @@ def account_service_activity(call: ServiceCall) -> Iterator[None]:
     names = ", ".join(sorted(endpoint.name for identity in accounts
         if (endpoint := runtime.endpoints.get(identity)) is not None))
     message = format_call_message("%s: %s", action, names)
-    if call_id:
-        call_progress(_LOGGER, session.generation if session else 0, "%s", message)
-    else:
-        _LOGGER.info("PBX %s", message)
+    call_progress(_LOGGER, session.generation if session else 0, "%s", message)
     async_publish_pbx_activity(call.hass, runtime, message, sorted(accounts), call.context)
