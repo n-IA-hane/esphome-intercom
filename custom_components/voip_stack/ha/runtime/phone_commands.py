@@ -39,6 +39,7 @@ class PhoneHandle:
     kind: EndpointKind
     capabilities: frozenset[PhoneOperation]
     transport_data: Any = field(default=None, repr=False, compare=False)
+    physical_fallback: bool = False
 
     def supports(self, operation: PhoneOperation) -> bool:
         """Return whether this phone supports one public operation."""

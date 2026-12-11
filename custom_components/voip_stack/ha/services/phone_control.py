@@ -455,7 +455,7 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                 capabilities.add(PhoneOperation.HANGUP)
             if (operation is PhoneOperation.ORIGINATE and operation not in capabilities
                     and live_endpoint is not None and live_endpoint.kind is EndpointKind.SIP_ACCOUNT):
-                return self._endpoint_handle(live_endpoint, SIP_CONTROL_OPERATIONS)
+                return self._endpoint_handle(live_endpoint, SIP_CONTROL_OPERATIONS, physical_fallback=True)
             return PhoneHandle(
                 endpoint_id=str(
                     getattr(live_endpoint, "endpoint_id", "")
@@ -481,6 +481,7 @@ class PhoneAdapterRegistry(PhoneDispatcher):
     def _endpoint_handle(
         endpoint: PhoneEndpoint | None,
         capabilities: frozenset[PhoneOperation],
+        *, physical_fallback: bool = False,
     ) -> PhoneHandle:
         return PhoneHandle(
             endpoint_id=str(getattr(endpoint, "endpoint_id", "") or ""),
@@ -488,5 +489,5 @@ class PhoneAdapterRegistry(PhoneDispatcher):
             name=str(getattr(endpoint, "name", "") or "Home Assistant"),
             kind=getattr(endpoint, "kind", EndpointKind.BROWSER),
             capabilities=capabilities,
-            transport_data=endpoint,
+            transport_data=endpoint, physical_fallback=physical_fallback,
         )

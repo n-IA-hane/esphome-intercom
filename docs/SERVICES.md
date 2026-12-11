@@ -232,7 +232,9 @@ without manufacturing a new SIP peer.
 When the physical ESPHome client is explicitly selected, and provides the
 native `start_call_on_line` action, HA sends the dial command over its existing
 ESPHome API. The ESP sends its own SIP INVITE on its HA line; HA does not first
-ring that ESP as a callback. Selecting the SIP account instead uses the account
+ring that ESP as a callback. Without the line action, the physical phone can
+ring over registered SIP without an automatic answer request.
+Selecting the SIP account instead uses the account
 callback described above, even when an ESP is registered to it.
 A command from an account card or Dashboard identifies that client's media
 session, even when the account also has other registered clients. An account

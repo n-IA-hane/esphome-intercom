@@ -335,6 +335,7 @@ async def test_registered_esp_without_line_action_can_ring_as_sip_or_originate_n
                 break
     assert sip.parse_sip_uri(invitation.uri).user == phone.identity
     assert not invitation.header('Answer-Mode')
+    assert not invitation.header('Alert-Info') and not invitation.header('Call-Info')
     assert not any(peer.invites for peer in trunks.phones)
     phone.client.transport.sendto(sip.build_uas_response(invitation, 486, 'Busy Here', to_tag='unavailable'), address)
     await idle(trunks)

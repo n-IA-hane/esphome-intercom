@@ -65,6 +65,7 @@ class CallbackContact:
     entries: list[RosterEntry]
     timeout: float | None
     capabilities: SourceMediaCapabilities
+    answer_mode: str
     attempt: OutboundLeg | None = None
     participant: CallLeg | None = None
 
@@ -105,7 +106,7 @@ class CallbackContact:
         driver.bind_originating_account(self.source_user)
         bind_invite_audio(client, attempt.ports)
         return await async_dial_outbound_leg(
-            attempt, display_name=target.member, ringing_timeout=self.timeout, answer_mode="Auto",
+            attempt, display_name=target.member, ringing_timeout=self.timeout, answer_mode=self.answer_mode,
         )
 
     def prepare_close(self, mode: LegCloseMode) -> None:
@@ -175,7 +176,9 @@ class AccountCallback:
             if (target.contact.media.registered and target.contact.lease is not None
                 and target.contact.lease.account_username.casefold() == endpoint.username.casefold())
         )
-        documents = self.dialer.browser_legs_for_endpoint(endpoint, endpoint.endpoint_id)
+        # A physical phone without a line action may ring over SIP. It must not
+        # auto-open another client sharing its account.
+        documents = () if phone.physical_fallback else self.dialer.browser_legs_for_endpoint(endpoint, endpoint.endpoint_id)
         if not contacts and not documents:
             raise ServiceValidationError("The calling phone has no registered SIP contact")
         destination = request.destination.strip()
@@ -213,7 +216,7 @@ class AccountCallback:
             branches = {
                 target.candidate_id: CallbackContact(
                     operation, self.dialer, target, destination, displayed_number, endpoint.sip_uri_user,
-                    peers, entries, timeout, capabilities,
+                    peers, entries, timeout, capabilities, "" if phone.physical_fallback else "Auto",
                 )
                 for target in contacts
             }
