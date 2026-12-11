@@ -1,0 +1,12 @@
+# Paste into a Manual card. Choose the receiving account's HA device and camera.
+# Enable Call popups separately for that same account on this browser.
+type: vertical-stack
+cards:
+  - type: custom:voip-stack-card
+    mode: sip_account
+    device_id: <home_phone_account_device_id>
+  - type: picture-entity
+    entity: camera.front_door
+    camera_view: live
+    show_name: true
+    show_state: false

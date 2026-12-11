@@ -59,6 +59,7 @@ alone does not take ownership or disable the phone's normal fallback.
 | Ring Home or check a PIN for a demo gate | [Welcome menu with a PIN](#build-a-welcome-menu-with-a-pin) |
 | Allow or block trunk calls for one phone | [External call access](#control-external-calls-per-phone) |
 | Act on a key during a conversation | [In-call DTMF](#dtmf-during-a-connected-call) |
+| Check for a missing doorbell call, play a visitor message or show a separate camera | [Doorbell recipes](#doorbell-recipes) |
 | Answer a phone notification and clear it when the call ends | [Actionable notification](#actionable-doorbell-notification) |
 | Read a new voicemail as text | [Native transcription and notification](#turn-a-saved-voicemail-into-a-notification) |
 | Observe a phone, mailbox or completed pickup | [Phone and mailbox observations](#phone-and-mailbox-observations) |
@@ -1079,6 +1080,72 @@ actions:
     destination: Home phone
     send_video: true
 ```
+
+## Doorbell recipes
+
+Choose the example that fits your call path. The missing-call check expects
+a direct offer to a receiving SIP account. The recorded response uses a
+separate Automation contact. A call intentionally sent to that contact
+will not ring the receiving account.
+
+### Alert when a button press produces no call
+
+Use [the missing-call automation](../examples/doorbell-missing-call.yaml)
+when a door station sends a physical button signal to Home Assistant and
+independently calls an internal SIP account.
+
+1. Copy the file into a new automation's YAML editor. Set the physical
+   binary sensor that turns on when the button is pressed.
+2. In **Call received**, select the door station's SIP account as caller and
+   the intended phone's SIP account as destination. The two device entries
+   in the example are placeholders. Select the account devices in Home
+   Assistant, even when the phone is an ESP.
+3. Save and press the button. The example creates a persistent notification
+   if no matching offer arrives within ten seconds. Adjust the delay and
+   notification text together if your station needs more time.
+
+The latest press starts a fresh window. In [Restart mode](https://www.home-assistant.io/docs/automation/modes/),
+a matching offer cancels that window. Only the press branch starts a delay.
+The native trigger recognizes the committed call and generation. A previous
+offer, its repeated status updates, a forwarded call or a simultaneous
+call from another account cannot clear the new window. This example assumes
+a dedicated door station. A different direct call between the same two
+accounts during that window is indistinguishable from the expected call.
+Restarting HA or reloading the automation clears the pending timer.
+
+Test once with the expected call, once with only the button signal and once
+with two quick presses. The check observes the offer. It cannot confirm
+that a speaker played audio or that somebody answered.
+
+### Play a recorded visitor response
+
+Create an **Automation contact** named `Visitor greeting`. Use a spare
+extension for a test and route the door station to that contact when the
+recorded response is wanted. Upload a short recording under **Media > My
+media**, for example “Please leave your parcel by the door.”
+
+Copy [the visitor response](../examples/doorbell-visitor-response.yaml)
+into a new automation. In **Play audio to the caller**, choose your recording
+with the media picker. The action answers this contact's incoming call
+and waits for the transmission to finish. **Hang up** then ends that same
+call. Parallel runs keep each visitor's call separate. Use only one
+controlling automation for the contact. To take a message instead, replace
+the final hangup with **Send to voicemail** and select the target mailbox.
+
+### Show a separate entrance camera
+
+Paste [the camera and account card](../examples/doorbell-camera-card.yaml)
+into a dashboard Manual card. Choose the receiving account's device ID
+and replace `camera.front_door` with an available Home Assistant camera.
+The [Picture entity card](https://www.home-assistant.io/dashboards/picture-entity/)
+shows its own live view when the camera supports streaming.
+
+Enable [Call popups](USER_GUIDE.md#receive-calls-over-other-home-assistant-views)
+for that same receiving account on the browser. The popup shares the phone's
+existing controls. Minimize it to see the camera on that dashboard. The
+separate camera stays in its own card and is never sent to the visitor by
+this example. SIP video received from the caller still appears automatically.
+**Send Camera** controls only the local browser camera.
 
 ## Actionable doorbell notification
 

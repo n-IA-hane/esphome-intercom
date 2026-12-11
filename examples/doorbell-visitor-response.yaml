@@ -1,0 +1,16 @@
+# Route the visitor's call to the existing Automation contact Visitor greeting.
+# Select your own recording in the Home Assistant media picker.
+alias: Front door - recorded visitor response
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination: Visitor greeting
+actions:
+  - action: voip_stack.play_media
+    data:
+      media:
+        media_content_id: media-source://media_source/local/visitor.wav
+        media_content_type: audio/wav
+      timeout: 20
+  - action: voip_stack.hangup

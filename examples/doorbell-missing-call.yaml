@@ -1,0 +1,34 @@
+# Replace the binary sensor and both account devices in the automation editor.
+# One direct, internal account offer must follow the latest physical press.
+alias: Front door - missing phone call
+mode: restart
+triggers:
+  - trigger: state
+    id: press
+    entity_id: binary_sensor.front_door_button
+    from: "off"
+    to: "on"
+  - trigger: voip_stack.call_received
+    id: offer
+    options:
+      caller_account: <door_station_account_device_id>
+      destination_account: <home_phone_account_device_id>
+      ingress: extension
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id == 'press' or
+         (trigger.id == 'offer' and trigger.call.event_type == 'account_offered'
+          and trigger.call.call_id and trigger.call.generation | int(0) > 0
+          and not trigger.call.route_history) }}
+actions:
+  # A matching offer restarts the automation, cancelling the previous delay.
+  # Only a physical press arms a new delay.
+  - condition: trigger
+    id: press
+  - delay: "00:00:10"
+  - action: persistent_notification.create
+    data:
+      notification_id: front_door_missing_call
+      title: Front door
+      message: The button was pressed but no matching phone call arrived within ten seconds.
