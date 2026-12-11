@@ -39,6 +39,8 @@ def test_all_registered_actions_keep_supported_metadata_fields():
     schemas = load_service_schemas()
     assert len(actions) == 60 and "send_message" in actions
     assert set(schemas) <= set(actions)
+    assert schema_fields(schemas["export_phonebook"]) == {"include_contacts"}
+    assert schemas["export_phonebook"]({}) == {}
     # These actions register without a service schema or through the physical
     # phone owner. Icons are optional and are not the registration contract.
     assert set(actions) - set(schemas) == {
