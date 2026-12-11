@@ -81,11 +81,12 @@ def prepare_application_strategy(hass, call_id, audio, *, application=None, clie
             registry.get_session(registry.resolve_session_id(call_id)))
         if session is None:
             return
-        old = application.invite
+        # A local application may retain only PCM facts. The bound SIP leg
+        # owns the hop budget and the call policy owns the outgoing line.
         source = (application_source_from_dialog(accepted, call_id=session.call_id,
             caller=session.caller, target=session.callee, allow_video=True,
             trunk_id=str(session.routing_origin.inbound_trunk_id or ""),
-            max_forwards=old.max_forwards, outbound_trunk_id=old.outbound_trunk_id)
+            max_forwards=binding.client.max_forwards, outbound_trunk_id=session.policy.outbound_trunk_id)
             if binding is not None else accepted)
         application.update_source(source)
         owner = registry.get_leg_media(session.call_id, application.owner_leg_id)

@@ -454,7 +454,10 @@ async def test_tts_then_voicemail_reuses_media_and_saves_received_pcm(mailbox_la
         await script.async_stop()
 
 
-async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mailbox_lab, monkeypatch):
+async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mailbox_lab, monkeypatch, caplog):
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from .test_automation_originate_ha import assert_call_resources_released
+
     lab = mailbox_lab
     ready, saved = asyncio.Event(), asyncio.Event()
 
@@ -476,6 +479,8 @@ async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mai
                                            blocking=True, context=ctx)
         await asyncio.wait_for(ready.wait(), 2)
         voicemail = lab.calls.resource_for(result["call_id"], "voicemail")
+        media = voicemail.media
+        initial_revision = media.source_revision
         first, second = asyncio.Event(), asyncio.Event()
         def observe(_pcm, fmt):
             (first if fmt.sample_rate == 16000 else second).set()
@@ -527,8 +532,22 @@ async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mai
             new_payload, 1, 160, 9876, struct.pack("!160h", *([3100] * 160)))), ("127.0.0.1", port))
         await asyncio.wait_for(second.wait(), 2)
         detach()
+        # A decoder can switch rates even if publication to the application
+        # subsequently fails. Check the committed owner before the remote BYE.
+        assert "Accepted SIP media publication failed" not in caplog.text
+        assert voicemail.session.live and voicemail.media is media
+        assert media.source_revision == initial_revision + 1
+        assert voicemail.invite == media.invite
+        assert voicemail.invite.recv_format == client.dialog.recv_format
+        assert voicemail.invite.recv_format.sample_rate == 8000
+        assert voicemail.invite.recv_format.payload_type == new_payload
+        assert voicemail.invite.max_forwards == sip.max_forwards(original)
+        assert voicemail.invite.outbound_trunk_id == voicemail.session.policy.outbound_trunk_id
         phone.remote_hangup(cseq=3)
         await asyncio.wait_for(saved.wait(), 3)
+        await asyncio.wait_for(voicemail.session.terminated.wait(), 3)
+        assert voicemail.session.termination_intent.reason is TerminalReason.REMOTE_HANGUP
+        assert_call_resources_released(lab)
         archive = await get_archive(lab.hass)
         entry = archive.list("kitchen")[0]
         assert [item["sample_rate"] for item in entry["segments"]] == [16000]
