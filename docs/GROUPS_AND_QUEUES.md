@@ -13,6 +13,14 @@ Choose a name, an optional numeric extension and the member phones. The group
 has its own configuration subentry and service device. Its internal identity
 stays the same when its name or extension changes.
 
+Use the **Enabled** switch on the service device for a ring group, queue,
+conference group or paging group. Automations can use `switch.turn_on` and
+`switch.turn_off` on that same entity. Editing the members leaves the saved
+switch position alone. Disabling the entire device in Home Assistant blocks
+new calls even if the switch was on. Re-enabling the device restores the
+saved switch position. A disabled queue retains its members and uses its
+configured disabled fallback.
+
 A phone's account editor, membership entities, card and membership actions
 select existing groups. Entering a new membership name does not create a group;
 create it with **Add group** first. Ring, queue, paging and conference pickers

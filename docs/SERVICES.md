@@ -32,6 +32,53 @@ The action's own optional controls use separate sections, such as **Options**,
 existing field names stay flat. Generation and dial-attempt guards remain
 accepted in YAML, but are not shown in the visual editor.
 
+## Send a SIP text message
+
+Choose **VoIP Stack: Send SIP message** and select a recipient account.
+The PBX sends the same UTF-8 text to every SIP client currently registered
+to that account. The selected phones must support SIP MESSAGE.
+
+```yaml
+action: voip_stack.send_message
+data:
+  device_id: Kitchen
+  message: "Your visitor has arrived."
+response_variable: delivery
+```
+
+To send a saved voicemail transcript, omit `message`. Supply the mailbox
+and message ID from the transcription event instead. This example sends
+every completed transcription of the chosen mailbox to Reception. Replace
+the example mailbox ID with your account's ID.
+
+```yaml
+alias: Deliver voicemail transcripts to Reception
+triggers:
+  - trigger: event
+    event_type: voip_stack_voicemail_transcribed
+    event_data:
+      mailbox_id: kitchen
+actions:
+  - action: voip_stack.send_message
+    data:
+      device_id: Reception
+      mailbox: "{{ trigger.event.data.mailbox_id }}"
+      message_id: "{{ trigger.event.data.message_id }}"
+mode: queued
+```
+
+The action checks control of the recipient and access to the selected mailbox.
+It leaves the voicemail unread. A phone can retain delivered text after the
+voicemail is deleted. Enable this automation only for trusted recipients.
+
+An optional response contains `accepted`, `total` and `statuses` in contact
+order. A successful response means the client accepted the message. It does
+not confirm that anyone read it. If no client accepts, the action reports
+an error. A message is limited to 4096 UTF-8 bytes. For UDP, the entire
+request including headers must fit within 1300 bytes. A local size failure
+is reported as 513. Long transcripts are never silently truncated.
+MWI continues to report message counts.
+
 ## Group membership, operators and paging
 
 | Action | Required fields | Behavior |

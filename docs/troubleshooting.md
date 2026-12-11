@@ -93,30 +93,58 @@ Open the account device's **Activity** for its calls, hold and resume, forwardin
 parking, transfers and completed Home Assistant actions. The **VoIP Stack**
 device (model **PBX**) shows activity across accounts.
 
-At INFO level, filter the Home Assistant log by `PBX |`. Use a call's
-`call_id` to follow it from routing through termination even during concurrent
-calls. HA's configured logging threshold applies. For SIP negotiation, RTP
-counters and media diagnostics, enable integration debug logging.
+Each INFO line starts with a short call reference and the event. Search for
+`[001]` to isolate the first call in a PBX run. References restart when the
+PBX restarts. Use the timestamp to distinguish different runs.
 
-1. Open **Settings > Devices & services > VoIP Stack**, then **Enable debug logging**.
-2. Reproduce the call once. Disable debug logging to download the log.
-3. Search for the called number or phone name. Copy the `call_id` at the end
-   of a matching line and search for it to follow that call across components.
+```text
+[001] Incoming: 101 -> Trunk "Office" (450) -> IVR "Welcome"
+[001] Waiting for DTMF: 101
+[001] DTMF: 101 -> Kitchen
+[001] Ringing: 101 -> Kitchen
+[001] Connected: 101 <-> Kitchen
+[001] Ended: Remote hangup | Duration 00:02:34
+```
 
-For an incoming number block, the trunk line shows the original number, the
-number after normalization, and the SIP field that supplied it. Subsequent
-lines show whether HA accepted a routing action or used the trunk fallback,
-which phone policy applied, and which destination the PBX tried. Queue offer
-results explain which operator rang and whether the offer was answered.
-For a decision made by a traced HA automation, the log includes its name when
-Core can identify the current run. Open that automation's native **Traces** to
-inspect its conditions. A manual service call can appear as a Home Assistant
-action. Transfers and parking records use the same call reference.
+| Symbol | How to read it |
+| --- | --- |
+| `[001]` | Follow the same call through different destinations. |
+| `->` | Read the route from the caller to the target, left to right. |
+| `<->` | The PBX has joined the two parties. Check the media diagnostics to investigate silence. |
+| `(450)` | In this incoming call, the number dialed on the trunk. |
+| `\|` | A detail about this event, such as a duration or reason. |
 
-These decision messages use the standard integration logger
-`custom_components.voip_stack`. The **SIP/RTP** diagnostic option provides
-additional media details. Audio recording and SIP packet capture have their
-own controls.
+A route and its destination share one line. Ringing and connection are
+separate events because the phone might decline or time out. A keypad choice
+and its accepted forward share a line when the same automation execution
+establishes that link. Otherwise the log records them separately.
+
+In **VoIP Stack > Reconfigure > General settings**, **Show sensitive data
+(DTMF, PINs, etc.)** is off by default. Enabling it can reveal the actual
+keys entered, including a mailbox PIN, to anyone who can read the saved logs.
+For example, the third line above becomes `[001] DTMF: 101 pressed "1" -> Kitchen`.
+Disable it after troubleshooting and redact logs before sharing them.
+Disabling it does not erase old records. Ordinary caller and destination
+numbers stay visible. The Activity entries omit private keypad input.
+Existing automation events, traces, and packet captures have their own data
+and retention rules.
+
+Home Assistant applies its configured logging threshold. To see the call
+timeline at INFO, merge this setting with any existing logger configuration.
+
+```yaml
+logger:
+  logs:
+    custom_components.voip_stack: info
+```
+
+For signaling or media details, open **Settings > Devices & services > VoIP
+Stack** and enable debug logging. Reproduce the problem once and disable
+debug logging to download the log. Find the short reference in a DEBUG
+`Call started` line and use its full `call_id` for the protocol details.
+For a routing choice made by an automation, open its native **Traces** to
+inspect the conditions. Audio recording and SIP packet capture have separate
+controls.
 
 ## Capture SIP signaling from Home Assistant (including HA OS)
 

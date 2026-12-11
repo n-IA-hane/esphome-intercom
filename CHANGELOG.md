@@ -2,6 +2,23 @@
 
 ## 2026.12.1-dev
 
+- Follow calls in Home Assistant Activity and INFO logs. Short references
+  keep concurrent calls separate. The event appears first, followed by
+  the route or connected parties. Showing keypad digits and PINs is opt-in.
+- Save optional voicemail transcripts using a Home Assistant STT provider.
+  Read, listen and delete from the account card, popup and Dashboard.
+  New recordings can use WAV or Ogg Opus and readable mailbox folders.
+  Send text or saved transcripts to registered phones with SIP MESSAGE.
+- Choose a local HA Media ringtone in the browser. Preserve settings made
+  before the first account update, including when a previous value exists.
+  Based on [Al Tikhonau's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/180).
+- Use the existing service device switch to enable a group. The editor
+  keeps its setting and a disabled HA device blocks new calls.
+- Keep ordinary SIP ringing when a physical ESP phone lacks a line action.
+  Selecting the logical account keeps its hands-free callback behavior.
+- Add examples for missing doorbell calls, a recorded visitor reply
+  and a separate camera beside the account card.
+
 - Add optional two-way audio for live paging groups, based on
   [James Talmage's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/184).
   Recipients answer individually. Only the caller hears their replies.
@@ -20,7 +37,9 @@
 - Keep an incoming callback's popup and minimized call controls available when
   it becomes the calling leg and the user changes HA views. Normal outgoing
   calls continue to leave the incoming-call popup closed.
-- Add external contact sources. Copy contacts one way from a CardDAV address
+- Add external contact sources, based on
+  [Omar Raad's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/185).
+  Copy contacts one way from a CardDAV address
   book using the new **Address book**
   row on the integration page. Synced contacts name incoming callers by their
   international number and can be dialed by their preferred number, or their

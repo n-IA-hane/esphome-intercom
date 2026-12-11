@@ -148,6 +148,9 @@ marks audio availability, which may precede the transcript. Reading from the
 card requires permission to control the selected phone. A metadata-only reader
 cannot request the transcript through the mailbox API.
 
+See [Send a SIP text message](SERVICES.md#send-a-sip-text-message) to
+deliver a transcript automatically after it has been saved.
+
 #### Transcribe one message in an automation
 
 Choose an existing HA STT entity, such as a configured Wyoming Whisper entity,
@@ -181,7 +184,7 @@ message. Cancelling the automation releases the reader and transcription.
 ### Use the recorded file in another action
 
 The trigger already supplies `trigger.voicemail.file_path` and
-`trigger.voicemail.media_source_id` for the saved WAV in HA's media directory.
+`trigger.voicemail.media_source_id` for the saved recording in HA's media directory.
 Pass these to an email, Telegram or notification action that accepts local files
 or media-source items. No export or copy is necessary.
 
