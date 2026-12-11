@@ -150,7 +150,7 @@ async def test_paging_flow_owns_one_service_device_and_keeps_receiver_order(phon
     form = await lab.hass.config_entries.subentries.async_init(
         (lab.entry.entry_id, "paging"), context={"source": "user"})
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"]({
-        "name": "Announcement", "members": [{"device": second_device.id}, {"device": first_device.id}], "enabled": False,
+        "name": "Announcement", "members": [{"device": second_device.id}, {"device": first_device.id}],
     }))
     assert result["type"] == "create_entry"
     row = next(row for row in lab.entry.subentries.values() if row.subentry_type == "paging")
@@ -159,7 +159,13 @@ async def test_paging_flow_owns_one_service_device_and_keeps_receiver_order(phon
     device = registry.async_get_device_by_identifier(("voip_stack", "paging:" + row.data["paging_group_id"]), lab.entry.entry_id)
     identity = device.id
     assert device.config_subentry_id == row.subentry_id
-    assert row.data["members"] == ["Second", "First"] and row.data["enabled"] is False
+    assert row.data["members"] == ["Second", "First"] and row.data["enabled"] is True
+    assert "enabled" not in form["data_schema"]({})
+    from custom_components.voip_stack.switch import NativeServiceEnabledSwitch
+    switch = NativeServiceEnabledSwitch(lab.entry, row.subentry_id)
+    switch.hass = lab.hass
+    await switch.async_turn_off()
+    assert row.data["enabled"] is False
     assert row.data["answer_timeout"] is None
     registry.async_update_device(identity, name_by_user="My announcement")
     form = await lab.hass.config_entries.subentries.async_init((lab.entry.entry_id, "paging"),
@@ -169,6 +175,7 @@ async def test_paging_flow_owns_one_service_device_and_keeps_receiver_order(phon
     assert result["type"] == "abort"
     sync_paging_devices(lab.hass, lab.entry)
     kept = registry.async_get_device_by_identifier(("voip_stack", "paging:" + row.data["paging_group_id"]), lab.entry.entry_id)
+    assert row.data["enabled"] is False
     assert kept.id == identity and kept.name_by_user == "My announcement"
     assert row.data["members"] == ["Second", "First"]
     assert row.data["answer_timeout"] is None
@@ -419,3 +426,70 @@ async def test_registrar_activation_is_immediate_and_later_global_off_uses_same_
     assert lab.runtime.transport_config[key] is False and lab.registrar.enabled is False
     assert lab.entry.data[key] is False and lab.entry.options[key] is False
     reload_entry.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["paging", "queue", "ring", "conference"])
+async def test_device_block_preserves_service_switch_and_membership(phone_lab, kind):
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import async_setup_queues
+    from custom_components.voip_stack.ha.configuration.group_config import (
+        group_roster_entries, normalize_group_data, sync_group_devices,
+    )
+    from custom_components.voip_stack.ha.configuration.group_devices import watch_group_devices
+    from custom_components.voip_stack.ha.configuration.paging_config import (
+        normalize_paging_group, paging_group_configs, paging_group_entries, resolve_paging_targets, sync_paging_devices,
+    )
+    from custom_components.voip_stack.switch import NativeServiceEnabledSwitch
+
+    lab = phone_lab
+    add_account(lab, "desk")
+    entry = lab.entry
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "group_membership_version": 1})
+    base = {"name": "Reception", "extension": "711", "members": ["desk"], "kind": kind, "timeout": 30}
+    paging = kind == "paging"
+    data = normalize_paging_group(base) if paging else normalize_group_data(base)
+    identity = data["paging_group_id" if paging else "group_id"]
+    category = "paging" if paging else "group"
+    key = f"{category}:{identity}"
+    row = ConfigSubentry(subentry_type=category, title="Reception", unique_id=key, data=data)
+    lab.hass.config_entries.async_add_subentry(entry, row)
+    (sync_paging_devices if paging else sync_group_devices)(lab.hass, entry)
+    devices = dr.async_get(lab.hass)
+    device = devices.async_get_device_by_identifier(("voip_stack", key), entry.entry_id)
+    switch = NativeServiceEnabledSwitch(entry, row.subentry_id)
+    switch.hass = lab.hass
+    manager = await async_setup_queues(lab.hass, entry)
+    watch_group_devices(lab.hass, entry)
+
+    def effective():
+        if kind == "queue":
+            return manager.get_state(identity)["policy"]["enabled"]
+        if paging:
+            return paging_group_entries(entry, hass=lab.hass)[0].enabled
+        return next(r.enabled for r in group_roster_entries(lab.hass, entry) if r.name == "Reception")
+
+    try:
+        assert effective() and switch.is_on
+        devices.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
+        await lab.hass.async_block_till_done()
+        assert switch.is_on and not effective()
+        if paging:
+            for ref in (device.id, "Reception", "711", identity):
+                with pytest.raises(ServiceValidationError, match="disabled"):
+                    resolve_paging_targets(lab.runtime, paging_group_configs(entry), [ref], hass=lab.hass)
+        if kind == "queue":
+            manager.configure(identity, {"enabled": True})
+            assert not effective()
+        devices.async_update_device(device.id, disabled_by=None)
+        await lab.hass.async_block_till_done()
+        assert effective()
+        await switch.async_turn_off()
+        devices.async_update_device(device.id, disabled_by=dr.DeviceEntryDisabler.USER)
+        await lab.hass.async_block_till_done()
+        devices.async_update_device(device.id, disabled_by=None)
+        await lab.hass.async_block_till_done()
+        assert not effective() and not switch.is_on
+        assert row.data["members"] == ["desk"] and row.data["extension"] == "711"
+    finally:
+        await manager.close()
+        lab.runtime.queues = None

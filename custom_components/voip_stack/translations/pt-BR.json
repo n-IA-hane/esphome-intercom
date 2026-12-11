@@ -1022,15 +1022,12 @@
               "name": "Configurações do grupo",
               "data": {
                 "extension": "Ramal",
-                "enabled": "Ativado",
                 "keep_empty": "Manter grupo vazio"
               },
               "data_description": {
                 "extension": "Número opcional para chamar o grupo, com até 32 dígitos. Os zeros iniciais são mantidos.",
-                "enabled": "Permitir que este grupo receba chamadas.",
                 "keep_empty": "Manter o grupo na configuração mesmo após a remoção do último membro."
-              },
-              "description": "Defina o ramal, a ativação e se o grupo deve ser mantido sem membros."
+              }
             },
             "ringing": {
               "name": "Toque e tempos",
@@ -1128,7 +1125,6 @@
             "members": "Ordered receivers",
             "answer_timeout": "Answer window (seconds)",
             "timeout": "Maximum duration (seconds)",
-            "enabled": "Enabled",
             "inherit_ringing_timeout": "Herdar o tempo de toque do PBX"
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",

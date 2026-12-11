@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from .group_devices import group_device_enabled
+
 
 from ...pbx.plan.directory import DirectoryService, ServiceDestination
 from ...pbx.plan.durations import validate_duration
@@ -34,10 +36,11 @@ def paging_group_configs(entry):
             for item in entry.subentries.values() if item.subentry_type == "paging"}
 
 
-def paging_group_entries(entry):
+def paging_group_entries(entry, *, hass=None):
     return [RosterEntry(id=f"paging:{identity}", name=data["name"],
                         extension=str(data.get("extension") or ""), ha_bridge=True,
-                        enabled=bool(data.get("enabled", True) and data.get("members")),
+                        enabled=bool(data.get("enabled", True) and data.get("members")
+                                     and group_device_enabled(hass, f"paging:{identity}")),
                         service=ServiceDestination(DirectoryService.PAGING, identity),
                         metadata={"endpoint_id": f"service:paging:{identity}", "endpoint_kind": "service"})
             for identity, data in paging_group_configs(entry).items()]
@@ -118,7 +121,8 @@ def resolve_paging_targets(runtime, groups, targets, *, hass=None):
             group = matches[0] if matches else None
         if group is not None:
             identity = str(group.get("paging_group_id") or identity)
-            if identity in visiting or not group.get("enabled", True):
+            if (identity in visiting or not group.get("enabled", True)
+                    or not group_device_enabled(hass, f"paging:{identity}")):
                 raise ServiceValidationError("Paging group is disabled or recursive")
             visiting.add(identity)
             for member in group.get("members", ()):

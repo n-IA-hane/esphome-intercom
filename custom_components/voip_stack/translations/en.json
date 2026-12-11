@@ -1022,15 +1022,12 @@
               "name": "Group settings",
               "data": {
                 "extension": "Extension",
-                "enabled": "Enabled",
                 "keep_empty": "Keep empty group"
               },
               "data_description": {
                 "extension": "Optional number for calling this group, up to 32 digits. Leading zeros are kept.",
-                "enabled": "Allow this group to receive calls.",
                 "keep_empty": "Keep this group in the configuration after its last member is removed."
-              },
-              "description": "Set the extension, enable the group and choose whether to keep it when empty."
+              }
             },
             "ringing": {
               "name": "Ringing and timing",
@@ -1128,7 +1125,6 @@
             "members": "Ordered receivers",
             "answer_timeout": "Answer window (seconds)",
             "timeout": "Maximum duration (seconds)",
-            "enabled": "Enabled",
             "inherit_ringing_timeout": "Inherit PBX ringing time"
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",

@@ -1022,15 +1022,12 @@
               "name": "Nastavení skupiny",
               "data": {
                 "extension": "Linka",
-                "enabled": "Povoleno",
                 "keep_empty": "Ponechat prázdnou skupinu"
               },
               "data_description": {
                 "extension": "Volitelné číslo skupiny s nejvýše 32 číslicemi. Úvodní nuly se zachovají.",
-                "enabled": "Povolit této skupině přijímat hovory.",
                 "keep_empty": "Ponechat skupinu v konfiguraci i po odebrání posledního člena."
-              },
-              "description": "Nastavte linku, zapnutí a zachování prázdné skupiny."
+              }
             },
             "ringing": {
               "name": "Vyzvánění a časování",
@@ -1128,7 +1125,6 @@
             "members": "Ordered receivers",
             "answer_timeout": "Answer window (seconds)",
             "timeout": "Maximum duration (seconds)",
-            "enabled": "Enabled",
             "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny"
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",

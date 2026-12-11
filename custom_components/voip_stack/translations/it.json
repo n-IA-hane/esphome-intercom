@@ -1022,15 +1022,12 @@
               "name": "Impostazioni del gruppo",
               "data": {
                 "extension": "Interno",
-                "enabled": "Abilitato",
                 "keep_empty": "Mantieni il gruppo vuoto"
               },
               "data_description": {
                 "extension": "Numero facoltativo per chiamare il gruppo, fino a 32 cifre. Gli zeri iniziali vengono conservati.",
-                "enabled": "Consenti a questo gruppo di ricevere chiamate.",
                 "keep_empty": "Mantieni il gruppo nella configurazione anche dopo la rimozione dell'ultimo membro."
-              },
-              "description": "Configura l'interno, abilita il gruppo e scegli se conservarlo quando è vuoto."
+              }
             },
             "ringing": {
               "name": "Squillo e tempi",
@@ -1128,7 +1125,6 @@
             "members": "Ordered receivers",
             "answer_timeout": "Tempo per rispondere (secondi)",
             "timeout": "Durata massima (secondi)",
-            "enabled": "Enabled",
             "inherit_ringing_timeout": "Eredita durata squillo del PBX"
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",

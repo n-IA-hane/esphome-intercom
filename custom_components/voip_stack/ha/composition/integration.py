@@ -287,6 +287,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     await async_setup_paging(hass, entry)
     from ..configuration.paging_config import sync_paging_devices
     sync_paging_devices(hass, entry)
+    from ..configuration.group_devices import watch_group_devices
+    watch_group_devices(hass, entry)
     from .mailbox import async_setup_mailboxes
     await async_setup_mailboxes(hass, entry)
     from ..device.esphome_provisioning import setup_provisioning

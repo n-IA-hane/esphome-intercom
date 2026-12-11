@@ -306,6 +306,7 @@ def sync_group_devices(hass, entry):
 def group_roster_entries(hass, entry):
     from .account_records import phone_subentries, phone_endpoint_id
     from .contact_config import contact_dicts
+    from .group_devices import group_device_enabled
 
     ringing = {phone_endpoint_id(row) for row in phone_subentries(entry) if row.data.get("conference_ring")}
     ringing.update(str(row.get("id") or row.get("name") or "") for row in contact_dicts(entry)
@@ -316,7 +317,7 @@ def group_roster_entries(hass, entry):
         kind = GroupKind(data["kind"])
         members = tuple(group_members(hass, entry, data))
         yield RosterEntry(id=data["name"], name=data["name"], extension=data.get("extension", ""),
-            ha_bridge=True, enabled=bool(data.get("enabled", True)),
+            ha_bridge=True, enabled=bool(data.get("enabled", True) and group_device_enabled(hass, f"group:{identity}")),
             group=GroupDestination(kind, members, tuple(member for member in members if member in ringing)
                                    if kind is GroupKind.CONFERENCE else (), identity=identity),
             metadata={"endpoint_id": f"group:{kind.value}:{data['name'] if kind is GroupKind.CONFERENCE else identity}", "endpoint_kind": "group",

@@ -109,7 +109,7 @@ def compose_directory_entries(hass, peers, registered):
     from ..configuration.entry import config_entry
     entry = config_entry(hass)
     if entry is not None:
-        for row in paging_group_entries(entry):
+        for row in paging_group_entries(entry, hass=hass):
             entries[row.reference.endpoint_id] = row
         from ..configuration.group_config import group_roster_entries
         for row in group_roster_entries(hass, entry):

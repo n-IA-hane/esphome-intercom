@@ -21,6 +21,7 @@ from ....pbx.plan.roster import RosterEntry
 from ....pbx.account.identity import normalize_roster_key
 
 from ...configuration.const import EVENT_QUEUE_CHANGED
+from ...configuration.group_devices import group_device_enabled
 from ...configuration.group_records import group_records, group_subentries
 from ...configuration.queue_storage import _normalized_agent_stats, _storage_mapping, normalize_queue_operations
 
@@ -57,7 +58,8 @@ class QueueManager(EntryQueue):
             }
             policies = {
                 identity: QueuePolicy.from_data({**record["policy"], "agent_order": record["members"],
-                                                 "enabled": record.get("enabled", True)})
+                                                 "enabled": record.get("enabled", True) and
+                                                 group_device_enabled(self.hass, f"group:{identity}")})
                 for identity, record in records.items()
             }
             self.replace_catalog(definitions, policies)
@@ -103,6 +105,9 @@ class QueueManager(EntryQueue):
             if policy_fields:
                 data["policy"] = {**data["policy"], **policy_fields}
             self.hass.config_entries.async_update_subentry(self.entry, item, data=data)
+        if updated.enabled and not group_device_enabled(self.hass, f"group:{queue.queue_id}"):
+            from dataclasses import replace
+            updated = replace(updated, enabled=False)
         self.install_policy(queue, updated)
 
     @staticmethod

@@ -16,7 +16,7 @@ from .form_fields import SectionedSchema
 from ...apps.queue.policy import QUEUE_DURATION_LIMITS
 
 GROUP_FORM_SECTIONS = {
-    "settings": {"extension", "enabled", "keep_empty"},
+    "settings": {"extension", "keep_empty"},
     "ringing": {"strategy", "inherit_ringing_timeout", "overall_timeout", "ring_timeout", "step_timeout",
                 "retry_delay", "no_agent_wait", "wrap_up", "auto_pause_after"},
     "capacity": {"max_waiting", "max_wait"},
@@ -178,7 +178,6 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             vol.Required("members", default=values.get("members") if user_input is not None and "members" in user_input
                          else member_rows(members, device_refs)): ordered_members_selector(self.hass, device_refs, options,
                              allow_destinations=self._kind != "queue", previous=members),
-            vol.Required("enabled", default=values.get("enabled", True)): BooleanSelector(),
             vol.Required("keep_empty", default=values.get("origin") != "auto"): BooleanSelector(),
         }
         timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"

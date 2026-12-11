@@ -1022,15 +1022,12 @@
               "name": "Gruppeneinstellungen",
               "data": {
                 "extension": "Nebenstelle",
-                "enabled": "Aktiviert",
                 "keep_empty": "Leere Gruppe behalten"
               },
               "data_description": {
                 "extension": "Optionale Rufnummer der Gruppe mit bis zu 32 Ziffern. Führende Nullen bleiben erhalten.",
-                "enabled": "Dieser Gruppe erlauben, Anrufe zu empfangen.",
                 "keep_empty": "Die Gruppe auch nach dem Entfernen des letzten Mitglieds in der Konfiguration behalten."
-              },
-              "description": "Nebenstelle, Aktivierung und Beibehalten einer leeren Gruppe festlegen."
+              }
             },
             "ringing": {
               "name": "Klingeln und Zeitvorgaben",
@@ -1128,7 +1125,6 @@
             "members": "Ordered receivers",
             "answer_timeout": "Answer window (seconds)",
             "timeout": "Maximum duration (seconds)",
-            "enabled": "Enabled",
             "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen"
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",

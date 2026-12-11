@@ -25,6 +25,7 @@ async def test_group_only_shows_name_and_members_outside_collapsed_sections(phon
     visible = {key.schema for key in schema.schema} - set(GROUP_FORM_SECTIONS)
     assert visible == {"name", "members"}
     sections = {key.schema: value for key, value in schema.schema.items() if key.schema in GROUP_FORM_SECTIONS}
+    assert "enabled" not in schema({})
     assert sections and all(cv.custom_serializer(value)["expanded"] is False for value in sections.values())
     assert "capacity" in sections if kind == "queue" else "capacity" not in sections
     assert "hold_audio" in sections if kind == "queue" else "hold_audio" not in sections
@@ -35,7 +36,7 @@ async def test_group_only_shows_name_and_members_outside_collapsed_sections(phon
 async def test_group_native_and_flat_values_keep_saved_policy_flat(phone_lab, kind, nested):
     lab = phone_lab
     form, device = await group_form(lab, kind)
-    values = {"name": "Support", "members": [{"device": device.id}], "extension": "055111", "enabled": False,
+    values = {"name": "Support", "members": [{"device": device.id}], "extension": "055111",
               "keep_empty": True, "inherit_ringing_timeout": False, "fallback": "sip:fallback@example.net"}
     if kind == "queue":
         values.update(max_waiting=5, max_wait=42, ring_timeout=9, retry_delay=0.5,
@@ -53,7 +54,7 @@ async def test_group_native_and_flat_values_keep_saved_policy_flat(phone_lab, ki
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], submitted)
     assert result["type"] == "create_entry"
     saved = next(row.data for row in lab.entry.subentries.values() if row.subentry_type == "group")
-    assert saved["members"] == ["Operator"] and saved["extension"] == "055111" and saved["enabled"] is False
+    assert saved["members"] == ["Operator"] and saved["extension"] == "055111" and saved["enabled"] is True
     assert not set(GROUP_FORM_SECTIONS) & set(saved)
     assert not set(GROUP_FORM_SECTIONS) & set(saved["policy"])
     if kind == "queue":
