@@ -9,7 +9,7 @@ const MODULE_VERSION = (() => {
   }
 })();
 const [
-  { RINGTONE_REPEAT_MS, playVoipRingtone },
+  { RINGTONE_REPEAT_MS, playVoipRingtone, resolveRingtone },
   {
     desiredAudioPaths,
     hasAudioSessionContract,
@@ -21,7 +21,7 @@ const [
   },
   { normaliseAccountSelector, accountScopeKey, accountStateMatches },
   { BrowserMediaDevices, exactDeviceConstraint },
-  { isEstablishedCallState, hasAttachableCallMedia, phoneCallPresentation },
+  { isEstablishedCallState, hasAttachableCallMedia, phoneCallPresentation, phonePreferences },
   { BrowserAudioSession, AudioSetupSupersededError, settleWithin },
   { PhoneSnapshotStore, TERMINAL_PHONE_STATES },
   { BrowserDocumentContacts },
@@ -1792,9 +1792,7 @@ class VoipStackEngine extends EventTarget {
     let microphoneAntiAlias = owner.microphone_anti_alias;
     if (microphoneAntiAlias === undefined) {
       try {
-        microphoneAntiAlias = localStorage.getItem(
-          `voip_microphone_anti_alias_${owner.device_id || owner.endpoint_id || "preferred"}`,
-        ) !== "false";
+        microphoneAntiAlias = phonePreferences(localStorage, owner.device_id, owner.endpoint_id).microphoneFilter;
       } catch (_) { microphoneAntiAlias = true; }
     }
     return { ...owner, browser_client: true, microphone_anti_alias: microphoneAntiAlias };
@@ -1889,10 +1887,10 @@ class VoipStackEngine extends EventTarget {
     return this._phoneCommands.pickup(owner, target, candidate);
   }
 
-  setRingtoneRequest(key, active, enabled) {
+  setRingtoneRequest(key, active, enabled, source = "") {
     if (!key) return;
     const shouldRing = !!active && !!enabled;
-    if (shouldRing) this._ringtoneRequests.set(key, true);
+    if (shouldRing) this._ringtoneRequests.set(key, source);
     else this._ringtoneRequests.delete(key);
     this._syncRingtone();
   }
@@ -1910,8 +1908,13 @@ class VoipStackEngine extends EventTarget {
   }
 
   _syncRingtone() {
-    if (this._ringtoneRequests.size > 0) this._startRingtone();
-    else this._stopRingtone();
+    const first = this._ringtoneRequests.values().next();
+    if (first.done) {
+      this._stopRingtone();
+    } else if (this._ringtoneRun?.source !== first.value) {
+      this._stopRingtone();
+      this._startRingtone(first.value);
+    }
   }
 
   _ensureRingtoneContext() {
@@ -1922,15 +1925,15 @@ class VoipStackEngine extends EventTarget {
     return this._ringtoneContext;
   }
 
-  _startRingtone() {
-    if (this._ringtoneTimer !== null) return;
+  _startRingtone(source = "") {
+    if (this._ringtoneRun) return;
     const ctx = this._ensureRingtoneContext();
     if (!ctx) return;
     ctx.resume().catch((err) => console.warn("voip-stack-engine: ringtone resume failed", err));
-    const run = this._ringtoneRun = {};
-    const tick = () => {
+    const run = this._ringtoneRun = {source};
+    const tick = (audio = null) => {
       if (this._ringtoneRun !== run || !this._ringtoneRequests.size) return;
-      const playback = playVoipRingtone(ctx);
+      const playback = playVoipRingtone(ctx, audio);
       if (!playback) return;
       this._ringtonePlaybacks.add(playback);
       void playback.drained.then(
@@ -1941,11 +1944,29 @@ class VoipStackEngine extends EventTarget {
         },
       );
     };
-    tick();
-    this._ringtoneTimer = window.setInterval(tick, RINGTONE_REPEAT_MS);
+    const builtIn = () => {
+      if (this._ringtoneRun !== run || this._ringtoneTimer !== null) return;
+      run.controller?.abort();
+      tick();
+      this._ringtoneTimer = window.setInterval(tick, RINGTONE_REPEAT_MS);
+    };
+    if (!source) {
+      builtIn();
+      return;
+    }
+    run.controller = new AbortController();
+    const {signal} = run.controller;
+    run.timeout = window.setTimeout(builtIn, 1800);
+    void resolveRingtone(this._hass, ctx, source, signal).then(audio => {
+      if (!signal.aborted) tick(audio);
+    }).catch(builtIn).finally(() => window.clearTimeout(run.timeout));
   }
 
   _stopRingtone() {
+    if (this._ringtoneRun?.controller) {
+      this._ringtoneRun.controller.abort();
+      window.clearTimeout(this._ringtoneRun.timeout);
+    }
     this._ringtoneRun = null;
     if (this._ringtoneTimer !== null) {
       window.clearInterval(this._ringtoneTimer);

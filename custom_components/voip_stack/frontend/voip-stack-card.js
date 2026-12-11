@@ -29,6 +29,7 @@ const [
   { voipStackEngine },
   {
     LEGACY_ACCOUNT_DEVICE_MODEL,
+    phonePreferences,
     audioModeLabel,
     isPagingAutoAnswer,
     isEstablishedCallState,
@@ -156,6 +157,8 @@ class VoipStackCard extends HTMLElement {
     this._autoAnswerPermissionPending = false;
     this._autoAnswerPermissionGeneration = 0;
     this._ringtoneEnabled = false;
+    this._ringtoneMedia = "";
+    this._provisionalPreferences = new Map();
     this._micAntiAliasEnabled = true;
     this._settingsOpen = false;
     this._videoCameraPending = null;
@@ -223,7 +226,8 @@ class VoipStackCard extends HTMLElement {
       this._applyHangupAudioLevel(detail.level);
     };
     this._browserPreferencesListener = event => {
-      if (event.detail !== this._phonePreferenceStorageId()) return;
+      if (!event.detail || ![this._phonePreferenceStorageId(), this._getConfigDeviceId(),
+          this._getAccountEndpointId()].includes(event.detail)) return;
       this._readBrowserPreferences();
       this._syncRingtoneRequest(this._getEspState());
       this._render();
@@ -268,6 +272,7 @@ class VoipStackCard extends HTMLElement {
   disconnectedCallback() {
     this._lifecycleGeneration++;
     this._forgetMailboxContent();
+    this._ringtoneBrowse = null;
     voipStackEngine.unregisterAccountView(this);
     this._videoCameraPending = null;
     window.removeEventListener("location-changed", this._answerLinkListener);
@@ -546,7 +551,8 @@ class VoipStackCard extends HTMLElement {
     const current = this._accountSnapshot;
     this._accountSnapshot = snapshot;
     const resolvedPreferencesId = this._phonePreferenceStorageId();
-    if (preferencesId !== resolvedPreferencesId) {
+    if (preferencesId !== resolvedPreferencesId || current?.endpoint_id !== snapshot.endpoint_id ||
+        current?.device_id !== snapshot.device_id) {
       this._adoptProvisionalPreferences(preferencesId, resolvedPreferencesId);
       this._readBrowserPreferences();
     }
@@ -756,6 +762,8 @@ class VoipStackCard extends HTMLElement {
     if (oldSelector !== newSelector || oldMode !== newMode) {
       // Retire only this view's old intentions. The document runtime owns
       // accepted commands and media independently of the mounted selector.
+      this._provisionalPreferences.clear();
+      this._ringtoneBrowse = null;
       this._lifecycleGeneration++;
       this._callOperationId++;
       this._starting = false;
@@ -1120,6 +1128,7 @@ class VoipStackCard extends HTMLElement {
       this._ringtoneRequestKey,
       this._isIncomingAccountRing(state) && this._accountSnapshot?.answer_mode !== "auto",
       this._ringtoneEnabled,
+      this._ringtoneMedia,
     );
   }
 
@@ -2123,6 +2132,12 @@ class VoipStackCard extends HTMLElement {
       els.ringtoneRow.hidden = !(showSettingsPanel && this._isSipAccountMode());
       els.ringtoneCheckbox.checked = !!this._ringtoneEnabled;
     }
+    if (els.ringtoneSourceRow) {
+      els.ringtoneSourceRow.hidden = !(showSettingsPanel && accountMode);
+      if (els.ringtoneSourceRow.hidden) this._ringtoneBrowse = null;
+      else if (!this._ringtoneBrowse) void this._browseRingtones();
+      else if (els.ringtoneSource.value !== this._ringtoneMedia) this._renderRingtones();
+    }
     if (els.popupSettings) {
       els.popupSettings.hidden = !accountMode;
       els.popupSettings.href = `/voip-stack-popup?endpoint_id=${encodeURIComponent(this._getAccountEndpointId())}`;
@@ -2434,6 +2449,20 @@ class VoipStackCard extends HTMLElement {
       els.ringingControls.save.onclick = () => this._saveRingingPolicy();
     }
     if (els.ringtoneCheckbox) els.ringtoneCheckbox.onchange = () => this._toggleRingtone();
+    if (els.ringtoneSource) els.ringtoneSource.onchange = () => {
+      const value = els.ringtoneSource.value;
+      const browse = this._ringtoneBrowse;
+      if (!browse) return;
+      if (value === "parent") {
+        void this._browseRingtones(browse.parents.at(-1), browse.parents.slice(0, -1));
+      } else if (browse.items.some(item => item.media_content_id === value && item.can_expand)) {
+        void this._browseRingtones(value, [...browse.parents, browse.folder]);
+      } else {
+        this._ringtoneMedia = value;
+        this._saveBrowserPreference("voip_browser_ringtone_media", value);
+        this._syncRingtoneRequest(this._getEspState());
+      }
+    };
     if (els.microphoneAntiAliasCheckbox) {
       els.microphoneAntiAliasCheckbox.onchange = () =>
         this._toggleMicrophoneAntiAlias();
@@ -3405,47 +3434,99 @@ class VoipStackCard extends HTMLElement {
   }
 
   _readBrowserPreferences() {
-    const deviceId = this._phonePreferenceStorageId();
-    if (deviceId) {
-      try {
-        this._ringtoneEnabled = localStorage.getItem(`voip_ringtone_${deviceId}`) === "true";
-        this._micAntiAliasEnabled =
-          localStorage.getItem(`voip_microphone_anti_alias_${deviceId}`) !==
-          "false";
-      } catch (_) {}
+    if (this._phonePreferenceStorageId() === "preferred") {
+      // Only this unresolved view owns its pending changes.
+      this._ringtoneEnabled = this._provisionalPreferences.get("voip_ringtone") === "true";
+      this._ringtoneMedia = this._provisionalPreferences.get("voip_browser_ringtone_media") || "";
+      this._micAntiAliasEnabled = this._provisionalPreferences.get("voip_microphone_anti_alias") !== "false";
+      return;
+    }
+    try {
+      const prefs = phonePreferences(localStorage, this._getConfigDeviceId(), this._getAccountEndpointId());
+      this._ringtoneEnabled = prefs.ringtone === true;
+      this._ringtoneMedia = prefs.source;
+      this._micAntiAliasEnabled = prefs.microphoneFilter;
+    } catch (_) {
+      this._ringtoneEnabled = false;
+      this._ringtoneMedia = "";
+      this._micAntiAliasEnabled = true;
     }
   }
 
-  // Ringtone and microphone filtering are browser preferences, yet the card can
-  // name them only once the account endpoint is known. A setting changed before
-  // the first snapshot is stored under the provisional "preferred" entry, so the
-  // phone the card actually binds to adopts it instead of silently starting from
-  // the defaults. Only that provisional entry is adopted: settings of one bound
-  // phone never move to another phone the card is later configured with.
+  _saveBrowserPreference(prefix, value) {
+    const id = this._phonePreferenceStorageId();
+    if (!id) return;
+    if (id === "preferred") this._provisionalPreferences.set(prefix, value);
+    try {
+      const key = prefix + "_" + id;
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+      // The configured-device card and the preferred-phone card can present
+      // the same account. Keep one saved choice even if the old key differs.
+      for (const alias of [this._getConfigDeviceId(), this._getAccountEndpointId()]) {
+        if (alias && alias !== id) localStorage.removeItem(prefix + "_" + alias);
+      }
+    } catch (_) {}
+    if (id !== "preferred") {
+      voipStackEngine.dispatchEvent?.(new CustomEvent("phone-preferences", {detail:id}));
+    }
+  }
+
   _adoptProvisionalPreferences(fromId, toId) {
     if (fromId !== "preferred" || !toId || fromId === toId) return;
-    for (const prefix of ["voip_ringtone", "voip_microphone_anti_alias"]) {
+    // A user action made while waiting for this snapshot supersedes an older
+    // value. A stale provisional key from an unrelated card is never imported.
+    for (const [prefix, value] of this._provisionalPreferences) {
+      this._saveBrowserPreference(prefix, value);
       try {
-        const saved = localStorage.getItem(`${prefix}_${fromId}`);
-        if (saved === null) continue;
-        if (localStorage.getItem(`${prefix}_${toId}`) === null) {
-          localStorage.setItem(`${prefix}_${toId}`, saved);
-        }
-        localStorage.removeItem(`${prefix}_${fromId}`);
+        const key = prefix + "_preferred";
+        if (localStorage.getItem(key) === value) localStorage.removeItem(key);
       } catch (_) {}
     }
+    this._provisionalPreferences.clear();
+  }
+
+  async _browseRingtones(folder = "media-source://media_source", parents = []) {
+    const browse = this._ringtoneBrowse = {folder, parents, items: []};
+    this._renderRingtones();
+    try {
+      const media = await this._hass.callWS({type: "media_source/browse_media", media_content_id: folder});
+      if (this._ringtoneBrowse !== browse) return;
+      browse.items = (media.children || []).filter(item =>
+        item.media_content_id?.startsWith("media-source://media_source/") &&
+        (item.can_expand || (item.can_play && item.media_content_type?.startsWith("audio/"))));
+    } catch (_) {
+      if (this._ringtoneBrowse !== browse) return;
+      browse.unavailable = true;
+    }
+    this._renderRingtones();
+  }
+
+  _renderRingtones() {
+    const select = this._els?.ringtoneSource;
+    const browse = this._ringtoneBrowse;
+    if (!select || !browse) return;
+    const options = [new Option(this._t("Built-in ringtone"), "")];
+    if (this._ringtoneMedia && !browse.items.some(item => item.media_content_id === this._ringtoneMedia)) {
+      options.push(new Option(this._ringtoneMedia.split("/").at(-1), this._ringtoneMedia));
+    }
+    if (browse.parents.length) options.push(new Option(this._t("Parent folder"), "parent"));
+    for (const item of browse.items) {
+      options.push(new Option(item.title + (item.can_expand ? "/" : ""), item.media_content_id));
+    }
+    if (browse.unavailable) {
+      const note = new Option(this._t("Media unavailable"), "unavailable");
+      note.disabled = true;
+      options.push(note);
+    }
+    select.replaceChildren(...options);
+    select.value = this._ringtoneMedia;
   }
 
   _toggleRingtone() {
     this._settingsOpen = true;
     this._ringtoneEnabled = !this._ringtoneEnabled;
-    const deviceId = this._phonePreferenceStorageId();
-    if (deviceId) {
-      try {
-        localStorage.setItem(`voip_ringtone_${deviceId}`, this._ringtoneEnabled.toString());
-      } catch (_) {}
-    }
-    voipStackEngine.dispatchEvent?.(new CustomEvent("phone-preferences", {detail:deviceId}));
+    this._saveBrowserPreference("voip_ringtone", String(this._ringtoneEnabled));
     if (this._ringtoneEnabled) voipStackEngine.unlockRingtone();
     this._syncRingtoneRequest(this._getEspState());
     this._render();
@@ -3454,16 +3535,7 @@ class VoipStackCard extends HTMLElement {
   _toggleMicrophoneAntiAlias() {
     this._settingsOpen = true;
     this._micAntiAliasEnabled = !this._micAntiAliasEnabled;
-    const deviceId = this._phonePreferenceStorageId();
-    if (deviceId) {
-      try {
-        localStorage.setItem(
-          `voip_microphone_anti_alias_${deviceId}`,
-          this._micAntiAliasEnabled.toString(),
-        );
-      } catch (_) {}
-    }
-    voipStackEngine.dispatchEvent?.(new CustomEvent("phone-preferences", {detail:deviceId}));
+    this._saveBrowserPreference("voip_microphone_anti_alias", String(this._micAntiAliasEnabled));
     this._render();
   }
 

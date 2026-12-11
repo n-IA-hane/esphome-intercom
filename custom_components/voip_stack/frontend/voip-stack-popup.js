@@ -2,7 +2,7 @@
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const [
   { voipStackEngine: engine },
-  { terminalPeerLabel, formatCallDuration, supportsHaClient, phoneCallPresentation },
+  { terminalPeerLabel, formatCallDuration, supportsHaClient, phoneCallPresentation, phonePreferences },
   { voipStackTranslate: translate },
 ] = await Promise.all([
   import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`),
@@ -141,6 +141,9 @@ export class VoipStackPopup extends HTMLElement {
       engine.requestAnswerFromUrl();
     };
     this._pageShown = () => { this.syncPreference(true); this._answerLink(); };
+    this._ringtoneChanged = () => {
+      if (this.receivingPopups && this.state) this._syncRingtone(this.state);
+    };
     this._storageChanged = event => {
       // Read current storage, not newValue: an older queued event can follow a
       // newer choice in this tab. No remote event may write the preference back.
@@ -153,6 +156,7 @@ export class VoipStackPopup extends HTMLElement {
     window.addEventListener("location-changed", this._answerLink);
     window.addEventListener("pageshow", this._pageShown);
     window.addEventListener("storage", this._storageChanged);
+    engine.addEventListener("phone-preferences", this._ringtoneChanged);
     if (this._hass) this.hass = this._hass;
   }
   disconnectedCallback() {
@@ -163,6 +167,7 @@ export class VoipStackPopup extends HTMLElement {
       window.removeEventListener("location-changed", this._answerLink);
       window.removeEventListener("pageshow", this._pageShown);
       window.removeEventListener("storage", this._storageChanged);
+      engine.removeEventListener("phone-preferences", this._ringtoneChanged);
       this._connection?.removeEventListener?.("ready", this._ready);
       this._connection = null;
       this._bindingServerSynced = null;
@@ -316,13 +321,21 @@ export class VoipStackPopup extends HTMLElement {
     this._bindingServerSynced = null;
     this.syncPreference(true);
   }
+  _syncRingtone(state) {
+    const incoming = activeCall(state) && state.available !== false && phoneCallPresentation(state).incoming;
+    let prefs;
+    try { prefs = phonePreferences(localStorage, state.device_id, state.endpoint_id); } catch (_) {}
+    // Popup opt-in rings by default unless the account has an explicit preference.
+    engine.setRingtoneRequest("voip-stack-global-popup", incoming && state.answer_mode !== "auto",
+      prefs?.ringtone ?? true, prefs?.source || "");
+    return incoming;
+  }
   onState(state) {
     this.syncPreference();
     if (!this.receivingPopups) return;
     if (state.endpoint_id !== this.phone?.endpoint_id || state.device_id !== this.phone?.device_id) return;
     this.state = state;
-    const incoming = activeCall(state) && state.available !== false && phoneCallPresentation(state).incoming;
-    engine.setRingtoneRequest("voip-stack-global-popup", incoming && state.answer_mode !== "auto", true);
+    const incoming = this._syncRingtone(state);
     // A callback source becomes the caller after answering. Its incoming
     // presentation belongs to the Call generation, not the next Dial offer.
     const identity = JSON.stringify([state.endpoint_id, state.call_id, state.generation]);

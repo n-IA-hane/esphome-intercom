@@ -662,6 +662,7 @@ export function buildMainCardSkeleton(cardVersion) {
         color: var(--secondary-text-color);
         font-size: .85em;
       }
+      .media-device-row[hidden] { display: none; }
       .media-device-row select {
         width: 100%;
         min-width: 0;
@@ -1148,6 +1149,15 @@ export function buildMainCardSkeleton(cardVersion) {
     ringtoneRow.appendChild(ringtoneLabel);
     settingsPanel.appendChild(ringtoneRow);
 
+    const ringtoneSourceRow = document.createElement("label");
+    ringtoneSourceRow.className = "media-device-row";
+    ringtoneSourceRow.hidden = true;
+    ringtoneSourceRow.textContent = translate("Ringtone sound");
+    const ringtoneSource = document.createElement("select");
+    ringtoneSource.setAttribute("aria-label", translate("Ringtone sound"));
+    ringtoneSourceRow.appendChild(ringtoneSource);
+    settingsPanel.appendChild(ringtoneSourceRow);
+
     const microphoneAntiAliasRow = document.createElement("div");
     microphoneAntiAliasRow.className = "auto-answer-row";
     microphoneAntiAliasRow.hidden = true;
@@ -1332,7 +1342,7 @@ export function buildMainCardSkeleton(cardVersion) {
       transferLabel: transferBtn.querySelector(".settings-label"),
       runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailCount, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
       routingPanel, routingControls, ringingControls, trunkRow, trunkSelect,
-      autoAnswerRow, autoAnswerCheckbox, dndRow, dndCheckbox, ringtoneRow, ringtoneCheckbox,
+      autoAnswerRow, autoAnswerCheckbox, dndRow, dndCheckbox, ringtoneRow, ringtoneCheckbox, ringtoneSourceRow, ringtoneSource,
       mailboxRow, mailboxCheckbox,
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,

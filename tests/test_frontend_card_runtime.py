@@ -860,6 +860,9 @@ assert.equal(storage.get("voip_microphone_anti_alias_preferred"), "true");
 // is known. A setting changed before the first snapshot must be adopted by the
 // phone the card then binds to instead of being dropped on a later reload.
 storage.clear();
+storage.set("voip_ringtone_device-office", "false");
+storage.set("voip_ringtone_browser:office", "false");
+storage.set("voip_microphone_anti_alias_browser:office", "true");
 const earlyRingtone = makeCard();
 earlyRingtone._toggleRingtone();
 assert.equal(storage.get("voip_ringtone_preferred"), "true");
@@ -869,6 +872,7 @@ acceptPhoneSnapshot(earlyRingtone, {{
 assert.equal(earlyRingtone._ringtoneEnabled, true,
   "a ringtone ticked before the endpoint resolved must survive the snapshot");
 assert.equal(storage.get("voip_ringtone_browser:office"), "true");
+assert.equal(storage.has("voip_ringtone_device-office"), false);
 assert.equal(storage.has("voip_ringtone_preferred"), false);
 const earlyAntiAlias = makeCard();
 earlyAntiAlias._toggleMicrophoneAntiAlias();
@@ -894,6 +898,19 @@ acceptPhoneSnapshot(rebindOtherPhone, {{
 }});
 assert.equal(rebindOtherPhone._ringtoneEnabled, false);
 assert.equal(rebindOtherPhone._microphoneAntiAliasEnabled(), true);
+// An unresolved view cannot donate its choices to the next view that binds.
+const pendingDesk = makeCard();
+pendingDesk._toggleRingtone();
+const otherView = makeCard();
+acceptPhoneSnapshot(otherView, {{
+  endpoint_id: "browser:garage", device_id: "device-garage", state: "idle", sequence: 1,
+}});
+assert.equal(otherView._ringtoneEnabled, false);
+assert.equal(storage.has("voip_ringtone_browser:garage"), false);
+acceptPhoneSnapshot(pendingDesk, {{
+  endpoint_id: "browser:desk", device_id: "device-desk", state: "idle", sequence: 1,
+}});
+assert.equal(pendingDesk._ringtoneEnabled, true);
 const base = {{
   endpoint_id: "browser:office",
   device_id: "device-office",

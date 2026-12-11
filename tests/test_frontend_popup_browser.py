@@ -2792,3 +2792,128 @@ def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_pag
     assert page.evaluate("originations.map(data=>data.destination)") == ["*97"]
     assert page.evaluate("cameraRequests") == 0
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
+
+
+def setup_ringtone_media(page):
+    import io
+    import math
+    import struct
+    import wave
+
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        stream.writeframes(struct.pack("<3200h", *(int(8000 * math.sin(i * 0.1728)) for i in range(3200))))
+    page.route("http://phone.test/media/local/Sounds/Bell.wav*", lambda route:
+               route.fulfill(content_type="audio/wav", body=audio.getvalue()))
+    page.evaluate("""async () => {
+      await import('/voip-stack-card.js');
+      window.ringSource='media-source://media_source/local/Sounds/Bell.wav';
+      window.ringLoads=0;window.ringSources=[];window.ringMode="success";
+      const create=AudioContext.prototype.createBufferSource;
+      AudioContext.prototype.createBufferSource=function(){
+        const source=create.call(this);ringSources.push(source);return source;
+      };
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='media_source/browse_media'){
+          return {children:request.media_content_id==='media-source://media_source' ?
+            [{title:"Sounds", can_expand:true, media_content_id:'media-source://media_source/local/Sounds'}] :
+            [{title:"Bell",can_play:true,media_content_type:"audio/wav",media_content_id:ringSource},
+             {title:"Movie",can_play:true,media_content_type:"video/mp4",media_content_id:ringSource+".mp4"}]};
+        }
+        if(request.type==='media_source/resolve_media'){
+          ringLoads++;
+          if(request.media_content_id!==ringSource) throw Error("Unexpected ringtone");
+          if(ringMode==="missing") throw Error("Removed");
+          if(ringMode==="foreign") return {url:"https://example.invalid/sound", mime_type:"audio/wav"};
+          if(ringMode==="held") await new Promise(resolve=>window.releaseTone=resolve);
+          return {url:"/media/local/Sounds/Bell.wav?temporary=1",mime_type:"audio/wav"};
+        }
+        if(request.type==="voip_stack/resolve_device")return phone;
+        return send(request);
+      };
+      window.ringCard=document.createElement('voip-stack-card');
+      ringCard.setConfig({mode:'sip_account'});root.shadowRoot.append(ringCard);root.provideHass(ringCard);
+    }""")
+    page.wait_for_function("ringCard._accountSnapshot?.endpoint_id===phone.endpoint_id")
+    card = page.locator("voip-stack-card")
+    card.get_by_role("button", name="Options", exact=True).click()
+    selector = card.get_by_role("combobox", name="Ringtone sound")
+    selector.select_option(label="Sounds/")
+    selector.select_option(label="Bell")
+    assert selector.locator("option").all_text_contents() == ["Built-in ringtone", "Parent folder", "Bell"]
+    assert page.evaluate("ringCard._ringtoneEnabled") is False
+    card.locator("#sip-account-ringtone-cb").check()
+    assert page.evaluate("Object.values(localStorage).includes(ringSource)")
+    assert not page.evaluate("JSON.stringify(localStorage).includes('temporary=1')")
+
+
+def test_custom_ringtone_is_shared_single_and_retires_on_answer(popup_page):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    setup_ringtone_media(page)
+    enable(page)
+    page.evaluate("""async () => {
+      phone={...phone,kind:'sip_account',state:'idle',availability:'available',calls:[]};
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(cb,r)=>{
+        if(r.type!=='voip_stack/subscribe_phone_states')return subscribe(cb,r);
+        queueMicrotask(()=>cb({kind:'snapshot',revision:1,phones:[phone]}));return()=>{};
+      };
+      await import('/voip-stack-dashboard-card.js');
+      window.dashboard=document.createElement('voip-stack-dashboard-card');
+      dashboard.setConfig({device_id:phone.device_id});root.shadowRoot.append(dashboard);root.provideHass(dashboard);
+    }""")
+    page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id===phone.endpoint_id")
+    assert page.evaluate("dashboard._phoneView._ringtoneEnabled&&dashboard._phoneView._ringtoneMedia===ringSource")
+    incoming(page)
+    page.wait_for_function("ringSources.some(source=>source.loop&&source.buffer)")
+    assert page.evaluate("ringLoads===1&&ringSources.length===1&&mics===0")
+    assert page.evaluate("__voipStackEngine._ringtoneRequests.has('voip-stack-global-popup')")
+    assert page.evaluate("__voipStackEngine._ringtonePlaybacks.size===1&&__voipStackEngine._ringtoneTimer===null")
+    page.evaluate("push({state:'in_call',can_answer:false})")
+    page.wait_for_function("!__voipStackEngine._ringtoneRun")
+    page.evaluate("__voipStackEngine._ringtoneDrain")
+    assert page.evaluate("ringSources[0].onended===null")
+    page.evaluate("push({state:'idle',can_answer:true});ringCard._toggleRingtone()")
+    assert not page.evaluate("dashboard._phoneView._ringtoneEnabled")
+    incoming(page, "explicitly-off")
+    expect(page.locator("voip-stack-phone-dialog dialog")).to_be_visible()
+    assert page.evaluate("!__voipStackEngine._ringtoneRun&&ringLoads===1")
+
+
+@pytest.mark.parametrize("mode", ["missing", "held", "timeout", "foreign", "oversize", "invalid"])
+def test_custom_ringtone_fallback_and_late_resolution(popup_page, mode):
+    page = popup_page
+    setup_ringtone_media(page)
+    if mode in {"oversize", "invalid"}:
+        data = bytes(1024 * 1024 + 1) if mode == "oversize" else b"not a sound"
+        page.route("http://phone.test/media/local/Sounds/Bell.wav*", lambda route:
+                   route.fulfill(content_type="audio/wav", body=data))
+    page.evaluate("mode=>window.ringMode=mode", "held" if mode == "timeout" else mode)
+    page.evaluate("push({state:'ringing',call_id:'incoming-A',direction:'incoming',caller:'Front door'})")
+    page.wait_for_function("ringLoads===1")
+    if mode != "held":
+        page.wait_for_function("__voipStackEngine._ringtoneTimer!==null", timeout=3500)
+        assert page.evaluate("__voipStackEngine._ringtonePlaybacks.size") == 1
+    page.evaluate("push({state:'idle'})")
+    if mode in {"held", "timeout"}:
+        page.evaluate("async()=>{releaseTone();await new Promise(r=>setTimeout(r,80));}")
+    assert page.evaluate("!__voipStackEngine._ringtoneRun&&ringSources.length===0")
+    assert page.evaluate("ringCard._ringtoneMedia===ringSource")
+
+
+def test_custom_ringtone_restores_builtin_without_changing_switch(popup_page):
+    page = popup_page
+    setup_ringtone_media(page)
+    card = page.locator("voip-stack-card")
+    selector = card.get_by_role("combobox", name="Ringtone sound")
+    selector.select_option(label="Parent folder")
+    selector.select_option(label="Built-in ringtone")
+    assert page.evaluate("!ringCard._ringtoneMedia&&ringCard._ringtoneEnabled")
+    assert not page.evaluate("Object.values(localStorage).includes(ringSource)")
+    page.evaluate("push({state:'ringing',call_id:'incoming-A',direction:'incoming',caller:'Front door'})")
+    page.wait_for_function("__voipStackEngine._ringtoneTimer!==null")
+    assert page.evaluate("ringLoads===0&&ringSources.length===0")

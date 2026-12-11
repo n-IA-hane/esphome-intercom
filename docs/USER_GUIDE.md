@@ -282,6 +282,23 @@ the tune button beside Hang up opens these controls, so you can change a headset
 or camera without ending the call. Speaker routing depends on browser support;
 otherwise choose the output in the operating system.
 
+To use a custom sound, put a short audio file in a Home Assistant Media folder.
+Open **Options** on the account card or Dashboard and choose **Ringtone sound**.
+Open a folder in the list to see its audio files. Choose **Parent folder** to go
+back or **Built-in ringtone** to restore the original sound.
+
+**Ringtone** still switches ringing on or off. Choosing a sound leaves the
+switch unchanged. A new card starts silent. A browser opted into incoming
+popups rings by default until you choose otherwise. An explicit setting applies
+to the card, Dashboard and popup for that account in this browser.
+
+VoIP Stack saves the local Media item ID in the browser. At the start of
+ringing it requests a fresh playback URL from Home Assistant. The sound loops
+until ringing ends. Choose audio the browser can decode, up to 30 seconds and
+1 MiB. If the file is unavailable, too large, unsupported or slow to load, the
+built-in tone plays for that call. Browser autoplay rules still apply. ESP
+phones keep their existing local ringtone.
+
 **Microphone anti-alias filter** is enabled by default and saved per browser and
 logical phone. A change takes effect when the next call opens its microphone.
 The filter adds processing only when the negotiated transmit sample rate is

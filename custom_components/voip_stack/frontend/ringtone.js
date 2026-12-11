@@ -142,15 +142,58 @@ function scheduleVoice(ctx, playback, baseTime, notes, voice) {
   }
 }
 
+/** Resolve a local HA media ID for one ringing occurrence. Signed URLs stay in memory. */
+export async function resolveRingtone(hass, context, source, signal) {
+  if (!source.startsWith("media-source://media_source/")) throw new Error("Invalid ringtone source");
+  const resolved = await hass.callWS({type: "media_source/resolve_media", media_content_id: source});
+  signal.throwIfAborted();
+  const url = new URL(resolved.url, window.location.origin);
+  if (!resolved.mime_type?.startsWith("audio/") || url.origin !== window.location.origin ||
+      !url.pathname.startsWith("/media/")) throw new Error("Unsupported ringtone media");
+  const response = await fetch(url, {signal, credentials: "same-origin", redirect: "error"});
+  if (!response.ok || !response.body) throw new Error("Ringtone unavailable");
+  const reader = response.body.getReader();
+  const maxBytes = 1024 * 1024;
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw new Error("Ringtone too large");
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  signal.throwIfAborted();
+  const audio = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
+  if (!audio.duration || audio.duration > 30) throw new Error("Ringtone too long");
+  return audio;
+}
+
 /** Schedule the normal ringtone and return its exact, repeatable retirement. */
-export function playVoipRingtone(ctx) {
+export function playVoipRingtone(ctx, audio = null) {
   if (!ctx || ctx.state === "closed") return null;
   const playback = new ScheduledRingtone(ctx);
   const start = ctx.currentTime + 0.01;
   try {
-    scheduleVoice(ctx, playback, start, DOORBELL, { type: "sine", level: 0.085, gate: 0.96 });
-    scheduleVoice(ctx, playback, start, DOORBELL, { type: "triangle", level: 0.035, gate: 0.92, transpose: 12 });
-    scheduleVoice(ctx, playback, start, DOORBELL, { type: "sine", level: 0.028, gate: 0.98, transpose: -12 });
+    if (audio) {
+      const source = ctx.createBufferSource();
+      const resource = playback.track(source);
+      source.buffer = audio;
+      source.loop = true;
+      resource.gain = ctx.createGain();
+      resource.gain.gain.value = 0.35;
+      source.connect(resource.gain).connect(ctx.destination);
+      source.start(start);
+      resource.started = true;
+    } else {
+      scheduleVoice(ctx, playback, start, DOORBELL, { type: "sine", level: 0.085, gate: 0.96 });
+      scheduleVoice(ctx, playback, start, DOORBELL, { type: "triangle", level: 0.035, gate: 0.92, transpose: 12 });
+      scheduleVoice(ctx, playback, start, DOORBELL, { type: "sine", level: 0.028, gate: 0.98, transpose: -12 });
+    }
   } catch (error) {
     void playback.stop();
     throw error;

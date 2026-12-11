@@ -10,6 +10,25 @@ const { migrateSavedAccountCard, LEGACY_ACCOUNT_DEVICE_MODEL } = await import(
   `./voip-stack-legacy-migration.js?v=${encodeURIComponent(MIGRATION_VERSION)}`);
 export { LEGACY_ACCOUNT_DEVICE_MODEL };
 
+/** Resolve both existing browser key forms against this one account. */
+export function phonePreferences(storage, deviceId, endpointId) {
+  const read = prefix => {
+    for (const id of [deviceId, endpointId]) {
+      if (!id) continue;
+      const saved = storage.getItem(prefix + "_" + id);
+      if (saved !== null) return saved;
+    }
+    return null;
+  };
+  const enabled = read("voip_ringtone");
+  const source = read("voip_browser_ringtone_media") || "";
+  return {
+    ringtone: enabled === null ? null : enabled === "true",
+    source: source.startsWith("media-source://media_source/") ? source : "",
+    microphoneFilter: read("voip_microphone_anti_alias") !== "false",
+  };
+}
+
 export function formatListFromMetadata(value) {
   if (Array.isArray(value)) return value.filter(Boolean).map((item) => String(item));
   if (typeof value === "string") {
