@@ -29,7 +29,7 @@ from ..runtime.entry import call_runtime_artifacts, integration_services, requir
 from ..directory.application_targets import ApplicationCallPreparation, async_prepare_application_calls
 from .paging_dial import PagingAccountDial
 from ..configuration.paging_config import paging_group_configs, resolve_paging_targets
-from ..media.paging_delivery import PagingDelivery
+from ..media.paging_delivery import PAGING_OUTPUT_ENDED, PagingDelivery
 
 if TYPE_CHECKING:
     from ...pbx.call.application import ApplicationHost
@@ -198,8 +198,12 @@ class PagingRuntime:
     def finished(self, job):
         self.jobs.pop(job.identity, None)
         self.completed[job.identity] = job.report()
-        call_progress(_LOGGER, job.session.generation, 'Paging ended: "%s" | %s',
-                      job.display_name, str(job.status.state).replace("_", " ").capitalize())
+        outcome = str(job.status.state).replace("_", " ").capitalize()
+        if job.live_source and job.status.state is PagingState.FAILED and not job.source_error:
+            reasons = {row.get("reason") for clients in job.status.clients.values() for row in clients.values()}
+            if reasons == {PAGING_OUTPUT_ENDED}:
+                outcome = "Recipients disconnected"
+        call_progress(_LOGGER, job.session.generation, 'Paging ended: "%s" | %s', job.display_name, outcome)
         while len(self.completed) > _FINISHED_JOBS:
             self.completed.popitem(last=False)
 

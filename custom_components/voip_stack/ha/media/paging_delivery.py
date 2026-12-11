@@ -24,6 +24,7 @@ from ...pbx.call.application import AudioStream
 from . import announcement_media
 
 _LOGGER = logging.getLogger(__name__)
+PAGING_OUTPUT_ENDED = "The paging output ended"
 _CHUNK_BYTES = 4096
 _FANOUT_CHUNKS = 4
 type OutputKey = tuple[str, str]
@@ -313,7 +314,7 @@ class PagingDelivery:
                 call_progress(_LOGGER, facts.generation, "Listening: %s -> %s | Paging", facts.caller, recipient)
             done, _ = await asyncio.wait((playback, closed), return_when=asyncio.FIRST_COMPLETED)
             if closed in done:
-                raise ConnectionError("The paging output ended")
+                raise ConnectionError(PAGING_OUTPUT_ENDED)
             await playback
             await media.drain_output()
             if self.source_error:

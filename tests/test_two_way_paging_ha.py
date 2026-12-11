@@ -20,7 +20,9 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("recipient_leaves", [False, True])
-async def test_two_way_page(queue_lab, recipient_leaves):
+async def test_two_way_page(queue_lab, recipient_leaves, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
     lab = queue_lab
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs.clear()
@@ -94,6 +96,8 @@ async def test_two_way_page(queue_lab, recipient_leaves):
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
         if not recipient_leaves:
             assert phone.bye.is_set()
+        else:
+            assert '[001] Paging ended: "Intercom" | Recipients disconnected' in caplog.messages
     finally:
         await client.terminate()
 
