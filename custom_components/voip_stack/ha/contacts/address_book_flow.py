@@ -81,7 +81,9 @@ class AddressBookSubentryFlowHandler(ConfigSubentryFlow):
             if not password and previous:
                 # A blank password keeps the saved one only for the same server and login.
                 origin = _origin(url)
-                if origin and origin == _origin(str(previous.get("url", ""))) and username == previous.get("username"):
+                if (origin and origin == _origin(str(previous.get("url", "")))
+                        and username == previous.get("username")
+                        and (user_input.get("verify_tls", True) or not previous.get("verify_tls", True))):
                     password = previous.get("password", "")
                 else:
                     error = "password_required"
@@ -122,7 +124,10 @@ class AddressBookSubentryFlowHandler(ConfigSubentryFlow):
         )
 
     async def _validate(self, candidate: dict[str, Any]) -> tuple[str | None, tuple[AddressBookRef, ...]]:
-        if urlsplit(candidate["url"]).scheme.lower() == "http" and not candidate["allow_http"]:
+        origin = _origin(candidate["url"])
+        if not origin:
+            return "cannot_connect", ()
+        if origin.startswith("http://") and not candidate["allow_http"]:
             return "http_not_allowed", ()
         try:
             info = await build_adapter(self.hass, candidate).async_validate()

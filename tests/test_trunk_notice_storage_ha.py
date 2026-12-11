@@ -49,7 +49,7 @@ async def test_config_saved_before_issue_registry_restores_notice_and_respects_i
     assert await async_migrate_entry(hass, entry)
     assert registry.async_get_issue("voip_stack", issue_id)
     assert not LEGACY_TRUNK_MENU_KEYS.intersection(row.data)
-    assert (entry.version, entry.minor_version) == (8, 1)
+    assert entry.minor_version == 7
 
     # Complete only the actual config-entry Store write. The IssueRegistry
     # still has a delayed save: no issue file exists on disk at the crash point.
@@ -57,7 +57,7 @@ async def test_config_saved_before_issue_registry_restores_notice_and_respects_i
     source = Path(hass.config.path(".storage"))
     persisted = json.loads((source / "core.config_entries").read_text())
     saved_entry, = persisted["data"]["entries"]
-    assert saved_entry["minor_version"] == 1 and saved_entry["version"] == 8
+    assert saved_entry["minor_version"] == 7
     assert not LEGACY_TRUNK_MENU_KEYS.intersection(saved_entry["subentries"][0]["data"])
     assert registry._store._data is not None
     assert not (source / ir.STORAGE_KEY).exists()

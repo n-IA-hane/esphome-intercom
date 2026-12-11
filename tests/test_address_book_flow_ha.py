@@ -73,7 +73,7 @@ def entry(hass):
     prepare_frontend_dependency(hass)
     hass.http = MagicMock()
     hass.http.async_register_static_paths = AsyncMock()
-    config = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=8)
+    config = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=7, minor_version=7)
     config.add_to_hass(hass)
     return config
 

@@ -286,7 +286,7 @@ async def test_v7_uses_the_softphone_name_once_and_preserves_its_groups(hass):
     assert phone_subentry_data(sub)["endpoint_id"] == "Casa"
     saved = deepcopy(dict(sub.data))
     assert await async_migrate_entry(hass, entry)
-    assert dict(sub.data) == saved and entry.version == 8
+    assert dict(sub.data) == saved and entry.version == 7
 
 
 async def test_recreate_waits_for_deleted_accounts_existing_aliases_to_drain(phone_lab):

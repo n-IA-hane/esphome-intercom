@@ -347,7 +347,7 @@ async def test_url_change_mid_sync_discards_the_stale_result(hass, env):
     assert env.store.contacts(sid) == ()
 
 
-async def test_collection_change_clears_state_but_keeps_contacts(hass, env):
+async def test_collection_change_drops_state_and_contacts(hass, env):
     sid = env.add("ab", full(card("u1"), state={"ctag": "1"}), full(card("u2")), collections=["https://a/"])
     await env.manager.async_reconcile()
     await env.manager.async_sync_now(sid)
@@ -355,7 +355,7 @@ async def test_collection_change_clears_state_but_keeps_contacts(hass, env):
     hass.config_entries.async_update_subentry(env.entry, row, data={**row.data, "collections": ["https://b/"]})
     await env.manager.async_reconcile()
     assert env.store.sync_state(sid) is None
-    assert [c.remote_uid for c in env.store.contacts(sid)] == ["u1"]
+    assert not env.store.contacts(sid)
     await env.manager.async_sync_now(sid)
     assert env.adapters[sid].states == [None, None]
 
@@ -368,7 +368,7 @@ async def test_url_or_username_change_clears_state(hass, env, field, value):
     row = env.entry.subentries[sid]
     hass.config_entries.async_update_subentry(env.entry, row, data={**row.data, field: value})
     await env.manager.async_reconcile()
-    assert env.store.sync_state(sid) is None and len(env.store.contacts(sid)) == 1
+    assert env.store.sync_state(sid) is None and not env.store.contacts(sid)
 
 
 async def test_password_or_interval_change_keeps_the_state(hass, env):

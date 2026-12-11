@@ -232,18 +232,22 @@ class LdapDirectoryServer:
         return self.directory.generation, self.directory.contact_generation
 
     def username(self, bind_dn: str) -> str:
+        return self._bind_identity(bind_dn)[0]
+
+    def _bind_identity(self, bind_dn: str) -> tuple[str, bool]:
+        """One account can serve both an ESP directory and a full desk phone."""
         # Account-name shorthand remains useful to ordinary SIP phones. The
         # published Bind DN is uid=<SIP username>,ou=accounts,<directory base>.
         if ("=" not in bind_dn and bind_dn and len(bind_dn.encode()) <= 64
                 and not any(ord(char) < 32 or ord(char) == 127 for char in bind_dn)):
-            return bind_dn
+            return bind_dn, False
         groups = parse_name(bind_dn)
         key = name_key(groups)
         if (len(groups) != len(self._base_key) + 2 or len(groups[0]) != 1
-                or groups[0][0][0] != "uid" or key[1] != (("ou", "accounts"),)
+                or groups[0][0][0] != "uid" or key[1] not in {(("ou", "accounts"),), (("ou", "espbooks"),)}
                 or key[2:] != self._base_key):
             raise ValueError("Unknown Bind identity")
-        return groups[0][0][1]
+        return groups[0][0][1], key[1] == (("ou", "espbooks"),)
 
     def records(self) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]]]]:
         for dn, attributes, _rank in self.ranked_records():
@@ -398,6 +402,7 @@ class _Connection:
         self.endpoint_id = ""
         self.principal = None
         self.bind_username = ""
+        self._esp_view = False
         self._generation = 0
         self._closed = False
         self._write_lock = asyncio.Lock()
@@ -515,6 +520,7 @@ class _Connection:
         self.endpoint_id = ""
         self.principal = None
         self.bind_username = ""
+        self._esp_view = False
         self._cursors.clear()
         tasks = tuple(self._searches.values())
         for task in tasks:
@@ -533,12 +539,13 @@ class _Connection:
                 code = 49
             else:
                 try:
-                    self.bind_username = self.server.username(request.bind_dn)
+                    self.bind_username, esp_view = self.server._bind_identity(request.bind_dn)
                     async with asyncio.timeout(self.server.limits.bind_seconds):
                         identity = await self.server.authenticate(self.bind_username, request.password)
                     if not identity:
                         code = 49
                     elif (not self._closed and (self.server.authorize is None or self.server.authorize(identity))):
+                        self._esp_view = esp_view
                         self.principal = identity
                         self.endpoint_id = identity if isinstance(identity, str) else identity.endpoint_id
                     else:
@@ -569,6 +576,7 @@ class _Connection:
         if code == 0:
             self._generation += 1
             self.principal = None
+            self._esp_view = False
             self.endpoint_id = self.bind_username = ""
             self._cursors.clear()
             await self.writer.start_tls(self.server.starttls_context,
@@ -655,7 +663,8 @@ class _Connection:
             return 51, b""
         base = parse_name_key(request.base_dn)
         rows = self.server.ranked_records()
-        reserve = self.server.esp_reserve_for(self.principal) if self.server.esp_reserve_for is not None else None
+        reserve = (self.server.esp_reserve_for(self.principal)
+                   if self._esp_view and self.server.esp_reserve_for is not None else None)
         limit = min(request.size_limit or self.server.limits.results, self.server.limits.results)
         page_limit = min(request.page_size, limit) if paged else limit
         seconds = min(request.time_limit or self.server.limits.search_seconds, self.server.limits.search_seconds)

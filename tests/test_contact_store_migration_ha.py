@@ -1,6 +1,6 @@
-"""Address-book contacts move into the contact store; device contacts stay subentries."""
+"""Adding address books preserves every existing contact subentry and route."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
@@ -91,114 +91,28 @@ def manual_ids(lab):
     return [contact.id for contact in lab.store.contacts(MANUAL_SOURCE)]
 
 
-async def test_migration_moves_only_address_book(hass, legacy_entry):
+async def test_address_books_leave_native_contacts_and_config_version_unchanged(hass, legacy_entry):
     from custom_components.voip_stack import async_migrate_entry
+    from custom_components.voip_stack.config_flow import VoipStackConfigFlow
 
+    previous = dict(legacy_entry.subentries)
     assert await async_migrate_entry(hass, legacy_entry)
-    assert (legacy_entry.version, legacy_entry.minor_version) == (8, 1)
-    assert await stored_ids(hass, legacy_entry) == ["Pizza"]
-    assert contact_titles(legacy_entry) == {"Doorbell", "Auto"}
-    assert any(row.subentry_type == "group" for row in legacy_entry.subentries.values())
-
-
-async def test_migration_is_idempotent(hass, legacy_entry):
-    from custom_components.voip_stack.ha.configuration.migrations import async_migrate_address_book_contacts
-
-    assert await async_migrate_address_book_contacts(hass, legacy_entry) == 1
-    assert await async_migrate_address_book_contacts(hass, legacy_entry) == 0
-    assert await stored_ids(hass, legacy_entry) == ["Pizza"]
-    assert contact_titles(legacy_entry) == {"Doorbell", "Auto"}
-
-
-async def test_migration_resumes_after_an_interrupted_run(hass, legacy_entry):
-    """A crash after the flush but before the subentry removal must not duplicate or overwrite."""
-    from custom_components.voip_stack.ha.configuration.migrations import async_migrate_address_book_contacts
-    from custom_components.voip_stack.ha.contacts.store import ContactStore
-    from custom_components.voip_stack.pbx.contacts.legacy import contact_from_roster_record
-    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
-
-    store = ContactStore(hass, legacy_entry.entry_id)
-    await store.async_load()
-    edited = contact_from_roster_record(contact_row("Pizza", "Pizza", number="+12025550199"), region="US")
-    store.upsert_manual([edited])
-    await store.async_flush()
-
-    assert await async_migrate_address_book_contacts(hass, legacy_entry) == 0
-    again = ContactStore(hass, legacy_entry.entry_id)
-    await again.async_load()
-    (pizza,) = again.contacts(MANUAL_SOURCE)
-    assert pizza.numbers[0].raw == "+12025550199"
-    assert contact_titles(legacy_entry) == {"Doorbell", "Auto"}
-    assert legacy_entry.version == 8
-
-
-def failing_disk():
-    """Fail where HA's file layer does: Store logs the WriteError and returns normally."""
-    from homeassistant.helpers import storage
-    from homeassistant.util.file import WriteError
-
-    return patch.object(storage._FileStoreIO, "async_write", AsyncMock(side_effect=WriteError("disk full")))
-
-
-async def test_failed_write_keeps_every_subentry_and_the_old_version(hass, legacy_entry, caplog):
-    from custom_components.voip_stack import async_migrate_entry
-    from custom_components.voip_stack.ha.configuration.migrations import async_migrate_address_book_contacts
-
-    with failing_disk() as write:
-        with pytest.raises(OSError, match="could not be written"):
-            await async_migrate_address_book_contacts(hass, legacy_entry)
-        assert await async_migrate_entry(hass, legacy_entry) is False
-    assert write.await_count >= 2
-    assert "Error writing config for voip_stack.contacts" in caplog.text
-    assert legacy_entry.version == 7
-    assert contact_titles(legacy_entry) == {"Pizza", "Doorbell", "Auto"}
+    assert dict(legacy_entry.subentries) == previous
+    assert (legacy_entry.version, legacy_entry.minor_version) == (7, 7)
+    assert (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (7, 7)
     assert await stored_ids(hass, legacy_entry) == []
 
-    # Once the fault clears the next attempt migrates normally.
-    assert await async_migrate_entry(hass, legacy_entry) is True
-    assert (legacy_entry.version, legacy_entry.minor_version) == (8, 1)
-    assert await stored_ids(hass, legacy_entry) == ["Pizza"]
-    assert contact_titles(legacy_entry) == {"Doorbell", "Auto"}
 
-
-async def test_only_contacts_verified_on_disk_lose_their_subentry(hass, legacy_entry):
-    """A write that stores a different value than expected is not success."""
-    from custom_components.voip_stack.ha.configuration.migrations import async_migrate_address_book_contacts
-    from custom_components.voip_stack.ha.contacts.store import ContactStore
-
-    original = ContactStore.async_load
-    calls = []
-
-    async def stale_second_load(self):
-        calls.append(1)
-        if len(calls) == 1:
-            return await original(self)
-        self._manual = {}
-        self._loaded = True
-
-    with patch.object(ContactStore, "async_load", stale_second_load):
-        with pytest.raises(OSError):
-            await async_migrate_address_book_contacts(hass, legacy_entry)
-    assert contact_titles(legacy_entry) == {"Pizza", "Doorbell", "Auto"}
-    assert legacy_entry.version == 7
-
-
-async def test_version_8_entry_is_not_remigrated_or_downgraded(hass, legacy_entry):
-    from custom_components.voip_stack import async_migrate_entry
-
-    assert await async_migrate_entry(hass, legacy_entry)
-    assert await async_migrate_entry(hass, legacy_entry)
-    assert (legacy_entry.version, legacy_entry.minor_version) == (8, 1)
-    assert await stored_ids(hass, legacy_entry) == ["Pizza"]
-
-
-async def test_migrated_contact_still_routes(lab):
-    from custom_components.voip_stack.ha.configuration.migrations import async_migrate_address_book_contacts
+async def test_service_rewrite_retains_native_identity_and_routes(lab):
     from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
 
     populate(lab.hass, lab.entry)
-    assert await async_migrate_address_book_contacts(lab.hass, lab.entry) == 1
-    await lab.store.async_load()
+    identities = {item.title: item.subentry_id for item in lab.entry.subentries.values()}
+    await lab.hass.services.async_call("voip_stack", "add_contact",
+        {"name": "New", "number": "+12025550129"}, blocking=True)
+    for name in ("Pizza", "Auto", "Doorbell"):
+        assert lab.entry.subentries[identities[name]].title == name
+    assert manual_ids(lab) == []
     await async_refresh_directory(lab.hass)
     directory = lab.runtime.directory
     assert directory.resolve("Pizza").number == PIZZA_NUMBER
@@ -216,17 +130,17 @@ async def test_set_contacts_replaces_both_stores(lab):
         '[{"id": "B", "name": "B", "number": "+12025550124"},'
         ' {"id": "C", "name": "C", "ha_bridge": true,'
         '  "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}]')}, blocking=True)
-    assert manual_ids(lab) == ["B"]
-    assert contact_titles(lab.entry) == {"C"}
+    assert manual_ids(lab) == []
+    assert contact_titles(lab.entry) == {"B", "C"}
     lab.refresh.assert_awaited()
 
 
-async def test_set_contacts_with_a_plain_roster_empties_the_subentries(lab):
+async def test_set_contacts_with_a_plain_roster_uses_native_subentries(lab):
     populate(lab.hass, lab.entry)
     await lab.hass.services.async_call("voip_stack", "set_contacts", {"roster_json": (
         '[{"id": "B", "name": "B", "number": "+12025550124"}]')}, blocking=True)
-    assert manual_ids(lab) == ["B"]
-    assert not contact_titles(lab.entry)
+    assert manual_ids(lab) == []
+    assert contact_titles(lab.entry) == {"B"}
 
 
 async def test_clear_contacts_clears_both(lab):
@@ -241,10 +155,10 @@ async def test_clear_contacts_clears_both(lab):
 async def test_add_contact_routes_by_shape(lab):
     await lab.hass.services.async_call("voip_stack", "add_contact",
         {"name": "Pizza", "number": PIZZA_NUMBER}, blocking=True)
-    assert manual_ids(lab) == ["Pizza"] and not contact_titles(lab.entry)
+    assert manual_ids(lab) == [] and contact_titles(lab.entry) == {"Pizza"}
     await lab.hass.services.async_call("voip_stack", "add_contact",
         {"name": "Door", "address": "192.0.2.9"}, blocking=True)
-    assert manual_ids(lab) == ["Pizza"] and contact_titles(lab.entry) == {"Door"}
+    assert manual_ids(lab) == [] and contact_titles(lab.entry) == {"Door", "Pizza"}
 
 
 async def test_remove_contact_routes_by_shape(lab):
@@ -291,7 +205,7 @@ async def test_service_round_trip_keeps_every_stored_field(lab):
     lab.store.upsert_manual([rich])
     await lab.hass.services.async_call("voip_stack", "add_contact",
         {"name": "Other", "number": "+12025550199"}, blocking=True)
-    assert manual_ids(lab) == ["rich", "Other"]
+    assert manual_ids(lab) == ["rich"] and contact_titles(lab.entry) == {"Other"}
     assert next(c for c in lab.store.contacts(MANUAL_SOURCE) if c.id == "rich") == rich
 
 
@@ -329,7 +243,7 @@ async def test_without_a_runtime_everything_stays_a_subentry(hass):
     from custom_components.voip_stack.ha.configuration.store import store_manual_roster_entries
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
-    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}), version=8)
+    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}), version=7, minor_version=7)
     entry.add_to_hass(hass)
     store_manual_roster_entries(hass, [RosterEntry("p", name="Pizza", number=PIZZA_NUMBER)])
     assert [row["id"] for row in contact_dicts(entry)] == ["p"]

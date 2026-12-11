@@ -563,11 +563,9 @@ contact editor. Explicit audio choices require the Dahua profile. They do not
 alter registration state or fabricate a User-Agent. See the
 [Dahua setup and comparison guide](DAHUA.md) for direct and trunk examples.
 
-Add or replace one manual central contact. A plain contact (a name with a
-number, extension or SIP URI) is saved in the contact store and appears in the
-**Contacts** panel. A contact with an address, port, transport, a SIP profile
-other than automatic, media profile, HA bridging or group membership is saved as
-a contact subentry, as before.
+Add or replace one manual central contact. New contacts keep their native
+integration rows. An existing panel contact retains its storage location when
+the updated fields are compatible.
 
 Useful fields:
 
@@ -594,7 +592,7 @@ remove the invalid contact, or replace everything with `set_contacts`.
 ### `voip_stack.set_contacts`
 
 Replace all manual contacts with a JSON roster document. This acts on both
-places that hold manual contacts: plain contacts in the contact store and the
+places that hold manual contacts: panel contacts in the contact store and the
 contact subentries, Automation contacts included. A document without a contact
 removes it from either. Contacts synced from an address book are never changed.
 
@@ -616,7 +614,8 @@ response. The roster is never broadcast on the Home Assistant event bus.
   not shared. It does not include contacts synced from an address book, so
   restoring it with `set_contacts` never turns synced contacts into manual
   ones.
-- `contacts` lists every stored contact, manual and synced. Each item has the
+- With `include_contacts: true`, `contacts` also lists panel and synchronized
+  contacts, including unshared entries. Each item has the
   contact fields plus `source_id`, `source_title` (the address book title, or
   `manual`), `share_override` and `shared` (whether phones and cards see it).
 

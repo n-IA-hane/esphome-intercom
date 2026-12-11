@@ -1,4 +1,4 @@
-"""Every contact names inbound callers and feeds Assist; remote ones never route."""
+"""Caller ID can use private contacts. Only shared contacts reach Assist."""
 
 from dataclasses import replace
 from unittest.mock import AsyncMock
@@ -150,6 +150,9 @@ async def test_assist_resolves_remote_contact_to_number(hass, book_lab, monkeypa
 
     monkeypatch.setattr(assist_intents, "_voip_devices", AsyncMock(return_value=[]))
     book_lab.store.replace_partition(book_lab.source_id, [remote(book_lab.source_id, "u1", "Mom", MOM)])
+    private = await assist_intents._phonebook_contacts(hass)
+    assert not any(c.canonical == MOM or "Mom" in c.tokens for c in private)
+    book_lab.store.set_share_override(f"{book_lab.source_id}:u1", "share")
     candidates = await assist_intents._phonebook_contacts(hass)
     mom = next(item for item in candidates if item.canonical == MOM)
     assert "Mom" in mom.tokens
@@ -194,7 +197,7 @@ async def test_assist_resolves_number_less_remote_contact_to_its_sip_uri(hass, b
 
     monkeypatch.setattr(assist_intents, "_voip_devices", AsyncMock(return_value=[]))
     door = remote(book_lab.source_id, "door", "Front door", MOM, sip_uris=("sip:front@door.example",))
-    door = replace(door, numbers=())
+    door = replace(door, numbers=(), share_override="share")
     book_lab.store.replace_partition(book_lab.source_id, [door])
     candidates = await assist_intents._phonebook_contacts(hass)
     resolution = assist_intents._resolve_contact_name("Front door", candidates)
@@ -236,6 +239,9 @@ async def test_export_phonebook_lists_synced_contacts_without_touching_the_roste
     result = await handlers["export_phonebook"](ServiceCall(hass, "voip_stack", "export_phonebook", {}))
     # The roster stays what set_contacts can restore: no synced contact appears in it.
     assert json.loads(result["roster_json"])["contacts"] == []
+    assert set(result) == {"roster_json"}
+    result = await handlers["export_phonebook"](ServiceCall(
+        hass, "voip_stack", "export_phonebook", {"include_contacts": True}))
     rows = {row["id"]: row for row in result["contacts"]}
     assert set(rows) == {"dad", f"{book_lab.source_id}:u1", f"{book_lab.source_id}:u2"}
     mom = rows[f"{book_lab.source_id}:u1"]

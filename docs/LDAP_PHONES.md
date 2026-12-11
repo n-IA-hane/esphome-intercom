@@ -148,11 +148,12 @@ route a synced contact's name.
 
 ### Limits for ESP phones
 
-ESP firmware keeps at most 64 directory entries in total, including its static
-contacts, and keeps the first 64 sorted by `uid`. A large shared address book
-would otherwise push accounts, groups and services out of the phone. A bind
-account that belongs to a **managed ESP phone** therefore gets every internal
-entry plus as many shared contacts as fit:
+Managed ESP firmware holds at most 64 total entries. When panel or remote
+contacts are shared, HA provisions the bind DN
+`uid=<username>,ou=espbooks,<directory base>` for managed ESP clients.
+The ordinary `ou=accounts` bind on the same SIP account retains its full
+directory. Both use the same credentials and authorization. The ESP view
+keeps internal entries and estimates room for shared contacts.
 
 ```text
 budget = 64 - internal entries - static contact reserve
@@ -161,7 +162,7 @@ budget = 64 - internal entries - static contact reserve
 Search filters apply first, then the budget trims the shared contacts in
 priority order: manual contacts, then address books in precedence order, then
 by name. The phone's own row is not counted. The reserve defaults to 8 and can
-be 0 to 56, set in the Contacts panel. If internal entries alone fill the space
+be 0 to 56, set in the Contacts panel. Account for local contacts and any smaller firmware limit when setting it. If internal entries alone fill the space
 after the reserve, no shared contacts are sent.
 
 A desk phone or other client is not a managed ESP phone and gets the full shared

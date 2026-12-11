@@ -50,11 +50,13 @@ def origin_of(url: str) -> str:
 
     Raises ``SourceError`` for a URL with a bad port or a login in it.
     """
-    parts = urlsplit(url)
     try:
+        parts = urlsplit(url)
         port = parts.port
     except ValueError as exc:
         raise SourceError("protocol", "invalid url") from exc
+    if not parts.hostname or parts.scheme.lower() not in ("http", "https"):
+        raise SourceError("protocol", "invalid origin")
     if parts.username or parts.password or "@" in parts.netloc:
         raise SourceError("protocol", "url must not contain credentials")
     scheme = parts.scheme.lower()

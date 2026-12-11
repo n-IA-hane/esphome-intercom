@@ -655,8 +655,12 @@ class EspHomeProvisioner:
         config = self._directory_config
         if config is None:
             return None
+        # Retain the old bind DN unless shared address books require an ESP view.
+        # Binding an ordinary desk phone to this same SIP account stays unlimited.
+        book = getattr(self.runtime.directory, "contact_book", None)
+        scope = "espbooks" if book is not None and book.shared() else "accounts"
         return dict(server=host, port=config["ldap_port"], base_dn=config["base_dn"],
-            bind_dn=f"uid={{username}},ou=accounts,{config['base_dn']}",
+            bind_dn=f"uid={{username}},ou={scope},{config['base_dn']}",
             account_id=MANAGED_ACCOUNT_ID, tls=config["tls"], enabled=config["enabled"])
 
     def _contact_signature(self, directory):

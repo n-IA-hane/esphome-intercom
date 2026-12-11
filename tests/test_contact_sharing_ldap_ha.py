@@ -103,10 +103,13 @@ async def make_server():
     await asyncio.sleep(0)
 
 
-async def query(server, username="kitchen", *, filter=None, attributes=("cn", "uid", "telephoneNumber", "labeledURI", "ou")):
+async def query(server, username="kitchen", *, managed=True, filter=None, attributes=("cn", "uid", "telephoneNumber", "labeledURI", "ou")):
     reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
     try:
-        writer.write(bind(username=username))
+        packet = bind(username=username)
+        if managed and username == "kitchen":
+            packet = packet.replace(b"ou=accounts,", b"ou=espbooks,")
+        writer.write(packet)
         await writer.drain()
         assert response(await receive(reader)) == (1, 0x61, 0)
         writer.write(search(filter=filter, attributes=attributes, size=256))
@@ -430,3 +433,9 @@ async def test_phone_services_budget_only_managed_esp_accounts(managed):
         assert owner._esp_reserve_for(principal(phone.endpoint_id)) == 0
     finally:
         await owner.async_close()
+
+async def test_same_account_desk_and_esp_have_distinct_ldap_views(make_server):
+    directory = make_directory(1, book_of(many(80), src="all"))
+    server = await make_server(directory)
+    assert len(contacts_only(await query(server, "kitchen", managed=False))) == 80
+    assert len(contacts_only(await query(server, "kitchen"))) == 55

@@ -828,8 +828,7 @@
         "invalid_sip_profile": "Sélectionnez un profil SIP valide. Les choix audio Dahua explicites exigent le profil Dahua. Les contacts Automatisation ne peuvent pas utiliser de profils d'appareil."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated",
-        "contact_saved_to_phonebook": "Contact saved to the phonebook."
+        "reconfigure_successful": "Contact updated"
       }
     },
     "trunk": {
@@ -3756,7 +3755,13 @@
     },
     "export_phonebook": {
       "name": "Export Phonebook",
-      "description": "Return the current central JSON phonebook privately to the administrator."
+      "description": "Return the current central JSON phonebook privately to the administrator.",
+      "fields": {
+        "include_contacts": {
+          "name": "Inclure les carnets d’adresses",
+          "description": "Inclure les contacts du panneau et les contacts synchronisés, même privés."
+        }
+      }
     },
     "push_phonebook": {
       "name": "Refresh phone directory",

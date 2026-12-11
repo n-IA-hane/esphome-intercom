@@ -176,22 +176,12 @@ class CardDavAdapter:
         )
         self._url = url.strip()
         self._home_origin = ""
-        self._trusted: set[str] = set()
         if not self._bad_url:
             try:
                 self._home_origin = self._origin_of(self._url)
             except SourceError:
                 self._bad_url = True
-            else:
-                self._trusted.add(self._home_origin)
-        for coll in collections if not self._bad_url else ():
-            try:
-                origin = self._origin_of(urljoin(self._url, coll))
-            except SourceError:
-                continue  # rejected later, when the collection is used
-            if origin.startswith("https://") or origin == self._home_origin:
-                self._trusted.add(origin)
-        self._basic = aiohttp.BasicAuth(username, password)
+        self._basic = aiohttp.encode_basic_auth(username, password)
         self._username = username
         self._password = password
         self._collections = tuple(collections)
@@ -205,14 +195,12 @@ class CardDavAdapter:
     def _origin_of(url: str) -> str:
         return origin_of(url)
 
-    def _trust(self, url: str) -> None:
-        """Allow credentials to reach `url`'s origin (discovery only)."""
+    def _check_origin(self, url: str) -> str:
+        """Only the configured origin may receive the account credentials."""
         origin = self._origin_of(url)
-        if origin in self._trusted:
-            return
-        if not origin.startswith("https://"):
-            raise SourceError("protocol", "refusing to send credentials to another http origin")
-        self._trusted.add(origin)
+        if origin != self._home_origin:
+            raise SourceError("protocol", "address book URL leaves the configured origin")
+        return origin
 
     async def _send(
         self,
@@ -220,7 +208,6 @@ class CardDavAdapter:
         url: str,
         body: str | None,
         depth: str | None,
-        discovery: bool = False,
     ) -> tuple[int, bytes, str]:
         """One request with auth, manual redirect following and error mapping."""
         if self._bad_url:
@@ -232,9 +219,7 @@ class CardDavAdapter:
         hops = 0
         while True:
             parts = urlsplit(url)
-            origin = self._origin_of(url)
-            if origin not in self._trusted:
-                raise SourceError("protocol", "refusing to send credentials to an untrusted origin")
+            origin = self._check_origin(url)
             for _attempt in range(2):
                 kwargs: dict = {
                     "data": data,
@@ -252,7 +237,7 @@ class CardDavAdapter:
                         ),
                     )
                 else:
-                    kwargs["auth"] = self._basic
+                    kwargs["headers"] = {**headers, "Authorization": self._basic}
                 try:
                     async with self._session.request(method, url, **kwargs) as resp:
                         status = resp.status
@@ -286,10 +271,6 @@ class CardDavAdapter:
                     raise SourceError("protocol", "too many redirects")
                 if parts.scheme == "https" and urlsplit(target).scheme != "https":
                     raise SourceError("protocol", "redirect would downgrade to http")
-                if discovery:
-                    self._trust(target)
-                elif self._origin_of(target) not in self._trusted:
-                    raise SourceError("protocol", "redirect leaves the trusted origins")
                 url = target
                 continue
             return status, payload, url
@@ -303,10 +284,10 @@ class CardDavAdapter:
         raise SourceError("protocol", f"unexpected HTTP status {status}")
 
     async def _propfind(
-        self, url: str, depth: str, props: str, discovery: bool = False
+        self, url: str, depth: str, props: str
     ) -> tuple[list[_Resp], str]:
         body = f"{_XML_HEAD}<D:propfind {_NS}><D:prop>{props}</D:prop></D:propfind>"
-        status, payload, final = await self._send("PROPFIND", url, body, depth, discovery)
+        status, payload, final = await self._send("PROPFIND", url, body, depth)
         self._expect(status)
         return _responses(_parse_xml(payload)), final
 
@@ -322,7 +303,7 @@ class CardDavAdapter:
         if urlsplit(start).path in ("", "/"):
             well_known = urljoin(start, "/.well-known/carddav")
             status, payload, final = await self._send(
-                "PROPFIND", well_known, self._body(), "0", True
+                "PROPFIND", well_known, self._body(), "0"
             )
             if status == 207:
                 responses, base = _responses(_parse_xml(payload)), final
@@ -341,7 +322,7 @@ class CardDavAdapter:
         ) else base
         home = principal
         if principal != base or not first.href_in(f"{_CARD}addressbook-home-set"):
-            self._trust(principal)
+            self._check_origin(principal)
             presp, pbase = await self._propfind(principal, "0", _DISCOVERY_PROPS)
             pfirst = self._self_resp(presp)
             if pfirst is not None:
@@ -352,7 +333,7 @@ class CardDavAdapter:
         else:
             home = urljoin(base, first.href_in(f"{_CARD}addressbook-home-set"))
 
-        self._trust(home)
+        self._check_origin(home)
         listing, lbase = await self._propfind(home, "1", _DISCOVERY_PROPS)
         out = [
             (urljoin(lbase, r.href), self._name(r, r.href))
@@ -362,7 +343,7 @@ class CardDavAdapter:
         if not out:
             raise SourceError("protocol", "no address books found")
         for coll_url, _name in out:
-            self._trust(coll_url)
+            self._check_origin(coll_url)
         return out
 
     @staticmethod

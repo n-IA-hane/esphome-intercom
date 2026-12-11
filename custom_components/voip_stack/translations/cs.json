@@ -828,8 +828,7 @@
         "invalid_sip_profile": "Vyberte platný profil SIP. Výslovné volby zvuku Dahua vyžadují profil Dahua. Kontakty typu Automation nemohou používat profily zařízení."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated",
-        "contact_saved_to_phonebook": "Contact saved to the phonebook."
+        "reconfigure_successful": "Contact updated"
       }
     },
     "trunk": {
@@ -3756,7 +3755,13 @@
     },
     "export_phonebook": {
       "name": "Exportovat telefonní seznam",
-      "description": "Soukromě vrátí aktuální centrální telefonní seznam JSON správci."
+      "description": "Soukromě vrátí aktuální centrální telefonní seznam JSON správci.",
+      "fields": {
+        "include_contacts": {
+          "name": "Zahrnout adresáře",
+          "description": "Zahrnout kontakty z panelu i synchronizované kontakty včetně nesdílených."
+        }
+      }
     },
     "push_phonebook": {
       "name": "Aktualizovat telefonní seznam",

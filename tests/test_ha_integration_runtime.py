@@ -915,7 +915,7 @@ async def test_v4_migration_marks_existing_phone_bootstrap_as_complete(
 
     assert await async_migrate_entry(hass, entry)
 
-    assert (entry.version, entry.minor_version) == (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (8, 1)
+    assert (entry.version, entry.minor_version) == (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (7, 7)
     assert entry.data[CONF_INITIAL_PHONE_CREATED] is True
     assert not entry.subentries
 
@@ -983,7 +983,7 @@ async def _entry_with_contact_store(hass):
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
 
     _prepare_integration_dependencies(hass)
-    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=8)
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({}), version=7, minor_version=7)
     entry.add_to_hass(hass)
     store = ContactStore(hass, entry.entry_id)
     await store.async_load()
@@ -1000,21 +1000,21 @@ async def _submit_contact(hass, entry, values, *, kind="contact"):
     return await hass.config_entries.subentries.async_configure(result["flow_id"], values)
 
 
-async def test_native_add_contact_flow_saves_an_address_book_contact_to_the_store(hass):
+async def test_native_add_contact_flow_keeps_a_plain_contact_in_its_subentry(hass):
     from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
     from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
 
     entry, store = await _entry_with_contact_store(hass)
     result = await _submit_contact(hass, entry, {"name": "Pizza", "extension": "55", "number": "+12025550123"})
-    assert result["type"] == "abort" and result["reason"] == "contact_saved_to_phonebook"
-    assert not entry.subentries and contact_dicts(entry) == []
-    (pizza,) = store.contacts(MANUAL_SOURCE)
-    assert (pizza.id, pizza.name, pizza.extension) == ("Pizza", "Pizza", "55")
-    assert pizza.numbers[0].raw == "+12025550123" and pizza.numbers[0].preferred
+    assert result["type"] == "create_entry"
+    (pizza,) = contact_dicts(entry)
+    assert (pizza["id"], pizza["name"], pizza["extension"]) == ("Pizza", "Pizza", "55")
+    assert pizza["number"] == "+12025550123"
+    assert store.contacts(MANUAL_SOURCE) == ()
     # The same name is a routing conflict, so the form re-opens instead of overwriting.
     again = await _submit_contact(hass, entry, {"name": "Pizza", "number": "+12025550199"})
     assert again["type"] == "form" and again["errors"] == {"base": "invalid_contact"}
-    assert store.contacts(MANUAL_SOURCE) == (pizza,)
+    assert contact_dicts(entry) == [pizza] and store.contacts(MANUAL_SOURCE) == ()
 
 
 async def test_native_add_contact_flow_keeps_device_contacts_as_subentries(hass):
@@ -1284,7 +1284,7 @@ async def test_retired_native_phones_migrate_without_removing_supported_phones(h
     )
 
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (8, 1)
+    assert (entry.version, entry.minor_version) == (VoipStackConfigFlow.VERSION, VoipStackConfigFlow.MINOR_VERSION) == (7, 7)
     assert dict(entry.data) == {
         'sip_port': 5060, 'sip_registrar_enabled': True,
         'default_ringing_timeout': 37, 'max_dialog_subscription_expires': 90,

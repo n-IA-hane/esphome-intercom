@@ -113,8 +113,8 @@ INITIAL_RINGING_TIMEOUT = 120
 class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for VoIP Stack."""
 
-    VERSION = 8
-    MINOR_VERSION = 1
+    VERSION = 7
+    MINOR_VERSION = 7
     _base_input: dict | None = None
 
     @classmethod

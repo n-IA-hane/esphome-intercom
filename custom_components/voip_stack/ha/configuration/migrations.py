@@ -161,75 +161,14 @@ async def async_migrate_entry(
         from .const import CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES
         data.setdefault(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES)
         hass.config_entries.async_update_entry(config_entry, data=data, minor_version=5)
-    if config_entry.version == 7 and config_entry.minor_version <= 7 or config_entry.version == 8:
+    if config_entry.version == 7 and config_entry.minor_version <= 7:
         if not async_ensure_duration_policies(hass, config_entry):
             return False
         from .trunk_config import async_complete_trunk_menu_notices
         await async_complete_trunk_menu_notices(hass, config_entry)
-    if config_entry.version == 7:
-        # Runs after 7.7 has settled, so a version 8 entry always carries
-        # migrated duration policies. Until the store is flushed nothing else
-        # changes, so a failure leaves the entry at version 7 for a retry.
-        try:
-            await async_migrate_address_book_contacts(hass, config_entry)
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
-            _LOGGER.error("Cannot move address-book contacts into the contact store: %s", type(error).__name__)
-            return False
     from .codec_settings import async_remove_retired_codec_preferences
     async_remove_retired_codec_preferences(hass, config_entry)
     return True
-
-
-async def async_migrate_address_book_contacts(hass: HomeAssistant, entry) -> int:
-    """Move plain address-book contact subentries into the contact store.
-
-    SIP device contacts and Automation contacts stay subentries. The store is
-    flushed before any subentry is removed, and a contact id that is already in
-    the store is never overwritten, so an interrupted run resumes safely.
-    Returns the number of contacts moved by this call.
-    """
-    from ..contacts.store import ContactStore
-    from ...pbx.contacts.legacy import contact_from_roster_record, is_address_book_record
-    from ...pbx.contacts.model import MANUAL_SOURCE
-    from .contact_config import contact_subentries, contact_subentry_identity
-
-    store = ContactStore(hass, entry.entry_id)
-    await store.async_load()
-    region = store.settings().home_region
-    known = {contact.id for contact in store.contacts(MANUAL_SOURCE)}
-    candidates = []
-    for subentry in contact_subentries(entry):
-        record = {**subentry.data, "id": contact_subentry_identity(subentry)}
-        if not is_address_book_record(record):
-            continue
-        try:
-            contact = contact_from_roster_record(record, region=region)
-        except (ValueError, TypeError):
-            _LOGGER.warning("Keeping contact %r as a subentry: it cannot be converted", subentry.title)
-            continue
-        candidates.append((subentry, contact))
-    incoming = {}
-    for _subentry, contact in candidates:
-        if contact.id not in known:
-            incoming.setdefault(contact.id, contact)
-    if incoming:
-        store.upsert_manual(incoming.values())
-        await store.async_flush()
-    # HA's Store logs a failed write (disk full, read-only, permissions) and
-    # returns normally, so a clean flush proves nothing. Read the file back with
-    # a fresh store and only then drop a subentry whose contact is really there.
-    check = ContactStore(hass, entry.entry_id)
-    await check.async_load()
-    on_disk = {contact.id: contact for contact in check.contacts(MANUAL_SOURCE)}
-    for contact in incoming.values():
-        if on_disk.get(contact.id) != contact:
-            raise OSError("The contact store could not be written; no contact was removed")
-    for subentry, contact in candidates:
-        if contact.id in on_disk:
-            hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
-    hass.config_entries.async_update_entry(entry, version=8, minor_version=1)
-    _LOGGER.info("Moved %d address-book contacts out of subentries", len(incoming))
-    return len(incoming)
 
 
 def async_ensure_duration_policies(hass, entry) -> bool:
@@ -240,7 +179,7 @@ def async_ensure_duration_policies(hass, entry) -> bool:
     issue_id = "duration_configuration_invalid_" + entry.entry_id
     try:
         data, updates = duration_migration_plan(entry)
-        if ((entry.version < 8 and entry.minor_version < 7) or data != entry.data or updates
+        if (entry.minor_version < 7 or data != entry.data or updates
                 or "trunk_enabled" in entry.data):
             migrate_duration_policies(hass, entry)
         replay_trunk_menu_notices(hass, entry)

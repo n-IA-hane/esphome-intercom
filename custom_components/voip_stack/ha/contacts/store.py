@@ -21,6 +21,7 @@ from ...pbx.contacts.model import MANUAL_SOURCE, Contact, ShareOverride
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
+_VALID = object()
 _SAVE_DELAY = 1.0
 _ESP_RESERVE_RANGE = range(0, 57)
 _OVERRIDE_VALUES = ("inherit", "share", "hide")
@@ -49,17 +50,24 @@ class ContactStore:
         self._settings: dict[str, Any] = {}
         self._subscribers: list[Callable[[], None]] = []
         self._loaded = False
+        self._damaged_manual: Any = _VALID
+        self._owners: dict[str, str] = {}
 
     # -- loading / saving -------------------------------------------------
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
         self._manual = {}
+        self._damaged_manual = _VALID
         self._partitions = {}
         self._overrides = {}
         self._sync_state = {}
         self._settings = {}
+        self._owners = {}
         if isinstance(data, Mapping):
+            owners = data.get("owners")
+            if isinstance(owners, Mapping):
+                self._owners = {str(k): str(v) for k, v in owners.items()}
             self._load_partitions(data.get("partitions"))
             overrides = data.get("overrides")
             if isinstance(overrides, Mapping):
@@ -81,6 +89,8 @@ class ContactStore:
             return
         for source_id, rows in partitions.items():
             if not isinstance(rows, (list, tuple)):
+                if source_id == MANUAL_SOURCE:
+                    self._damaged_manual = rows
                 continue
             bucket: dict[str, Contact] = {}
             for row in rows:
@@ -95,6 +105,10 @@ class ContactStore:
                 bucket[contact.id] = contact
             if source_id == MANUAL_SOURCE:
                 self._manual = bucket
+                if len(bucket) != len(rows):
+                    # An unrelated CardDAV refresh must not overwrite unreadable
+                    # manual records with the readable subset.
+                    self._damaged_manual = rows
             else:
                 self._partitions[str(source_id)] = bucket
 
@@ -123,9 +137,12 @@ class ContactStore:
             source: [c.to_dict() for c in bucket.values()]
             for source, bucket in self._partitions.items()
         }
-        partitions[MANUAL_SOURCE] = [c.to_dict() for c in self._manual.values()]
+        partitions[MANUAL_SOURCE] = (
+            [c.to_dict() for c in self._manual.values()] if self.manual_readable else self._damaged_manual
+        )
         return {
             "partitions": partitions,
+            "owners": dict(self._owners),
             "overrides": dict(self._overrides),
             "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
             "settings": dict(self._settings),
@@ -146,7 +163,8 @@ class ContactStore:
     async def async_remove(self) -> None:
         """Delete the storage file, including any pending delayed write."""
         await self._store.async_remove()
-        self._manual, self._partitions = {}, {}
+        self._damaged_manual = _VALID
+        self._manual, self._partitions, self._owners = {}, {}, {}
         self._overrides, self._sync_state, self._settings = {}, {}, {}
 
     def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
@@ -254,6 +272,7 @@ class ContactStore:
         bucket = self._partitions.setdefault(source_id, {})
         for contact_id in gone:
             del bucket[contact_id]
+            self._overrides.pop(contact_id, None)
         for contact in rows:
             bucket[contact.id] = contact
         self._changed()
@@ -262,10 +281,22 @@ class ContactStore:
         self._check_source(source_id)
         self._partitions.pop(source_id, None)
         self._sync_state.pop(source_id, None)
+        self._owners.pop(source_id, None)
         prefix = f"{source_id}:"
         for contact_id in [k for k in self._overrides if k.startswith(prefix)]:
             del self._overrides[contact_id]
         self._changed()
+
+    def bind_partition(self, source_id: str, identity: str) -> bool:
+        """Discard state, contacts and overrides if a subentry now points elsewhere."""
+        self._check_source(source_id)
+        if self._owners.get(source_id) == identity:
+            return False
+        dropped = source_id in self._partitions or source_id in self._sync_state
+        if dropped:
+            self.drop_partition(source_id)
+        self._owners[source_id] = identity
+        return dropped
 
     def clear_sync_state(self, source_id: str) -> None:
         """Forget a source's sync state but keep its contacts. Not a book change: no notification."""
@@ -281,6 +312,15 @@ class ContactStore:
 
     # -- manual contacts ----------------------------------------------------
 
+    @property
+    def manual_readable(self) -> bool:
+        return self._damaged_manual is _VALID
+
+    def _require_manual(self) -> None:
+        self._require_loaded()
+        if not self.manual_readable:
+            raise ValueError("Some saved contacts cannot be read. Repair the data or explicitly replace it.")
+
     def _unique(self, contacts: Iterable[Contact]) -> dict[str, Contact]:
         self._require_loaded()
         out: dict[str, Contact] = {}
@@ -293,16 +333,18 @@ class ContactStore:
         return out
 
     def upsert_manual(self, contacts: Iterable[Contact]) -> None:
+        self._require_manual()
         incoming = self._unique(contacts)
         self._manual.update(incoming)
         self._changed()
 
     def replace_manual(self, contacts: Iterable[Contact]) -> None:
         self._manual = self._unique(contacts)
+        self._damaged_manual = _VALID
         self._changed()
 
     def remove_manual(self, ids: Iterable[str]) -> int:
-        self._require_loaded()
+        self._require_manual()
         removed = 0
         for contact_id in ids:
             if self._manual.pop(contact_id, None) is not None:
@@ -317,6 +359,7 @@ class ContactStore:
         if value not in _OVERRIDE_VALUES:
             raise ValueError(f"Invalid share override: {value}")
         if contact_id in self._manual:
+            self._require_manual()
             self._manual[contact_id] = replace(self._manual[contact_id], share_override=value)
         elif contact_id in self._overrides or any(
             contact_id in bucket for bucket in self._partitions.values()

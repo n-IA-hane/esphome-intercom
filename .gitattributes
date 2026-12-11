@@ -3,5 +3,7 @@ esphome/components/p4_ppa_backport/*.patch -whitespace
 tests/fixtures/p4_default_sdk/dd47ea36.patch -whitespace
 tests/fixtures/espressif_p4_official/esp-video-components/esp_video/LICENSE -whitespace
 
-tests/fixtures/contacts/*.vcf -text
-tests/fixtures/contacts/*.csv -text
+tests/fixtures/contacts/*.vcf -text whitespace=cr-at-eol
+tests/fixtures/contacts/*.csv -text whitespace=cr-at-eol
+# The folded phone number includes a literal space before the CRLF.
+tests/fixtures/contacts/v3_folded_qp.vcf -whitespace

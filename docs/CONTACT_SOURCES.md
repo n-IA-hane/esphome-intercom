@@ -1,9 +1,9 @@
 # Contact sources and contact management
 
-VoIP Stack keeps your address book in its own contact store. You can add
-contacts by hand, import a `.vcf` or `.csv` file, or copy contacts one way from
-a CardDAV address book such as Radicale, Nextcloud, Baïkal or iCloud. The
-**Contacts** panel in the Home Assistant sidebar manages all of it.
+Add a CardDAV source under **Settings > Devices & services > VoIP Stack**.
+Use the administrator **Contacts** panel in the Home Assistant sidebar to
+search, share or import contacts. Existing integration contacts, their
+identifiers and automations remain in place. No contact migration is required.
 
 Contacts from an address book name callers and can be dialed. They never become
 phones, devices, entities or saved destinations. This page explains how they
@@ -14,18 +14,14 @@ are added, shared and limited. For the wire formats, see the
 
 | Kind | Where it lives | Edited in |
 | --- | --- | --- |
-| Manual contact | The contact store | The Contacts panel, **Add contact**, or the `add_contact` action |
-| Synced contact | The contact store, one partition per address book | The server it came from; read-only here |
-| SIP device contact | A subentry of the integration | The integration page |
-| Automation contact | A subentry of the integration | The integration page |
+| Integration contact | A native contact subentry | The integration page or `add_contact` |
+| Panel contact | Private store | The Contacts panel, including CSV and vCard import |
+| Synced contact | A cache per source | Your CardDAV server |
+| Automation contact | A native contact subentry with a service device | The integration page |
 
-Plain address-book contacts (a name with a number, an extension or a SIP URI)
-no longer appear as rows on the integration page. SIP device contacts (anything
-with an address, port, transport, a SIP profile other than automatic, media
-profile, HA bridging or group membership) and
-Automation contacts keep their subentries, because each is a real device. The
-panel lists all four kinds. The last two are read-only there and link to the
-integration page.
+The panel lists native contacts as read-only and links to their editor.
+The existing **Add contact** form continues to create native contact rows.
+Panel imports can add many contacts without creating a row for each.
 
 A manual contact keeps its name, extension and number as routes. You can use it
 in ring groups, forwarding and phone keys, and it follows the usual name rules.
@@ -70,10 +66,10 @@ address books.
 
 ### Security
 
-- Credentials are sent only to origins VoIP Stack has verified as part of your
-  server: the address you entered, and the address book URLs found from it over
-  HTTPS. A redirect to another host, or from HTTPS to HTTP, is refused instead
-  of followed with your password.
+- Credentials are sent only to the configured scheme, host and port.
+  If discovery points to a different server, check the collection URL with
+  your provider and enter that URL directly. Some provider discovery flows,
+  including hosted services with redirects, may require this extra step.
 - HTTPS is the default and the certificate is verified. Turn off
   **Verify the server certificate** only for a server with a self-signed
   certificate.
@@ -84,7 +80,7 @@ address books.
   phonebook sensor or logs.
 - When you edit an address book and change its server (host) or username, you
   must enter the password again. A blank password keeps the saved one only for
-  the same server and username.
+  the same server and username with no reduction in TLS verification.
 
 ### Sync behavior
 
@@ -94,7 +90,9 @@ address books.
   now** in the panel starts one immediately.
 - VoIP Stack uses the server's change report when it supports one, and
   otherwise compares each contact's entity tag and fetches only what changed.
-- A failed sync keeps the last good copy of that address book. It reports the
+- Changing the server URL, username or selected collections removes the
+  previous copy and its sharing overrides before the next sync.
+- A failed sync for the same source keeps its last good copy. It reports the
   kind of error and retries with a growing delay, up to your sync interval. A
   working sync clears the error.
 - Disabling or removing an address book drops its synced contacts. Manual
@@ -130,8 +128,7 @@ phones, in the **Share with phones** option:
 | **All** | Every contact is published |
 | **Categories** | A contact is published when it has any of the listed categories, for example `Intercom` or `Favorites` |
 
-Manual contacts are shared by default. In the panel, any contact, including a
-synced one, can be set to **Inherit**, **Share** or **Hide**, which overrides
+Panel contacts are shared by default. Panel and synced contacts can be set to **Inherit**, **Share** or **Hide**, which overrides
 its source. An override on a synced contact survives the next sync.
 
 The shared set is the same everywhere a person can see it:
@@ -141,14 +138,14 @@ The shared set is the same everywhere a person can see it:
 
 Any Home Assistant user can read sensor state, so a hidden or caller-ID-only
 contact never appears there. The whole address book is visible only to
-administrators in the Contacts panel. Caller ID and Assist use every enabled
-contact, shared or not.
+administrators in the Contacts panel. Assist can dial shared contacts only.
+Caller ID can still identify incoming callers from private contacts.
 
 ### Precedence
 
 When two contacts share a number, the more specific source names the caller.
-The order is: internal entries (accounts, phones, groups, services), then manual
-contacts, then address books in the order shown on the **Sources** tab. Use the
+Exact directory matches take priority, followed by normalized matches on panel
+contacts and then address books in the order shown on the **Sources** tab. Use the
 arrow buttons to change that order. If two different contacts in the same tier
 have the same number, no name is shown, and the next tier is not consulted.
 
@@ -168,24 +165,23 @@ caller has no leading zero.
 
 ## The ESP contact limit
 
-ESP firmware keeps at most 64 directory entries in total, including its static
-contacts, and keeps the first 64 sorted by identifier. Without a limit on the
-Home Assistant side, a large shared address book would push accounts, groups and
-services out of a phone's directory.
-
-For a **managed ESP phone**, VoIP Stack therefore sends every internal entry and
-trims the shared contacts to a budget:
+ESP firmware stores up to 64 entries including local contacts. Configured
+`max_entries` may limit LDAP entries further. When new shared contacts are
+available, a managed ESP uses a separate LDAP view of its existing account.
+A desk phone using the same account retains the full shared directory.
+The PBX leaves internal entries intact and estimates space for shared contacts.
 
 ```text
 budget = 64 - internal entries - static contact reserve
 ```
 
-- Internal entries are accounts, ESP phones, browser clients, groups, services,
-  SIP device contacts and Automation contacts. The phone's own row is not
+- Internal entries include accounts, groups, services and native contacts. The phone's own row is not
   counted, because the firmware skips it.
 - The reserve keeps room for the phone's own static contacts. The default is 8
   and it can be 0 to 56. Change it in the panel's **Sources** tab, as **ESP
-  static contact reserve**.
+  static contact reserve**. Increase it for more local entries or a smaller
+  firmware limit. When the remaining capacity is too small, the firmware
+  chooses the entries that fit and reports omissions.
 - Search filters apply first. The budget then keeps the highest-priority shared
   contacts: manual contacts, then address books in precedence order, then by
   name.
@@ -211,11 +207,11 @@ The panel is in the sidebar for administrators. It has three tabs.
 
 - Search by name, number or category, and filter by source and by shared or not
   shared. Results load in pages.
-- **Add contact** and **Edit** work on manual contacts: name, numbers with a
+- **Add contact** and **Edit** work on panel contacts with name, numbers with a
   label and a preferred flag, extension, SIP address, categories, enabled, and
   the share override.
 - Select several manual contacts and use **Delete selected**.
-- Synced, SIP device and Automation contacts are read-only. **Add SIP device
+- Synced and native contacts are read-only here. **Add SIP device
   contact** and the **Edit** link on those rows open the integration page.
 - Badges show the source, whether the contact is shared, disabled contacts, and
   duplicates.
@@ -234,8 +230,8 @@ The preview lists the contacts it found, those that match an existing manual
 contact, and any problems in the file. **Merge** updates a contact that matches
 by id, by the card's UID, or by name plus a shared number, and adds the rest.
 Your share override and enabled setting on an existing contact are kept.
-**Replace manual contacts** removes every manual contact first after you confirm.
-Synced contacts, SIP device contacts and Automation contacts are not touched.
+**Replace manual contacts** replaces only the panel contacts after you confirm.
+Synced contacts and all native subentries remain unchanged.
 The import is one write.
 
 An imported contact must not use a name, extension or number that a phone,
@@ -256,6 +252,6 @@ listed afterwards.
 ## Existing services
 
 The services `add_contact`, `remove_contact`, `set_contacts`, `clear_contacts`,
-`export_phonebook` and `push_phonebook` keep their names and inputs. See
+`export_phonebook` and `push_phonebook` retain their existing inputs. To include private address books in an administrator export, set `include_contacts: true`. See
 [services](SERVICES.md#phonebook-services). Address books are managed in the
 panel, not through a service, and these services never touch a synced contact.

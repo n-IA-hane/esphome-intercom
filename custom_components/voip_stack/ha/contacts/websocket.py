@@ -156,6 +156,11 @@ def _command(schema: dict) -> Callable:
             resolved = _resolve(hass, connection, msg)
             if resolved is None:
                 return
+            if (not resolved[1].contacts.manual_readable and
+                    (handler in (websocket_save, websocket_delete, websocket_set_share)
+                     or handler is websocket_import_commit and msg["mode"] == "merge")):
+                connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
+                return
             await handler(hass, connection, msg, *resolved)
 
         wrapped.__name__ = handler.__name__
@@ -204,11 +209,11 @@ def _subentry_kind(data: Any) -> str:
     metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
     if data.get("type") == "automation" or metadata.get("virtual_endpoint") == "automation":
         return "automation"
-    return "sip_device"
+    return "native" if is_address_book_record(data) else "sip_device"
 
 
 def _subentry_contacts(hass, entry, region: str) -> list[tuple[Contact, str, str]]:
-    """SIP device and Automation contacts: read-only rows built from their subentries."""
+    """Native contact rows are edited in their existing subentry flows."""
     rows = []
     for _identity, data, subentry_id in _ports(hass).subentry_contacts(entry):
         try:

@@ -71,6 +71,9 @@ def manual_roster_entries_strict(hass: HomeAssistant):
     """The current manual contacts; raises ValueError/TypeError when any is invalid."""
     from ...pbx.plan.roster import parse_roster_json
 
+    store = _contact_store(config_entry(hass))
+    if store is not None and not store.manual_readable:
+        raise ValueError("Unreadable manual contacts")
     return parse_roster_json(phonebook_contact_dicts(hass))
 
 
@@ -78,7 +81,9 @@ def manual_roster_entries(hass: HomeAssistant):
     from ...pbx.plan.roster import RosterError
 
     try:
-        return manual_roster_entries_strict(hass)
+        from ...pbx.plan.roster import parse_roster_json
+
+        return parse_roster_json(phonebook_contact_dicts(hass))
     except (RosterError, ValueError, TypeError) as err:
         _LOGGER.warning("Ignoring invalid manual phonebook contacts in config entry: %s", err)
         return []
@@ -118,16 +123,19 @@ def store_manual_roster_entries(hass: HomeAssistant, entries) -> None:
 
     region = store.settings().home_region
     previous = {contact.id: contact for contact in store.contacts(MANUAL_SOURCE)}
-    book = [row for row in payload if is_address_book_record(row)]
+    # Native Add contact and roster services keep creating native subentries.
+    # Only an existing panel contact can round-trip through the panel store.
+    if len({row["id"] for row in payload}) != len(payload):
+        raise ValueError("Contact IDs must be unique")
+    book = [row for row in payload if row["id"] in previous and is_address_book_record(row)]
     converted = [
         contact_from_roster_record(row, region=region, previous=previous.get(row["id"]))
         for row in book
     ]
-    if len({contact.id for contact in converted}) != len(converted):
-        raise ValueError("Contact IDs must be unique")
-    # Validate and write the subentry side first; it raises before any change.
-    replace_contacts(hass, entry, [row for row in payload if not is_address_book_record(row)])
-    store.replace_manual(converted)
+    panel_ids = {contact.id for contact in converted}
+    replace_contacts(hass, entry, [row for row in payload if row["id"] not in panel_ids])
+    if previous or not store.manual_readable:
+        store.replace_manual(converted)
 
 
 def update_sip_accounts(hass: HomeAssistant, accounts: list[dict]) -> None:

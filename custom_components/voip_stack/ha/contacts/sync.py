@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import hashlib
 import logging
 import re
 from typing import Any, Literal
@@ -188,16 +189,15 @@ class SourceSyncManager:
                 continue
             if existing is not None:
                 tasks.extend(self._retire(existing))
-                if _identity(existing.connection) != _identity(connection):
-                    # Another server, login or address book: the old state is meaningless.
-                    # The contacts stay until the next sync replaces them.
-                    self._store.clear_sync_state(sid)
+            identity = _identity(connection)
+            changed |= self._store.bind_partition(sid, hashlib.sha256(repr(identity).encode()).hexdigest())
+            same_owner = existing is not None and _identity(existing.connection) == identity
             source = _Source(
                 source_id=sid,
                 connection=connection,
                 enabled=connection[0],
                 interval=timedelta(minutes=_interval(subentry.data)),
-                last_success=existing.last_success if existing is not None else None,
+                last_success=existing.last_success if same_owner else None,
             )
             self._sources[sid] = source
             if source.enabled:

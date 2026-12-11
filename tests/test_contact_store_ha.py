@@ -222,8 +222,11 @@ async def test_orphan_overrides(hass):
     store.set_share_override("ab1:u1", "hide")
     store.set_share_override("ab1:u2", "share")
     store.apply_delta("ab1", [], ["u1"])
-    # orphan survives delta; clearing it succeeds
-    store.set_share_override("ab1:u1", "inherit")
+    # A later contact with a recycled UID must never inherit earlier sharing consent.
+    with pytest.raises(KeyError):
+        store.set_share_override("ab1:u1", "inherit")
+    store.apply_delta("ab1", [_remote("ab1", "u1")], [])
+    assert next(c for c in store.contacts("ab1") if c.id == "ab1:u1").share_override == "inherit"
     store.replace_partition("ab1", [_remote("ab1", "u3")])
     assert store._overrides == {}
     with pytest.raises(KeyError):
@@ -335,3 +338,37 @@ async def test_noop_sync_results_do_not_notify(hass):
     store.apply_delta("ab1", [], [])
     store.replace_partition("ab1", [_remote("ab1", "u2")])
     assert calls == [1, 1, 1]
+
+async def test_invalid_manual_rows_survive_unrelated_sync_and_reload(hass, hass_storage):
+    rows = [_manual("m1").to_dict(), {"id": "m2", "bad": True}]
+    hass_storage["voip_stack.contacts.e1"] = {"version": 1, "data": {"partitions": {"manual": rows}}}
+    store = _store(hass)
+    await store.async_load()
+    store.replace_partition("remote", [_remote("remote", "u1")])
+    await store.async_flush()
+    assert hass_storage["voip_stack.contacts.e1"]["data"]["partitions"]["manual"] == rows
+    with pytest.raises(ValueError):
+        store.upsert_manual([_manual("m3")])
+    with pytest.raises(ValueError):
+        store.remove_manual(["m1"])
+    store.replace_manual([_manual("new")])
+    await store.async_flush()
+    assert hass_storage["voip_stack.contacts.e1"]["data"]["partitions"]["manual"] == [_manual("new").to_dict()]
+
+
+async def test_owner_change_across_restart_drops_old_contacts_and_override(hass):
+    store = _store(hass)
+    await store.async_load()
+    assert not store.bind_partition("ab", "first")
+    store.replace_partition("ab", [_remote("ab", "u1")])
+    store.set_share_override("ab:u1", "share")
+    store.set_sync_state("ab", {"ctag": "1"})
+    await store.async_flush()
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert not fresh.bind_partition("ab", "first")
+    assert fresh.bind_partition("ab", "second")
+    assert fresh.sync_state("ab") is None
+    assert fresh.contacts("ab") == ()
+    fresh.replace_partition("ab", [_remote("ab", "u1")])
+    assert fresh.contacts("ab")[0].share_override == "inherit"

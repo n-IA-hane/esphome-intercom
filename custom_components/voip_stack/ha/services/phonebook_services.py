@@ -232,10 +232,13 @@ def build_phonebook_service_handlers(
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook manual contacts cleared")
 
-    async def export_phonebook(call: ServiceCall) -> dict[str, str]:
+    async def export_phonebook(call: ServiceCall) -> dict[str, Any]:
         roster_json = await _async_directory_json(call.hass)
         _LOGGER.info("Phonebook exported (%d bytes)", len(roster_json))
-        return {"roster_json": str(roster_json), "contacts": _exported_contacts(call.hass)}
+        result: dict[str, Any] = {"roster_json": str(roster_json)}
+        if call.data.get("include_contacts", False):
+            result["contacts"] = _exported_contacts(call.hass)
+        return result
 
     async def push_phonebook(call: ServiceCall) -> None:
         hass = call.hass

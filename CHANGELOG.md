@@ -11,7 +11,7 @@
   it becomes the calling leg and the user changes HA views. Normal outgoing
   calls continue to leave the incoming-call popup closed.
 - Add external contact sources. Copy contacts one way from a CardDAV address
-  book such as Radicale, Nextcloud, Baïkal or iCloud with a new **Address book**
+  book using the new **Address book**
   row on the integration page. Synced contacts name incoming callers by their
   international number and can be dialed by their preferred number, or their
   SIP address when they have no number. They never create phones, devices,
@@ -22,14 +22,13 @@
   static contact reserve.
 - Share contacts per address book (**Caller ID only**, **All** or **Categories**)
   with a per-contact override. Phones, the phonebook sensor and dashboard cards
-  show only the shared set. Caller ID and Assist use every contact.
+  and Assist use the shared set. Private contacts can still name callers.
 - Keep managed ESP phones within their 64-entry directory limit. Every internal
   entry is kept and shared contacts are trimmed in priority order to fit, after
   a reserve for static contacts. Desk phones receive the full shared set.
-- Move plain address-book contacts into a private contact store. SIP device
-  contacts and Automation contacts stay on the integration page. The
-  configuration entry is now version 8.1, so returning to 2026.12.0 needs a
-  restored backup. See [breaking changes](docs/BREAKING_CHANGES.md#plain-contacts-move-to-the-contact-store).
+- Keep native contacts on the integration page and retain the existing
+  configuration version. Panel contacts and CardDAV data use private storage.
+  The optional `include_contacts` export includes private address books.
 - Make `add_contact` and `remove_contact` refuse to rewrite contacts that cannot
   be read. `set_contacts` and `clear_contacts` act on both the store and the
   subentries, Automation contacts included.

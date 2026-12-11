@@ -287,7 +287,7 @@ class ContactsPanel extends HTMLElement {
     const options = [
       ["", t("All sources")],
       [MANUAL, t("Manual")],
-      [SUBENTRY, t("SIP device and Automation contacts")],
+      [SUBENTRY, t("Integration contacts")],
       ...(this.sourcesData?.sources || []).map((source) => [source.id, source.title || source.id]),
     ];
     this.sourceSelect.replaceChildren(...options.map(([value, text]) => h("option", { value, textContent: text })));
@@ -296,6 +296,7 @@ class ContactsPanel extends HTMLElement {
 
   sourceLabel(item) {
     if (item.source_id === MANUAL) return this.translate("Manual");
+    if (item.source_id === SUBENTRY && item.kind === "native") return this.translate("Integration contacts");
     if (item.source_id === SUBENTRY) return this.translate(item.kind === "automation" ? "Automation" : "SIP device");
     const source = (this.sourcesData?.sources || []).find((entry) => entry.id === item.source_id);
     return source?.title || item.source_id;
@@ -343,7 +344,7 @@ class ContactsPanel extends HTMLElement {
     const manual = item.source_id === MANUAL;
     const subentry = item.source_id === SUBENTRY;
     const badges = subentry ? [] : [h("span", { class: "badge", textContent: this.sourceLabel(item) })];
-    if (subentry) badges.push(h("span", { class: "badge kind", textContent: t(item.kind === "automation" ? "Automation" : "SIP device") }));
+    if (subentry) badges.push(h("span", { class: "badge kind", textContent: this.sourceLabel(item) }));
     badges.push(h("span", { class: item.shared ? "badge ok" : "badge", textContent: t(item.shared ? "Shared" : "Not shared") }));
     if (!item.enabled) badges.push(h("span", { class: "badge", textContent: t("Disabled") }));
     if (item.duplicate_of) badges.push(h("span", { class: "badge warn", textContent: t("Duplicate") }));
@@ -576,7 +577,7 @@ class ContactsPanel extends HTMLElement {
       h("label", { class: "field" }, h("span", { textContent: t("Contact file") }), this.fileInput),
       h("fieldset", {}, h("legend", { textContent: t("Import mode") }),
         mode("merge", "Merge", "Update contacts that match by UID, else by name plus number, and add the rest."),
-        mode("replace", "Replace manual contacts", "Remove every manual contact first. Synced contacts stay.")),
+        mode("replace", "Replace manual contacts", "Only contacts added or imported in this panel are replaced.")),
       this.importBox,
     );
   }

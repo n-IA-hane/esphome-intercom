@@ -33,11 +33,15 @@ async def test_remote_sync_changes_refresh_the_managed_esp_once(sensor_lab):
         await settle(lab)
         baseline = len(refreshes(lab))
         assert baseline >= 1
+        def configs():
+            return [data for name, data in lab.sent if name == "configure_directory"]
+        assert ",ou=accounts," in configs()[-1]["bind_dn"]
 
         lab.store.replace_partition(shared, [contact(shared, "dad", "Dad", "+961 3 999999")])
         await settle(lab)
         assert len(refreshes(lab)) == baseline + 1
 
+        assert ",ou=espbooks," in configs()[-1]["bind_dn"]
         # An identical result is a no-op sync: nothing is delivered.
         lab.store.replace_partition(shared, [contact(shared, "dad", "Dad", "+961 3 999999")])
         lab.store.apply_delta(shared, [], [])

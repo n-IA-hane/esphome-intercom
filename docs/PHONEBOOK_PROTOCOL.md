@@ -259,10 +259,8 @@ Group membership uses the same roster metadata for every endpoint type:
 Central roster services:
 
 - `voip_stack.add_contact`: add or replace one manual central
-  contact. `name` is the only required field. A plain address-book contact is
-  saved in the contact store. A contact with an address, port, transport, a SIP
-  profile other than automatic, media profile, HA bridging or group membership,
-  and an Automation contact, is saved as a subentry, as before.
+  contact. `name` is the only required field. New contacts are saved as
+  native subentries.
 - `voip_stack.remove_contact`: remove one manual central contact
   through its required `name` input, which may match the contact name, stable
   ID, extension or number.
@@ -278,8 +276,8 @@ Central roster services:
   administrator-only service response for diagnostics/backup. `roster_json`
   holds the directory rows, including manual contacts that are not shared. It
   does not include contacts synced from an address book, so restoring it with
-  `set_contacts` never turns synced contacts into manual ones. A separate
-  `contacts` list holds every stored contact, manual and synced, with its
+  `set_contacts` never turns synced contacts into manual ones. With `include_contacts: true`, the additional
+  `contacts` list includes panel contacts and synchronized contacts with their
   `source_id`, `source_title`, `share_override` and `shared` fields. No
   response field ever holds credentials.
 
@@ -318,13 +316,11 @@ affecting the call.
 
 ## Contact store and sharing
 
-Plain address-book contacts live in a private Home Assistant storage file for
-the integration, not in configuration subentries. The file holds the manual
-contacts, one copy of each address book's contacts, per-contact share overrides
-and two settings: the home region and the ESP reserve. Manual contacts are the
-authoritative data. A synced copy can always be rebuilt by syncing again.
-Writes are batched, so an import or a sync is one save and one directory
-rebuild.
+Native contacts keep their subentries. A private Home Assistant store holds
+contacts created or imported through the panel, one cache per CardDAV source,
+sharing overrides, the home region and the managed ESP reserve. Existing
+automation references remain valid. Only contacts of an unchanged source are
+retained across synchronization errors.
 
 Each kind of entry has a different role:
 
@@ -351,11 +347,8 @@ Caller lookup reads only in-memory data, with no network call in the INVITE
 path. It first keeps today's literal match, then matches the caller's E.164
 form against every enabled contact. Internal entries win, then manual contacts,
 then address books in precedence order. Two different contacts with the same
-number in one tier give no name. Assist reads the same directory and book, not
-the sensor, so it knows every contact.
-
-Config entry version 8 introduced the store. See
-[breaking changes](BREAKING_CHANGES.md#plain-contacts-move-to-the-contact-store).
+number in one tier give no name. Assist uses the directory and shared contacts.
+Contacts marked **Caller ID only** are excluded from Assist dialing.
 
 ## Routing
 

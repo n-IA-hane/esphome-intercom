@@ -239,8 +239,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     from .phonebook import entry_phonebook
     coordinator = entry_phonebook(hass, entry.runtime_data)
     entry.async_on_unload(coordinator.close)
-    from ..contacts.runtime import async_attach_contacts
-    async_attach_contacts(hass, entry, entry.runtime_data)
     from ..contacts.sync import SourceSyncManager, address_book_signature, default_adapter_for
 
     sync_manager = SourceSyncManager(hass, entry, contact_store, default_adapter_for(hass))
@@ -249,6 +247,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     # Registered after the store flush: unload runs these last-in first-out, so
     # a running sync is cancelled before the store is flushed.
     entry.async_on_unload(sync_manager.async_stop)
+    # Check persisted source ownership before the first directory projection.
+    await sync_manager.async_start()
+    from ..contacts.runtime import async_attach_contacts
+    async_attach_contacts(hass, entry, entry.runtime_data)
     from .queue.queue_manager import async_setup_queues
 
     await async_setup_queues(hass, entry)
@@ -319,8 +321,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     from ..configuration.trunk_config import sync_trunk_devices
     sync_trunk_devices(hass, entry)
     await coordinator.async_start()
-    # Timers only: the first syncs run in the background shortly afterwards.
-    await sync_manager.async_start()
     from ..entities.phone_entity import async_remove_retired_account_entities
 
     async_remove_retired_account_entities(hass, entry)

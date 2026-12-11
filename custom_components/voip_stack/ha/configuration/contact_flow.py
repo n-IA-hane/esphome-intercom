@@ -48,28 +48,6 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
         )
         return await self.async_step_contact(user_input)
 
-    def _save_to_address_book(self, contact, data) -> bool:
-        """File a plain address-book contact in the contact store, not a subentry.
-
-        Returns False, so the caller creates a subentry, for a device or
-        Automation contact, or when the store is not available yet.
-        """
-        from ...pbx.contacts.legacy import contact_from_roster_record, is_address_book_record
-        from ...pbx.contacts.model import MANUAL_SOURCE
-
-        runtime = getattr(self._get_entry(), "runtime_data", None)
-        store = getattr(runtime, "contacts", None)
-        if store is None or not is_address_book_record(data):
-            return False
-        previous = {item.id: item for item in store.contacts(MANUAL_SOURCE)}.get(data["id"])
-        store.upsert_manual([
-            contact_from_roster_record(data, region=store.settings().home_region, previous=previous)
-        ])
-        phonebook = getattr(runtime, "phonebook", None)
-        if phonebook is not None:
-            phonebook.request_refresh()
-        return True
-
     async def async_step_contact(self, user_input=None):
         from .group_flow import destination_options
         previous = dict(self._current.data) if self._current is not None else {}
@@ -101,8 +79,6 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                 errors["base"] = "invalid_contact"
             else:
                 data = {**previous, **vars_from_contact(contact)}
-                if self._current is None and self._save_to_address_book(contact, data):
-                    return self.async_abort(reason="contact_saved_to_phonebook")
                 if self._current is not None:
                     return self.async_update_and_abort(
                         self._get_entry(),

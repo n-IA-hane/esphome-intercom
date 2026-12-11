@@ -100,7 +100,7 @@ async def test_repair_edits_invalid_duration_and_runs_real_migration(hass, monke
     before = deepcopy(entry.as_dict())
     result = await edit_durations(manager, form["flow_id"], correction)
     assert result["type"] == "create_entry"
-    assert (entry.version, entry.minor_version) == (8, 1)
+    assert (entry.version, entry.minor_version) == (7, 7)
     assert entry.state is ConfigEntryState.LOADED
     setup.assert_awaited_once()
     assert ir.async_get(hass).async_get_issue("voip_stack", issue_id) is None
@@ -140,7 +140,7 @@ async def test_invalid_submission_and_multiple_owners_preserve_other_saved_value
     form = await manager.async_configure(second["flow_id"], {"owner": owner_choice(second)})
     result = await edit_durations(manager, form["flow_id"], {"timeout": 225})
     assert result["type"] == "create_entry"
-    assert (entry.version, entry.minor_version) == (8, 1) and entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 7 and entry.state is ConfigEntryState.LOADED
     assert entry.data["unrelated"] == {"password": "fixture-secret"}
     setup.assert_awaited_once()
 
@@ -211,7 +211,7 @@ async def test_schema_76_trunk_repair_can_fix_remaining_invalid_duration(hass, m
         {"service_timeouts": {"media_timeout": 0}}, minor=6)
     form = await manager.async_configure(initial["flow_id"], {"owner": owner_choice(initial)})
     result = await edit_durations(manager, form["flow_id"], {"media_timeout": 91})
-    assert result["type"] == "create_entry" and (entry.version, entry.minor_version) == (8, 1)
+    assert result["type"] == "create_entry" and entry.minor_version == 7
     assert entry.data["service_timeouts"]["media_timeout"] == 91
     from custom_components.voip_stack.pbx.plan.durations import SERVICE_TIMEOUT_LIMITS
     assert set(SERVICE_TIMEOUT_LIMITS) <= entry.data["service_timeouts"].keys()

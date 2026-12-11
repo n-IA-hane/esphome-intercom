@@ -167,8 +167,4 @@ def migrate_duration_policies(hass, entry) -> None:
     data, updates = duration_migration_plan(entry)
     for record, proposed in updates:
         hass.config_entries.async_update_subentry(entry, record, data=proposed)
-    if entry.version < 8:
-        hass.config_entries.async_update_entry(entry, data=data, minor_version=7)
-    else:
-        # Version 8 and later already passed the 7.7 step; keep its numbering.
-        hass.config_entries.async_update_entry(entry, data=data)
+    hass.config_entries.async_update_entry(entry, data=data, minor_version=7)

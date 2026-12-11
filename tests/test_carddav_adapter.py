@@ -577,7 +577,7 @@ async def test_cross_host_redirect_after_discovery_rejected(make_server):
         await foreign.close()
 
 
-async def test_well_known_cross_host_redirect_allowed_in_discovery(make_server, tmp_path):
+async def test_well_known_cross_host_redirect_needs_explicit_origin(make_server, tmp_path):
     seen: list[str | None] = []
     other = seeded()
     foreign = await _foreign_server(seen, fake=other, tls_ctx=_tls_context(tmp_path))
@@ -589,17 +589,14 @@ async def test_well_known_cross_host_redirect_allowed_in_discovery(make_server, 
             session, url=str(server.make_url("/")), username="user", password="pw",
             verify_tls=False,
         )
-        info = await ad.async_validate()
-        assert [c.name for c in info.collections] == ["Contacts", "Work"]
-        assert all(c.url.startswith("https://") for c in info.collections)
-        assert any(h and h.startswith("Basic ") for h in seen)
-        result = await ad.async_fetch(None)
-        assert len(result.upserts) == 3
+        with pytest.raises(SourceError, match="origin"):
+            await ad.async_validate()
+        assert seen == []
     finally:
         await foreign.close()
 
 
-async def test_configured_collection_on_other_origin_is_trusted(make_server, tmp_path):
+async def test_other_origin_not_authorized_by_collection_urls(make_server, tmp_path):
     seen: list[str | None] = []
     other = seeded()
     foreign = await _foreign_server(seen, fake=other, tls_ctx=_tls_context(tmp_path))
@@ -609,7 +606,9 @@ async def test_configured_collection_on_other_origin_is_trusted(make_server, tmp
             session, url="http://127.0.0.1:1/", username="user", password="pw",
             collections=(str(foreign.make_url(CONTACTS)),), verify_tls=False,
         )
-        assert len((await ad.async_fetch(None)).upserts) == 3
+        with pytest.raises(SourceError) as err:
+            await ad.async_fetch(None)
+        assert err.value.kind == "protocol" and not seen
     finally:
         await foreign.close()
 

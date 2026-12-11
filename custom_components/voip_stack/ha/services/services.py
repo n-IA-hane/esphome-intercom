@@ -508,6 +508,7 @@ def _register_contact_services(hass: HomeAssistant, handler_for: ActionHandlerFa
         DOMAIN,
         "export_phonebook",
         handler_for("export_phonebook"),
+        schema=vol.Schema({vol.Optional("include_contacts"): cv.boolean}, extra=vol.PREVENT_EXTRA),
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(DOMAIN, "push_phonebook", handler_for("push_phonebook"))

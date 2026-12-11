@@ -212,6 +212,8 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
     directory = getattr(runtime, "directory", None)
     if directory is not None and not directory.closed:
         for entry in directory.snapshot():
+            if not entry.enabled or not (entry.metadata or {}).get("directory_shared", True):
+                continue
             canonical = entry.display_name
             tokens = [
                 entry.id,
@@ -222,7 +224,7 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
             ]
             contacts.append(ContactCandidate(canonical=canonical, tokens=tuple(tokens), source="phonebook"))
         book = directory.contact_book
-        for contact in book.all() if book is not None else ():
+        for contact in book.shared() if book is not None else ():
             if contact.source_id == MANUAL_SOURCE:
                 continue  # Manual contacts are directory rows, already listed above.
             # A contact with no number is called by its first SIP URI.
