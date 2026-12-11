@@ -78,12 +78,14 @@ class SignalingBoundary(SipCallClient):
         await self.ended.wait()
         return "remote_hangup"
 
-    async def terminate(self):
+    async def terminate(self, timeout: float = 1.5) -> str:
         self.terminated += 1
         if self.audio_media is not None:
             stream = self.audio_media.stream
             self.signaling_saw_live_media.append((stream.rtp_socket.fileno(),
                 stream.rtcp_socket.fileno(), stream.lease.released, stream.quiesced))
+        self.dialog = None
+        return "remote_hangup"
 
     async def close(self):
         self.closed += 1

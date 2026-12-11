@@ -478,7 +478,7 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
         transport.close()
 
 
-async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_lookup(owned_bridge, monkeypatch):
+async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_lookup(owned_bridge, monkeypatch, caplog):
     from custom_components.voip_stack.core.media.local_offer import LocalOfferOutcome, LocalOfferStatus
     from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity
     from custom_components.voip_stack.pbx.bridge.media_leg import MediaConnection
@@ -541,7 +541,8 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
 
     # The projector can read the installed endpoint. Neither media nor
     # diagnostics can borrow its dialogs or signal on behalf of this UAC.
-    h.runtime.services.adopt("udp_listener", UnavailableUasDialog())
+    guard = UnavailableUasDialog()
+    h.runtime.services.adopt("udp_listener", guard)
     commits = []
     native_commit = MediaConnection.commit
 
@@ -568,9 +569,13 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
     assert result.relay.video_relay is not None and result.relay.video_relay.started
     assert result.relay.video_relay.left_stream is video.left_stream
     await _video_exchange(h, result.relay.video_relay)
+    # Terminal preparation inventories *all* listeners after media work ends.
+    assert h.runtime.services.release("udp_listener", guard)
     await h.terminate()
     h.assert_released()
     assert source.closed == source.terminated == 1
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
+    assert not h.session.task_failures
 
 
 @pytest.mark.parametrize("protocol", ["uac", "uas"])
