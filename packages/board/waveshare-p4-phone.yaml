@@ -38,7 +38,6 @@ esp32_hosted:
   d1_pin: ${hosted_d1_pin}
   d2_pin: ${hosted_d2_pin}
   d3_pin: ${hosted_d3_pin}
-  active_high: true
 esp32:
   framework:
     type: esp-idf

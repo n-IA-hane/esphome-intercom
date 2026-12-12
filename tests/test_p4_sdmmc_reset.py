@@ -14,7 +14,7 @@ def test_exact_official_fixtures_keep_provenance_and_licenses():
     manifest = json.loads((FIXTURES / "PROVENANCE.json").read_text())
     commits = {
         "espressif/esp-idf": "dd47ea3696b419fdb19cf747a6b96e2c4f6abcc5",
-        "espressif/esp-video-components": "79ae6117e58e0cf831c8e96820af72e877b5fb82",
+        "espressif/esp-video-components": "f9414be3aad71589cdbe4fb963e4a6ffeb080f75",
     }
     assert len(manifest["files"]) == 5
     for item in manifest["files"]:
