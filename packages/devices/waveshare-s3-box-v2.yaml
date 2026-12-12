@@ -85,6 +85,7 @@ substitutions:
   firmware_wake_word_binding:
     micro_wake_word:
       id: mww
+      task_core: ${ 1 if _v2_afe and not _v2_average else -1 }
       microphone:
         microphone: ${mic_id}
         gain_factor: 1
@@ -97,6 +98,8 @@ substitutions:
       calling_timeout: ${ voip_calling_timeout | default('120s') }
       task_stacks_in_psram: true
       audio_task_stacks_in_psram: ${voip_audio_task_stacks_in_psram}
+      # Keep TX off the core shared by dual-mic AFE feed, video RTP and audio RX.
+      tx_task_core: ${ 1 if _v2_afe and not _v2_average else 0 }
       tx_task_stack_size: ${voip_tx_task_stack_size}
       rx_task_stack_size: ${voip_rx_task_stack_size}
       signaling_buffers_in_psram: true

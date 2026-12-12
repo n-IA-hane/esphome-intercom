@@ -74,6 +74,9 @@ def test_v2_native_choices_bind_one_processor_and_same_consumer(tmp_path, backen
     assert audio['tdm_mic_slots'] == ([0, 2] if backend == 'afe' or mix == 'average' else [0])
     assert str(audio['processor_id']) == backend + '_processor'
     assert document['voip_stack']['transport'] == transport
+    dual_afe = backend == 'afe' and mix == 'passthrough'
+    assert document['voip_stack'].get('tx_task_core', 0) == (1 if dual_afe else 0)
+    assert document['micro_wake_word'].get('task_core', -1) == (1 if dual_afe else -1)
     assert document['esp32']['framework']['advanced']['compiler_optimization'] == 'SIZE'
     for consumer in ('voice_assistant', 'micro_wake_word', 'voip_stack'):
         assert 'custom_processed_mic' in str(document[consumer]['microphone'])
