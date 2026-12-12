@@ -1741,3 +1741,84 @@ async def test_account_media_source_plays_current_and_legacy_audio(mailbox_lab, 
     for invalid in ("../", "unknown", kitchen.identifier + "/../bedroom0"):
         with pytest.raises(BrowseError):
             await browse(invalid)
+
+
+async def test_media_transcripts_and_messages_follow_the_account_and_permission(mailbox_lab, tmp_path):
+    import base64
+    from types import SimpleNamespace
+    from homeassistant.components import media_source, websocket_api
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.composition.sip_events import HAEventServices
+    from custom_components.voip_stack.ha.media.messages import MessageHistory, owner_id
+    from custom_components.voip_stack.media_source import async_get_media_source
+
+    lab = mailbox_lab
+    hass = lab.hass
+    hass.config.language = "it"
+    source = await async_get_media_source(hass)
+    entry = config_entry(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("voip_stack", "kitchen")})
+    account = lab.runtime.endpoints.update("kitchen", device_id=device.id)
+    other = lab.runtime.endpoints.get("bedroom0")
+    assert owner_id(entry, other) and owner_id(entry, account)
+    entity = er.async_get(hass).async_get_or_create("sensor", "voip_stack", "main_inbox",
+        device_id=account.device_id, config_entry=entry)
+    allowed = {entity.entity_id}
+    user = SimpleNamespace(id="viewer", is_active=True, permissions=SimpleNamespace(
+        check_entity=lambda identity, policy: identity in allowed and policy == "control"))
+    def item(identifier):
+        return media_source.MediaSourceItem(hass, "voip_stack", identifier, None)
+
+    async def children(identifier):
+        return (await source.async_browse_media(item(identifier))).children
+
+    token = websocket_api.current_connection.set(SimpleNamespace(user=user))
+    try:
+        assert not await children("")
+        event = HAEventServices(hass)
+        event.message_received("bedroom0", "kitchen", "text/plain", "Hello <script> & caffè")
+        await hass.async_block_till_done()
+        assert [node.title for node in await children("")] == ["Kitchen"]
+        assert [node.title for node in await children("kitchen")] == ["Messaggi"]
+        assert [node.title for node in await children("kitchen/messages")] == ["Ricevuti"]
+        received, = await children("kitchen/messages/received")
+        assert "Hello" not in received.title
+        assert not await children("bedroom0/messages/sent")
+        text = await source.async_resolve_media(item(received.identifier))
+        xml = base64.b64decode(text.url.split(",", 1)[1]).decode()
+        assert "&lt;script&gt; &amp; caffè" in xml and "<script>" not in xml
+        # The sender's copy and the recipient's copy survive a new storage instance.
+        store = MessageHistory(hass, entry)
+        assert len((await store.for_owner(owner_id(entry, other)))["sent"]) == 1
+        assert len((await store.for_owner(owner_id(entry, account)))["received"]) == 1
+        event.message_received("kitchen", "bedroom0", "text/plain", "Ready")
+        await hass.async_block_till_done()
+        assert [node.title for node in await children("kitchen/messages")] == ["Ricevuti", "Inviati"]
+        sent, = await children("kitchen/messages/sent")
+        assert sent.identifier != received.identifier
+        archive = await get_archive(hass)
+        writer = await archive.begin("kitchen", caller="Reception", account_name="Kitchen")
+        assert writer.offer(struct.pack("<640h", *range(640)), AudioFormat(16000, frame_ms=20), offset=0)
+        message = await writer.finish()
+        assert [node.title for node in await children("kitchen")] == ["Segreteria", "Messaggi"]
+        await archive.store_transcription(message["id"], "kitchen", {
+            "status": "complete", "language": "it", "text": "Il pacco è arrivato"})
+        assert [node.title for node in await children("kitchen")] == ["Segreteria", "Trascrizioni", "Messaggi"]
+        transcript, = await children("kitchen/transcripts")
+        rendered = await source.async_resolve_media(item(transcript.identifier))
+        assert "Il pacco è arrivato" in base64.b64decode(rendered.url.split(",", 1)[1]).decode()
+        assert archive.counts("kitchen") == (1, 0)
+        allowed.clear()
+        assert [node.title for node in await children("kitchen")] == ["Segreteria"]
+        for node in (received, transcript, sent):
+            with pytest.raises(media_source.Unresolvable):
+                await source.async_resolve_media(item(node.identifier))
+        allowed.add(entity.entity_id)
+        await archive.delete(message["id"], "kitchen")
+        assert [node.title for node in await children("kitchen")] == ["Messaggi"]
+        with pytest.raises(media_source.Unresolvable):
+            await source.async_resolve_media(item(transcript.identifier))
+    finally:
+        websocket_api.current_connection.reset(token)

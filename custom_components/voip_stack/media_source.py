@@ -3,7 +3,7 @@
 from homeassistant.components.media_source import MediaSource
 from homeassistant.core import HomeAssistant
 
-from .ha.media.library import PhoneLibrary
+from .ha.web.media_browser import PhoneLibrary
 
 
 async def async_get_media_source(hass: HomeAssistant) -> MediaSource:

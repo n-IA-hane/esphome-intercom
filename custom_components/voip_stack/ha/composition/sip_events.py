@@ -131,9 +131,13 @@ class HAEventServices:
         await async_set_endpoint_dnd(self.hass, endpoint_id, enabled)
 
     def message_received(self, sender: str, recipient: str, content_type: str, message: str) -> None:
+        from ..media.messages import record_incoming
+
         self.hass.bus.async_fire(EVENT_SIP_MESSAGE, {
             "sender": sender, "recipient": recipient, "content_type": content_type, "message": message,
         })
+
+        record_incoming(self.hass, sender, recipient, message)
 
     def presence_published(self, account: str, expires: int) -> None:
         self.hass.bus.async_fire(EVENT_SIP_PRESENCE, {

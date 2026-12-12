@@ -1,7 +1,11 @@
 {
   "common": {
     "media_voicemail": "Segreteria",
-    "media_recording": "Registrazioni"
+    "media_recording": "Registrazioni",
+    "media_transcripts": "Trascrizioni",
+    "media_messages": "Messaggi",
+    "media_received": "Ricevuti",
+    "media_sent": "Inviati"
   },
   "config": {
     "step": {

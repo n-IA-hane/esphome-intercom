@@ -46,6 +46,19 @@ data:
 response_variable: delivery
 ```
 
+Open **Media > VoIP Stack > [account] > Messages** to read the history.
+The authenticated sending account sees **Sent** and the addressed local
+account sees **Received**. A message sent by Home Assistant appears once
+in the recipient's **Received** folder after at least one client accepts it.
+Acceptance does not confirm that anyone read it. Home Assistant itself
+has no sending phone account.
+
+The history starts when this version is installed. VoIP Stack keeps the
+latest 200 messages of up to 4096 UTF-8 bytes per direction per account in
+private Home Assistant storage. The integration checks account control
+permission when listing and opening texts. Removing the integration clears
+its message store.
+
 To send a saved voicemail transcript, omit `message`. Supply the mailbox
 and message ID from the transcription event instead. This example sends
 every completed transcription of the chosen mailbox to Reception. Replace

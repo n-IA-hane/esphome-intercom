@@ -209,15 +209,22 @@ actions:
 
 In Home Assistant, open **Media > VoIP Stack** and choose the account.
 For example, **Casa > Voicemail** lists its messages, newest first.
-**Casa > Recordings** lists recorded calls separately. An account appears
-only once it has saved audio. Each folder appears with its first playable
-file and disappears when its last file is removed. Playing a file here
-does not mark a voicemail as read. Use the phone controls to manage messages.
+**Casa > Recordings** lists recorded calls separately. **Transcripts**
+shows completed transcriptions. Open a row to read it in the browser.
+Deleting the voicemail removes its transcript. Opening audio or text
+through Media leaves the unread count unchanged.
+
+**Messages** groups [SIP texts](SERVICES.md#send-a-sip-text-message)
+under **Received** and **Sent**. An account appears when it has content
+you can access. Each folder disappears when its last item is removed.
 
 The integration adds the source automatically. Existing media references
 keep working, even after an account is renamed. HA Media permissions apply
-to the audio files. A mailbox PIN protects access by phone only. Transcripts,
-private metadata and diagnostic captures are excluded from this view.
+to the audio files. A mailbox PIN protects access by phone only. To read
+texts, use the built-in browser player with permission to control the account.
+Home Assistant displays the text as an image generated when you open it.
+The browser preview creates no extra file. Diagnostic captures and archive
+metadata stay out of the phone library.
 
 ## Saved files and format
 

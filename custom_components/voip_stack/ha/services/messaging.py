@@ -71,4 +71,12 @@ async def async_send_message(call):
     if not accepted:
         raise ServiceValidationError("No phone accepted the message (SIP " +
                                      ", ".join(str(code) for code in statuses) + ")")
+    # A PBX service has no originating SIP account. Record one received
+    # message for the recipient even when several registered clients replied.
+    from ..configuration.entry import config_entry
+    from ..media.messages import history, owner_id
+
+    entry = config_entry(hass)
+    if runtime.endpoints.get(phone.endpoint_id) is phone and (key := owner_id(entry, phone)):
+        await history(hass, runtime, entry).append([(key, "received", "Home Assistant")], text)
     return {"accepted": accepted, "total": len(statuses), "statuses": statuses}

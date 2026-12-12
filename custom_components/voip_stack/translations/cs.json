@@ -1,7 +1,11 @@
 {
   "common": {
     "media_voicemail": "Hlasová schránka",
-    "media_recording": "Nahrávky"
+    "media_recording": "Nahrávky",
+    "media_transcripts": "Přepisy",
+    "media_messages": "Zprávy",
+    "media_received": "Přijaté",
+    "media_sent": "Odeslané"
   },
   "config": {
     "step": {

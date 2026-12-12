@@ -1411,3 +1411,52 @@ async def test_media_sources_include_voip_stack_without_manual_directory(hass, t
     assert "media-source://media_source" in titles
     assert (await media_source.async_browse_media(hass, "media-source://voip_stack")).children == []
     assert set(hass.config.media_dirs) == {"local", "cameras"}
+
+
+async def test_message_history_in_native_media_browser(hass, hass_ws_client, tmp_path):
+    """Use the browser's real browse and resolve requests with its authenticated user."""
+    from base64 import b64decode
+    from homeassistant.config_entries import ConfigSubentry
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.composition.sip_events import HAEventServices
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "media_source", {})
+    client = await hass_ws_client(hass)
+    try:
+        _prepare_integration_dependencies(hass)
+        assert await async_setup_component(hass, DOMAIN, {})
+        entry = MockConfigEntry(domain=DOMAIN, version=7, data={})
+        entry.add_to_hass(hass)
+        registry = EndpointRegistry()
+        entry.runtime_data = VoipStackRuntime({}, {}, {}, registry, MagicMock())
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_type="phone", title="Kitchen", unique_id="phone:kitchen",
+            data={"name": "Kitchen", "username": "kitchen", "kind": "sip_account"}))
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, "kitchen")})
+        er.async_get(hass).async_get_or_create("sensor", DOMAIN, "inbox_status",
+            device_id=device.id, config_entry=entry)
+        registry.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", username="kitchen",
+                          kind=EndpointKind.SIP_ACCOUNT, device_id=device.id))
+        HAEventServices(hass).message_received("kitchen", "desk", "text/plain", "Hello from Kitchen")
+        await hass.async_block_till_done()
+        address = "media-source://voip_stack"
+        for number, expected in enumerate(("Kitchen", "Messages", "Sent", None), 1):
+            await client.send_json({"id": number, "type": "media_source/browse_media", "media_content_id": address})
+            response = await client.receive_json()
+            assert response["success"], response
+            child, = response["result"]["children"]
+            if expected:
+                assert child["title"] == expected
+            assert "Hello from Kitchen" not in str(child)
+            address = child["media_content_id"]
+        await client.send_json({"id": 5, "type": "media_source/resolve_media", "media_content_id": address})
+        resolved = (await client.receive_json())["result"]
+        assert resolved["mime_type"] == "image/svg+xml"
+        assert b"Hello from Kitchen" in b64decode(resolved["url"].split(",", 1)[1])
+    finally:
+        await client.close()

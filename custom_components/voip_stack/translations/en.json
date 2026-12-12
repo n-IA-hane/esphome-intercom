@@ -1,7 +1,11 @@
 {
   "common": {
     "media_voicemail": "Voicemail",
-    "media_recording": "Recordings"
+    "media_recording": "Recordings",
+    "media_transcripts": "Transcripts",
+    "media_messages": "Messages",
+    "media_received": "Received",
+    "media_sent": "Sent"
   },
   "config": {
     "step": {

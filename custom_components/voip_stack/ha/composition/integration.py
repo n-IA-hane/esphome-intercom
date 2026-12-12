@@ -487,7 +487,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -
 
     runtime = getattr(entry, "runtime_data", None)
     stores = {store.key: store for store in getattr(runtime, "entry_stores", ())}
-    for name in ("ha_bindings", "physical_phones", "queues"):
+    for name in ("ha_bindings", "physical_phones", "queues", "messages"):
         key = f"voip_stack.{name}.{entry.entry_id}"
         store = stores.get(key)
         if store is None:

@@ -51,6 +51,14 @@ async def test_registered_message_is_utf8_and_never_opens_audio(messaging, two):
             assert sip.parse_sip_uri(request.uri).user == "outbound-phone"
             phone.respond(request, address)
         assert await task == {"accepted": len(phones), "total": len(phones), "statuses": [200] * len(phones)}
+        from custom_components.voip_stack.ha.media.messages import owner_id
+
+        entry = config_entry(wire.lab.hass)
+        account = wire.lab.runtime.endpoints.by_username("outbound-phone")
+        history = wire.lab.runtime.services.get("message_history")
+        saved = await history.for_owner(owner_id(entry, account))
+        assert [row["text"] for row in saved["received"]] == [text]
+        assert "sent" not in saved
         assert not wire.lab.calls.sessions
         assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
         assert not wire.manager._messaging
@@ -154,6 +162,23 @@ async def test_renewal_keeps_the_same_authenticated_delivery(messaging):
         wire.a.respond(repeated, address)
         assert (await task)["accepted"] == 1
         assert not wire.manager._messaging
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_rejected_sip_message_does_not_create_history(messaging):
+    wire = messaging
+    task = asyncio.create_task(deliver(wire, message="Declined delivery"))
+    try:
+        request, address = await wire.a.receive("MESSAGE")
+        headers = [(key, request.header(key)) for key in ("Via", "From", "Call-ID", "CSeq")]
+        headers.append(("To", request.header("To") + ";tag=rejected"))
+        wire.a.transport.sendto(sip.build_response(480, "Temporarily Unavailable", headers), address)
+        with pytest.raises(ServiceValidationError, match="480"):
+            await task
+        assert wire.lab.runtime.services.get("message_history") is None
     finally:
         if not task.done():
             task.cancel()

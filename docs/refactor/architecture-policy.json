@@ -1623,7 +1623,7 @@
       "target": "ha/diagnostics/logbook.py"
     },
     "media_source.py": {
-      "component": "ha.media",
+      "component": "ha.web",
       "layer": "ha",
       "responsibility": "Expose account audio through Home Assistant's Media source platform.",
       "review": "The platform delegates browsing to the integration and playback to HA local media.",
