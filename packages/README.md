@@ -143,6 +143,11 @@ fixed header or an exposed area outside the scrolling body. The centered
 **Options** header has no Back button. On P4, swipe up from the main screen
 to open Options and swipe down to return to that screen.
 
+The Waveshare S3 and Spotpear Ball V2 packages use a 100 kHz I2C bus for codec controls.
+The WS3 Box V2 shares this bus with its touch controller and GPIO expander.
+Spotpear has a separate touchscreen bus. P4 keeps its 400 kHz bus. These settings
+leave the I2S sample rate and microphone processing unchanged.
+
 Audio comes first: master volume, playback volume, microphone gain and mutes.
 Master controls the complete speaker output, including calls. Playback volume
 is shared by music and announcements. Processing controls follow the chosen

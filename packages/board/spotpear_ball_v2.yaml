@@ -54,6 +54,7 @@ i2c:
 - id: i2c_bus
   sda: ${codec_i2c_sda_pin}
   scl: ${codec_i2c_scl_pin}
+  frequency: 100kHz
   scan: false
 output:
 - platform: gpio

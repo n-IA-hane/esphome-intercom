@@ -48,6 +48,7 @@ i2c:
 - id: internal_i2c
   sda: ${codec_i2c_sda_pin}
   scl: ${codec_i2c_scl_pin}
+  frequency: 100kHz
   scan: false
 tca9555:
 - id: io_expander

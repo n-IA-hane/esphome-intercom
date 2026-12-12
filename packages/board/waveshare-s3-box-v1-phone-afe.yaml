@@ -36,6 +36,7 @@ i2c:
   id: i2c_bus
   sda: GPIO11
   scl: GPIO10
+  frequency: 100kHz
   scan: true
 pca9554:
 - id: pca9554_device
