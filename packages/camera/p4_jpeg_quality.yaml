@@ -11,7 +11,7 @@ number:
     entity_category: config
     mode: SLIDER
     min_value: 1
-    max_value: 63
+    max_value: 100
     step: 1
     initial_value: ${p4_jpeg_quality}
     restore_value: true

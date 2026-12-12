@@ -8,7 +8,7 @@ from tests.test_lvgl_settings_composition import expanded_scene, page_and_contro
 def test_p4_jpeg_quality_uses_existing_camera_owner():
     config = expanded_scene("p4-landscape", "full")
     control = next(n for n in config["number"] if str(n.get("id")) == "p4_camera_jpeg_quality")
-    assert (control["min_value"], control["max_value"], control["step"]) == (1, 63, 1)
+    assert (control["min_value"], control["max_value"], control["step"]) == (1, 100, 1)
     assert control["initial_value"] == 10
     assert control["restore_value"] and control["optimistic"]
     assert "set_runtime_jpeg_quality" in text(control["on_value"])
