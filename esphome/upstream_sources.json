@@ -1,26 +1,26 @@
 {
   "repository": "esphome/esphome",
-  "revision": "373224c141dceadbb67ace263040cbfc802c5968",
+  "revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
   "components": {
     "speaker_source": {
       "local_repository": "esphome-intercom",
-      "upstream_revision": "373224c141dceadbb67ace263040cbfc802c5968",
+      "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
       "adaptations": [
         "Retire a terminal source error through the existing STOP and IDLE cleanup",
         "Preserve queued media and replacement ownership without retrying failed items"
       ],
       "public_proposal": true,
       "source_sha256": {
-        "speaker_source_media_player.cpp": "afb36c056475cf153c2cced1edc0cd4caa5b3b4960360a6c73eb870fdcff4a9d",
-        "speaker_source_media_player.h": "fbaf27f15a286889350665aa8dd52386e57986c53c84103044fcf8ef147618de",
         "__init__.py": "4fa995c014fb6c85b01dbbcb037c5d3dcb4cc3f85525c4a7326b9c30e57d7fef",
-        "media_player.py": "1e0cc7c4f6c521f6a14f9d09cd5d8bd569009ad212e7ef2c6a51180b8c67d19a"
+        "media_player.py": "1e0cc7c4f6c521f6a14f9d09cd5d8bd569009ad212e7ef2c6a51180b8c67d19a",
+        "speaker_source_media_player.cpp": "c979761e374797bf35d33e2a2ea4a27d38295c3b2eb5a73649f29a50b7eda89a",
+        "speaker_source_media_player.h": "06057a7914402513c2aae4f67c6e220ff934e0943fc612b18ff6b443f106c777"
       },
       "upstream_source_sha256": {
-        "speaker_source_media_player.h": "fbaf27f15a286889350665aa8dd52386e57986c53c84103044fcf8ef147618de",
-        "speaker_source_media_player.cpp": "4045c0c43a95f1713a6d7ce0c1aebc5db878b8fbe45a5fd6b799c4eb8359c762",
+        "__init__.py": "4fa995c014fb6c85b01dbbcb037c5d3dcb4cc3f85525c4a7326b9c30e57d7fef",
         "media_player.py": "1e0cc7c4f6c521f6a14f9d09cd5d8bd569009ad212e7ef2c6a51180b8c67d19a",
-        "__init__.py": "4fa995c014fb6c85b01dbbcb037c5d3dcb4cc3f85525c4a7326b9c30e57d7fef"
+        "speaker_source_media_player.cpp": "9dcbabf03b3298a8d9c3fcf14446441b24cb50982311fa78e7846b6ba9700767",
+        "speaker_source_media_player.h": "06057a7914402513c2aae4f67c6e220ff934e0943fc612b18ff6b443f106c777"
       },
       "removal_condition": "Qualified official ESPHome covers current and pending terminal ERROR cleanup, the reviewed repeat policy and delayed ERROR/IDLE after playlist replacement; PR22118 alone is narrower and does not establish equivalence. Remove the provider and selection together only after those contracts are qualified.",
       "proposal_status": "contribution_posted",
@@ -34,21 +34,21 @@
     },
     "voice_assistant": {
       "local_repository": "esphome-intercom",
-      "upstream_revision": "373224c141dceadbb67ace263040cbfc802c5968",
+      "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
       "adaptations": [
         "Emit on_idle once on a real noncontinuous transition to IDLE",
         "Publish desired state before callbacks so a newly started run retains its owner"
       ],
       "public_proposal": true,
       "source_sha256": {
-        "voice_assistant.h": "6c068c427442dacb47b56392564db62a2c0b5e88b92c3e8d341874a38234bbc2",
-        "voice_assistant.cpp": "17a32ba34d696dafbf976a4ac629896074e6226a1d14f5266cc3e26aa248c4d1",
-        "__init__.py": "7f705fbd9fdc504c7d2bfdfb25b4847674fb3efcd169fdfa88ee7a16c97da7dd"
+        "__init__.py": "7f705fbd9fdc504c7d2bfdfb25b4847674fb3efcd169fdfa88ee7a16c97da7dd",
+        "voice_assistant.cpp": "20f9614d5dcde5a021cafdb0db8f6b5c657a0ce4d915125f904ac15c9450fea0",
+        "voice_assistant.h": "6c068c427442dacb47b56392564db62a2c0b5e88b92c3e8d341874a38234bbc2"
       },
       "upstream_source_sha256": {
-        "voice_assistant.h": "6c068c427442dacb47b56392564db62a2c0b5e88b92c3e8d341874a38234bbc2",
-        "voice_assistant.cpp": "d9879c5b3045ae2dce833b331f635a6a70f88bd039473f4c6061b3a765cb2ba4",
-        "__init__.py": "7f705fbd9fdc504c7d2bfdfb25b4847674fb3efcd169fdfa88ee7a16c97da7dd"
+        "__init__.py": "7f705fbd9fdc504c7d2bfdfb25b4847674fb3efcd169fdfa88ee7a16c97da7dd",
+        "voice_assistant.cpp": "082ff19f8c4c7531fb8cdf5d49a96b6bb12c57a5086b9fc501ed143dc9688ddd",
+        "voice_assistant.h": "6c068c427442dacb47b56392564db62a2c0b5e88b92c3e8d341874a38234bbc2"
       },
       "removal_condition": "An official ESPHome revision includes PR22782 or equivalent noncontinuous IDLE notification and reentrant desired-state ordering; qualify Speaker/MediaPlayer completion, restart callbacks and existing disconnect policy, then remove this provider and its external selection together.",
       "proposal_status": "open",
@@ -56,18 +56,11 @@
       "proposal_head": "a0df8ac2286173112b66bb85826db6a834f3ad42",
       "upstream_pr_head": "984d0234156bdcacbb660e5a453e1cd7fd03acbe",
       "upstream_pr_status": "open",
-      "upstream_status_checked_at": "2026-11-25",
-      "official_backports": [
-        {
-          "revision": "6ed680fcf3a5cc3fe8c0611798027b01964259bc",
-          "pull_request": "https://github.com/esphome/esphome/pull/22848",
-          "scope": "Finish a cancelled queued response before playback starts"
-        }
-      ]
+      "upstream_status_checked_at": "2026-11-25"
     },
     "mipi_dsi": {
       "local_repository": "esphome-intercom",
-      "upstream_revision": "c6f330458a2da2f64788487486bd6d0f8749fafd",
+      "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
       "adaptations": [
         "Driver-owned RGB565 output with one public PPA scale/conversion/rotation transaction and bounded logical input",
         "One serialized UI/video submission owner with task/ISR-aware completion and coherent compatibility canvas",
@@ -76,22 +69,30 @@
       "public_proposal": true,
       "source_sha256": {
         "__init__.py": "25346a4de794b846917afa56c9853b33133bd319db1b0064001e3ae9ba14c502",
-        "display.py": "5c82c26d7906513ea3c3f19b9b20d2e77be5d2f03e17d406528e028547fc63f9",
-        "mipi_dsi.cpp": "44cb010354dee85ab1e6166c552af3ad6953de21b24a7647cdb373cd41721336",
-        "mipi_dsi.h": "3e3273ddd5b7bd118ecbc013c93e14ee847d1ae1e2080196811112fa77b3cf0c",
+        "brightness.h": "f40f639faab8c234c03a9da803e54678af7f7da671be6d26362cc68da84a9861",
+        "display.py": "0fa4105ebae8c95501074b04320f9a25ec2c4e38befcc4b181d2d2690ce01031",
+        "light/__init__.py": "2773828ad9d8a673d80e2c3ae0a5f586ffd18bfd40fbea99ad9544d26baff801",
+        "light/mipi_dsi_light.h": "4d78f631252ea548b13b262568d2b888e0bf29b1626b0ecbb4dc2ba250d2ad8c",
+        "mipi_dsi.cpp": "6c45bde4c5af639fbb4493f3c0301a9dab9788552dc0af2d37037cf056796d85",
+        "mipi_dsi.h": "31ec8847d56243ffb9d2704d80a7a1bf5b47c1296a62ae474895d04fc422c788",
         "models/__init__.py": "10e35f0f679fb9d18d5fbbde4e72f7a113f5112d65757b73b5df533dc2c9cc94",
         "models/guition.py": "35cc4ea1b6b5784d452f835c1f5236b00ede214ee83e23369dd5c2d644ba0d3f",
+        "models/lilygo.py": "a7454113e3078c0a3f250b83554e341ed711002beb4379614e55e5f1b89b35c6",
         "models/m5stack.py": "3588119d261735d0a23213ea3daedfa2b472a6ba33e8d0fc87da9324dbf02cbc",
         "models/seeed.py": "c9e3205a95cf2e033f2fea80859ac8f40980dbe60e5cfaa9005853544c140032",
         "models/waveshare.py": "95a531af535ef98468942351fd1ca226acbf9422cdb80baf77af15712bdb63bb"
       },
       "upstream_source_sha256": {
         "__init__.py": "25346a4de794b846917afa56c9853b33133bd319db1b0064001e3ae9ba14c502",
-        "display.py": "441c0552de89144af743f49275f7a7884ef4e8e1b02484665ab81ea1197e1b8d",
-        "mipi_dsi.cpp": "ab2d6af09887880e875979253409773a3bdf038d1655ecee680e6dc764848e2b",
-        "mipi_dsi.h": "62894958b36ac76d969bef10bd79bcba931e61b91f16412b8d5d3a931c04f741",
+        "brightness.h": "f40f639faab8c234c03a9da803e54678af7f7da671be6d26362cc68da84a9861",
+        "display.py": "c1fc3aa15ad26e7d19eff893e3d0977ca33164df0baf97832782341924723a38",
+        "light/__init__.py": "2773828ad9d8a673d80e2c3ae0a5f586ffd18bfd40fbea99ad9544d26baff801",
+        "light/mipi_dsi_light.h": "4d78f631252ea548b13b262568d2b888e0bf29b1626b0ecbb4dc2ba250d2ad8c",
+        "mipi_dsi.cpp": "7d8d891844780047d44e7d38eec52e7815191991c45c9adae26b6d17a6701807",
+        "mipi_dsi.h": "a9bfb5ace81b8c0b5288bbbe34208fccac1b4fa3b9f63de1df39446739782191",
         "models/__init__.py": "10e35f0f679fb9d18d5fbbde4e72f7a113f5112d65757b73b5df533dc2c9cc94",
         "models/guition.py": "35cc4ea1b6b5784d452f835c1f5236b00ede214ee83e23369dd5c2d644ba0d3f",
+        "models/lilygo.py": "a7454113e3078c0a3f250b83554e341ed711002beb4379614e55e5f1b89b35c6",
         "models/m5stack.py": "3588119d261735d0a23213ea3daedfa2b472a6ba33e8d0fc87da9324dbf02cbc",
         "models/seeed.py": "c9e3205a95cf2e033f2fea80859ac8f40980dbe60e5cfaa9005853544c140032",
         "models/waveshare.py": "95a531af535ef98468942351fd1ca226acbf9422cdb80baf77af15712bdb63bb"
@@ -116,26 +117,29 @@
     }
   },
   "build_baseline": {
-    "esphome": "2026.11.1",
-    "esp_idf": "5.5.6",
-    "sendspin": "0.9.3",
+    "esphome": "2026.12.0b3",
+    "esp_idf": "6.1.1",
+    "sendspin": "0.10.0",
     "audio_libs": "4.1.0",
     "micro_decoder": "0.4.0",
-    "esphome_revision": "3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee",
-    "esp_idf_selection": "esphome_recommended",
+    "esphome_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+    "esp_idf_selection": "framework_version",
     "esp_idf_qualification_reference": {
       "repository": "espressif/esp-idf",
-      "version": "5.5.6",
-      "tag": "v5.5.6",
-      "revision": "880a203ae603d08a94d06aa01e0d6761958e5e9e",
+      "version": "6.1.1",
+      "tag": "v6.1.1",
+      "revision": "051e4c4eb20346e043cdd47bc388fde75ff8af63",
       "framework_override": false,
-      "scope": "Resolved source identity for the recorded qualification; not an SDK pin or proof for another SDK tag"
-    }
+      "scope": "Both platform packages select the official ESP-IDF release by version. The revision identifies its source for qualification."
+    },
+    "micro_flac": "0.3.2"
   },
   "native_components": [
     "audio",
     "audio_file",
+    "audio_http",
     "media_source",
+    "micro_wake_word",
     "microphone",
     "mixer",
     "ota",
@@ -145,9 +149,9 @@
   ],
   "native_provider_baseline": {
     "distribution": "esphome",
-    "version": "2026.11.1",
-    "revision": "3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee",
-    "source_policy": "Install complete official ESPHome and follow its recommended ESP-IDF. Recorded component adaptations and build-local official fixes are explicit temporary exceptions; qualification revisions do not select the framework."
+    "version": "2026.12.0b3",
+    "revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+    "source_policy": "Use the official ESPHome distribution with the ESP-IDF version in the S3 and P4 packages. The manifest separates local runtime adaptations from SDK fixes applied only in the build directory."
   },
   "retired_local_providers": [
     "audio",
@@ -165,7 +169,7 @@
   "official_video_dependencies": {
     "esp_video": {
       "repository": "espressif/esp-video-components",
-      "revision": "79ae6117e58e0cf831c8e96820af72e877b5fb82",
+      "revision": "f9414be3aad71589cdbe4fb963e4a6ffeb080f75",
       "path": "esp_video"
     },
     "esp_h264": {
@@ -273,50 +277,6 @@
         "5.5.6": "e106b16b9adf5af60785a3ee8032cf6e877edfe4",
         "6.0.3": "8e4e73b0ddd98f2423490c45423d54fe2370d576"
       }
-    }
-  },
-  "official_component_pins": {
-    "audio_http": {
-      "repository": "esphome/esphome",
-      "revision": "ce3f2f4c2cb98bed6e23176832afdce40be6661b",
-      "path": "esphome/components/audio_http",
-      "source_kind": "official_pinned_component",
-      "adaptations": [],
-      "source_substitution": "esphome_audio_http_components_source",
-      "source_sha256": {
-        "audio_http_media_source.h": "bce48610f54cabfe55a381e9756a34f4acbff6660446e51e7582c2d8acfff392",
-        "audio_http_media_source.cpp": "2296b3c243502d2af6b6ed8ea211f9bd98e44c96a6add60149389fba09b512ba",
-        "media_source.py": "8c86bb052fdf32e3c22624e04f67f952d79a74a33b7f81a70ef1d905c8d42da0",
-        "__init__.py": "66786bb283a337f9166f5e11366369683663d8a2e1a6912ae2f21f75dc82833c"
-      },
-      "proposal_status": "merged",
-      "proposal_url": "https://github.com/esphome/esphome/pull/22787",
-      "merged_at": "2026-11-20T20:24:22Z",
-      "removal_condition": "Remove this official external pin after the minimum supported released ESPHome builder contains the correction and the same lifecycle contracts pass. The former local runtime copy is already retired.",
-      "qualification": "Offline hash-verified provider fixtures and generated-source identity; hardware acoustic qualification remains separate."
-    },
-    "micro_wake_word": {
-      "repository": "esphome/esphome",
-      "revision": "26c2b61c405ad004e08c6472de08ed264e97ea3e",
-      "path": "esphome/components/micro_wake_word",
-      "source_kind": "official_pinned_component",
-      "adaptations": [],
-      "source_substitution": "esphome_mww_components_source",
-      "source_sha256": {
-        "model_data.h": "6dfb8da8fc6928c02d3c93d7fd8e15c1af38da2facc6597b45917585ecfe4d65",
-        "streaming_model.h": "09f578bd5ac62f97d3c29194775e6354b9cf8d5de3287e1223648e3904006e83",
-        "preprocessor_settings.h": "72db0f83ba2d644503f3b91a76502845aa34668edbbb20997ab0cfa95f4d9ef6",
-        "micro_wake_word.h": "cd05b3a902e6dac6b8ecbf577b2c91dd08d8fa1e3a413b71da75527818afff27",
-        "streaming_model.cpp": "aa86a726ec8c42c9f0febfcaf9b47dc5080822595331e89c18b0961f27437097",
-        "model_data.cpp": "4a82c423d4041903f634a85494c1f59e09fa9a1f1a7f01c2b2beab0d9264fa59",
-        "micro_wake_word.cpp": "c8d8252f2eee7ab310d097563bb1880373ab4ae93d21948218e72a78dd03f28f",
-        "__init__.py": "4070f1014a4ffb5a4561efe1cfa61a651f02e8892faac9a905bf95092593e811"
-      },
-      "proposal_status": "merged",
-      "proposal_url": "https://github.com/esphome/esphome/pull/22781",
-      "merged_at": "2026-11-24T23:40:56Z",
-      "removal_condition": "Remove this official external pin after the minimum supported released ESPHome builder contains the correction and the same lifecycle contracts pass. The former local runtime copy is already retired.",
-      "qualification": "Offline hash-verified provider fixtures and generated-source identity; hardware acoustic qualification remains separate."
     }
   }
 }

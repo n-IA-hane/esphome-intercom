@@ -1,13 +1,13 @@
 # Upstream alignment
 
-Source: ESPHome development commit
-`373224c141dceadbb67ace263040cbfc802c5968`,
+ESPHome 2026.12.0b3 source commit
+`ab3a972e4143dc1e7255253b0943829ee3fae25b`,
 `esphome/components/voice_assistant`. The machine-readable reference, original
 upstream hashes and exact local file hashes are in `esphome/upstream_sources.json`.
 
 ## Official cancellation correction
 
-The runtime additionally includes the exact cancellation correction from
+This ESPHome version includes the cancellation correction from
 ESPHome commit `6ed680fcf3a5cc3fe8c0611798027b01964259bc`
 ([#22848](https://github.com/esphome/esphome/pull/22848)). STOP marks a queued
 `URL_SENT` response as `FINISHED` when playback has never started. The existing
@@ -15,10 +15,7 @@ response loop then cancels its timer, notifies Home Assistant and completes the
 response, also when microphone shutdown is still pending. No new state owner,
 task, buffer or timeout is introduced.
 
-Switch-based state logging remains compatible with the supported ESPHome
-2026.11.1 core at `3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee`. The later dev
-PROGMEM lookup changes require a different core API and are not part of this
-bounded backport.
+The component uses the native ESPHome state string table for logging.
 
 ## Remaining adaptations
 
@@ -28,7 +25,7 @@ bounded backport.
 A synchronous on_idle automation can call voice_assistant.start. Its new desired
 state must not be overwritten by the transition that emitted the callback.
 The Runtime Controller also observes on_idle separately from on_end: idle means
-the local provider has stopped, while pipeline end can precede output completion.
+the local provider has stopped. The end callback also takes the Home Assistant run into account.
 
 The complete provider retains upstream's deferred on_end completion, including
 its client guard and two-second fallback while awaiting RUN_END (#22394).
@@ -38,7 +35,7 @@ support are retained. There is no additional task, timer or state owner.
 
 These corrections are proposed in
 [ESPHome PR22782](https://github.com/esphome/esphome/pull/22782).
-The proposal is open, not integrated. Remove the external provider and its
+The pinned builder still needs these changes. Remove the external provider and its
 package selection together after a qualified official revision includes them.
 
 The focused host regressions execute the actual transition methods, native end

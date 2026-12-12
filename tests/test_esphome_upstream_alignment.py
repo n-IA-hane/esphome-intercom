@@ -14,7 +14,6 @@ import pytest
 
 from tests.esphome_native import NATIVE_COMPONENTS
 from tests.test_package_composition import FULL, device_config
-from scripts.official_component_fixtures import verified_component_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +21,7 @@ COMPONENTS = ROOT / "esphome/components"
 OFFICIAL = (
     "audio", "mixer",
     "ota", "resampler", "speaker", "sendspin", "audio_file",
-    "media_source", "microphone",
+    "media_source", "microphone", "audio_http", "micro_wake_word",
 )
 RETIRED = (
     "audio", "mixer",
@@ -31,7 +30,6 @@ RETIRED = (
 )
 # Only the player lifecycle and Assist idle still require a local runtime delta.
 LIFECYCLE = ("speaker_source", "voice_assistant")
-PINNED_OFFICIAL = ("audio_http", "micro_wake_word")
 pytestmark = [pytest.mark.architecture, pytest.mark.timeout(240)]
 
 
@@ -75,7 +73,6 @@ def test_real_parser_selects_only_recorded_lifecycle_overrides(native_full_build
     }
     assert set(OFFICIAL).isdisjoint(providers)
     assert set(LIFECYCLE) <= providers
-    assert set(PINNED_OFFICIAL) <= providers
     assert {"esp_audio_stack", "esp_afe", "voip_stack", "runtime_controller"} <= providers
     assert not any(name in document for name in ("audio_http_compat", "sendspin_compat", "audio_dsp_iram"))
     generated = (source / "main.cpp").read_text()
@@ -187,40 +184,25 @@ def test_recorded_lifecycle_provider_reaches_generated_cpp(native_full_build, co
         assert digest == record.hash.value, f"Installed provider was edited: {installed}"
 
 
-@pytest.mark.parametrize("component", PINNED_OFFICIAL)
-def test_official_pinned_provider_reaches_generated_cpp(native_full_build, component):
-    document, source = native_full_build
-    official = verified_component_directory(component)
-    selected = [entry for entry in document["external_components"] if component in entry["components"]]
-    assert len(selected) == 1
-    assert Path(selected[0]["source"]["path"]).resolve() == official.parent
-    generated = source / "esphome/components" / component
-    files = [path for path in generated.rglob("*") if path.suffix in (".cpp", ".h")]
-    assert files
-    for path in files:
-        assert path.read_bytes() == (official / path.relative_to(generated)).read_bytes()
-
-
-def test_production_official_pins_match_catalog_and_fixture_provenance():
+def test_all_native_providers_share_the_qualified_builder():
     manifest = json.loads((ROOT / "esphome/upstream_sources.json").read_text())
-    catalog = json.loads((ROOT / "qualification/sources.json").read_text())
-    packages = {
-        "audio_http": "packages/media_player/playback_compat.yaml",
-        "micro_wake_word": "packages/runtime/wake_word_events.yaml",
-    }
-    for component, package in packages.items():
-        entry = manifest["official_component_pins"][component]
-        assert entry["repository"] == "esphome/esphome"
-        assert re.fullmatch(r"[0-9a-f]{40}", entry["revision"])
-        assert entry["source_kind"] == "official_pinned_component" and not entry["adaptations"]
-        assert entry["proposal_status"] == "merged" and entry["removal_condition"]
-        document = yaml_util.load_yaml(ROOT / package)
-        assert f'"github://esphome/esphome@{entry["revision"]}"' in (
-            document["defaults"][entry["source_substitution"]])
-        assert catalog["official_sources"]["esphome_" + component]["revision"] == entry["revision"]
-        assert component in manifest["retired_local_providers"]
-        assert not (COMPONENTS / component).exists()
-        assert verified_component_directory(component).is_dir()
+    catalog = json.loads((ROOT / "qualification/sources.json").read_text())["official_sources"]
+    source = catalog["esphome"]
+    assert manifest["revision"] == source["revision"]
+    assert manifest["native_provider_baseline"]["revision"] == source["revision"]
+    assert manifest["build_baseline"]["esphome_revision"] == source["revision"]
+    assert manifest["build_baseline"]["esphome"] == source["version"]
+    assert manifest["native_provider_baseline"]["version"] == source["version"]
+    assert (ROOT / "requirements-firmware-test.txt").read_text().strip() == (
+        f"esphome @ git+https://github.com/{source['repository']}.git@{source['revision']}")
+    assert "official_component_pins" not in manifest
+    assert {"esphome_micro_wake_word", "esphome_audio_http"}.isdisjoint(catalog)
+    for name, entry in manifest["components"].items():
+        assert entry["upstream_revision"] == source["revision"]
+        for file, digest in entry["upstream_source_sha256"].items():
+            assert hashlib.sha256((NATIVE_COMPONENTS / name / file).read_bytes()).hexdigest() == digest
+        for file, digest in entry["source_sha256"].items():
+            assert hashlib.sha256((COMPONENTS / name / file).read_bytes()).hexdigest() == digest
 
 
 def test_recorded_audio_dependency_versions_match_the_real_generator(native_full_build):
@@ -229,6 +211,7 @@ def test_recorded_audio_dependency_versions_match_the_real_generator(native_full
     dependencies = yaml_util.load_yaml(source / "idf_component.yml")["dependencies"]
     for key, dependency in (("audio_libs", "esphome/esp-audio-libs"),
                             ("micro_decoder", "esphome/micro-decoder"),
+                            ("micro_flac", "esphome/micro-flac"),
                             ("sendspin", "sendspin/sendspin-cpp")):
         assert manifest["build_baseline"][key] == dependencies[dependency]["version"]
 
@@ -244,16 +227,23 @@ def test_all_local_upstream_providers_are_documented():
     assert metadata.version("esphome") == manifest["native_provider_baseline"]["version"]
 
 
-def test_sdk_manifest_records_qualification_without_overriding_framework():
+def test_sdk_manifest_matches_both_official_framework_versions():
     manifest = json.loads((ROOT / "esphome/upstream_sources.json").read_text())
     baseline = manifest["build_baseline"]
-    assert baseline["esp_idf_selection"] == "esphome_recommended"
+    assert baseline["esp_idf_selection"] == "framework_version"
     assert "esp_idf_p4_revision" not in baseline
     reference = baseline["esp_idf_qualification_reference"]
     assert reference["repository"] == "espressif/esp-idf"
-    assert reference["tag"] == "v5.5.6"
-    assert reference["revision"] == "880a203ae603d08a94d06aa01e0d6761958e5e9e"
+    assert reference["tag"] == "v6.1.1"
+    assert reference["version"] == baseline["esp_idf"] == "6.1.1"
+    assert reference["revision"] == "051e4c4eb20346e043cdd47bc388fde75ff8af63"
     assert reference["framework_override"] is False
+    for target in ("esp32s3", "esp32p4"):
+        package = yaml_util.load_yaml(ROOT / "packages/platform" / f"{target}_base.yaml")
+        framework = package["esp32"]["framework"]
+        assert framework["type"] == "esp-idf"
+        assert framework["version"] == reference["version"]
+        assert "source" not in framework
 
 
 def test_official_build_backports_are_separate_from_runtime_provider_overrides():
@@ -274,7 +264,6 @@ def test_official_build_backports_are_separate_from_runtime_provider_overrides()
     entry = manifest["components"]["voice_assistant"]
     assert entry["public_proposal"] is True
     assert entry["proposal_url"] == "https://github.com/esphome/esphome/pull/22782"
-    assert manifest["official_component_pins"]["micro_wake_word"]["proposal_url"] == "https://github.com/esphome/esphome/pull/22781"
 
 
 @pytest.fixture(scope="module")
@@ -294,7 +283,7 @@ def official_p4_build(tmp_path_factory):
     return yaml_util.load_yaml(path), next(directory.rglob("src/main.cpp")).parent
 
 
-def test_p4_resolves_declared_mipi_and_esphome_recommended_sdk(official_p4_build):
+def test_p4_resolves_declared_mipi_and_official_sdk(official_p4_build):
     from esphome.components.esp32 import ESP_IDF_FRAMEWORK_VERSION_LOOKUP
 
     document, source = official_p4_build
@@ -306,9 +295,8 @@ def test_p4_resolves_declared_mipi_and_esphome_recommended_sdk(official_p4_build
     assert not framework.get("source")
     manifest = json.loads((ROOT / "esphome/upstream_sources.json").read_text())
     assert set(manifest["build_backports"]) <= providers
-    # Recommended selection stays authoritative; a recorded source qualification
-    # must not grow into an implicit framework override in the expanded YAML.
-    assert manifest["build_baseline"]["esp_idf_selection"] == "esphome_recommended"
+    assert manifest["build_baseline"]["esp_idf_selection"] == "framework_version"
+    assert framework["version"] == manifest["build_baseline"]["esp_idf"]
     assert not any("-DLV_USE_PPA" in flag for flag in document["esphome"].get("build_flags", []))
     assert not {"esp_driver_ppa", "esp_video_csi_compat"} & {
         item["name"] for item in framework.get("components", [])}
@@ -323,9 +311,9 @@ def test_loaded_upstream_exceptions_have_an_explicit_exit(native_full_build):
     providers = {name for item in document.get("external_components", [])
                  for name in item.get("components", [])}
     shadowed = {name for name in providers if (NATIVE_COMPONENTS / name).is_dir()}
-    assert shadowed <= set(manifest["components"]) | set(manifest["official_component_pins"])
+    assert shadowed <= set(manifest["components"])
     for name in shadowed:
-        entry = manifest["components"].get(name, manifest["official_component_pins"].get(name))
+        entry = manifest["components"][name]
         assert re.fullmatch(r"[0-9a-f]{40}", entry.get("upstream_revision", entry.get("revision")))
         assert entry["removal_condition"]
         assert entry.get("proposal_status") or entry.get("upstream_pr")

@@ -14,8 +14,6 @@ import sys
 from esphome import yaml_util
 import pytest
 
-from scripts.official_component_fixtures import verified_component_directory
-
 ROOT = Path(__file__).resolve().parents[1]
 FULL = ['voice', 'wake_word', 'voip', 'music', 'sendspin', 'timers', 'status_led', 'diagnostics']
 
@@ -156,11 +154,6 @@ def device_config(directory: Path, features: list[str], profile_path: str = 'yam
     substitutions['intercom_idf_root'] = str(ROOT / 'idf_components')
     # Use the public GMF dependency rather than a workstation-only checkout.
     substitutions['gmf_ai_audio_source'] = ''
-    # Identical official pinned bytes, checked before use. Unit/schema runs do
-    # not fetch external Git providers or need a manually prepared checkout.
-    for key, component in (("esphome_audio_http_components_source", "audio_http"),
-                           ("esphome_mww_components_source", "micro_wake_word")):
-        substitutions[key] = str(verified_component_directory(component).parent)
     for key, repository in (
         ('ext_components_source', ROOT),
         ('audio_stack_components_source', Path(os.environ.get('AUDIO_STACK_REPO', ROOT.parent / 'esphome-audio-stack'))),

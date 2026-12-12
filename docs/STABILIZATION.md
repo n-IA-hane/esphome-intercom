@@ -7,9 +7,9 @@ configuration, see the [migration instructions](BREAKING_CHANGES.md).
 
 ## ESPHome builder
 
-The maintained profiles use ESPHome 2026.11.1. The reproducible test
+The development profiles target ESPHome 2026.12. The beta test
 builder is pinned to official source revision
-`3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee` in
+`ab3a972e4143dc1e7255253b0943829ee3fae25b` (2026.12.0b3) in
 [`requirements-firmware-test.txt`](../requirements-firmware-test.txt).
 Use the existing board YAML in Device Builder; its shared packages select the
 additional components it needs.
@@ -38,27 +38,33 @@ users do not need to copy their source into a device configuration.
 
 | Source | Selection and purpose |
 | --- | --- |
-| `audio_http` | Immutable official ESPHome component revision containing the HTTP completion correction from [PR22787](https://github.com/esphome/esphome/pull/22787) |
-| `micro_wake_word` | Immutable official ESPHome component revision containing the model-reload correction from [PR22781](https://github.com/esphome/esphome/pull/22781) |
-| `voice_assistant` | Local lifecycle adaptation for noncontinuous IDLE and callback restart ordering, based on official revision `373224c141dceadbb67ace263040cbfc802c5968` |
+| `audio_http` | Native ESPHome provider with TLS reader sizing and the HTTP completion correction from [PR22787](https://github.com/esphome/esphome/pull/22787) |
+| `micro_wake_word` | Native ESPHome provider with the model reload correction from [PR22781](https://github.com/esphome/esphome/pull/22781) |
+| `voice_assistant` | Local lifecycle adaptation for noncontinuous IDLE and callback restart ordering, based on official revision `ab3a972e4143dc1e7255253b0943829ee3fae25b` |
 | `speaker_source` | Local terminal-error and replacement handling, based on the same official revision |
 | `mipi_dsi` | Display-owner support for serialized transforms, UI/video writes and composed readback |
 | Espressif H.264 | Pinned fork with an optional deblocking-buffer placement setting; reference and temporary DMA buffers retain their existing allocation policy |
 | P4 SDK backports | Official PPA/SDMMC corrections applied inside supported build directories without modifying the installed SDK |
 | GMF AFE | Immutable official dependency; no local vendor delta |
 
-An official component pin is different from a local runtime adaptation. HTTP
-and Micro Wake Word use official source directly; their former local runtime
-copies are removed. Updating the builder does not automatically remove an
-`external_components` selection. A replacement must cover the recorded behavior
-and be selected by the shared package before the external provider is retired.
-See the source manifest for each component's compatibility conditions.
+HTTP and Micro Wake Word now follow the builder. Remove any private
+`external_components` entries for these two components before testing the
+native versions. The remaining adaptations have individual removal criteria
+in the source manifest.
 
 [`qualification/sources.json`](../qualification/sources.json) is the common
 component catalog used by qualification tooling. Candidate locks identify
 package revisions and the ESPHome installer receipt. Firmware manifests retain
 resolved SDK/dependency identities and configuration and binary hashes for
 reproducible builds.
+
+### Saved preferences
+
+On ESP32, ESPHome 2026.12 can rewrite settings up to eight bytes in a
+compact NVS format. If you downgrade to 2026.11 or earlier, changed values
+such as volume or microphone gain may return to their defaults. Record the
+settings you need before updating and check them again after a rollback.
+See [ESPHome's release notes](https://beta.esphome.io/blog/2026/12/16/esphome-2026-12/).
 
 ## Rendering and SDK compatibility
 
@@ -68,8 +74,8 @@ with UI drawing and coherent readback. S3 uses LVGL image presentation. SIP/RTP
 transport adapters belong to VoIP Stack. Camera transmission and receive-display
 support remain separate capabilities; see the [video guide](SIP_VIDEO.md).
 
-Public P4 profiles follow ESPHome's recommended SDK without a source pin.
-The maintained S3 configuration retains its explicit official IDF source pin.
+The S3 and P4 base packages both select ESP-IDF 6.1.1 by version.
+ESPHome resolves the official SDK source.
 P4 build-local SDMMC/PPA backports support the SDK versions listed in the source
 manifest. That support does not select a different SDK for the public profiles.
 See [P4 hardware and media](P4_HARDWARE_AND_MEDIA.md) for board-specific details.

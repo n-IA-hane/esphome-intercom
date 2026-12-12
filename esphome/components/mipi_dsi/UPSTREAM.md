@@ -1,9 +1,9 @@
 # Upstream alignment
 
-Base: official ESPHome development commit
-`c6f330458a2da2f64788487486bd6d0f8749fafd`,
-`esphome/components/mipi_dsi`. Its runtime and schema match the official
-`373224c141dceadbb67ace263040cbfc802c5968` baseline. Original and local hashes
+Base revision for ESPHome 2026.12.0b3 is
+`ab3a972e4143dc1e7255253b0943829ee3fae25b` under
+`esphome/components/mipi_dsi`. The driver retains the upstream DCS brightness
+commands, panel models and PSRAM execution checks. Original and local hashes
 are recorded in `esphome/upstream_sources.json`. Model tables, clocks, timings,
 AXI priorities and upstream IDF 5/6 setup are retained.
 

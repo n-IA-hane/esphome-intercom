@@ -60,7 +60,7 @@ constexpr const char *TAG = "voice_assistant";
 constexpr uint32_t RUN_END_TIMEOUT_ID=5, RUN_END_TIMEOUT_MS=2000;
 constexpr uint32_t PLAYBACK_TIMEOUT_ID=1, PLAYBACK_STALL_TIMEOUT_MS=5000;
 ''' + enums + r'''
-const char *voice_assistant_state_to_string(State) { return "state"; }
+struct StateStrings { static const char *get_log_str(State) { return "state"; } };
 namespace api {
 struct VoiceAssistantRequest { bool start = true; };
 struct VoiceAssistantAnnounceFinished { bool success = false; };

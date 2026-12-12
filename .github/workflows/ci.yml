@@ -203,7 +203,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: esphome/esphome
-          ref: 3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee
+          ref: ab3a972e4143dc1e7255253b0943829ee3fae25b
           path: .test-deps/esphome
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -466,13 +466,14 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: esphome/esphome
-          ref: 3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee
+          ref: ab3a972e4143dc1e7255253b0943829ee3fae25b
           path: .test-deps/esphome
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /esphome/
             /script/
+            /tests/components/main.cpp
             /tests/testing_helpers.py
             /tests/__init__.py
             /pyproject.toml
@@ -484,18 +485,18 @@ jobs:
           ref: 4d06df93a1ee69788dfc7d8676cbd66371b3eae9
           path: .test-deps/micro-decoder
           persist-credentials: false
-      - name: Read pinned micro-flac0.3.0 host sources
+      - name: Read pinned micro-flac 0.3.2 host sources
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: esphome-libs/micro-flac
-          ref: f9c27d4d0166021db977d7fc37d205b21d81e9f2
+          ref: 23246b7a8c266b4e5341a279a5d403a1acd5262d
           path: .test-deps/micro-flac
           persist-credentials: false
-      - name: Run six actual VA transition-method cases
+      - name: Run the VA transition and cancellation cases
         run: >-
-          python -m pytest -q tests/test_voice_assistant_idle_runtime.py
+          python -m pytest -q tests/test_voice_assistant_idle_runtime.py tests/test_voice_assistant_cancel_runtime.py
           --junitxml=test-results/voice-assistant-idle.xml
-      - name: Run twelve real HTTP/player/FLAC lifecycle cases with sanitizers
+      - name: Run thirteen real HTTP/player/FLAC lifecycle cases with sanitizers
         run: |
           python scripts/test_assist_media_host.py --esphome-source .test-deps/esphome \
             --micro-decoder .test-deps/micro-decoder --micro-flac .test-deps/micro-flac \
@@ -682,7 +683,7 @@ jobs:
           assert commit == os.environ['GITHUB_SHA']
           version = importlib.metadata.version('esphome')
           receipt = json.loads(importlib.metadata.distribution('esphome').read_text('direct_url.json'))
-          assert receipt['vcs_info']['commit_id'] == '3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee'
+          assert receipt['vcs_info']['commit_id'] == 'ab3a972e4143dc1e7255253b0943829ee3fae25b'
           (output / 'input.json').write_text(json.dumps({
               'checkout_commit': commit,
               'profile': profile.as_posix(),

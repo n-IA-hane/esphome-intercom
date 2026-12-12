@@ -6,7 +6,7 @@ defaults:
   _legacy_voice_provider:
     source: ${ext_components_source}
     components: [voice_assistant]
-# Remove this external voice_assistant when the stable ESPHome 2026.12 provider
+# Remove this external voice_assistant when the official provider
 # reports idle on local stop and preserves a restart from an idle callback.
 # Verify deferred on_end still follows the active Home Assistant run.
 external_components: ${ [_legacy_voice_provider] if "voice_assistant" in esphome_legacy_audio_providers else [] }

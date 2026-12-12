@@ -58,8 +58,6 @@ class FakeSpeaker : public speaker::Speaker {
 
 class SpeakerSourceStop : public ::testing::Test {
  protected:
-  // Host test main does not execute generated original_setup(), which constructs App.
-  static void SetUpTestSuite() { new (&App) Application; }
   void SetUp() override {
     host::setup_preferences();
     queue_test::sent.clear();
@@ -123,6 +121,34 @@ TEST_F(SpeakerSourceStop, NaturalEndAdvancesThePlaylist) {
   EXPECT_TRUE(this->source_.commands.empty());
 }
 
+
+TEST_F(SpeakerSourceStop, ErrorWaitsForFinalFramesAndReusesIdleSpeaker) {
+  class DrainingSpeaker : public FakeSpeaker {
+   public:
+    void drain() override {
+      this->pending = true;
+      this->state_ = speaker::STATE_IDLE;
+    }
+    bool has_unplayed_audio() const override { return this->pending; }
+    bool pending{false};
+  } sink;
+  this->player_.set_speaker(MEDIA_PIPELINE, &sink);
+  this->source_.idle_on_stop = true;
+  this->play("http://failed");
+  this->report(MediaSourceState::PLAYING);
+  sink.start();
+  this->enqueue("http://next");
+  this->report(MediaSourceState::ERROR);
+  ASSERT_TRUE(sink.pending);
+  EXPECT_TRUE(sink.is_running());
+  EXPECT_FALSE(sink.is_played_out());
+  EXPECT_EQ(this->source_.played, std::vector<std::string>{"http://failed"});
+  sink.pending = false;
+  this->run_loop();
+  EXPECT_TRUE(sink.is_played_out());
+  EXPECT_EQ(this->source_.played, (std::vector<std::string>{"http://failed", "http://next"}));
+  this->player_.set_speaker(MEDIA_PIPELINE, &this->speaker_);
+}
 
 TEST_F(SpeakerSourceStop, TerminalErrorStopsFailedMediaAndAdvancesWithoutRepeatRetry) {
   this->source_.idle_on_stop = true;

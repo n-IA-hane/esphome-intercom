@@ -13,22 +13,19 @@ ESPHome's license is included in `licenses/ESPHOME-LICENSE.txt`.
 
 | Local path | Upstream | Notes |
 |---|---|---|
-| `esphome/components/voice_assistant/` | ESPHome `373224c141dceadbb67ace263040cbfc802c5968` | Noncontinuous idle completion and callback ordering. |
-| `esphome/components/speaker_source/` | ESPHome `373224c141dceadbb67ace263040cbfc802c5968` | Terminal source error cleanup through the existing player owner. |
-| `esphome/components/mipi_dsi/` | ESPHome `c6f330458a2da2f64788487486bd6d0f8749fafd` | Display-owned transforms, serialized UI/video writes and composed readback. |
-| `tests/fixtures/official_esphome/` | Exact official revisions and file hashes in its `sources.json` | Unmodified HTTP/MWW source snapshots for offline host/schema tests, plus a fixed historical negative control. |
+| `esphome/components/voice_assistant/` | ESPHome `ab3a972e4143dc1e7255253b0943829ee3fae25b` | Noncontinuous idle completion and callback ordering. |
+| `esphome/components/speaker_source/` | ESPHome `ab3a972e4143dc1e7255253b0943829ee3fae25b` | Terminal source error cleanup through the existing player owner. |
+| `esphome/components/mipi_dsi/` | ESPHome `ab3a972e4143dc1e7255253b0943829ee3fae25b` | Display-owned transforms, serialized UI/video writes and composed readback. |
+| `tests/fixtures/official_esphome/` | Exact official revisions and file hashes in its `sources.json` | Historical Micro Wake Word regression fixture from before the model reload fix. |
 
 The local lifecycle/display adaptations above are loaded through the maintained
 `ext_components_source` includes. Their `UPSTREAM.md` files describe the bounded
-deltas. HTTP and MWW are selected directly from official pinned ESPHome commits;
-the local production copies are retired. Other audio, mixer, resampler, speaker
-and OTA providers come from the installed official distribution. Their licenses apply to
-generated firmware. The existing ESPHome split license applies to all copied
-runtime and Python files.
+deltas. HTTP, Micro Wake Word, audio, mixer, resampler, speaker and OTA
+come from the installed official distribution. Its license applies to
+generated firmware and the copied runtime and Python files.
 
-The host test entrypoint `tests/fixtures/assist_media/main.cpp` is derived from
-the same ESPHome revision and retains GPLv3 terms. Host-only micro-decoder and
-micro-flac sources are fetched as pinned CI dependencies and are not vendored.
+The host tests use the canonical ESPHome test entrypoint. CI retrieves
+micro-decoder and micro-flac sources at specific revisions for those tests.
 
 `tests/fixtures/wake_word_models/` contains byte-preserving base64 copies of the
 official Alexa and Stop model assets by Kevin Ahrendt for offline schema tests.

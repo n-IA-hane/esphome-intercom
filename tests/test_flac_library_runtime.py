@@ -13,7 +13,7 @@ import pytest
 
 from tests.esphome_native import NATIVE_COMPONENTS
 
-REVISION = 'f9c27d4d0166021db977d7fc37d205b21d81e9f2'
+REVISION = '23246b7a8c266b4e5341a279a5d403a1acd5262d'
 
 
 @pytest.mark.timeout(120)
@@ -32,7 +32,7 @@ def test_flac_adapter_fragments_metadata_eof_and_failed_file_cleanup(tmp_path):
         dependency = tmp_path / f'micro-flac-{REVISION}'
     decoder_source = dependency / 'src/flac_decoder.cpp'
     assert decoder_source.is_file()
-    expected_digest = 'da8d09393c14ab66f262584a3dadaa183e765bcbda03c2f72e4b5762f98a7fce'
+    expected_digest = '5448bffb4d384d48a62004b850d2b57202ee751bb91de471ea4a831db65e5105'
     assert hashlib.sha256(decoder_source.read_bytes()).hexdigest() == expected_digest
 
     pcm = ((np.arange(16000, dtype=np.int32) * 73) % 30000 - 15000).astype('<i2').reshape(1, -1)

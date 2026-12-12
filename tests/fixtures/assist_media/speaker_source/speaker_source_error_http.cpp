@@ -90,10 +90,7 @@ namespace micro_decoder {
 std::unique_ptr<HttpClient> create_http_client() { return std::make_unique<FaultHttpClient>(); }
 }  // namespace micro_decoder
 
-class SpeakerSourceHttpError : public ::testing::Test {
- protected:
-  static void SetUpTestSuite() { new (&esphome::App) esphome::Application; }
-};
+class SpeakerSourceHttpError : public ::testing::Test {};
 
 TEST_F(SpeakerSourceHttpError, RealFlacReaderFailureRetiresSourceAndPreservesDecodedPrefix) {
   using namespace esphome;

@@ -58,7 +58,7 @@ page visibility; P4 video is not an `lv_image`. VoIP adapters remain in VoIP
 Stack, outside the renderer.
 
 The minimal MIPI adaptation is aligned with official ESPHome commit
-`c6f330458a2da2f64788487486bd6d0f8749fafd`, whose base matches the recorded
+`ab3a972e4143dc1e7255253b0943829ee3fae25b`, whose base matches the recorded
 ESPHome baseline. Its [upstream notes](../esphome/components/mipi_dsi/UPSTREAM.md)
 record the remaining owner/API delta. With `lvgl_id`, screenshots automatically
 select this owner's public composed-frame copy when advertised. They do not

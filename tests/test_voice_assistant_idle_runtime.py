@@ -51,7 +51,7 @@ def transition_program():
     constexpr uint32_t RUN_END_TIMEOUT_ID=5, RUN_END_TIMEOUT_MS=2000;
     template<typename... Args> void discard_log(Args&&...) {}
     '''+enum+'''
-    const char *voice_assistant_state_to_string(State) { return "state"; }
+    struct StateStrings { static const char *get_log_str(State) { return "state"; } };
     struct Trigger { unsigned count=0; std::function<void()> callback; void trigger() { ++count; if (callback) callback(); } };
     class VoiceAssistant {
      public:

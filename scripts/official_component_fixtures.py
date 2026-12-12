@@ -1,9 +1,4 @@
-"""Hash-verified official source snapshots for offline host/schema tests only.
-
-Production packages select immutable official Git commits. Tests use identical
-checked-in bytes so a unit run neither fetches Git nor depends on a manually
-prepared checkout. Updating a pin requires updating its fixture provenance too.
-"""
+"""Verify the historical MWW regression witness independently of the installed builder."""
 
 import hashlib
 import json
@@ -24,14 +19,4 @@ def verified_fixture_directory(relative, *, revision):
             raise ValueError(f"Official fixture revision mismatch: {name}")
         if hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest() != entry["sha256"]:
             raise ValueError(f"Official fixture SHA256 mismatch: {name}")
-    return directory
-
-
-def verified_component_directory(component):
-    manifest = json.loads((ROOT / "esphome/upstream_sources.json").read_text())
-    entry = manifest["official_component_pins"][component]
-    directory = verified_fixture_directory("components/" + component, revision=entry["revision"])
-    for filename, digest in entry["source_sha256"].items():
-        if hashlib.sha256((directory / filename).read_bytes()).hexdigest() != digest:
-            raise ValueError(f"Official pin/fixture content mismatch: {component}/{filename}")
     return directory

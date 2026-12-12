@@ -241,7 +241,9 @@ def test_spotpear_concurrency_memory_policy_is_explicit_and_preallocated() -> No
     assert int(phone['rx_task_stack_size']) == 12288
     providers = {name for provider in config['external_components'] for name in provider['components']}
     assert 'voice_assistant' in config
-    assert {'voice_assistant', 'speaker_source', 'audio_http'} <= providers
+    assert {'voice_assistant', 'speaker_source'} <= providers
+    assert {'audio_http', 'micro_wake_word'}.isdisjoint(providers)
+    assert any(item['platform'] == 'audio_http' for item in config['media_source'])
     assert 'speaker' not in providers
     assert by_id(config['display'], 's3_box_lcd')['psram_dma'] is True
 
@@ -366,7 +368,9 @@ def test_p4_full_profile_has_native_camera_and_sip_jpeg() -> None:
     config = profile(P4_LANDSCAPE_FULL_AFE)
     providers = {name for provider in config['external_components'] for name in provider['components']}
     assert 'voice_assistant' in config
-    assert {'voice_assistant', 'speaker_source', 'audio_http'} <= providers
+    assert {'voice_assistant', 'speaker_source'} <= providers
+    assert {'audio_http', 'micro_wake_word'}.isdisjoint(providers)
+    assert any(item['platform'] == 'audio_http' for item in config['media_source'])
     assert {'esp_video_camera', 'video_renderer',
             'esp_jpeg_video_source', 'p4_video_renderer'} <= providers
     assert 'mipi_dsi' in providers
