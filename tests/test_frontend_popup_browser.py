@@ -2730,8 +2730,21 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
     expect(host.get_by_role("button", name="Listen: Courier,")).to_be_visible()
     preview.click()
     expect(host.get_by_text(page.evaluate("fullText"), exact=True)).to_be_visible()
+    reader = host.get_by_role("article")
+    expect(reader.get_by_role("heading", name="Courier")).to_be_visible()
+    expect(host.locator(".button-container")).to_be_hidden()
+    expect(host.locator(".destination-row")).to_be_hidden()
+    expect(host.locator(".runtime-controls")).to_be_hidden()
+    if surface == "dashboard":
+        expect(host.locator(".dashboard-header")).to_be_hidden()
+    if surface == "popup":
+        expect(host.get_by_role("button", name="Answer", exact=True)).to_be_hidden()
     host.get_by_role("button", name="Return", exact=True).click()
-    expect(preview).to_be_visible()
+    expect(preview).to_be_focused()
+    if surface == "dashboard":
+        expect(host.locator(".dashboard-header")).to_be_visible()
+    if surface == "popup":
+        expect(host.get_by_role("button", name="Answer", exact=True)).to_be_visible()
     page.evaluate("""()=>{savedMessages=savedMessages.filter(m=>m.id==='text');push({voicemail:counts()});}""")
     expect(host.get_by_role("button", name="Listen: Fixture,")).to_have_count(0)
     preview.click()
@@ -2777,6 +2790,44 @@ def test_transcript_read_after_remount_cannot_hold_controls_or_reveal_stale_text
     assert page.evaluate("mailboxCard._mailboxOperation") is None
     assert page.evaluate("mailboxCard._mailboxDetail") is None
     assert "stale private text" not in page.evaluate("mailboxCard.shadowRoot.textContent")
+
+
+@pytest.mark.parametrize("event", ["incoming", "revoked"])
+@pytest.mark.parametrize("pending", [False, True])
+def test_transcript_retires_on_new_call_or_lost_control(popup_page, event, pending):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    setup_mailbox(page)
+    page.evaluate("""pending => {
+      savedMessages[0].transcription={status:'complete',text:'Short preview'};
+      const original=hass.callWS;
+      hass.callWS=request=>request.type!=='voip_stack/voicemail/message' ? original(request)
+        : new Promise(resolve=>{
+            window.releaseBody=()=>resolve({total:1,text:'Confidential message'});
+            if(!pending)releaseBody();
+          });
+      push({voicemail:{...current.voicemail,revision:'ready'}});
+    }""", pending)
+    page.get_by_role("button", name="Read transcript: Fixture,").click()
+    page.wait_for_function("typeof releaseBody==='function'")
+    if not pending:
+        expect(page.get_by_text("Confidential message", exact=True)).to_be_visible()
+    page.evaluate("""event=>{
+      push(event==='incoming'
+        ? {state:'ringing',call_id:'replacement',generation:8,direction:'incoming',caller:'Visitor'}
+        : {can_control:false});
+      releaseBody();
+    }""", event)
+    page.wait_for_function("!mailboxCard._mailboxBusy")
+    expect(page.get_by_role("article")).to_have_count(0)
+    assert page.evaluate("mailboxCard._mailboxDetail") is None
+    assert "Confidential message" not in page.evaluate("mailboxCard.shadowRoot.textContent")
+    if event == "incoming":
+        expect(page.get_by_role("button", name="Answer", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Decline", exact=True)).to_be_visible()
+    assert page.evaluate("originations") == []
+    assert page.evaluate("services.some(s=>s.service==='hangup')") is False
 
 
 def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_page):

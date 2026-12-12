@@ -827,3 +827,102 @@ def test_video_park_button_uses_backend_capability_and_public_action(card_page, 
     expect(park).to_be_enabled()
     expect(page.locator(".error")).to_have_text("Parking lot is full")
     expect(page.locator(".error")).to_be_visible()
+
+
+@pytest.mark.parametrize("width,height", [(304, 238), (710, 425)])
+def test_transcript_replaces_phone_inside_card_before_mailbox_refresh(card_page, width, height):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.set_viewport_size({"width": width + 40, "height": height + 80})
+    page.evaluate("""([width, height]) => {
+      card.style.width=width+'px';card.style.height=height+'px';
+      card._accountSnapshot.voicemail={enabled:true,total:1,new:1};
+      const message={id:'saved',caller:'Ingresso',created_at:1704110400,read:false,
+        transcription:{status:'complete',text:'Short preview'}};
+      window.fullText='Buongiorno <strong>letterale</strong>\\n'+'X'.repeat(1600);
+      window.requests=[];
+      card._hass.callWS=async request=>{
+        requests.push(request);
+        if(request.type==='voip_stack/voicemail/message') return {total:1,text:fullText};
+        if(request.type==='voip_stack/voicemail/list')
+          return new Promise(resolve=>window.completeList=()=>resolve({total:1,messages:[{...message,read:true}]}));
+        throw Error(request.type);
+      };
+      card._mailboxOpen=true;card._mailboxMessages=[message];
+      card._mailboxTotal=card._mailboxOffset=1;
+      card._renderMailbox();card._render();
+    }""", [width, height])
+    preview = page.get_by_role("button", name=re.compile("^Leggi trascrizione: Ingresso"))
+    preview.click()
+    page.wait_for_function("typeof completeList==='function'")
+    assert not page.locator(".destination-row").is_visible()
+    assert not page.locator(".button-container").is_visible()
+    assert not page.locator(".runtime-controls").is_visible()
+    reader = page.get_by_role("article")
+    expect(reader).to_be_visible()
+    expect(reader.get_by_role("heading", name="Ingresso")).to_be_visible()
+    expect(reader.locator("time")).to_have_attribute("datetime", "2024-01-01T12:00:00.000Z")
+    assert reader.locator("p").text_content() == page.evaluate("fullText")
+    assert reader.locator("strong").count() == 0
+    back = reader.get_by_role("button", name="Indietro")
+    expect(back).to_be_focused()
+    expect(back).to_have_attribute("title", "Torna ai messaggi")
+    assert page.evaluate("""() => {
+      const area=card._els.card.getBoundingClientRect();
+      const article=card.shadowRoot.querySelector('article');
+      const bounds=article.getBoundingClientRect();
+      const body=article.querySelector('p');
+      body.scrollTop=body.scrollHeight;
+      return !document.fullscreenElement && !document.querySelector('dialog') &&
+        bounds.top>=area.top && bounds.bottom<=area.bottom+1 &&
+        body.scrollTop>0 && body.clientWidth>=body.scrollWidth && body.clientHeight>=40;
+    }""")
+    page.evaluate("completeList()")
+    page.wait_for_function("card._mailboxMessages[0].read")
+    assert reader.locator("p").evaluate("el=>el.scrollTop") > 0
+    expect(back).to_be_focused()
+    back.click()
+    expect(preview).to_be_focused()
+    expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_visible()
+    expect(page.locator(".destination-row")).to_be_visible()
+    assert not page.get_by_role("article").count()
+    assert page.evaluate("requests.map(r=>r.type)") == [
+        "voip_stack/voicemail/message", "voip_stack/voicemail/list",
+    ]
+
+
+def test_transcript_delete_returns_to_other_messages_without_showing_deleted_preview(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""() => {
+      const first={id:'a',caller:'Ingresso',created_at:1704110400,
+        transcription:{status:'complete',text:'Short preview'}};
+      const next={id:'b',caller:'Cucina',created_at:1704196800,read:false};
+      card._accountSnapshot.voicemail={enabled:true,total:2,new:1};
+      card._mailboxMessages=[first,next];
+      card._mailboxOpen=true;card._mailboxOffset=2;card._mailboxTotal=2;
+      card._renderMailbox();card._render();
+      let deleted=false;
+      card._hass.callWS=async request=>{
+        if(request.type==='voip_stack/voicemail/list') {
+          if(!deleted)return {total:2,messages:[first,next]};
+          return new Promise(resolve=>window.finishRefresh=()=>resolve({total:1,messages:[next]}));
+        }
+        if(request.action==='read')return {total:2,text:'Full message'};
+        if(request.action==='delete'&&request.message_id==='a'){
+          deleted=true;
+          return {total:1};
+        }
+        throw Error(request.type);
+      };
+    }""")
+    preview = page.get_by_role("button", name=re.compile("^Leggi trascrizione: Ingresso"))
+    preview.click()
+    page.get_by_role("article").get_by_role("button", name="Elimina").click()
+    page.wait_for_function("typeof finishRefresh==='function'")
+    expect(preview).to_have_count(0)
+    expect(page.get_by_role("button", name=re.compile("^Ascolta: Cucina"))).to_be_visible()
+    page.evaluate("finishRefresh()")
+    expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_visible()

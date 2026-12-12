@@ -293,7 +293,8 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _renderPhoneSurface() {
     if (!this._els) return;
-    const {video,settings,keypad,transfer,controls,mailbox,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    const {video,settings,keypad,transfer,controls,mailbox,reading,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    this._els.card.classList.toggle("mailbox-reading", !!reading);
     this._els.voicemail.hidden = !mailboxAvailable;
     this._els.voicemail.setAttribute("aria-expanded", String(!!mailbox));
     this._els.voicemailCount.textContent = String(mailboxUnread || 0);

@@ -47,6 +47,7 @@ const STYLES = `
   .header-mail-count { position:absolute; top:-5px; right:-5px; min-width:17px;
     border-radius:999px; padding:1px 4px; background:var(--error-color,#db4437);
     color:white; font-size:11px; }
+  :host ha-card.mailbox-reading .dashboard-header,
   :host ha-card.video-mode .dashboard-header,:host ha-card.video-mode .notice { display:none; }
   @supports (contain-intrinsic-block-size:280px) { ha-card.video-mode { min-height:0; } }
   .dashboard-header { flex:none; display:flex; align-items:center; gap:20px; padding:18px 22px;

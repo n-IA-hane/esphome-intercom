@@ -52,7 +52,7 @@ const [
     publicDisplayName,
     terminalPeerLabel,
   },
-  { buildMainCardSkeleton, buildUnconfiguredCardSkeleton },
+  { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxReader },
 ] = await Promise.all([
   import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
   import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
@@ -565,7 +565,12 @@ class VoipStackCard extends HTMLElement {
     } else if (!established || snapshot.call_id !== current?.call_id) {
       this._callDurationAnchor = null;
     }
-    if (current?.can_control !== false && snapshot.can_control === false) this._forgetMailboxContent();
+    // A new call must expose its own controls even if a read is still in flight.
+    const newCall = snapshot.call_id && snapshot.state !== "idle" &&
+      (snapshot.call_id !== current?.call_id || snapshot.generation !== current?.generation || current?.state === "idle");
+    if ((current?.can_control !== false && snapshot.can_control === false) ||
+        ((this._mailboxDetail || this._mailboxOperation?.transcript) &&
+         (newCall || !snapshot.voicemail?.enabled))) this._forgetMailboxContent();
     const mailboxChanged = ["new", "old", "total", "revision"].some(
       key => current?.voicemail?.[key] !== snapshot.voicemail?.[key],
     );
@@ -859,7 +864,7 @@ class VoipStackCard extends HTMLElement {
 
     // Re-render when ESP state or destination changes
     if (hass) {
-      let needsRender = false;
+      let needsRender = languageChanged && this._mailboxOpen;
       let newEspState = null;
       let espStateChanged = false;
       let lastReasonChanged = false;
@@ -1752,6 +1757,7 @@ class VoipStackCard extends HTMLElement {
     if (this._skeletonMode !== "main") {
       this._buildSkeletonMain();
       this._skeletonMode = "main";
+      if (this._mailboxOpen) this._renderMailbox();
     }
     const els = this._els;
     if (this._dashboardEmbedded) {
@@ -1938,7 +1944,9 @@ class VoipStackCard extends HTMLElement {
     const visualMediaVisible = videoVisible || nativeCameraVisible;
     els.headerName.textContent = this._formatHeaderTitle(displayName);
     els.header.hidden = this._dashboardEmbedded || !displayName || (visualMediaVisible && !this._settingsOpen);
-    els.card.classList.toggle("video-active", visualMediaVisible);
+    const reading = accountMode && this._mailboxOpen && !!this._mailboxDetail;
+    els.card.classList.toggle("mailbox-reading", reading);
+    els.card.classList.toggle("video-active", visualMediaVisible && !reading);
     els.videoCanvas.hidden = !videoVisible;
     els.videoShade.hidden = !visualMediaVisible;
     const connectedAt = Number(this._accountSnapshot?.connected_at || 0);
@@ -2054,7 +2062,7 @@ class VoipStackCard extends HTMLElement {
       ? (showAnswer || showHangup)
       : (!!this._videoSendSwitchEntityId || !!parking?.enabled || !!this._sessionCallId()) && espState === "in_call");
     const showRuntimeOptions = (showCall && !this._starting && !this._stopping) || inCallOptions;
-    const showSettingsPanel = showRuntimeOptions && this._settingsOpen;
+    const showSettingsPanel = !reading && showRuntimeOptions && this._settingsOpen;
     els.card.classList.toggle("settings-open", showSettingsPanel);
     els.card.classList.toggle("dashboard-inline-options", !!this._dashboardEmbedded && showSettingsPanel);
     const activeControls = showRuntimeOptions && ["in_call", "held"].includes(espState);
@@ -2213,16 +2221,16 @@ class VoipStackCard extends HTMLElement {
     // Error
     els.err.textContent = this._t(this._errorMsg);
     const mailboxControls = !!els.voicemailBtn && !els.voicemailBtn.hidden;
-    const mailboxVisible = mailboxControls && this._mailboxOpen;
+    const mailboxVisible = reading || (mailboxControls && this._mailboxOpen);
     els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && !this._incomingPopupMode &&
       (activeControls || mailboxControls) && !mailboxVisible &&
       !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
-    els.card.classList.toggle("dashboard-inline-mailbox", !!this._dashboardEmbedded && !this._incomingPopupMode && mailboxVisible &&
+    els.card.classList.toggle("dashboard-inline-mailbox", !!this._dashboardEmbedded && !this._incomingPopupMode && mailboxVisible && !reading &&
       !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
     if (this._dashboardEmbedded) {
       const presentation = {
-        video: visualMediaVisible, settings: showSettingsPanel, transfer: transferring,
-        controls: activeControls, mailbox: mailboxVisible,
+        video: visualMediaVisible && !reading, settings: showSettingsPanel, transfer: transferring,
+        controls: activeControls, mailbox: mailboxVisible, reading,
         mailboxAvailable: mailboxControls, mailboxUnread: this._accountSnapshot?.voicemail?.new || 0,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,
@@ -2413,7 +2421,8 @@ class VoipStackCard extends HTMLElement {
     );
     if (els.recordBtn) els.recordBtn.onclick = () => this._toggleRecording();
     if (els.voicemailBtn) els.voicemailBtn.onclick = async () => {
-      this._mailboxOpen = !this._mailboxOpen;
+      if (this._mailboxOperation?.transcript) this._forgetMailboxContent();
+      else this._mailboxOpen = !this._mailboxOpen;
       this._mailboxDetail = null;
       if (this._mailboxOpen) await this._loadMailbox();
       this._render();
@@ -2720,6 +2729,7 @@ class VoipStackCard extends HTMLElement {
         .map((message) => [message.id, message])).values()];
       this._mailboxOffset = offset + messages.length;
       this._mailboxTotal = result.total || 0;
+      const wasReading = !!this._mailboxDetail;
       const listed = this._mailboxMessages.find(item => item.id === this._mailboxDetail?.id);
       if (listed && !listed.transcription?.text) this._mailboxDetail = null;
       if (this._mailboxDetail && !listed) {
@@ -2745,20 +2755,29 @@ class VoipStackCard extends HTMLElement {
       if (!this._mailboxTotal) {
         this._mailboxOpen = false;
         this._mailboxDetail = null;
-        this._render();
       }
       this._renderMailbox();
+      if (!this._mailboxTotal || (wasReading && !this._mailboxDetail)) this._render();
     } catch (err) {
       if (request === this._mailboxRequest) {
         this._forgetMailboxContent();
+        this._render();
         this._showError(err.message || String(err));
       }
     }
   }
 
-  _renderMailbox() {
+  _renderMailbox(restoreId) {
     const panel = this._els?.voicemailPanel;
     if (!panel) return;
+    // A mailbox refresh must not reset focus, text selection or the reading position.
+    if (this._mailboxDetail && this._els.reader?.message === this._mailboxDetail) {
+      this._els.reader.remove.disabled = this._mailboxBusy;
+      this._els.reader.back.disabled = this._mailboxBusy;
+      return;
+    }
+    const focused = restoreId || this.shadowRoot?.activeElement?.dataset?.messageId;
+    this._els.reader = null;
     panel.replaceChildren();
     if (!this._mailboxMessages.length) {
       panel.textContent = this._t("No messages");
@@ -2775,15 +2794,15 @@ class VoipStackCard extends HTMLElement {
     };
     if (this._mailboxDetail) {
       const message = this._mailboxDetail;
-      const body = document.createElement("p");
-      body.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere";
-      body.textContent = message.transcription.text;
-      panel.append(body,
-        button("Delete", () => this._transcriptAction(message, "delete")),
-        button("Return", () => {
+      const reader = buildMailboxReader(message, this._hass?.language, value => this._t(value),
+        () => {
           this._mailboxDetail = null;
-          this._renderMailbox();
-        }));
+          this._render();
+          this._renderMailbox(message.id);
+        },
+        () => this._transcriptAction(message, "delete"));
+      this._els.reader = reader;
+      panel.appendChild(reader.article);
       return;
     }
     for (const message of this._mailboxMessages) {
@@ -2808,6 +2827,7 @@ class VoipStackCard extends HTMLElement {
       remove.onclick = () => this._mailboxMessage(message.id, true);
       if (message.transcription?.status === "complete" && message.transcription.text) {
         const preview = button("Read transcript", () => this._transcriptAction(message, "read"));
+        preview.dataset.messageId = message.id;
         preview.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left";
         preview.textContent = `${play.textContent} · ${message.transcription.text.slice(0, 120)}`;
         preview.setAttribute("aria-label", `${this._t("Read transcript")}: ${messageLabel}`);
@@ -2827,6 +2847,11 @@ class VoipStackCard extends HTMLElement {
       }
       panel.appendChild(row);
     }
+    if (focused) {
+      const row = Array.from(panel.querySelectorAll("[data-message-id]"))
+        .find(item => item.dataset.messageId === focused);
+      (row || panel.querySelector("button"))?.focus();
+    }
     if (this._mailboxOffset < this._mailboxTotal) {
       const older = document.createElement("button");
       older.type = "button";
@@ -2839,10 +2864,10 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _transcriptAction(message, action) {
-    if (this._mailboxBusy || !this._isSipAccountMode()) return;
+    if (this._mailboxBusy || !this._isSipAccountMode() || this._accountSnapshot?.can_control === false) return;
     const endpoint = this._getAccountEndpointId();
     const generation = this._lifecycleGeneration;
-    const operation = {};
+    const operation = {transcript: true};
     const current = () => this._mailboxOperation === operation &&
       this._lifecycleGeneration === generation && this._getAccountEndpointId() === endpoint;
     this._mailboxOperation = operation;
@@ -2853,9 +2878,14 @@ class VoipStackCard extends HTMLElement {
         endpoint_id: endpoint, message_id: message.id, action, include_text: action === "read"});
       if (!current()) return;
       if (action === "read" && result.text && this._mailboxOpen) {
-        this._mailboxDetail = {id: message.id, transcription: {text: result.text}};
+        this._mailboxDetail = {id: message.id, caller: message.caller, created_at: message.created_at,
+          transcription: {text: result.text}};
       } else if (action === "delete") {
+        // A confirmed deletion must not briefly reappear while the list reloads.
         this._mailboxDetail = null;
+        this._mailboxMessages = this._mailboxMessages.filter(item => item.id !== message.id);
+        this._mailboxOffset = this._mailboxMessages.length;
+        this._mailboxTotal = result.total;
         if (!result.total) this._mailboxOpen = false;
       }
     } catch (error) {
@@ -2865,10 +2895,15 @@ class VoipStackCard extends HTMLElement {
         const refresh = current();
         this._mailboxOperation = null;
         this._mailboxBusy = false;
-        if (refresh && this._mailboxOpen) await this._loadMailbox();
-        if (this._getAccountEndpointId() === endpoint && this._lifecycleGeneration === generation) {
+        if (refresh) {
+          // Present the authorized body immediately, independently of the list request.
           this._renderMailbox();
           this._render();
+          if (action === "read" && this._els?.reader) {
+            this._els.card.scrollTop = 0;
+            this._els.reader.back.focus({preventScroll: true});
+          }
+          if (this._mailboxOpen) await this._loadMailbox();
         }
       }
     }

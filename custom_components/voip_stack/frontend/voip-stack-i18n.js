@@ -1,4 +1,5 @@
 const CS = {
+  "Back to messages": "Zpět na zprávy",
   "Return": "Zpět",
   "Read transcript": "Přečíst přepis",
   "Transcription unavailable": "Přepis není k dispozici",
@@ -368,6 +369,7 @@ const CS = {
 };
 
 const PT_BR = {
+  "Back to messages": "Voltar às mensagens",
   "Return": "Voltar",
   "Read transcript": "Ler transcrição",
   "Transcription unavailable": "Transcrição indisponível",
@@ -822,6 +824,7 @@ const PT_BR = {
 };
 
 const DE = {
+  "Back to messages": "Zurück zu den Nachrichten",
   "Return": "Zurück",
   "Read transcript": "Transkript lesen",
   "Transcription unavailable": "Transkription nicht verfügbar",
@@ -1191,6 +1194,7 @@ const DE = {
 };
 
 const IT = {
+  "Back to messages": "Torna ai messaggi",
   "Return": "Indietro",
   "Read transcript": "Leggi trascrizione",
   "Transcription unavailable": "Trascrizione non disponibile",

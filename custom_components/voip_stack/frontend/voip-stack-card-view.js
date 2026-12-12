@@ -45,6 +45,47 @@ function installWheelScrollHandoff(scroller) {
   }, { passive: false });
 }
 
+// Keep the reader in the same card and tab order. Only the transcript body
+// scrolls, so both navigation and deletion stay reachable on short cards.
+export function buildMailboxReader(message, language, translate, onBack, onDelete) {
+  const article = document.createElement("article");
+  article.className = "mailbox-reader";
+  article.setAttribute("aria-labelledby", "voip-message-caller");
+  const toolbar = document.createElement("div");
+  toolbar.className = "mailbox-reader-tools";
+  const action = (label, icon, handler) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    const glyph = document.createElement("ha-icon");
+    glyph.setAttribute("icon", icon);
+    glyph.setAttribute("aria-hidden", "true");
+    button.append(glyph, translate(label));
+    button.onclick = handler;
+    toolbar.appendChild(button);
+    return button;
+  };
+  const back = action("Return", "mdi:arrow-left", onBack);
+  back.title = translate("Back to messages");
+  const remove = action("Delete", "mdi:delete-outline", onDelete);
+  remove.className = "mailbox-delete";
+  const sender = document.createElement("h3");
+  sender.id = "voip-message-caller";
+  sender.dir = "auto";
+  sender.textContent = message.caller || translate("Unknown");
+  const time = document.createElement("time");
+  const date = new Date(message.created_at * 1000);
+  if (Number.isFinite(date.getTime())) {
+    time.dateTime = date.toISOString();
+    time.textContent = date.toLocaleString(language);
+  }
+  const body = document.createElement("p");
+  body.tabIndex = 0;
+  body.dir = "auto";
+  body.textContent = message.transcription.text;
+  article.append(toolbar, sender, time, body);
+  return { article, message, back, remove };
+}
+
 function buildMembershipControls(id, title, translate) {
   const row = document.createElement("div");
   row.className = "account-group-row";
@@ -623,6 +664,73 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .card.dashboard-inline-mailbox > .runtime-controls {
         display: none !important;
+      }
+      .card.mailbox-reading > :not(#voip-voicemail-panel):not(.error),
+      .card.mailbox-reading > .error:empty { display: none !important; }
+      .card.mailbox-reading > #voip-voicemail-panel:not([hidden]) {
+        display: flex;
+        flex: 1 1 auto;
+        min-height: 0;
+        min-width: 0;
+      }
+      .mailbox-reader {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        min-width: 0;
+        max-width: 68ch;
+        margin-inline: auto;
+        color: var(--primary-text-color);
+        text-align: start;
+        overflow-wrap: anywhere;
+      }
+      .mailbox-reader-tools {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 10px;
+        border-bottom: 1px solid var(--divider-color, #bbb);
+      }
+      .mailbox-reader-tools button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 8px;
+        color: var(--primary-color, #1976d2);
+        font: inherit;
+        font-weight: 500;
+        background: transparent;
+        cursor: pointer;
+      }
+      .mailbox-reader-tools ha-icon { --mdc-icon-size: 20px; }
+      .mailbox-reader-tools .mailbox-delete { color: var(--error-color, #c62828); }
+      .mailbox-reader-tools button:disabled { opacity: .5; cursor: default; }
+      .mailbox-reader-tools button:hover { background: var(--voip-control-hover-surface); }
+      .mailbox-reader :focus-visible { outline: 2px solid var(--primary-color, #1976d2); outline-offset: -2px; }
+      .mailbox-reader h3 {
+        margin: 0;
+        font-size: 1.12em;
+        line-height: 1.3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .mailbox-reader time { margin-top: 3px; font-size: .88em; color: var(--secondary-text-color); }
+      .mailbox-reader p {
+        margin: 12px 0 0;
+        padding: 2px 3px;
+        min-height: 2.8em;
+        max-height: 28rem;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        overflow-y: auto;
+        user-select: text;
       }
       .voicemail-count {
         display: inline-flex; align-items: center; justify-content: center;
