@@ -633,6 +633,7 @@ jobs:
                      LVGL_HOST_CONFIG=str(Path('tests/fixtures/lvgl_round_text/lv_conf.h').resolve()))
           subprocess.run([sys.executable, '-m', 'pytest', '-q',
               'tests/test_lvgl_visibility_runtime.py',
+              'tests/test_lvgl_ota_runtime.py',
               '--basetemp=' + str(host / 'visibility-pytest'),
               '--junitxml=test-results/' + prefix + '-visibility.xml'], env=env, check=True)
           PY

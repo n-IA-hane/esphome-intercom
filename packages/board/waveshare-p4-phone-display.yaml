@@ -1,4 +1,9 @@
 # P4 videophone panel and backlight. No camera or codec is selected here.
+substitutions:
+  firmware_ota_value_font: videophone_title_font
+  firmware_ota_caption_font: videophone_body_font
+  firmware_ota_output: backlight_pwm
+  firmware_ota_light: display_backlight
 display:
 - platform: mipi_dsi
   id: main_display

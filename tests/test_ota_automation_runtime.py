@@ -14,6 +14,14 @@ from esphome.core import Lambda
 from tests.native_profile import profile
 
 
+def test_audio_only_ota_omits_display_callbacks():
+    device = profile('full-experience/single-bus/waveshare-s3-full-afe.yaml')
+    ota = next(item for item in device['ota'] if item['platform'] == 'esphome')
+    assert 'lvgl_ota' not in device
+    assert 'on_end' not in ota and 'on_progress' not in ota
+    assert 'ota_display' not in str(device['script'])
+
+
 @pytest.fixture(scope='module')
 def ota_host_binary(tmp_path_factory):
     work = tmp_path_factory.mktemp('ota-native-host')
@@ -28,10 +36,10 @@ def ota_host_binary(tmp_path_factory):
         if 'esp_audio_stack.is_idle' in value:
             return {'lambda': Lambda('return id(audio_idle);')}
         for key, body in value.items():
-            if key == 'lvgl.pause':
-                return {'lambda': Lambda('id(display_paused)=true; ++id(pause_count);')}
-            if key == 'lvgl.resume':
-                return {'lambda': Lambda('id(display_paused)=false; ++id(resume_count);')}
+            if key == 'lambda' and 'id(ota_display).begin();' in str(body):
+                return {'lambda': Lambda('id(overlay_visible)=true; ++id(show_count);')}
+            if key == 'lambda' and 'id(ota_display).close();' in str(body):
+                return {'lambda': Lambda('id(overlay_visible)=false; ++id(close_count);')}
             if key == 'speaker.stop':
                 speaker_id = body.get('id') if isinstance(body, dict) else body
                 return {'lambda': Lambda('id(speaker_owned)=false;' if speaker_id == 'hw_speaker'
@@ -51,7 +59,8 @@ def ota_host_binary(tmp_path_factory):
         return {k: convert(v) for k, v in value.items()}
 
     scripts = [convert(script) for script in device['script'] if script['id'].startswith('firmware_')]
-    for name, actions in [('test_begin', ota['on_begin']), ('test_error', ota['on_error'])]:
+    for name, actions in [('test_begin', ota['on_begin']), ('test_error', ota['on_error']),
+                          ('test_abort', ota['on_abort'])]:
         scripts.append({'id': name, 'mode': 'parallel', 'then': convert(actions.get('then', actions) if isinstance(actions, dict) else actions)})
     setup = r'''
 const char *scenario=std::getenv("OTA_SCENARIO");
@@ -61,7 +70,8 @@ if (scenario && std::strcmp(scenario,"before_begin")==0) {
   id(test_begin).execute();
   // The production OTA data transfer blocks the ESPHome main loop.
   std::this_thread::sleep_for(std::chrono::milliseconds(2200));
-  id(test_error).execute();
+  if (scenario && std::strcmp(scenario,"abort")==0) id(test_abort).execute();
+  else id(test_error).execute();
   if (scenario && std::strcmp(scenario,"duplicate_error")==0) id(test_error).execute();
   if (scenario && std::strcmp(scenario,"new_attempt")==0) id(test_begin).execute();
 }
@@ -70,14 +80,14 @@ if (scenario && std::strcmp(scenario,"before_begin")==0) {
 const char *scenario=std::getenv("OTA_SCENARIO");
 bool ok=false;
 if (scenario && std::strcmp(scenario,"before_begin")==0) {
-  ok=!id(display_paused) && id(audio_starts)==0 && id(resume_count)==0;
+  ok=!id(overlay_visible) && id(audio_starts)==0 && id(close_count)==0;
 } else if (scenario && std::strcmp(scenario,"new_attempt")==0) {
-  ok=id(display_paused) && id(g_ota_in_progress) && id(audio_starts)==1;
+  ok=id(overlay_visible) && id(g_ota_in_progress) && id(audio_starts)==1 && id(show_count)==2 && id(close_count)==1;
 } else {
-  ok=!id(display_paused) && !id(g_ota_in_progress) && id(audio_starts)==1;
+  ok=!id(overlay_visible) && !id(g_ota_in_progress) && id(audio_starts)==1 && id(show_count)==1 && id(close_count)==1;
 }
-std::printf("paused=%d active=%d starts=%d pauses=%d resumes=%d\n",
- int(id(display_paused)),int(id(g_ota_in_progress)),id(audio_starts),id(pause_count),id(resume_count));
+std::printf("overlay=%d active=%d starts=%d shows=%d closes=%d\n",
+ int(id(overlay_visible)),int(id(g_ota_in_progress)),id(audio_starts),id(show_count),id(close_count));
 std::exit(ok && !id(invalid_stop) &&
           ((scenario && std::strcmp(scenario,"before_begin")==0) || id(input_stops)>0) ? 0 : 42);
 '''
@@ -88,8 +98,8 @@ std::exit(ok && !id(invalid_stop) &&
         'host': {}, 'logger': {'level': 'ERROR', 'boot_log_level': 'ERROR'},
         'globals': [{'id': name, 'type': kind, 'initial_value': initial} for name, kind, initial in (
             ('g_ota_in_progress', 'bool', 'false'), ('audio_idle', 'bool', 'false'),
-            ('display_paused', 'bool', 'false'), ('audio_starts', 'int', '0'),
-            ('pause_count', 'int', '0'), ('resume_count', 'int', '0'),
+            ('overlay_visible', 'bool', 'false'), ('audio_starts', 'int', '0'),
+            ('show_count', 'int', '0'), ('close_count', 'int', '0'),
             ('speaker_owned', 'bool', 'true'), ('invalid_stop', 'bool', 'false'),
             ('input_stops', 'int', '0'))],
         'script': scripts,
@@ -105,7 +115,7 @@ std::exit(ok && !id(invalid_stop) &&
     return candidates[0]
 
 
-@pytest.mark.parametrize('scenario', ['abort', 'before_begin', 'new_attempt', 'duplicate_error'])
+@pytest.mark.parametrize('scenario', ['abort', 'error', 'before_begin', 'new_attempt', 'duplicate_error'])
 @pytest.mark.timeout(180)
 def test_ota_cancellation_owns_pending_automation(ota_host_binary, scenario):
     result = subprocess.run([str(ota_host_binary)], env={**os.environ, 'OTA_SCENARIO': scenario},

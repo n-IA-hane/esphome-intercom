@@ -1,4 +1,9 @@
 # Native P4 panel, touch and backlight, without application handlers.
+substitutions:
+  firmware_ota_value_font: font_state
+  firmware_ota_caption_font: font_body
+  firmware_ota_output: backlight_pwm
+  firmware_ota_light: display_backlight
 display:
 - platform: mipi_dsi
   id: main_display

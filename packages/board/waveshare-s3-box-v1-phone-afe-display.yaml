@@ -1,4 +1,9 @@
 # Physical screen and backlight for this standalone telephone.
+substitutions:
+  firmware_ota_value_font: font_title
+  firmware_ota_caption_font: font_title
+  firmware_ota_output: backlight_pwm
+  firmware_ota_light: display_backlight
 display:
 - platform: qspi_dbi
   model: CUSTOM

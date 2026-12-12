@@ -553,7 +553,13 @@ def test_p4_production_profiles_keep_video_debug_off_and_safe_mode_on() -> None:
         assert len([ota for ota in config['ota'] if ota['platform'] == 'esphome']) == 1
     maintenance = by_id(full['script'], 'firmware_maintenance')
     assert 'esp_audio_stack.stop' in values_text(maintenance)
-    assert 'lvgl.pause' in values_text(maintenance)
+    # ESPHome skips even synchronous LVGL flushes while paused.
+    assert 'lvgl.pause' not in values_text(maintenance)
+    assert 'id(ota_display).begin();' in values_text(maintenance)
+    assert 'id(ota_display).close();' in values_text(maintenance)
+    ota = by_id(full['ota'], 'ota_esphome')
+    assert 'id(ota_display).progress(x);' in values_text(ota['on_progress'])
+    assert 'id(ota_display).complete();' in values_text(ota['on_end'])
 
 
 def test_p4_idle_animation_uses_rendered_page_state() -> None:

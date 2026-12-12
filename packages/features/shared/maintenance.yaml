@@ -1,8 +1,7 @@
 # One cancellable operation owns both maintenance phases. A new phase cancels
 # pending waits from the old phase through ESPHome's restart script semantics.
-# OTA data transfer blocks the main loop: pause display before the async idle
-# wait, and leave no effects behind that wait. Audio Stack owns deferred close
-# and its start() barrier; no YAML delay is claimed to delay flash preparation.
+# Native ESPHome OTA blocks the main loop. Update the overlay synchronously
+# before the asynchronous idle wait. Audio Stack owns deferred close.
 defaults:
   _fw_stop_animation: ${ firmware_maintenance_stop_animation | default(_fw_stop_animation_default) }
   _fw_redraw_display: ${ firmware_maintenance_redraw | default(_fw_redraw_display_default) }
@@ -34,19 +33,16 @@ defaults:
   - runtime_controller.event:
       id: runtime
       event: timer_stopped
-  _fw_pause_display:
-  - lvgl.pause:
-      show_snow: false
-  - logger.log:
-      level: INFO
-      tag: firmware_maintenance
-      format: Display paused for firmware update
-  _fw_resume_display:
-  - lvgl.resume: {}
-  - logger.log:
-      level: INFO
-      tag: firmware_maintenance
-      format: Display resumed after firmware update
+  _fw_show_update:
+  - lambda: |-
+      id(ota_display).begin();
+      id(${ firmware_ota_output | default('backlight_output') }).set_level(1.0f);
+  _fw_close_update:
+  - lambda: |-
+      id(ota_display).close();
+      float level;
+      id(${ firmware_ota_light | default('backlight') }).current_values_as_brightness(&level);
+      id(${ firmware_ota_output | default('backlight_output') }).set_level(level);
   _fw_redraw_display_default:
   - script.execute: draw_display
   _fw_audio_uses_mixer: ${ _fw_mixed | default(((_fw_announcements | int) + (_fw_music | int) + (_fw_voip | int)) >= 2) }
@@ -71,24 +67,34 @@ defaults:
       condition:
         esp_audio_stack.is_idle: {}
       timeout: 2s
+  _fw_ota:
+    platform: esphome
+    id: ota_esphome
+    on_begin:
+      then:
+      - script.execute:
+          id: firmware_maintenance
+          resume: false
+    on_abort:
+      then:
+      - script.execute:
+          id: firmware_maintenance
+          resume: true
+    on_error:
+      then:
+      - script.execute:
+          id: firmware_maintenance
+          resume: true
+  _fw_progress:
+    then:
+    - lambda: id(ota_display).progress(x);
+  _fw_complete:
+    then:
+    - lambda: id(ota_display).complete();
+packages:
+  progress: !include ${ 'ota_display.yaml' if _fw_lvgl else 'absent.yaml' }
 ota:
-- platform: esphome
-  id: ota_esphome
-  on_begin:
-    then:
-    - script.execute:
-        id: firmware_maintenance
-        resume: false
-  on_abort:
-    then:
-    - script.execute:
-        id: firmware_maintenance
-        resume: true
-  on_error:
-    then:
-    - script.execute:
-        id: firmware_maintenance
-        resume: true
+- ${ dict(_fw_ota, on_progress=_fw_progress, on_end=_fw_complete) if _fw_lvgl else _fw_ota }
 script:
 - id: firmware_maintenance
   mode: restart
@@ -104,11 +110,11 @@ script:
           condition:
             lambda: !lambda |-
               return id(g_ota_in_progress);
-          then: ${ _fw_maintenance_end + (_fw_resume_display if _fw_lvgl else []) + (_fw_resume_audio if firmware_audio_backend
+          then: ${ _fw_maintenance_end + (_fw_close_update if _fw_lvgl else []) + (_fw_resume_audio if firmware_audio_backend
             == 'audio_stack' else []) + (_fw_resume_wake_word if _fw_wake_word else []) + (_fw_redraw_display if
             _fw_lvgl else []) }
       else: ${ _fw_maintenance_begin + (_fw_stop_animation if _fw_lvgl else []) + (_fw_stop_timer if _fw_timers
         else []) + (_fw_stop_player if _fw_announcements else []) + (_fw_stop_music if _fw_music else []) + (_fw_stop_voice
         if _fw_voice else []) + (_fw_stop_wake_word if _fw_wake_word else []) + (_fw_stop_phone if _fw_voip else
-        []) + (_fw_stop_audio if firmware_audio_backend == 'audio_stack' else []) + (_fw_pause_display if _fw_lvgl
+        []) + (_fw_stop_audio if firmware_audio_backend == 'audio_stack' else []) + (_fw_show_update if _fw_lvgl
         else []) + (_fw_wait_audio_idle if firmware_audio_backend == 'audio_stack' else []) }

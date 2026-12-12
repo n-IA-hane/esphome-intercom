@@ -31,6 +31,15 @@ The audio path adds the project-owned `esp_audio_stack`, optional `esp_aec` or
 dependencies are resolved by the YAML packages. Selected components use their
 normal ESPHome schemas, without a separate feature-name validator.
 
+During a native ESPHome OTA update, profiles with LVGL show the received
+percentage on a temporary overlay. The transfer blocks the main loop, so
+the existing LVGL display refreshes from the OTA callbacks. Only the progress
+area changes during transfer. The screen shows 100% and "Restarting" after
+the image is accepted. An error or abort removes the overlay and restores the
+configured backlight and normal maintenance recovery. The overlay uses the
+existing fonts and adds no image asset, task or framebuffer. Profiles without
+LVGL omit the display callbacks.
+
 P4 uses an explicitly recorded `mipi_dsi` adaptation of the official ESPHome
 provider for serialized UI/video writes and composed-frame readback. Its
 [upstream notes](../esphome/components/mipi_dsi/UPSTREAM.md) describe the remaining
