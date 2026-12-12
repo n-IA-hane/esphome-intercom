@@ -69,8 +69,11 @@ enum MediaPlayerState { MEDIA_PLAYER_STATE_IDLE, MEDIA_PLAYER_STATE_PLAYING,
                        MEDIA_PLAYER_STATE_PAUSED, MEDIA_PLAYER_STATE_ANNOUNCING };
 }
 using esphome::image::Image;
-Image neutral{1}, happy{2}, angry{3}, cover{4};
-Image *mood_neutral=&neutral, *mood_happy=&happy, *mood_angry=&angry, *sendspin_cover_art=&cover;
+// Static LVGL images and Sendspin artwork share only the Image base class.
+struct StaticImage : Image {} neutral{{1}}, happy{{2}}, angry{{3}};
+struct ArtworkImageView : Image {} cover{{4}};
+StaticImage *mood_neutral=&neutral, *mood_happy=&happy, *mood_angry=&angry;
+ArtworkImageView *sendspin_cover_art=&cover;
 struct Widget { Image *source=&neutral; int invalidations=0; } background;
 Widget *mood_bg=&background;
 void lv_img_set_src(Widget *target, Image *source) { target->source=source; }

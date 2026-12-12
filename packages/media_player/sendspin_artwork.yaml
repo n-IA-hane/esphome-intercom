@@ -68,7 +68,8 @@ script:
           // runtime observer has reconciled its announcement activity.
           const bool show_cover = id(sendspin_artwork_available) &&
               id(speaker_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_PLAYING;
-          esphome::image::Image *image = show_cover ? id(sendspin_cover_art) : id(mood_neutral);
+          esphome::image::Image *image = id(mood_neutral);
+          if (show_cover) image = id(sendspin_cover_art);
           lv_img_set_src(id(mood_bg), image);
           // The Sendspin image object is stable while its decoded pixels change.
           lv_obj_invalidate(id(mood_bg));
