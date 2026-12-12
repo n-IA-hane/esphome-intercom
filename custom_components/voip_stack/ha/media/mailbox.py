@@ -5,7 +5,6 @@ from ..runtime.entry import integration_services as _integration_services
 from ...pbx.call.causes import TerminalReason
 
 
-from pathlib import Path
 import asyncio
 import hashlib
 import hmac
@@ -19,7 +18,7 @@ from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.task_runtime import create_deferred_task
 from ..configuration.mailbox_config import mailbox_settings
 from ...pbx.plan.directory import MailboxDestination, MailboxMode
-from ..runtime.storage_paths import archive_path
+from ..runtime.storage_paths import archive_path, media_directory
 from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.phone_config import update_phone_subentry
 from ..runtime.entry import require_runtime_data
@@ -85,13 +84,12 @@ async def get_archive(hass) -> MediaArchive:
 
 def message_audio_reference(hass, archive, message):
     """Expose the existing message file through HA's existing media source."""
-    directory = next((key for key, value in hass.config.media_dirs.items()
-                      if Path(value) / "voip_stack" == archive.root), None)
-    if directory is None or len(message["segments"]) != 1:
+    media = media_directory(hass)
+    if media is None or archive.root != archive_path(hass) or len(message["segments"]) != 1:
         raise ServiceValidationError("The message's media directory is unavailable")
     path = archive.segment_path(message["id"], message["mailbox_id"])
     return {"file_path": str(path), "media_source_id":
-            f"media-source://media_source/{quote(directory, safe='')}/{path.relative_to(archive.root.parent).as_posix()}"}
+            f"media-source://media_source/{quote(media[0], safe='')}/{path.relative_to(archive.root.parent).as_posix()}"}
 
 
 def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):

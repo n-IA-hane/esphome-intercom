@@ -9,6 +9,7 @@
     "event.py",
     "llm.py",
     "logbook.py",
+    "media_source.py",
     "repairs.py",
     "select.py",
     "sensor.py",
@@ -1620,6 +1621,13 @@
       "responsibility": "Human-readable Logbook entries for completed VoIP calls.",
       "review": "explicit proposed owner; inspect boundary findings before moving",
       "target": "ha/diagnostics/logbook.py"
+    },
+    "media_source.py": {
+      "component": "ha.media",
+      "layer": "ha",
+      "responsibility": "Expose account audio through Home Assistant's Media source platform.",
+      "review": "The platform delegates browsing to the integration and playback to HA local media.",
+      "target": "media_source.py"
     },
     "lovelace_adapter.py": {
       "component": "ha.web",

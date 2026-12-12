@@ -87,6 +87,10 @@ Subsequent actions can use `recording.file_path` for a file attachment or
 saved file, not an exported copy. The recording ID identifies this one file;
 it is returned by `start_recording` and included in the completion event.
 
+In **Media > VoIP Stack**, choose the account and open **Recordings**.
+Home Assistant plays the existing file. This view does not copy the audio
+or change the media identifiers used by automations.
+
 Files use the existing `voip_stack` directory in Home Assistant's configured
 Media directory. A conversation becomes one WAV containing both directions,
 mixed on their recorded timeline. Finalization retains the highest recorded

@@ -1,0 +1,11 @@
+"""Home Assistant Media source for the loaded VoIP Stack accounts."""
+
+from homeassistant.components.media_source import MediaSource
+from homeassistant.core import HomeAssistant
+
+from .ha.media.library import PhoneLibrary
+
+
+async def async_get_media_source(hass: HomeAssistant) -> MediaSource:
+    """Let HA discover the source without creating an archive at startup."""
+    return PhoneLibrary()

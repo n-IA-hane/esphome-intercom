@@ -205,6 +205,18 @@ actions:
       message: "Recorded audio: {{ recording.media_source_id }}"
 ```
 
+## Browse by account
+
+In Home Assistant, open **Media > VoIP Stack** and choose the account.
+For example, **Casa > Voicemail** lists its messages, newest first.
+**Casa > Recordings** lists recorded calls separately. Playing a file here
+does not mark a voicemail as read. Use the phone controls to manage messages.
+
+The integration adds the source automatically. Existing media references
+keep working, even after an account is renamed. HA Media permissions apply
+to the audio files. A mailbox PIN protects access by phone only. Transcripts,
+private metadata and diagnostic captures are excluded from this view.
+
 ## Saved files and format
 
 Choose **Recording format** in **Set voicemail settings**. New messages use

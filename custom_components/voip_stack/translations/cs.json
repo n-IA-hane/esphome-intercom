@@ -1,4 +1,8 @@
 {
+  "common": {
+    "media_voicemail": "Hlasová schránka",
+    "media_recording": "Nahrávky"
+  },
   "config": {
     "step": {
       "user": {

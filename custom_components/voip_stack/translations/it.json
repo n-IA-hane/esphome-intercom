@@ -1,4 +1,8 @@
 {
+  "common": {
+    "media_voicemail": "Segreteria",
+    "media_recording": "Registrazioni"
+  },
   "config": {
     "step": {
       "user": {

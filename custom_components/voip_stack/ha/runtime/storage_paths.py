@@ -3,11 +3,19 @@
 from pathlib import Path
 
 
+def media_directory(hass) -> tuple[str, Path] | None:
+    """Keep the native HA source identifier paired with its configured directory."""
+    directories = hass.config.media_dirs
+    key = "local" if directories.get("local") else next(iter(directories), None)
+    if key is None or not directories[key]:
+        return None
+    return key, Path(directories[key])
+
+
 def archive_path(hass) -> Path | None:
     """Use local media when available, otherwise the first configured root."""
-    directories = hass.config.media_dirs
-    directory = directories.get("local") or next(iter(directories.values()), None)
-    return Path(directory) / "voip_stack" if directory else None
+    media = media_directory(hass)
+    return media[1] / "voip_stack" if media else None
 
 
 def debug_capture_path(hass) -> Path | None:

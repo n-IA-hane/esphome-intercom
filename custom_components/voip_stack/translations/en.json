@@ -1,4 +1,8 @@
 {
+  "common": {
+    "media_voicemail": "Voicemail",
+    "media_recording": "Recordings"
+  },
   "config": {
     "step": {
       "user": {

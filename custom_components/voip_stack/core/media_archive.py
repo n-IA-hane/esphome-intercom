@@ -108,6 +108,16 @@ def _segment_path(root: Path, identity: str, name: str) -> Path:
     return path
 
 
+def published_audio_path(root: Path, entry: ArchiveEntry) -> Path:
+    """Resolve a single completed recording without exposing drafts or metadata."""
+    if len(entry["segments"]) != 1 or root.is_symlink():
+        raise ArchiveError("Recording is not available")
+    path = _segment_path(root, entry["id"], entry["segments"][0]["file"])
+    if not path.is_file():
+        raise ArchiveError("Recording is not available")
+    return path
+
+
 def _validate_entry(data: object, identity: str) -> TypeGuard[ArchiveEntry]:
     if (not isinstance(data, dict) or not _IDENTITY.fullmatch(identity) or data.get("id") != identity
             or data.get("kind") not in {"voicemail", "recording"}

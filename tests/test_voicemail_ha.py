@@ -1658,3 +1658,71 @@ async def test_media_archive_format_native_resolution_stt_and_id_only_event(
         assert archive.counts("kitchen") == (1, 0)
     finally:
         unsubscribe()
+
+
+@pytest.mark.parametrize("media_key", ["local", "custom"])
+async def test_account_media_source_plays_current_and_legacy_audio(mailbox_lab, tmp_path, media_key):
+    from homeassistant.components import media_source
+    from homeassistant.components.media_player import BrowseError
+    from homeassistant.setup import async_setup_component
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.media_source import async_get_media_source
+
+    hass = mailbox_lab.hass
+    base = tmp_path / "media"
+    hass.config.media_dirs = {media_key: str(base)}
+    assert await async_setup_component(hass, "media_source", {})
+    archive = await get_archive(hass)
+    source = await async_get_media_source(hass)
+
+    async def browse(identifier=""):
+        item = media_source.MediaSourceItem(hass, "voip_stack", identifier, None)
+        return await source.async_browse_media(item)
+
+    async def store(account, label="", kind="voicemail"):
+        writer = await archive.begin(account, caller="Reception", account_name=label, kind=kind)
+        assert writer.offer(struct.pack("<640h", *range(640)), AudioFormat(16000, frame_ms=20), offset=0)
+        return await writer.finish()
+
+    current = await store("kitchen", "Kitchen")
+    previous = await store("kitchen")
+    other = await store("bedroom0", "Bedroom")
+    recording = await store("kitchen", kind="recording")
+    path = archive.segment_path(current["id"], "kitchen")
+    assert path.parent == base / "VoIP_Stack" / "Kitchen"
+    assert archive.segment_path(other["id"], "bedroom0").parent == base / "VoIP_Stack" / "Bedroom"
+    (archive.root / "unmanaged.wav").write_bytes(b"not a message")
+    folders = {node.title: node for node in (await browse()).children}
+    assert "Kitchen" in folders and "bedroom0" in folders
+    kitchen = folders["Kitchen"]
+    categories = {node.title: node for node in (await browse(kitchen.identifier)).children}
+    assert set(categories) == {"Voicemail", "Recordings"}
+    for kind, expected in (("Voicemail", (current, previous)), ("Recordings", (recording,))):
+        files = (await browse(categories[kind].identifier)).children
+        assert len(files) == len(expected)
+        paths = set()
+        for audio in files:
+            assert audio.can_play and not audio.can_expand
+            resolved = await media_source.async_resolve_media(hass, audio.media_content_id, None)
+            assert resolved.mime_type.startswith("audio/")
+            paths.add(resolved.path)
+        assert paths == {archive.segment_path(message["id"], "kitchen") for message in expected}
+    assert archive.counts("kitchen") == (2, 0)
+    await archive.delete(current["id"], "kitchen")
+    assert len((await browse(categories["Voicemail"].identifier)).children) == 1
+    mailbox_lab.runtime.endpoints.update("kitchen", name="Casa")
+    renamed = next(child for child in (await browse()).children if child.title == "Casa")
+    assert renamed.identifier == kitchen.identifier
+    legacy = archive.segment_path(previous["id"], "kitchen")
+    legacy.unlink()
+    legacy.symlink_to(archive.segment_path(other["id"], "bedroom0"))
+    assert not (await browse(categories["Voicemail"].identifier)).children
+    with pytest.raises(media_source.Unresolvable):
+        await source.async_resolve_media(media_source.MediaSourceItem(hass, "voip_stack", "../", None))
+    hass.config.language = "it"
+    assert [child.title for child in (await browse(renamed.identifier)).children] == [
+        "Segreteria", "Registrazioni",
+    ]
+    for invalid in ("../", "unknown", kitchen.identifier + "/../bedroom0"):
+        with pytest.raises(BrowseError):
+            await browse(invalid)

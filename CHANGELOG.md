@@ -2,6 +2,9 @@
 
 ## 2026.12.1-dev
 
+- Open **Media > VoIP Stack** in Home Assistant to browse voicemail and
+  recorded calls by account. Existing files and playback links stay in place.
+
 - Follow calls in Home Assistant Activity and INFO logs. Short references
   keep concurrent calls separate. The event appears first, followed by
   the route or connected parties. Showing keypad digits and PINs is opt-in.

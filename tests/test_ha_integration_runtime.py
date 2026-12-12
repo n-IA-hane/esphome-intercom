@@ -1393,3 +1393,21 @@ async def test_keypad_completion_condition_keeps_existing_result_contract(hass, 
         assert execution.dtmf_result == result
     finally:
         current_execution.reset(binding)
+
+
+async def test_media_sources_include_voip_stack_without_manual_directory(hass, tmp_path):
+    """The integration platform appears alongside My media, even with multiple media roots."""
+    from homeassistant.components import media_source
+
+    hass.config.media_dirs = {"local": str(tmp_path), "cameras": str(tmp_path / "cameras")}
+    (tmp_path / "cameras").mkdir()
+    assert await async_setup_component(hass, "media_source", {})
+    _prepare_integration_dependencies(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    sources = await media_source.async_browse_media(hass, None)
+    titles = {child.media_content_id: child.title for child in sources.children}
+    assert titles["media-source://voip_stack"] == "VoIP Stack"
+    assert "media-source://media_source" in titles
+    assert (await media_source.async_browse_media(hass, "media-source://voip_stack")).children == []
+    assert set(hass.config.media_dirs) == {"local", "cameras"}
