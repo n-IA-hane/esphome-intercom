@@ -66,6 +66,7 @@ struct esp_lcd_dpi_panel_config_t {
   } flags;
 };
 struct TestDpiPanel {
+  unsigned transform_burst_bytes{};
   size_t width{}, height{}, bytes_per_pixel{}, size{};
   alignas(64) std::array<uint8_t, 512> memory{}, cache{};
   esp_lcd_dpi_panel_event_callbacks_t callbacks{};
@@ -92,6 +93,7 @@ enum ppa_srm_rotation_angle_t {
 };
 static constexpr int PPA_TRANS_MODE_BLOCKING = 0,
                      PPA_TRANS_MODE_NON_BLOCKING = 1, PPA_OPERATION_SRM = 0;
+static constexpr unsigned PPA_DATA_BURST_LENGTH_16 = 16;
 struct ppa_client_config_t {
   int oper_type{};
   unsigned max_pending_trans_num{}, data_burst_length{};
@@ -331,6 +333,7 @@ inline esp_err_t esp_cache_msync(void *address, size_t size, int flags) {
 inline esp_err_t ppa_register_client(const ppa_client_config_t *c,
                                      ppa_client_handle_t *h) {
   assert(c->oper_type == PPA_OPERATION_SRM);
+  mipi_test_sdk::last_panel->transform_burst_bytes = c->data_burst_length;
   *h = new TestPpaClient{mipi_test_sdk::last_panel};
   return ESP_OK;
 }

@@ -63,6 +63,7 @@
       "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
       "adaptations": [
         "Driver-owned RGB565 output with one public PPA scale/conversion/rotation transaction and bounded logical input",
+        "16-byte PPA bursts for display transforms sharing PSRAM with DSI scanout",
         "One serialized UI/video submission owner with task/ISR-aware completion and coherent compatibility canvas",
         "Nonblocking logical framebuffer readback into caller-owned storage without exposing the panel buffer"
       ],
@@ -73,7 +74,7 @@
         "display.py": "0fa4105ebae8c95501074b04320f9a25ec2c4e38befcc4b181d2d2690ce01031",
         "light/__init__.py": "2773828ad9d8a673d80e2c3ae0a5f586ffd18bfd40fbea99ad9544d26baff801",
         "light/mipi_dsi_light.h": "4d78f631252ea548b13b262568d2b888e0bf29b1626b0ecbb4dc2ba250d2ad8c",
-        "mipi_dsi.cpp": "6c45bde4c5af639fbb4493f3c0301a9dab9788552dc0af2d37037cf056796d85",
+        "mipi_dsi.cpp": "3f42db12b80a1cb92b366283c7fd1493a41887bdc872654ea9b90cb47eb3a70d",
         "mipi_dsi.h": "31ec8847d56243ffb9d2704d80a7a1bf5b47c1296a62ae474895d04fc422c788",
         "models/__init__.py": "10e35f0f679fb9d18d5fbbde4e72f7a113f5112d65757b73b5df533dc2c9cc94",
         "models/guition.py": "35cc4ea1b6b5784d452f835c1f5236b00ede214ee83e23369dd5c2d644ba0d3f",

@@ -171,6 +171,7 @@ TEST_F(MipiOwned,
 }
 TEST_F(MipiOwned, NormalBulkRotationKeepsTheExistingCanvasCoherent) {
   auto actual = new_owned(), expected = new_owned();
+  EXPECT_EQ(actual.panel->transform_burst_bytes, 16u);
   actual.driver->set_rotation(display::DISPLAY_ROTATION_90_DEGREES);
   expected.driver->set_rotation(display::DISPLAY_ROTATION_90_DEGREES);
   actual.driver->draw_pixel_at(0, 0, Color(255, 255, 255));

@@ -230,6 +230,8 @@ void MipiDsi::setup() {
       ppa_client_config_t config{};
       config.oper_type = PPA_OPERATION_SRM;
       config.max_pending_trans_num = 1;
+      // Leave PSRAM bandwidth for continuous DSI scanout during large rotated redraws.
+      config.data_burst_length = PPA_DATA_BURST_LENGTH_16;
       if (ppa_register_client(&config, &this->transform_client_) != ESP_OK) {
         this->transform_client_ = nullptr;
         ESP_LOGW(TAG, "PPA transform unavailable; display compatibility path retained");
