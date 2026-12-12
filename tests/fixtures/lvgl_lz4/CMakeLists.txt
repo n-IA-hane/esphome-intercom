@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+project(lvgl_lz4_contract LANGUAGES C CXX ASM)
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE PATH "" FORCE)
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+add_subdirectory("${LVGL_SOURCE}" lvgl)
+add_executable(image_oracle runtime.cpp)
+target_compile_features(image_oracle PRIVATE cxx_std_17)
+target_include_directories(image_oracle PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${LVGL_SOURCE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../esphome/components/lvgl_lz4")
+target_link_libraries(image_oracle PRIVATE lvgl::lvgl m)

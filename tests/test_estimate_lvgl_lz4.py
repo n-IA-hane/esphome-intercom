@@ -72,7 +72,7 @@ def test_mismatched_or_unsupported_images_fail_closed(build, original, replaceme
 
 
 def test_same_size_corrupt_decode_is_rejected(monkeypatch):
-    lib = estimator.load_lz4()
+    lib = estimator.codec.load_lz4()
 
     def corrupt(block, output, size, capacity):
         output[0] = 0xff
@@ -80,4 +80,4 @@ def test_same_size_corrupt_decode_is_rejected(monkeypatch):
 
     monkeypatch.setattr(lib, "LZ4_decompress_safe", corrupt)
     with pytest.raises(RuntimeError, match="round trip"):
-        estimator.verified_size(bytes(64), lib)
+        estimator.codec.encode(bytes(64), lib)

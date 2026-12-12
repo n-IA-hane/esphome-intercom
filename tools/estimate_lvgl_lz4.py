@@ -8,12 +8,10 @@ block. They exclude linker padding, descriptors, decoder code and cache.
 """
 
 import argparse
-import ctypes
-import ctypes.util
+import importlib.util
 import json
 from pathlib import Path
 import re
-import struct
 
 from elftools.common.exceptions import ELFError
 from elftools.elf.elffile import ELFFile
@@ -25,43 +23,11 @@ IMAGE = re.compile(
     r"\s*new\((\w+)\)\s+image::Image\((\w+),\s*(\d+),\s*(\d+),\s*"
     r"image::IMAGE_TYPE_RGB565,\s*image::TRANSPARENCY_OPAQUE,\s*false\);\s*"
 )
-LVGL_HEADER = struct.Struct("<III")  # LVGL 9.6 scripts/LVGLImage.py
-LV_IMAGE_COMPRESS_LZ4 = 2
-HC_LEVEL = 12
-
-
-def load_lz4():
-    name = ctypes.util.find_library("lz4")
-    if not name:
-        raise RuntimeError("Host liblz4 is required")
-    lib = ctypes.CDLL(name)
-    ptr, integer = ctypes.c_void_p, ctypes.c_int
-    lib.LZ4_versionString.argtypes = []
-    lib.LZ4_versionString.restype = ctypes.c_char_p
-    lib.LZ4_compressBound.argtypes = [integer]
-    lib.LZ4_compress_HC.argtypes = [ptr, ptr, integer, integer, integer]
-    lib.LZ4_decompress_safe.argtypes = [ptr, ptr, integer, integer]
-    return lib
-
-
-def verified_size(raw: bytes, lib) -> int:
-    if not 0 < len(raw) <= 0x7E000000:  # LZ4_MAX_INPUT_SIZE
-        raise ValueError("Invalid LZ4 input size")
-    capacity = lib.LZ4_compressBound(len(raw))
-    if capacity <= 0:
-        raise ValueError("Invalid LZ4 input size")
-    payload = ctypes.create_string_buffer(LVGL_HEADER.size + capacity)
-    block = ctypes.byref(payload, LVGL_HEADER.size)
-    size = lib.LZ4_compress_HC(raw, block, len(raw), capacity, HC_LEVEL)
-    if size <= 0:
-        raise RuntimeError("LZ4-HC compression failed")
-    # LVGL stores a raw block, without an extra size prefix or frame wrapper.
-    LVGL_HEADER.pack_into(payload, 0, LV_IMAGE_COMPRESS_LZ4, size, len(raw))
-    decoded = ctypes.create_string_buffer(len(raw))
-    count = lib.LZ4_decompress_safe(block, decoded, size, len(raw))
-    if count != len(raw) or decoded.raw != raw:
-        raise RuntimeError("LZ4 round trip changed the image")
-    return LVGL_HEADER.size + size
+# Load the same host-only encoder without importing an ESPHome installation.
+_encoder_path = Path(__file__).resolve().parents[1] / "esphome/components/lvgl_lz4/codec.py"
+_spec = importlib.util.spec_from_file_location("lvgl_asset_codec", _encoder_path)
+codec = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(codec)
 
 
 def image_arrays(main: Path):
@@ -78,7 +44,7 @@ def image_arrays(main: Path):
 
 
 def measure(firmware: Path, main: Path) -> dict:
-    lib = load_lz4()
+    lib = codec.load_lz4()
     groups = {
         group: dict(images=0, raw_bytes=0, lvgl_bytes=0, largest_raw_bytes=0)
         for group in ("static", "idle", "total")
@@ -109,7 +75,7 @@ def measure(firmware: Path, main: Path) -> dict:
             raw = stream.read(expected)
             if len(raw) != expected:
                 raise ValueError("Truncated ELF image")
-            size = verified_size(raw, lib)
+            size = len(codec.encode(raw, lib))
             for row in (groups[group], groups["total"]):
                 row["images"] += 1
                 row["raw_bytes"] += expected
@@ -121,8 +87,8 @@ def measure(firmware: Path, main: Path) -> dict:
         row["saved_bytes"] = row["raw_bytes"] - row["lvgl_bytes"]
     return {
         "liblz4": lib.LZ4_versionString().decode("ascii"),
-        "hc_level": HC_LEVEL,
-        "header_bytes_per_image": LVGL_HEADER.size,
+        "hc_level": codec.HC_LEVEL,
+        "header_bytes_per_image": codec.LVGL_HEADER.size,
         "verified_images": len(seen),
         **groups,
     }

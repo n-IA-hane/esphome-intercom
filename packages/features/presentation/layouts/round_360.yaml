@@ -102,44 +102,45 @@ font:
   id: font_page_counter
   size: 21
   glyphs: 0123456789/
+external_components: ${ [_ws3_lz4_provider] if _ws3_compress_static else [] }
 image:
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/error.png
   id: assistant_gui_error
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/listening.png
   id: assistant_gui_listening
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/thinking.png
   id: assistant_gui_thinking
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/timer_finished.png
   id: assistant_gui_timer_finished
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/loading.png
   id: assistant_gui_initializing
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_wifi.png
   id: error_no_wifi
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_ha.png
   id: error_no_ha
   resize: 360x360
@@ -193,19 +194,19 @@ image:
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
   id: mood_happy
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/neutral.png
   id: mood_neutral
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
+- platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/angry.png
   id: mood_angry
   resize: 360x360
@@ -379,6 +380,11 @@ script:
 packages:
   phone_list_geometry: ${ _round_phone_list_geometry if 'voip' in firmware_features else {} }
 defaults:
+  _ws3_compress_static: ${ (lvgl_lz4_static | default(false) | string | lower) == 'true' }
+  _ws3_static_platform: ${ 'lvgl_lz4' if _ws3_compress_static else 'file' }
+  _ws3_lz4_provider:
+    source: ${ext_components_source}
+    components: [lvgl_lz4]
   _round_phone_list_geometry:
     phone_list_view:
     - id: !extend contacts_list_view
