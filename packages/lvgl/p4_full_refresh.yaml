@@ -1,0 +1,15 @@
+# FULL 10.1-inch panels use two DPI buffers and present once per LVGL refresh.
+packages:
+  ppa: !include p4_ppa.yaml
+
+esphome:
+  on_boot:
+    - priority: 900
+      then:
+        - lambda: id(main_display).enable_frame_sync();
+
+lvgl:
+  on_draw_start:
+    - lambda: id(main_display).begin_refresh();
+  on_draw_end:
+    - lambda: id(main_display).end_refresh();

@@ -298,6 +298,10 @@ def test_p4_resolves_declared_mipi_and_official_sdk(official_p4_build):
     assert manifest["build_baseline"]["esp_idf_selection"] == "framework_version"
     assert framework["version"] == manifest["build_baseline"]["esp_idf"]
     assert "-DLV_PPA_BURST_LENGTH=16" in document["esphome"]["build_flags"]
+    generated = (source / "main.cpp").read_text()
+    for action in ("enable_frame_sync", "begin_refresh", "end_refresh"):
+        assert generated.count(f"main_display->{action}();") == 1
+    assert "->set_draw_start_trigger(" in generated and "->set_draw_end_trigger(" in generated
     assert not any("-DLV_USE_PPA" in flag for flag in document["esphome"].get("build_flags", []))
     assert not {"esp_driver_ppa", "esp_video_csi_compat"} & {
         item["name"] for item in framework.get("components", [])}

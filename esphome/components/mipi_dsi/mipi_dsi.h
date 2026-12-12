@@ -21,6 +21,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
+#include <algorithm>
+#include <memory>
 #include <utility>
 
 namespace esphome::mipi_dsi {
@@ -80,6 +82,12 @@ class MipiDsi final : public display::Display {
   void update() override;
 
   void setup() override;
+  void enable_frame_sync();
+  void begin_refresh();
+  void end_refresh();
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  void dump_frame_stats();
+#endif
 
   void draw_pixel_at(int x, int y, Color color) override;
   void fill(Color color) override;
@@ -101,6 +109,37 @@ class MipiDsi final : public display::Display {
                                 display::DisplayRotation rotation = display::DISPLAY_ROTATION_0_DEGREES);
 
  protected:
+  struct FramePair {
+    struct Area {
+      int x1, y1, x2, y2;  // Native coordinates, exclusive end.
+    };
+    static constexpr unsigned CAPACITY = 16;
+    Area changed[CAPACITY + 1]{}, previous[CAPACITY]{};
+    unsigned changed_count{}, previous_count{};
+    uint8_t *back{};
+    bool refreshing{}, swap_pending{};
+#ifdef USE_MIPI_DSI_FRAME_STATS
+    struct Timing {
+      uint64_t total{};
+      uint32_t peak{}, calls{};
+      void add(uint32_t elapsed) {
+        this->total += elapsed;
+        this->peak = std::max(this->peak, elapsed);
+        ++this->calls;
+      }
+    };
+    struct Stats {
+      Timing wait{}, repair{}, ppa{}, submit{};
+      uint64_t repair_bytes{};
+      uint32_t rectangles{}, timeouts{}, overflows{};
+    } stats;
+#endif
+  };
+  std::unique_ptr<FramePair> frames_;
+  bool acquire_back_locked_();
+  void repair_back_locked_();
+  bool stage_locked_(FramePair::Area area);
+  bool present_locked_();
   void send_brightness_();
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
                             bool big_endian, int x_offset, int y_offset, int x_pad) override;

@@ -12,10 +12,12 @@ struct OwnedRig {
   MipiDsi *driver;
   TestDpiPanel *panel;
 };
-OwnedRig new_owned() {
+OwnedRig new_owned(bool synced = false) {
   auto *driver = new MipiDsi(8, 4, display::COLOR_BITNESS_565, 16);
   driver->set_auto_clear(false);
   driver->set_writer([](display::Display &) {});
+  if (synced)
+    driver->enable_frame_sync();
   driver->setup();
   return {driver, mipi_test_sdk::last_panel};
 }
@@ -217,6 +219,94 @@ TEST_F(MipiOwned, RejectedPanelSubmitNeverWaitsForAnAbsentCallback) {
   EXPECT_EQ(mipi_test_sdk::io_waits, 0u);
   EXPECT_FALSE(mipi_test_sdk::pending.active);
 }
+TEST_F(MipiOwned, ThreeRotatedStripsArePresentedTogetherAndPartialUpdatesKeepVideo) {
+  auto rig = new_owned(true);
+  auto *driver = rig.driver;
+  driver->set_rotation(display::DISPLAY_ROTATION_270_DEGREES);
+  auto *panel = rig.panel;
+  ASSERT_NE(panel->scanout, nullptr);
+  auto complete = [&] {
+    mipi_test_sdk::frame_complete(panel);
+    mipi_test_sdk::frame_complete(panel);
+  };
+  auto strip = [&](int y, int height, uint16_t color) {
+    std::array<uint16_t, 32> pixels{};
+    pixels.fill(color);
+    driver->draw_pixels_at(0, y, 4, height, reinterpret_cast<uint8_t *>(pixels.data()),
+                           display::COLOR_BITNESS_565, false);
+  };
+  std::array<uint8_t, 64> image{};
+  driver->begin_refresh();
+  strip(0, 3, 0xf800);
+  strip(3, 3, 0x07e0);
+  strip(6, 2, 0x001f);
+  EXPECT_EQ(mipi_test_sdk::draw_calls, 0u);
+  EXPECT_FALSE(driver->copy_frame_buffer_rgb565(image.data(), image.size()));
+  driver->end_refresh();
+  EXPECT_EQ(mipi_test_sdk::draw_calls, 1u);
+  EXPECT_NE(panel->requested, panel->scanout);
+  for (int i = 0; i < 64; ++i)
+    EXPECT_EQ(panel->scanout[i], 0);
+  complete();
+  driver->begin_refresh();
+  strip(4, 2, 0xffff);
+  driver->end_refresh();
+  complete();
+  uint16_t video[] = {0x1234, 0x2345};
+  ASSERT_TRUE(driver->draw_rgb565_transformed(request(video, 2, 1), sizeof(video), 1, 4, 2, 1));
+  complete();
+  ASSERT_TRUE(driver->copy_frame_buffer_rgb565(image.data(), image.size()));
+  for (int y = 0; y < 8; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      auto expected = y < 3 ? 0xf800 : y == 3 ? 0x07e0 : y < 6 ? 0xffff : 0x001f;
+      if (y == 4 && (x == 1 || x == 2))
+        expected = video[x - 1];
+      uint16_t actual;
+      std::memcpy(&actual, image.data() + (y * 4 + x) * 2, 2);
+      EXPECT_EQ(actual, expected);
+    }
+  }
+  driver->begin_refresh();
+  driver->end_refresh();
+  EXPECT_EQ(mipi_test_sdk::draw_calls, 3u);
+}
+
+TEST_F(MipiOwned, OldAndSingleCompletionCannotReleaseAnActiveBuffer) {
+  auto rig = new_owned(true);
+  const uint16_t pixels[6]{1, 2, 3, 4, 5, 6};
+  mipi_test_sdk::frame_complete(rig.panel);
+  mipi_test_sdk::frame_complete(rig.panel);
+  ASSERT_TRUE(rig.driver->draw_rgb565_transformed(request(pixels), sizeof(pixels), 0, 0, 3, 2));
+  mipi_test_sdk::frame_complete(rig.panel);
+  EXPECT_FALSE(rig.driver->draw_rgb565_transformed(request(pixels), sizeof(pixels), 1, 0, 3, 2));
+  EXPECT_TRUE(rig.driver->is_failed());
+  EXPECT_EQ(mipi_test_sdk::ppa_calls, 1u);
+  EXPECT_EQ(mipi_test_sdk::draw_calls, 1u);
+}
+
+TEST_F(MipiOwned, FragmentedRefreshRetainsUntouchedPixelsAndScalarCanvas) {
+  auto rig = new_owned(true);
+  auto *driver = rig.driver;
+  std::array<uint16_t, 32> pixels{};
+  pixels.fill(0x5678);
+  driver->draw_pixels_at(0, 0, 8, 4, reinterpret_cast<uint8_t *>(pixels.data()),
+                         display::COLOR_BITNESS_565, false);
+  mipi_test_sdk::frame_complete(rig.panel);
+  mipi_test_sdk::frame_complete(rig.panel);
+  driver->begin_refresh();
+  const uint16_t marker = 0xaaaa;
+  for (int i = 0; i < 20; ++i)
+    ASSERT_TRUE(driver->draw_rgb565_transformed(request(&marker, 1, 1), 2, i % 8, i / 8, 1, 1));
+  driver->draw_pixel_at(7, 3, Color(255, 0, 0));
+  driver->update();
+  driver->end_refresh();
+  mipi_test_sdk::frame_complete(rig.panel);
+  ASSERT_TRUE(driver->copy_frame_buffer_rgb565(reinterpret_cast<uint8_t *>(pixels.data()), sizeof(pixels)));
+  for (int i = 0; i < 32; ++i)
+    EXPECT_EQ(pixels[i], i < 20 ? marker : i == 31 ? 0xf800 : 0x5678);
+  EXPECT_EQ(mipi_test_sdk::draw_calls, 2u);
+}
+
 class MipiOutputRotation
     : public MipiOwned,
       public ::testing::WithParamInterface<display::DisplayRotation> {};

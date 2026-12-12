@@ -449,7 +449,7 @@ packages:
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }
   phase: !include '../phase.yaml'
   cleanup: !include '../../../lvgl/p4_va_cleanup.yaml'
-  ppa: !include '../../../lvgl/p4_ppa.yaml'
+  ppa: !include '../../../lvgl/p4_full_refresh.yaml'
   settings_sync: !include '../../../lvgl/lvgl_settings_p4_unified_boot.yaml'
   artwork: ${ _p4_artwork if _fw_sendspin else {} }
   timers: ${ _p4_timers if _fw_timers else {} }

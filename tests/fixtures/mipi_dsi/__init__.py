@@ -37,6 +37,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_VARIANT_ESP32P4")
         cg.add_define("USE_MIPI_DSI_RGB565_OWNED_TRANSFORM")
+        if os.environ.get("MIPI_TEST_IDF_MAJOR") == "6":
+            cg.add_define("USE_MIPI_DSI_FRAME_STATS")
         cg.add_build_flag("-DCONFIG_CACHE_L2_CACHE_LINE_SIZE=64")
         cg.add_build_flag(
             f"-DMIPI_TEST_IDF_MAJOR={os.environ.get('MIPI_TEST_IDF_MAJOR', '5')}"

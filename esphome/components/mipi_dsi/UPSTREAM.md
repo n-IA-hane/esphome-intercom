@@ -40,6 +40,40 @@ is declared only for the little-endian RGB565 transform path. The provider does
 not configure LVGL acceleration, choose an SDK version, change DMA priorities,
 or own a media lifecycle. There is no optional `use_ppa` presentation path.
 
+## Synchronized presentation on P4 FULL
+
+The [FULL package](../../../packages/lvgl/p4_full_refresh.yaml) selects two
+DPI buffers before display setup. ESPHome maps LVGL draw start and end to
+`LV_EVENT_RENDER_START` and `LV_EVENT_REFR_READY`. During a refresh, the
+display collects native rectangles in the back buffer. Outside a refresh,
+a direct video write presents immediately. A screenshot cannot capture an
+unfinished batch. The phone-only and standalone paths retain one buffer.
+
+The [IDF 6.1.1 driver](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_lcd/dsi/esp_lcd_panel_dpi.c#L657-L669)
+selects an existing framebuffer without a copy. Its color callback fires
+before the next scan. The [DMA callback](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_lcd/dsi/esp_lcd_panel_dpi.c#L84-L104)
+selects the next scan buffer before signaling completion. An interrupt may
+already have selected the old buffer at submission. Drain stale events and
+require two fresh completions before writing to that buffer again. A timeout
+stops display writes to avoid overwriting a live buffer. Recheck both ordering
+assumptions on SDK changes. See also the [native presentation proposal](https://github.com/esphome/esphome/pull/23332).
+
+The old buffer needs only the previous changes outside the new rectangles.
+For repeated full-screen scrolls no background copy is needed. After 16
+rectangles the driver repairs any gaps and tracks a conservative full-screen
+region. This bounds bookkeeping without dropping updates. The
+[Espressif partial rotation example](https://github.com/espressif/esp-iot-solution/blob/11ba5269a35a5a37f1fdb9982352b26091bf7f94/components/display/tools/esp_lvgl_adapter/src/display/bridge/v9/lvgl_bridge_v9.c#L3027-L3085)
+uses a similar repair step. The display here tracks its own writes, including
+direct video, without accessing LVGL internals.
+
+For a diagnostic build add `-DUSE_MIPI_DSI_FRAME_STATS` to
+`esphome.build_flags`. Calling `id(main_display).dump_frame_stats();` from
+the main loop snapshots and resets the counters when the display lock is
+available. Compare two calls bracketing the same scroll. Wait time measures
+buffer acquisition, repair includes background copies, PPA measures transforms
+and submit measures the IDF switch request. These are elapsed times, with no
+per-frame logging.
+
 ## Evidence and limits
 
 The complete driver is compiled by ESPHome's canonical C++ host runner with

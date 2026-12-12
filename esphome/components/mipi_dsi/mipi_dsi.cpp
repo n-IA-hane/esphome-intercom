@@ -44,6 +44,11 @@ void MipiDsi::smark_failed(const LogString *message, esp_err_t err) {
   this->mark_failed(message);
 }
 
+void MipiDsi::enable_frame_sync() {
+  if (this->handle_ == nullptr && this->color_depth_ == display::COLOR_BITNESS_565 && !this->big_endian_)
+    this->frames_ = std::make_unique<FramePair>();
+}
+
 void MipiDsi::setup() {
   ESP_LOGCONFIG(TAG, "Running Setup");
 
@@ -96,7 +101,7 @@ void MipiDsi::setup() {
                                            .dpi_clock_freq_mhz = this->pclk_frequency_,
                                            .pixel_format = pixel_format,
 #endif
-                                           .num_fbs = 1,  // number of frame buffers to allocate
+                                           .num_fbs = static_cast<uint8_t>(this->frames_ ? 2 : 1),
                                            .video_timing =
                                                {
                                                    .h_size = this->width_,
@@ -190,22 +195,30 @@ void MipiDsi::setup() {
     }
   }
   void *frame_buffer = nullptr;
-  err = esp_lcd_dpi_panel_get_frame_buffer(this->handle_, 1, &frame_buffer);
-  if (err != ESP_OK || frame_buffer == nullptr) {
+  void *back = nullptr;
+  err = esp_lcd_dpi_panel_get_frame_buffer(this->handle_, this->frames_ ? 2 : 1, &frame_buffer, &back);
+  if (err != ESP_OK || frame_buffer == nullptr || (this->frames_ && (back == nullptr || back == frame_buffer))) {
     this->smark_failed(LOG_STR("Failed to obtain DPI framebuffer"), err);
     return;
   }
   this->frame_buffer_ = static_cast<uint8_t *>(frame_buffer);
   this->frame_buffer_size_ = this->width_ * this->height_ * (3 - this->color_depth_);
-  this->io_lock_ = xSemaphoreCreateBinaryStatic(&this->io_lock_storage_);
+  if (this->frames_) {
+    this->frames_->back = static_cast<uint8_t *>(back);
+    this->io_lock_ = xSemaphoreCreateCountingStatic(2, 0, &this->io_lock_storage_);
+  } else {
+    this->io_lock_ = xSemaphoreCreateBinaryStatic(&this->io_lock_storage_);
+  }
   this->submit_mutex_ = xSemaphoreCreateMutexStatic(&this->submit_mutex_storage_);
   if (this->io_lock_ == nullptr || this->submit_mutex_ == nullptr) {
     this->mark_failed(LOG_STR("Failed to create display transfer locks"));
     return;
   }
-  esp_lcd_dpi_panel_event_callbacks_t cbs = {
-      .on_color_trans_done = notify_refresh_ready,
-  };
+  esp_lcd_dpi_panel_event_callbacks_t cbs{};
+  if (this->frames_)
+    cbs.on_frame_buf_complete = notify_refresh_ready;
+  else
+    cbs.on_color_trans_done = notify_refresh_ready;
 
   err = (esp_lcd_dpi_panel_register_event_callbacks(this->handle_, &cbs, this->io_lock_));
   if (err != ESP_OK) {
@@ -268,7 +281,7 @@ void MipiDsi::send_brightness_() {
 bool MipiDsi::supports_rgb565_transform() const {
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
   return !this->is_failed() && this->color_depth_ == display::COLOR_BITNESS_565 && !this->big_endian_ &&
-         this->frame_buffer_ != nullptr && this->frame_buffer_size_ == this->width_ * this->height_ * 2 &&
+         this->frame_buffer_size_ == this->width_ * this->height_ * 2 &&
          this->transform_client_ != nullptr;
 #else
   return false;
@@ -282,6 +295,165 @@ void MipiDsi::mirror_native_rgb565_(int x, int y, int width, int height, const u
     const size_t offset = (size_t(y + row) * this->width_ + x) * sizeof(uint16_t);
     std::memcpy(this->buffer_ + offset, data + row * stride, width * sizeof(uint16_t));
   }
+}
+
+#ifdef USE_MIPI_DSI_FRAME_STATS
+void MipiDsi::dump_frame_stats() {
+  if (!this->frames_ || this->submit_mutex_ == nullptr || xSemaphoreTake(this->submit_mutex_, 0) != pdTRUE)
+    return;
+  const auto stats = this->frames_->stats;
+  this->frames_->stats = {};
+  xSemaphoreGive(this->submit_mutex_);
+  ESP_LOGI(TAG, "DSI rectangles=%u presents=%u timeouts=%u overflows=%u repair_bytes=%llu",
+           unsigned(stats.rectangles), unsigned(stats.submit.calls), unsigned(stats.timeouts),
+           unsigned(stats.overflows), static_cast<unsigned long long>(stats.repair_bytes));
+  const auto report = [](const char *name, const FramePair::Timing &metric) {
+    ESP_LOGI(TAG, "DSI %s calls=%u total_us=%llu max_us=%u", name, unsigned(metric.calls),
+             static_cast<unsigned long long>(metric.total), unsigned(metric.peak));
+  };
+  report("wait", stats.wait);
+  report("repair", stats.repair);
+  report("ppa", stats.ppa);
+  report("submit", stats.submit);
+}
+#endif
+
+void MipiDsi::begin_refresh() {
+  if (!this->frames_ || this->is_failed())
+    return;
+  xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
+  this->frames_->refreshing = true;
+  xSemaphoreGive(this->submit_mutex_);
+}
+
+void MipiDsi::end_refresh() {
+  if (!this->frames_ || this->is_failed())
+    return;
+  xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
+  this->frames_->refreshing = false;
+  this->present_locked_();
+  xSemaphoreGive(this->submit_mutex_);
+}
+
+bool MipiDsi::acquire_back_locked_() {
+  if (this->is_failed())
+    return false;
+  if (!this->frames_ || !this->frames_->swap_pending)
+    return true;
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  const auto started = micros();
+#endif
+  // IDF restarts DMA before on_frame_buf_complete. One interrupt may
+  // already have selected the old buffer when we request the switch.
+  for (int i = 0; i < 2; ++i) {
+    if (xSemaphoreTake(this->io_lock_, pdMS_TO_TICKS(100)) != pdTRUE) {
+#ifdef USE_MIPI_DSI_FRAME_STATS
+      this->frames_->stats.wait.add(micros() - started);
+      ++this->frames_->stats.timeouts;
+#endif
+      this->mark_failed(LOG_STR("DSI framebuffer release timed out"));
+      return false;  // Never reuse a possibly active scanout buffer.
+    }
+  }
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  this->frames_->stats.wait.add(micros() - started);
+#endif
+  this->frames_->swap_pending = false;
+  return true;
+}
+
+// The back buffer is one presentation behind. Repair only the portions of
+// the previous changes that this refresh did not overwrite. This also covers
+// video rectangles outside LVGL's own invalidation list.
+void MipiDsi::repair_back_locked_() {
+  auto &pair = *this->frames_;
+  if (pair.previous_count == 0)
+    return;
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  const auto started = micros();
+#endif
+  std::sort(pair.changed, pair.changed + pair.changed_count,
+            [](const auto &a, const auto &b) { return a.x1 < b.x1; });
+  for (unsigned i = 0; i < pair.previous_count; ++i) {
+    const auto &old = pair.previous[i];
+    for (int y = old.y1; y < old.y2; ++y) {
+      int x = old.x1;
+      const auto copy_until = [&](int end) {
+        if (x < end) {
+          const size_t offset = (y * this->width_ + x) * 2;
+          std::memcpy(pair.back + offset, this->frame_buffer_ + offset, (end - x) * 2);
+#ifdef USE_MIPI_DSI_FRAME_STATS
+          pair.stats.repair_bytes += (end - x) * 2;
+#endif
+        }
+      };
+      for (unsigned j = 0; j < pair.changed_count && x < old.x2; ++j) {
+        const auto &area = pair.changed[j];
+        if (y < area.y1 || y >= area.y2 || area.x2 <= x || area.x1 >= old.x2)
+          continue;
+        copy_until(area.x1);
+        x = area.x2;
+      }
+      copy_until(old.x2);
+    }
+  }
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  pair.stats.repair.add(micros() - started);
+#endif
+  pair.previous_count = 0;
+}
+
+bool MipiDsi::stage_locked_(FramePair::Area area) {
+  auto &pair = *this->frames_;
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  ++pair.stats.rectangles;
+#endif
+  pair.changed[pair.changed_count++] = area;
+  if (pair.changed_count > FramePair::CAPACITY) {
+#ifdef USE_MIPI_DSI_FRAME_STATS
+    ++pair.stats.overflows;
+#endif
+    // All recorded rectangles are exact until this point. Materialize the
+    // missing background before coalescing so no holes are marked as drawn.
+    this->repair_back_locked_();
+    if (esp_cache_msync(pair.back, this->frame_buffer_size_, ESP_CACHE_MSYNC_FLAG_DIR_C2M) != ESP_OK) {
+      this->mark_failed(LOG_STR("DSI background writeback failed"));
+      return false;
+    }
+    pair.changed_count = 1;
+    pair.changed[0] = {0, 0, int(this->width_), int(this->height_)};
+  }
+  return pair.refreshing || this->present_locked_();
+}
+
+bool MipiDsi::present_locked_() {
+  auto &pair = *this->frames_;
+  if (pair.changed_count == 0)
+    return true;
+  this->repair_back_locked_();
+  // IDF recognizes the native framebuffer address, writes back its cache
+  // and selects it for the next DMA reload without copying the whole image.
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  const auto started = micros();
+#endif
+  const esp_err_t err = esp_lcd_panel_draw_bitmap(this->handle_, 0, 0, this->width_, this->height_, pair.back);
+  if (err != ESP_OK) {
+    this->smark_failed(LOG_STR("DSI framebuffer switch failed"), err);
+    return false;
+  }
+  // Discard both possible pre-submit events. Wait only when the old
+  // framebuffer is actually needed again, never between LVGL rectangles.
+  xSemaphoreTake(this->io_lock_, 0);
+  xSemaphoreTake(this->io_lock_, 0);
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  pair.stats.submit.add(micros() - started);
+#endif
+  pair.swap_pending = true;
+  std::swap(this->frame_buffer_, pair.back);
+  std::copy_n(pair.changed, pair.changed_count, pair.previous);
+  pair.previous_count = pair.changed_count;
+  pair.changed_count = 0;
+  return true;
 }
 
 bool MipiDsi::submit_bitmap_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr) {
@@ -323,13 +495,18 @@ bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display
   if ((rotation != display::DISPLAY_ROTATION_0_DEGREES && rotation != display::DISPLAY_ROTATION_90_DEGREES &&
        rotation != display::DISPLAY_ROTATION_180_DEGREES && rotation != display::DISPLAY_ROTATION_270_DEGREES) ||
       this->is_failed() || this->color_depth_ != display::COLOR_BITNESS_565 || target == nullptr ||
-      capacity < required || this->frame_buffer_ == nullptr || this->frame_buffer_size_ != required ||
+      capacity < required || this->frame_buffer_size_ != required ||
       this->submit_mutex_ == nullptr || xSemaphoreTake(this->submit_mutex_, 0) != pdTRUE)
     return false;
-  const uintptr_t source_address = reinterpret_cast<uintptr_t>(this->frame_buffer_);
-  const uintptr_t target_address = reinterpret_cast<uintptr_t>(target);
-  if ((target_address >= source_address && target_address - source_address < required) ||
-      (source_address > target_address && source_address - target_address < required)) {
+  if (this->frame_buffer_ == nullptr || (this->frames_ && this->frames_->changed_count != 0)) {
+    xSemaphoreGive(this->submit_mutex_);
+    return false;
+  }
+  const auto overlaps = [=](const uint8_t *buffer) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(buffer), b = reinterpret_cast<uintptr_t>(target);
+    return (a < b ? b - a : a - b) < required;
+  };
+  if (overlaps(this->frame_buffer_) || (this->frames_ && overlaps(this->frames_->back))) {
     xSemaphoreGive(this->submit_mutex_);
     return false;
   }
@@ -447,9 +624,7 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
       uint64_t(input.block_h) * scale_y / 16 != size_t(logical_height))
     return false;
   const uintptr_t source = reinterpret_cast<uintptr_t>(input.buffer);
-  const uintptr_t target = reinterpret_cast<uintptr_t>(this->frame_buffer_);
-  if (input_bytes > UINTPTR_MAX - source ||
-      (source < target + this->frame_buffer_size_ && target < source + input_bytes))
+  if (input_bytes > UINTPTR_MAX - source)
     return false;
 
   int native_x = logical_x, native_y = logical_y, output_width = logical_width, output_height = logical_height;
@@ -476,7 +651,6 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
       break;
   }
   config.out = {};
-  config.out.buffer = this->frame_buffer_;
   config.out.buffer_size = this->frame_buffer_size_;
   config.out.pic_w = this->width_;
   config.out.pic_h = this->height_;
@@ -487,18 +661,34 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
   config.user_data = nullptr;
 
   xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
-  if (still_current != nullptr && !still_current(context)) {
+  auto *destination = this->frames_ ? this->frames_->back : this->frame_buffer_;
+  const auto overlaps = [&](const uint8_t *buffer) {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(buffer);
+    return source < target + this->frame_buffer_size_ && target < source + input_bytes;
+  };
+  if (overlaps(destination) || overlaps(this->frame_buffer_) || !this->acquire_back_locked_() ||
+      (still_current != nullptr && !still_current(context))) {
     xSemaphoreGive(this->submit_mutex_);
     return false;
   }
+  config.out.buffer = destination;
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  const auto started = micros();
+#endif
   const esp_err_t error = ppa_do_scale_rotate_mirror(this->transform_client_, &config);
+#ifdef USE_MIPI_DSI_FRAME_STATS
+  if (this->frames_)
+    this->frames_->stats.ppa.add(micros() - started);
+#endif
   bool success = false;
   if (error == ESP_OK) {
-    const auto *pixels = this->frame_buffer_ + (size_t(native_y) * this->width_ + native_x) * sizeof(uint16_t);
+    const auto *pixels = destination + (size_t(native_y) * this->width_ + native_x) * sizeof(uint16_t);
     this->mirror_native_rgb565_(native_x, native_y, output_width, output_height, pixels,
                                 this->width_ * sizeof(uint16_t));
-    success =
-        this->submit_bitmap_locked_(native_x, native_y, native_x + output_width, native_y + output_height, pixels);
+    if (this->frames_)
+      success = this->stage_locked_({native_x, native_y, native_x + output_width, native_y + output_height});
+    else
+      success = this->submit_bitmap_locked_(native_x, native_y, native_x + output_width, native_y + output_height, pixels);
   } else {
     ESP_LOGW(TAG, "PPA framebuffer transform failed: %s", esp_err_to_name(error));
   }
@@ -626,6 +816,25 @@ void MipiDsi::write_to_display_(int x_start, int y_start, int w, int h, const ui
   auto bytes_per_pixel = 3 - this->color_depth_;
   auto stride = (x_offset + w + x_pad) * bytes_per_pixel;
   ptr += y_offset * stride + x_offset * bytes_per_pixel;  // skip to the first pixel
+  if (this->frames_) {
+    if (this->is_failed() || x_start < 0 || y_start < 0 || w <= 0 || h <= 0 ||
+        size_t(x_start + w) > this->width_ || size_t(y_start + h) > this->height_)
+      return;
+    xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
+    if (this->acquire_back_locked_()) {
+      auto *rows = this->frames_->back + size_t(y_start) * this->width_ * 2;
+      for (int y = 0; y < h; ++y)
+        std::memcpy(rows + (size_t(y) * this->width_ + x_start) * 2, ptr + y * stride, size_t(w) * 2);
+      // A later PPA write may invalidate entire rows in this same refresh.
+      if (esp_cache_msync(rows, h * this->width_ * 2,
+                          ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED) == ESP_OK)
+        this->stage_locked_({x_start, y_start, x_start + w, y_start + h});
+      else
+        this->mark_failed(LOG_STR("DSI rectangle writeback failed"));
+    }
+    xSemaphoreGive(this->submit_mutex_);
+    return;
+  }
   // x_ and y_offset are offsets into the source buffer, unrelated to our own
   // offsets into the display.
   if (x_offset == 0 && x_pad == 0) {
@@ -662,8 +871,17 @@ bool MipiDsi::check_buffer_() {
   if (this->frame_buffer_ != nullptr && this->frame_buffer_size_ == bytes && this->submit_mutex_ != nullptr) {
     xSemaphoreTake(this->submit_mutex_, portMAX_DELAY);
     const bool synced = esp_cache_msync(this->frame_buffer_, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
-    if (synced)
+    if (synced) {
       std::memcpy(this->buffer_, this->frame_buffer_, bytes);
+      if (this->frames_) {
+        for (unsigned i = 0; i < this->frames_->changed_count; ++i) {
+          const auto &r = this->frames_->changed[i];
+          const size_t offset = (size_t(r.y1) * this->width_ + r.x1) * 2;
+          this->mirror_native_rgb565_(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1,
+                                      this->frames_->back + offset, this->width_ * 2);
+        }
+      }
+    }
     xSemaphoreGive(this->submit_mutex_);
     if (!synced) {
       this->mark_failed(LOG_STR("Could not synchronize the display compatibility canvas"));

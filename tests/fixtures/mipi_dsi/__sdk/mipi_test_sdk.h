@@ -6,6 +6,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdarg>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -27,7 +28,7 @@ static constexpr TickType_t portMAX_DELAY = UINT32_MAX;
 struct TestSemaphore {
   std::mutex mutex;
   std::condition_variable cv;
-  bool available = false;
+  unsigned available = 0, capacity = 1;
   bool is_mutex = false;
 };
 using StaticSemaphore_t = TestSemaphore;
@@ -38,6 +39,8 @@ using esp_lcd_dsi_bus_handle_t = void *;
 using esp_lcd_panel_io_handle_t = void *;
 struct esp_lcd_dpi_panel_event_data_t {};
 struct esp_lcd_dpi_panel_event_callbacks_t {
+  bool (*on_frame_buf_complete)(esp_lcd_panel_handle_t,
+                               esp_lcd_dpi_panel_event_data_t *, void *){};
   bool (*on_color_trans_done)(esp_lcd_panel_handle_t,
                               esp_lcd_dpi_panel_event_data_t *, void *){};
 };
@@ -67,6 +70,8 @@ struct esp_lcd_dpi_panel_config_t {
 };
 struct TestDpiPanel {
   unsigned transform_burst_bytes{};
+  alignas(64) std::array<uint8_t, 512> second{};
+  uint8_t *scanout{}, *requested{};
   size_t width{}, height{}, bytes_per_pixel{}, size{};
   alignas(64) std::array<uint8_t, 512> memory{}, cache{};
   esp_lcd_dpi_panel_event_callbacks_t callbacks{};
@@ -167,6 +172,12 @@ inline void complete_transfer() {
                 t.source + (y - t.y0) * row, row);
   callback(t.panel);
 }
+inline void frame_complete(TestDpiPanel *p) {
+  inside_isr = true;
+  p->scanout = p->requested;
+  p->callbacks.on_frame_buf_complete(p, nullptr, p->user_ctx);
+  inside_isr = false;
+}
 inline void reset_calls() {
   assert(!pending.active);
   get_calls = cache_calls = draw_calls = wait_calls = blocking_takes =
@@ -180,6 +191,12 @@ inline void reset_calls() {
 }
 } // namespace mipi_test_sdk
 inline bool xPortInIsrContext() { return mipi_test_sdk::inside_isr; }
+inline TickType_t pdMS_TO_TICKS(unsigned ms) { return ms; }
+inline SemaphoreHandle_t xSemaphoreCreateCountingStatic(unsigned cap, unsigned start, StaticSemaphore_t *s) {
+  s->capacity = cap;
+  s->available = start;
+  return s;
+}
 inline SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *s) {
   s->available = false;
   s->is_mutex = false;
@@ -204,10 +221,10 @@ inline BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait) {
   }
   std::unique_lock lock(s->mutex);
   if (s->available) {
-    s->available = false;
+    --s->available;
     return pdTRUE;
   }
-  if (wait == 0)
+  if (wait == 0 || s->capacity > 1)
     return pdFALSE;
   if (!s->is_mutex) {
     lock.unlock();
@@ -223,7 +240,7 @@ inline void xSemaphoreGive(SemaphoreHandle_t s) {
   assert(!xPortInIsrContext());
   {
     std::lock_guard lock(s->mutex);
-    s->available = true;
+    s->available = std::min(s->capacity, s->available + 1);
   }
   s->cv.notify_one();
   ++mipi_test_sdk::task_gives;
@@ -232,7 +249,7 @@ inline void xSemaphoreGiveFromISR(SemaphoreHandle_t s, BaseType_t *y) {
   assert(xPortInIsrContext());
   {
     std::lock_guard lock(s->mutex);
-    s->available = true;
+    s->available = std::min(s->capacity, s->available + 1);
   }
   s->cv.notify_one();
   *y = pdFALSE;
@@ -252,8 +269,10 @@ inline esp_err_t esp_lcd_new_panel_io_dbi(esp_lcd_dsi_bus_handle_t,
 inline esp_err_t esp_lcd_new_panel_dpi(esp_lcd_dsi_bus_handle_t,
                                        const esp_lcd_dpi_panel_config_t *c,
                                        esp_lcd_panel_handle_t *h) {
-  assert(c->num_fbs == 1);
+  assert(c->num_fbs == 1 || c->num_fbs == 2);
   auto *p = new TestDpiPanel;
+  if (c->num_fbs == 2)
+    p->scanout = p->requested = p->cache.data();
   p->width = c->video_timing.h_size;
   p->height = c->video_timing.v_size;
   const auto format =
@@ -294,6 +313,13 @@ inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x0,
     return mipi_test_sdk::draw_error;
   if (mipi_test_sdk::on_submit)
     mipi_test_sdk::on_submit();
+  if (p->scanout) {
+    assert(source != p->scanout && (source == p->second.data() || source == p->cache.data()));
+    assert(x0 == 0 && y0 == 0 && x1 == int(p->width) && y1 == int(p->height));
+    p->requested = const_cast<uint8_t *>(static_cast<const uint8_t *>(source));
+    ++mipi_test_sdk::no_copy_calls;
+    return ESP_OK;
+  }
   auto a = reinterpret_cast<uintptr_t>(source),
        b = reinterpret_cast<uintptr_t>(p->cache.data());
   if (a >= b && a < b + p->size) {
@@ -307,24 +333,35 @@ inline esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x0,
 inline esp_err_t esp_lcd_dpi_panel_get_frame_buffer(esp_lcd_panel_handle_t p,
                                                     uint32_t n, void **out,
                                                     ...) {
-  assert(n == 1);
+  if (n == 2) {
+    va_list args;
+    va_start(args, out);
+    *va_arg(args, void **) = p->second.data();
+    va_end(args);
+  } else {
+    assert(n == 1);
+  }
   ++mipi_test_sdk::get_calls;
   if (mipi_test_sdk::get_error != ESP_OK)
     return mipi_test_sdk::get_error;
   *out = mipi_test_sdk::null_frame ? nullptr : p->cache.data();
   return ESP_OK;
 }
-static constexpr int ESP_CACHE_MSYNC_FLAG_DIR_M2C = 8,
+static constexpr int ESP_CACHE_MSYNC_FLAG_DIR_C2M = 4, ESP_CACHE_MSYNC_FLAG_DIR_M2C = 8,
                      ESP_CACHE_MSYNC_FLAG_UNALIGNED = 2;
 inline esp_err_t esp_cache_msync(void *address, size_t size, int flags) {
   ++mipi_test_sdk::cache_calls;
   assert(!mipi_test_sdk::pending.active);
+  if (flags & ESP_CACHE_MSYNC_FLAG_DIR_C2M)
+    return mipi_test_sdk::cache_error;
   if (flags != (ESP_CACHE_MSYNC_FLAG_DIR_M2C))
     return ESP_ERR_INVALID_ARG;
   if (mipi_test_sdk::cache_error != ESP_OK)
     return mipi_test_sdk::cache_error;
   for (auto *p : mipi_test_sdk::panels)
-    if (address == p->cache.data() && size == p->size) {
+    if (p->scanout && (address == p->cache.data() || address == p->second.data()) && size == p->size)
+      return ESP_OK;
+    else if (address == p->cache.data() && size == p->size) {
       std::memcpy(p->cache.data(), p->memory.data(), size);
       return ESP_OK;
     }
@@ -341,6 +378,8 @@ inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t client,
                                             const ppa_srm_oper_config_t *c) {
   ++mipi_test_sdk::ppa_calls;
   auto *p = client->panel;
+  if (p->scanout)
+    assert(c->out.buffer != p->scanout && (c->out.buffer == p->cache.data() || c->out.buffer == p->second.data()));
   mipi_test_sdk::observed = {c->in.pic_w,
                              c->in.pic_h,
                              c->in.block_w,
@@ -361,7 +400,7 @@ inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t client,
   if (mipi_test_sdk::ppa_error != ESP_OK)
     return mipi_test_sdk::ppa_error;
   assert(c->mode == PPA_TRANS_MODE_BLOCKING &&
-         c->out.buffer == p->cache.data() &&
+         (p->scanout || c->out.buffer == p->cache.data()) &&
          c->out.srm_cm == PPA_SRM_COLOR_MODE_RGB565);
   unsigned w = c->in.block_w * c->scale_x, h = c->in.block_h * c->scale_y;
   for (unsigned y = 0; y < h; y++)
@@ -395,9 +434,11 @@ inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t client,
                         (sy * c->in.pic_w + sx) * 2,
                     2);
       }
-      std::memcpy(p->memory.data() + (oy * p->width + ox) * 2, &value, 2);
+      auto *dst = p->scanout ? static_cast<uint8_t *>(c->out.buffer) : p->memory.data();
+      std::memcpy(dst + (oy * p->width + ox) * 2, &value, 2);
     }
-  std::memcpy(p->cache.data(), p->memory.data(), p->size);
+  if (!p->scanout)
+    std::memcpy(p->cache.data(), p->memory.data(), p->size);
   return ESP_OK;
 }
 inline void axi_icm_ll_set_dw_gdma_qos_arbiter_prio(unsigned, unsigned,

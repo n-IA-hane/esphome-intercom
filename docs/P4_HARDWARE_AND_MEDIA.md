@@ -51,7 +51,13 @@ and serialized UI/video writes. LVGL supplies the logical video rectangle and
 page visibility; P4 video is not an `lv_image`. VoIP adapters remain in VoIP
 Stack, outside the renderer.
 
-The minimal MIPI adaptation is aligned with official ESPHome commit
+Both FULL orientations of the 10.1-inch panel use two RGB565 DPI framebuffers.
+This costs another 2,048,000 bytes of PSRAM. LVGL can redraw a scrolling page
+in several strips. The display presents those strips together and waits for
+DMA to release the old buffer before reusing it. The phone-only profile keeps
+one buffer. Resolution, panel timing and video quality settings are unchanged.
+
+The MIPI adaptation is aligned with official ESPHome commit
 `ab3a972e4143dc1e7255253b0943829ee3fae25b`, whose base matches the recorded
 ESPHome baseline. Its [upstream notes](../esphome/components/mipi_dsi/UPSTREAM.md)
 record the remaining owner/API delta. With `lvgl_id`, screenshots automatically
