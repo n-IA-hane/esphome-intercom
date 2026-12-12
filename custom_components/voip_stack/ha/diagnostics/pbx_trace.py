@@ -135,7 +135,7 @@ class CallStateTrace:
                         if leg.phase is LegPhase.RINGING and leg.endpoint_id and leg.role == "callee"))
         pair = None
         if (state == "in_call" and snapshot.answer_committed and len(joined) == 2 and caller != peer
-                and snapshot.owner not in {"paging", "conference", "voicemail", "automation", "queue"}):
+                and not snapshot.application_active):
             pair = (caller, peer)
         self.states[token] = (state, answered or state in {"in_call", "held"}, line, pair, ringing)
         route = snapshot.route_kind
@@ -164,7 +164,7 @@ class CallStateTrace:
             if state == "calling" and not inbound and not outbound:
                 self.emit(record, "Calling: %s -> %s", (caller, destination))
             elif (state in {"ringing", "remote_ringing"} and previous not in {"ringing", "remote_ringing"}
-                  and not service and not ringing and not (snapshot.owner == "router" and not snapshot.legs)):
+                  and not service and not ringing and (snapshot.legs or not snapshot.route_kind)):
                 self.emit(record, "Ringing: %s -> %s", (caller, destination))
             elif state == "held":
                 self.emit(record, "On hold: %s -> %s", (caller, peer))

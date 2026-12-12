@@ -4522,10 +4522,12 @@
           "name": "Destinatário"
         },
         "message": {
-          "name": "Mensagem"
+          "name": "Mensagem",
+          "description": "Deixe em branco para enviar uma transcrição salva."
         },
         "mailbox": {
-          "name": "Caixa de origem"
+          "name": "Caixa de origem",
+          "description": "Selecione a caixa postal e informe o ID da mensagem para enviar a transcrição salva."
         },
         "message_id": {
           "name": "ID da mensagem"

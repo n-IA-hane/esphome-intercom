@@ -116,9 +116,8 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
                     execution = current_execution.get()
                     choice = execution.menu_choice if execution is not None else None
                     if name == "forward":
-                        from ...pbx.call.route_selection import DestinationSource
                         call, selection = bind_forward_selection(call)
-                        if choice is not None and (choice.selected_branch() or selection.source is DestinationSource.KEYPAD):
+                        if choice is not None and (choice.selected_branch() or selection.from_keypad):
                             choice.target = selection.destination
                         else:
                             finish_choice(hass, execution)

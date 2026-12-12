@@ -4522,10 +4522,12 @@
           "name": "Recipient"
         },
         "message": {
-          "name": "Message"
+          "name": "Message",
+          "description": "Omit this field when sending a saved transcript."
         },
         "mailbox": {
-          "name": "Source mailbox"
+          "name": "Source mailbox",
+          "description": "Select with a message ID to send its saved transcription."
         },
         "message_id": {
           "name": "Message ID"

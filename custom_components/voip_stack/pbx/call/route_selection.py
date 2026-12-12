@@ -31,6 +31,10 @@ class DestinationSelection:
             raise TypeError("Destination selection requires a source and scope")
 
     @property
+    def from_keypad(self) -> bool:
+        return self.source is DestinationSource.KEYPAD
+
+    @property
     def local_destinations_only(self) -> bool:
         return self.scope is DestinationScope.LOCAL_DESTINATIONS
 

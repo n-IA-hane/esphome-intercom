@@ -4522,10 +4522,12 @@
           "name": "Destinataire"
         },
         "message": {
-          "name": "Message"
+          "name": "Message",
+          "description": "Laissez ce champ vide pour envoyer une transcription enregistrée."
         },
         "mailbox": {
-          "name": "Boîte source"
+          "name": "Boîte source",
+          "description": "Sélectionnez la boîte vocale et indiquez l’identifiant du message pour envoyer sa transcription enregistrée."
         },
         "message_id": {
           "name": "ID du message"

@@ -4522,10 +4522,12 @@
           "name": "Empfänger"
         },
         "message": {
-          "name": "Nachricht"
+          "name": "Nachricht",
+          "description": "Leer lassen, um ein gespeichertes Transkript zu senden."
         },
         "mailbox": {
-          "name": "Quellpostfach"
+          "name": "Quellpostfach",
+          "description": "Wähle die Mailbox und gib die Nachrichten-ID an, um das gespeicherte Transkript zu senden."
         },
         "message_id": {
           "name": "Nachrichten-ID"

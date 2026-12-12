@@ -58,6 +58,7 @@ class CallStateSnapshot:
     new_activities: tuple[CallActivity, ...] = field(default=(), compare=False)
     parking: CallParking | None = None
     answer_committed: bool = False
+    application_active: bool = field(default=False, compare=False)
 
     def without_media_observations(self) -> "CallStateSnapshot":
         """The call occurrence, excluding a participant's media acknowledgement.
@@ -91,6 +92,7 @@ class CallStateSnapshot:
             new_activities=session._pending_activities,
             parking=session.parking,
             answer_committed=session.answer_committed,
+            application_active=session.control.application is not None,
         )
 
 

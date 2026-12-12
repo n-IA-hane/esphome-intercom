@@ -4522,10 +4522,12 @@
           "name": "Příjemce"
         },
         "message": {
-          "name": "Zpráva"
+          "name": "Zpráva",
+          "description": "Pro odeslání uloženého přepisu ponechte pole prázdné."
         },
         "mailbox": {
-          "name": "Zdrojová schránka"
+          "name": "Zdrojová schránka",
+          "description": "Vyberte schránku a zadejte ID zprávy pro odeslání uloženého přepisu."
         },
         "message_id": {
           "name": "ID zprávy"

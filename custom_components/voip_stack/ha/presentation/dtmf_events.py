@@ -63,7 +63,8 @@ def publish_dtmf_event(
     from .trunk_events import add_trunk_names
 
     add_trunk_names(hass, payload)
-    if session.owner not in {"automation", "voicemail"}:
+    # An application reports its own accepted menu choice or PIN entry.
+    if session.control.application is None:
         from ..diagnostics.keypad import keypad_progress
         keypad_progress(hass, session.generation, payload["source"], "DTMF received", digit)
     context = registry.ha_context(call_id)

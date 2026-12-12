@@ -69,7 +69,7 @@ def bind_digits(hass, registry, projection):
 
     runtime = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
         endpoints=EndpointRegistry(), phones=None, sip=registry)
-    hass.config_entries = SimpleNamespace(async_entries=lambda _domain: (SimpleNamespace(runtime_data=runtime),))
+    hass.config_entries = SimpleNamespace(async_entries=lambda _domain: (SimpleNamespace(runtime_data=runtime, data={}),))
     receiver = CallDigits(hass, registry, projection.publish_dtmf_event)
     runtime.services.adopt("call_digits", receiver)
     return receiver
