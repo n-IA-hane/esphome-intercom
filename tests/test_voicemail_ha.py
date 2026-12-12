@@ -1684,7 +1684,17 @@ async def test_account_media_source_plays_current_and_legacy_audio(mailbox_lab, 
         assert writer.offer(struct.pack("<640h", *range(640)), AudioFormat(16000, frame_ms=20), offset=0)
         return await writer.finish()
 
+    assert not (await browse()).children
+    assert not (base / "VoIP_Stack").exists()
+    empty = await archive.begin("kitchen", account_name="Kitchen")
+    assert not (await browse()).children
+    assert await empty.finish() is None
+    assert not (await browse()).children
+    assert not (base / "VoIP_Stack" / "Kitchen").exists()
     current = await store("kitchen", "Kitchen")
+    first, = (await browse()).children
+    assert first.title == "Kitchen"
+    assert [child.title for child in (await browse(first.identifier)).children] == ["Voicemail"]
     previous = await store("kitchen")
     other = await store("bedroom0", "Bedroom")
     recording = await store("kitchen", kind="recording")
@@ -1693,7 +1703,7 @@ async def test_account_media_source_plays_current_and_legacy_audio(mailbox_lab, 
     assert archive.segment_path(other["id"], "bedroom0").parent == base / "VoIP_Stack" / "Bedroom"
     (archive.root / "unmanaged.wav").write_bytes(b"not a message")
     folders = {node.title: node for node in (await browse()).children}
-    assert "Kitchen" in folders and "bedroom0" in folders
+    assert set(folders) == {"Kitchen", "bedroom0"}
     kitchen = folders["Kitchen"]
     categories = {node.title: node for node in (await browse(kitchen.identifier)).children}
     assert set(categories) == {"Voicemail", "Recordings"}
@@ -1713,16 +1723,21 @@ async def test_account_media_source_plays_current_and_legacy_audio(mailbox_lab, 
     mailbox_lab.runtime.endpoints.update("kitchen", name="Casa")
     renamed = next(child for child in (await browse()).children if child.title == "Casa")
     assert renamed.identifier == kitchen.identifier
+    hass.config.language = "it"
+    assert [child.title for child in (await browse(renamed.identifier)).children] == [
+        "Segreteria", "Registrazioni",
+    ]
     legacy = archive.segment_path(previous["id"], "kitchen")
     legacy.unlink()
     legacy.symlink_to(archive.segment_path(other["id"], "bedroom0"))
     assert not (await browse(categories["Voicemail"].identifier)).children
     with pytest.raises(media_source.Unresolvable):
         await source.async_resolve_media(media_source.MediaSourceItem(hass, "voip_stack", "../", None))
-    hass.config.language = "it"
-    assert [child.title for child in (await browse(renamed.identifier)).children] == [
-        "Segreteria", "Registrazioni",
-    ]
+    assert [child.title for child in (await browse(renamed.identifier)).children] == ["Registrazioni"]
+    await archive.delete(recording["id"], "kitchen")
+    assert [child.title for child in (await browse()).children] == ["bedroom0"]
+    await archive.delete(other["id"], "bedroom0")
+    assert not (await browse()).children
     for invalid in ("../", "unknown", kitchen.identifier + "/../bedroom0"):
         with pytest.raises(BrowseError):
             await browse(invalid)

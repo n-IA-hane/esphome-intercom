@@ -209,7 +209,9 @@ actions:
 
 In Home Assistant, open **Media > VoIP Stack** and choose the account.
 For example, **Casa > Voicemail** lists its messages, newest first.
-**Casa > Recordings** lists recorded calls separately. Playing a file here
+**Casa > Recordings** lists recorded calls separately. An account appears
+only once it has saved audio. Each folder appears with its first playable
+file and disappears when its last file is removed. Playing a file here
 does not mark a voicemail as read. Use the phone controls to manage messages.
 
 The integration adds the source automatically. Existing media references

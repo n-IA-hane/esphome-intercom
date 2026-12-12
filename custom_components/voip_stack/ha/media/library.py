@@ -51,6 +51,20 @@ def _audio_items(root: Path, key: str, entries: list[ArchiveEntry]) -> list[Brow
     return result
 
 
+def _available(root: Path, groups: dict[tuple[str, str], list[ArchiveEntry]]) -> set[tuple[str, str]]:
+    """Stop at the first playable file for each account and category."""
+    result = set()
+    for key, entries in groups.items():
+        for entry in entries:
+            try:
+                published_audio_path(root, entry)
+            except (ArchiveError, OSError):
+                continue
+            result.add(key)
+            break
+    return result
+
+
 class PhoneLibrary(MediaSource):
     """Folder identifiers select accounts, never filesystem paths."""
 
@@ -70,36 +84,47 @@ class PhoneLibrary(MediaSource):
             quote(endpoint.endpoint_id, safe=""): endpoint
             for endpoint in runtime.endpoints
         } if runtime is not None else {}
-        if not item.identifier:
-            root = _folder(self.name, "")
-            root.children = [_folder(endpoint.name, key) for key, endpoint in sorted(
-                accounts.items(), key=lambda pair: pair[1].name.casefold()
-            )]
-            return root
-
-        account, _, section = item.identifier.partition("/")
-        endpoint = accounts.get(account)
-        if endpoint is None:
-            raise BrowseError("Unknown phone account")
-        translations = await async_get_translations(hass, hass.config.language, "common", [DOMAIN])
-        labels = {key: translations.get(f"component.{DOMAIN}.common.media_{key}", default)
-                  for key, default in (("voicemail", "Voicemail"), ("recording", "Recordings"))}
-        if not section:
-            folder = _folder(endpoint.name, account)
-            folder.children = [_folder(title, f"{account}/{kind}") for kind, title in labels.items()]
-            return folder
-        if section not in labels:
-            raise BrowseError("Unknown audio folder")
-        folder = _folder(labels[section], item.identifier)
+        account, _, section = (item.identifier or "").partition("/")
+        kinds = ("voicemail", "recording")
+        if item.identifier and (account not in accounts or (section and section not in kinds)):
+            raise BrowseError("Unknown phone audio folder")
+        root = _folder(self.name, "")
         media = media_directory(hass)
-        if media is None:
-            return folder
+        if not accounts or media is None or runtime is None or runtime.sip is None:
+            return root
         try:
             archive = await get_archive(hass)
         except (ServiceValidationError, ArchiveError, OSError) as exc:
             raise BrowseError("Phone audio is unavailable") from exc
         if archive.root != archive_path(hass):
             raise BrowseError("Media directory changed")
+        if not section:
+            owners = set(archive.mailbox_owners)
+            groups = {
+                (key, kind): archive.list(endpoint.endpoint_id, kind=kind)
+                for key, endpoint in accounts.items()
+                if (not account or account == key) and endpoint.endpoint_id in owners
+                for kind in kinds
+            }
+            available = await hass.async_add_executor_job(_available, archive.root, groups)
+            if not account:
+                root.children = [
+                    _folder(endpoint.name, key)
+                    for key, endpoint in sorted(accounts.items(), key=lambda pair: pair[1].name.casefold())
+                    if any((key, kind) in available for kind in kinds)
+                ]
+                return root
+
+        endpoint = accounts[account]
+        translations = await async_get_translations(hass, hass.config.language, "common", [DOMAIN])
+        labels = {key: translations.get(f"component.{DOMAIN}.common.media_{key}", default)
+                  for key, default in (("voicemail", "Voicemail"), ("recording", "Recordings"))}
+        if not section:
+            folder = _folder(endpoint.name, account)
+            folder.children = [_folder(title, f"{account}/{kind}") for kind, title in labels.items()
+                               if (account, kind) in available]
+            return folder
+        folder = _folder(labels[section], item.identifier)
         entries = archive.list(endpoint.endpoint_id, kind=section)
         folder.children = await hass.async_add_executor_job(_audio_items, archive.root, media[0], entries)
         return folder
