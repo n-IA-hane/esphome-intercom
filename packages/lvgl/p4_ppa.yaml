@@ -10,6 +10,12 @@ external_components:
   - source: ${ext_components_source}
     components: [mipi_dsi]
 
+esphome:
+  # LVGL enables its own PPA clients on IDF 6. Keep their transfers short
+  # so DSI scanout can read PSRAM during scrolling and layered redraws.
+  build_flags:
+    - -DLV_PPA_BURST_LENGTH=16
+
 lvgl:
   draw_rounding: 2
 

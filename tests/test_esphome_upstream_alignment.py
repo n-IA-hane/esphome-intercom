@@ -297,6 +297,7 @@ def test_p4_resolves_declared_mipi_and_official_sdk(official_p4_build):
     assert set(manifest["build_backports"]) <= providers
     assert manifest["build_baseline"]["esp_idf_selection"] == "framework_version"
     assert framework["version"] == manifest["build_baseline"]["esp_idf"]
+    assert "-DLV_PPA_BURST_LENGTH=16" in document["esphome"]["build_flags"]
     assert not any("-DLV_USE_PPA" in flag for flag in document["esphome"].get("build_flags", []))
     assert not {"esp_driver_ppa", "esp_video_csi_compat"} & {
         item["name"] for item in framework.get("components", [])}
