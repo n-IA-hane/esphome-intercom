@@ -569,7 +569,15 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
       const id = 'video-toolbar';
       window.actions = [];
       card._hangup = () => actions.push('hangup');
-      card._hass.callWS = async request => { actions.push(request.service); return {}; };
+      window.ringtoneQueries = [];
+      card._hass.callWS = async request => {
+        if (request.type === 'media_source/browse_media') {
+          ringtoneQueries.push(request.media_content_id);
+          return {children: []};
+        }
+        actions.push(request.service);
+        return {};
+      };
       card.config.name = 'VoIP Stack';
       const state={...card._accountSnapshot,state:'in_call',call_id:id,
         generation:7,sequence:1,revision:1,endpoint_id:'desk',direction:'outgoing',
@@ -665,10 +673,13 @@ def test_first_video_frame_moves_call_details_to_one_reachable_bar(card_page, tm
     keypad.click()
     expect(keypad).to_have_attribute("aria-expanded", "false")
     options = page.locator("button[aria-controls=voip-settings-panel]")
+    assert page.evaluate("ringtoneQueries") == []
     options.click()
     expect(options).to_have_attribute("aria-expanded", "true")
+    assert page.evaluate("ringtoneQueries") == ["media-source://media_source"]
     options.click()
     expect(options).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("actions") == []
     park = page.get_by_role("button", name="Parcheggia chiamata", exact=True)
     park.click()
     assert page.evaluate("actions") == ["park"]
