@@ -11,6 +11,8 @@ another SIP/media engine or a temporary capture server.
 | [`playback.yaml`](playback.yaml) | Snapshot/watch of the existing announcement path | Observes only; does not start, stop or recover playback |
 | [`screenshot.yaml`](screenshot.yaml) | Take screenshot button and native `take_screenshot` action | Configure the standalone capture component/backend separately |
 | [`touch.yaml`](touch.yaml) | Optional native `touch(x, y)` action | Sends one normal LVGL coordinate tap; it is an interaction, not passive monitoring |
+| [`spotpear_levels.yaml`](spotpear_levels.yaml) | Spotpear Ball V2 FULL AFE microphone and playback feedback | Standard I2S, left microphone and right ES8311 feedback |
+| [`tdm_levels.yaml`](tdm_levels.yaml) | WS3 V2 dual-microphone FULL AFE and P4 FULL input levels | TDM microphones on slots 0 and 2, hardware reference on slot 1 |
 | [`runtime.yaml`](runtime.yaml) | Native `runtime_event`, `runtime_set_activity` and `runtime_dump` actions | Event meanings belong to the selected YAML/runtime profile |
 
 Home Assistant exposes native actions with the node prefix. Use the existing
@@ -27,3 +29,27 @@ from independently observed panel presentation.
 Low-level debug packages live under `packages/debug/`. Periodic runtime dumps
 are disabled by default; enable them only for a focused investigation. Preserve
 complete report blocks and the running firmware identity before attempting a fix.
+
+
+## Compare wake word input during playback
+
+Include just the level package matching the board alongside its device package.
+For example, from a local FULL profile in `yamls/full-experience/single-bus`:
+
+```yaml
+packages:
+  device: !include ../../../packages/devices/spotpear-ball-v2-full-afe.yaml
+  levels: !include ../../../packages/diagnostics/spotpear_levels.yaml
+```
+
+Both packages include the AFE input and output meters. These optional sensors
+publish sampled RMS levels every 500 ms without sending audio. They add work
+on the audio task, so remove the include after the comparison. A less negative
+dBFS reading means a stronger signal at that point. The physical inputs and
+the DSP output have different gain stages. These are neither sound pressure
+measurements nor peak clipping counters.
+
+Keep the master and player volume fixed. Compare quiet, playback alone,
+speech alone and speech during playback at the same distance. Count actual
+wake word activations separately. A low voice activity reading can mean
+successful echo suppression or a microphone that is too quiet.

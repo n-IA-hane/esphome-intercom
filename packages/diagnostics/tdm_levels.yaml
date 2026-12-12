@@ -1,0 +1,12 @@
+# WS3 V2 dual-mic FULL AFE and P4 FULL use slots 0 and 2 for microphones.
+packages:
+  levels: !include afe_levels.yaml
+sensor:
+  - platform: esp_audio_stack
+    tdm_slot_levels:
+      - slot: 0
+        name: Primary microphone input level
+      - slot: 2
+        name: Secondary microphone input level
+      - slot: 1
+        name: Playback reference level

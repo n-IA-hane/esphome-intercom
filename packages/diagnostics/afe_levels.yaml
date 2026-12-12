@@ -1,0 +1,9 @@
+# Optional, low-rate level meters. No PCM capture or microphone subscription.
+sensor:
+  - platform: esp_afe
+    input_volume:
+      name: AFE input level
+      update_interval: 500ms
+    output_rms:
+      name: AFE output level
+      update_interval: 500ms

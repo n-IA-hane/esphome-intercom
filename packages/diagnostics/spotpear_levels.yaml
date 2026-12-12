@@ -1,0 +1,10 @@
+# Spotpear Ball V2 has a microphone on the left and ES8311 feedback on the right.
+packages:
+  levels: !include afe_levels.yaml
+sensor:
+  - platform: esp_audio_stack
+    std_slot_levels:
+      - slot: left
+        name: Microphone input level
+      - slot: right
+        name: Playback reference level
