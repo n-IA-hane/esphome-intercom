@@ -2,7 +2,7 @@
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
-  min_version: 2026.11.0
+  min_version: 2026.12.0
 esp32:
   board: esp32s3box
   flash_mode: dio

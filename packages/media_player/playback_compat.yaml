@@ -1,6 +1,6 @@
 # The HTTP lifecycle fix is merged upstream; only the player remains local.
 esphome:
-  min_version: 2026.11.0
+  min_version: 2026.12.0
 defaults:
   esphome_legacy_audio_providers: ${ esphome_legacy_audio_providers | default(["voice_assistant", "speaker_source"]) }
   esphome_audio_http_components_source: ${ esphome_audio_http_components_source | default("github://esphome/esphome@ce3f2f4c2cb98bed6e23176832afdce40be6661b") }

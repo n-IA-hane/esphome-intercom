@@ -10,7 +10,7 @@ from tests.native_profile import profile
 from tests.test_package_composition import device_config
 
 ROOT = Path(__file__).resolve().parents[1]
-MINIMUM = "2026.11.0"
+MINIMUM = "2026.12.0"
 PLATFORMS = ("esp32s3_base.yaml", "esp32p4_base.yaml")
 BOX3_DIRECTORY = Path("yamls/experimental/esp32-s3-box-3")
 BOX3_ADDITIONS = BOX3_DIRECTORY / "esp32-s3-box-3-additions.yaml"
@@ -20,6 +20,9 @@ BOX3_ADDITIONS = BOX3_DIRECTORY / "esp32-s3-box-3-additions.yaml"
 def test_coordinated_platform_declares_the_qualified_minimum(name):
     document = yaml_util.load_yaml(ROOT / "packages/platform" / name)
     assert str(document["esphome"]["min_version"]) == MINIMUM
+    framework = document["esp32"]["framework"]
+    assert str(framework["version"]) == "6.1.1"
+    assert "source" not in framework
 
 
 def _entrypoints():

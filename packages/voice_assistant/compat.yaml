@@ -1,6 +1,6 @@
 # Keep the public provider selection configurable for users testing native playback.
 esphome:
-  min_version: 2026.11.0
+  min_version: 2026.12.0
 defaults:
   esphome_legacy_audio_providers: ${ esphome_legacy_audio_providers | default(["voice_assistant", "speaker_source"]) }
   _legacy_voice_provider:
