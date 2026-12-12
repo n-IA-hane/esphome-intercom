@@ -10,6 +10,11 @@ static std::vector<uint16_t> panel;
 static unsigned flushed;
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data) {
+  auto *owner = static_cast<esphome::lvgl::LvglComponent *>(lv_display_get_user_data(display));
+  if (owner && owner->is_paused()) {
+    lv_display_flush_ready(display);
+    return;
+  }
   const int width = lv_display_get_horizontal_resolution(display);
   const int count = lv_area_get_width(area);
   for (int y = area->y1; y <= area->y2; ++y) {
@@ -33,6 +38,7 @@ static void exercise(int width, int height) {
   lv_refr_now(display);
   const auto original = panel;
   esphome::lvgl::LvglComponent owner{display};
+  lv_display_set_user_data(display, &owner);
   esphome::font::Font font;
   esphome::lvgl_ota::OtaDisplay ota(&owner, &font);
   ota.set_caption_font(&font);
@@ -72,6 +78,83 @@ static void exercise(int width, int height) {
   assert(panel == zero);
   ota.close();
   assert(panel == original);
+#ifdef USE_LVGL_BACKLIGHT_BLANK
+  if (width == 360 && height == 360) {
+    auto *top = lv_display_get_layer_top(display);
+    // Stand-ins for the Wi-Fi and Home Assistant indicators above the page.
+    auto indicator = [&](int x) {
+      auto *icon = lv_obj_create(top);
+      lv_obj_remove_style_all(icon);
+      lv_obj_set_size(icon, 22, 16);
+      lv_obj_set_pos(icon, x, 40);
+      lv_obj_set_style_bg_color(icon, lv_color_white(), 0);
+      lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
+      return icon;
+    };
+    auto *wifi = indicator(135);
+    auto *ha = indicator(195);
+    lv_refr_now(display);
+    const int wifi_pixel = 45 * width + 140, ha_pixel = 45 * width + 200;
+    assert(panel[wifi_pixel] == 0xffff && panel[ha_pixel] == 0xffff);
+    const auto black = [] { return std::all_of(panel.begin(), panel.end(), [](auto pixel) { return pixel == 0; }); };
+    ota.set_screen_on(false);
+    assert(owner.is_paused() && black());
+    assert(lv_obj_get_child_count(layer) == children + 1);
+    flushed = 0;
+    ota.set_screen_on(false);
+    ota.progress(20);
+    ota.complete();
+    assert(flushed == 0 && black());
+    lv_obj_set_style_bg_color(page, lv_color_hex(0x24C060), 0);
+    lv_obj_set_hidden(wifi, true);
+    lv_obj_set_style_bg_color(ha, lv_color_hex(0x0000ff), 0);
+    ota.begin();
+    assert(!owner.is_paused() && !black() && lv_obj_get_child_count(layer) == children + 1);
+    ota.progress(50);
+    assert(panel == half);
+    ota.close();  // Interrupted update must restore the off state.
+    assert(owner.is_paused() && black());
+    ota.set_screen_on(true);
+    assert(!owner.is_paused() && page == lv_display_get_screen_active(display));
+    assert(panel[wifi_pixel] == panel[0] && panel[0] != original[0] && panel[ha_pixel] == 0x001f);
+    assert(lv_obj_get_child_count(layer) == children);
+    const auto refreshed = panel;
+    ota.set_screen_on(false);
+    ota.begin();
+    ota.set_screen_on(true);
+    ota.complete();
+    assert(!owner.is_paused() && panel != refreshed);
+    ota.close();
+    assert(panel == refreshed && !owner.is_paused());
+    // Releasing a held touch must not activate a control under the blank layer.
+    static bool pressed = false;
+    static unsigned clicks = 0;
+    auto *button = lv_obj_create(page);
+    lv_obj_set_size(button, 100, 100);
+    lv_obj_center(button);
+    lv_obj_add_event_cb(button, [](lv_event_t *) { ++clicks; }, LV_EVENT_CLICKED, nullptr);
+    auto *input = lv_indev_create();
+    lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_display(input, display);
+    lv_indev_set_read_cb(input, [](lv_indev_t *, lv_indev_data_t *data) {
+      data->point = {180, 180};
+      data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    });
+    ota.set_screen_on(false);
+    pressed = true;
+    ota.set_screen_on(true);
+    lv_indev_read(input);
+    pressed = false;
+    lv_indev_read(input);
+    assert(clicks == 0);
+    pressed = true;
+    lv_indev_read(input);
+    pressed = false;
+    lv_indev_read(input);
+    assert(clicks == 1);
+    lv_indev_delete(input);
+  }
+#endif
   lv_display_delete(display);
 }
 

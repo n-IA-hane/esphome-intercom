@@ -138,6 +138,14 @@ Manual backlight control and speaker mute remain available. On panels with a
 battery gauge the voltage sensors remain available to Home Assistant.
 P4 profiles dim in two stages and do not estimate a battery percentage.
 
+On the Waveshare 1.85C Box V2 FULL and phone profiles, turning the backlight
+off also clears the LCD to black, including the Wi-Fi and Home Assistant
+indicators, then pauses LVGL. Turning it back on redraws the current page.
+A touch that wakes the panel from automatic standby does not press the
+underlying control. With automatic dimming disabled or omitted, use the
+manual backlight control to turn the panel back on. OTA progress temporarily
+replaces a blank screen. An interrupted update restores the backlight state.
+
 For a fixed installation, remove just `battery_saver` from the feature list
 and rebuild. This omits the switch, its widget, automatic dimming, battery
 sensors and battery icons. Keep `display` for the rest of the interface.

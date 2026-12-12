@@ -34,10 +34,16 @@ def test_battery_saver_is_optional_on_each_panel(tmp_path, profile, enabled):
     data = yaml_util.load_yaml(expanded)
     controls = [row for row in data.get("switch", []) if str(row.get("id")) == "battery_saver"]
     assert len(controls) == int(enabled)
+    boot = yaml_util.dump(data["esphome"].get("on_boot", []))
+    box_v2 = "waveshare-s3-touch-lcd-1.85c-box-v2-" in profile
+    assert ("-DUSE_LVGL_BACKLIGHT_BLANK" in data["esphome"].get("build_flags", [])) == box_v2
+    assert ("add_target_state_reached_callback" in boot) == box_v2
+    if box_v2:
+        assert "id(backlight).current_values.is_on()" in boot
+        assert "resume_on_input: false" in yaml_util.dump(data["lvgl"])
     if enabled:
         assert str(controls[0]["restore_mode"]) == "RESTORE_DEFAULT_ON"
         assert controls[0]["optimistic"]
-        boot = yaml_util.dump(data["esphome"]["on_boot"])
         assert "id(battery_saver).add_on_state_callback" in boot
         assert "apply_battery_saver" in boot
     timers = {str(row.get("id")) for row in data.get("script", [])}
