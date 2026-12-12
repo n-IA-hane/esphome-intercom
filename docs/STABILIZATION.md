@@ -38,10 +38,12 @@ users do not need to copy their source into a device configuration.
 
 | Source | Selection and purpose |
 | --- | --- |
-| `audio_http` | Native ESPHome provider with TLS reader sizing and the HTTP completion correction from [PR22787](https://github.com/esphome/esphome/pull/22787) |
-| `micro_wake_word` | Native ESPHome provider with the model reload correction from [PR22781](https://github.com/esphome/esphome/pull/22781) |
-| `voice_assistant` | Local lifecycle adaptation for noncontinuous IDLE and callback restart ordering, based on official revision `ab3a972e4143dc1e7255253b0943829ee3fae25b` |
-| `speaker_source` | Local terminal-error and replacement handling, based on the same official revision |
+| `audio_http` | Native TLS reader sizing, [optional persistent buffers](https://github.com/esphome/esphome/pull/18708) and [worker cleanup before IDLE](https://github.com/esphome/esphome/pull/22787) |
+| `micro_wake_word` | Native [model reload reset](https://github.com/esphome/esphome/pull/22781) and [optional inference core selection](https://github.com/esphome/esphome/pull/20126) |
+| `ring_buffer` | Native [wait handling for oversized partial writes](https://github.com/esphome/esphome/pull/21058) |
+| `spi` | Native [per-device PSRAM DMA](https://github.com/esphome/esphome/pull/18699), enabled on the Spotpear display |
+| `voice_assistant` | Local noncontinuous IDLE and callback restart ordering. Retains the [configurable TTS start timeout](https://github.com/esphome/esphome/pull/18707), 15 seconds by default in this builder |
+| `speaker_source` | Local terminal-error and replacement handling. Retains [playback accounting during writes](https://github.com/esphome/esphome/pull/19499) and [stopping pending sources without playlist advance](https://github.com/esphome/esphome/pull/19501) |
 | `mipi_dsi` | Display-owner support for serialized transforms, UI/video writes and composed readback |
 | Espressif H.264 | Pinned fork with an optional deblocking-buffer placement setting; reference and temporary DMA buffers retain their existing allocation policy |
 | P4 SDK backports | Official PPA/SDMMC corrections applied inside supported build directories without modifying the installed SDK |

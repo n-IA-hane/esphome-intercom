@@ -21,7 +21,7 @@ COMPONENTS = ROOT / "esphome/components"
 OFFICIAL = (
     "audio", "mixer",
     "ota", "resampler", "speaker", "sendspin", "audio_file",
-    "media_source", "microphone", "audio_http", "micro_wake_word",
+    "media_source", "microphone", "audio_http", "micro_wake_word", "ring_buffer",
 )
 RETIRED = (
     "audio", "mixer",
