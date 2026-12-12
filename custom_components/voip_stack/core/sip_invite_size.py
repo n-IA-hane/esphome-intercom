@@ -31,6 +31,27 @@ class InviteSizeError(sip.SipError):
 
 
 @dataclass(frozen=True, slots=True)
+class DigestBudget:
+    """Wire lengths only. Never reuse a REGISTER nonce or sign a speculative request."""
+
+    fixed_bytes: int
+    uri_count: int
+
+    @classmethod
+    def from_registration(cls, values: dict[str, str], uri: str) -> DigestBudget | None:
+        if not values:
+            return None
+        # A registrar can challenge with 401 and the call proxy with 407.
+        # Budget the longer field name and the actual UTF-8 Digest parameters.
+        fixed = sum(len(value.encode()) + len(b"Proxy-Authorization: \r\n") - len(uri.encode())
+                    for value in values.values())
+        return cls(fixed, len(values))
+
+    def for_invite(self, uri: str) -> int:
+        return self.fixed_bytes + self.uri_count * len(uri.encode())
+
+
+@dataclass(frozen=True, slots=True)
 class InviteSizePolicy:
     """SIP-byte budgets, independent from the negotiated media packet size.
 
@@ -42,6 +63,7 @@ class InviteSizePolicy:
     allow_large_tcp: bool = False
     path_mtu: int | None = None
     ip_header_bytes: int = 20
+    digest_budget: DigestBudget | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.allow_large_tcp, bool):
@@ -93,7 +115,7 @@ def normalized_invite_size_config(data) -> dict:
 
 def choose_invite_transport(
     request: bytes, *, policy: InviteSizePolicy, transport: str,
-    flow_bound: bool = False,
+    flow_bound: bool = False, reserved_bytes: int = 0,
 ) -> str:
     """Choose before the first send unless the SIP next hop is already pinned.
 
@@ -113,6 +135,11 @@ def choose_invite_transport(
             threshold = min(threshold, policy.path_mtu - 200)
         if len(request) >= threshold:
             return "TCP"
+        if reserved_bytes and len(request) + reserved_bytes >= threshold:
+            # Preview only. Do not change the first SDP or spend a nonce count.
+            preview = compact_invite(request, policy=policy, reserved_bytes=reserved_bytes)
+            if len(preview.request) + reserved_bytes >= threshold:
+                return "TCP"
     # A UDP-only or already used flow can carry a fragmented IP datagram.
     # Keep challenges and in-dialog requests on that flow.
     if len(request) <= SIP_UDP_MAX_REQUEST_BYTES:
@@ -281,7 +308,7 @@ def _compact_sdp(body: bytes, stage: str) -> bytes:
 
 
 def compact_invite(
-    request: bytes, *, policy: InviteSizePolicy = InviteSizePolicy(),
+    request: bytes, *, policy: InviteSizePolicy = InviteSizePolicy(), reserved_bytes: int = 0,
 ) -> CompactedInvite:
     """Try equivalent forms in order, stopping as soon as the target is met.
 
@@ -293,7 +320,7 @@ def compact_invite(
     message = sip.parse_message(request)
     if message.method != "INVITE":
         raise sip.SipError("INVITE compaction requires an INVITE request")
-    if len(request) < policy.compact_at:
+    if len(request) + reserved_bytes < policy.compact_at:
         return CompactedInvite(request, message.body, (), len(request))
     headers = list(message.headers)
     body = message.body
@@ -325,7 +352,7 @@ def compact_invite(
             stages.append(stage)
         else:
             body = previous_body
-        if len(current) < policy.compact_at:
+        if len(current) + reserved_bytes < policy.compact_at:
             break
     return CompactedInvite(current, body, tuple(stages), len(request))
 

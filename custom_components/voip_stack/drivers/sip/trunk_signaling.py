@@ -20,6 +20,7 @@ def reuse_registered_trunk_flow(
         client.invite_size_policy = InviteSizePolicy(
             allow_large_tcp=getattr(trunk.config, "allow_large_invite_tcp", False),
             path_mtu=getattr(trunk.config, "path_mtu", 0),
+            digest_budget=getattr(trunk, "digest_budget", None) if getattr(trunk, "registered", False) else None,
         )
         # A committed offer plan already carries the effective route/profile.
         # Legacy callers use the trunk's allowed-codec filter at this boundary.

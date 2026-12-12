@@ -308,3 +308,104 @@ async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop
         server.close()
         await server.wait_closed()
         peer.close()
+
+
+@pytest.mark.parametrize("status", [401, 407])
+async def test_registered_digest_budget_selects_tcp_before_video_invite(status, record_property):
+    """The first INVITE fits UDP, but the anticipated authenticated one does not."""
+    from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message
+
+    udp_invites, tcp_invites, failures = [], [], []
+    nonce = "n" * 36
+    challenge = f'Digest realm="provider.example", nonce="{nonce}", algorithm=MD5, qop="auth"'
+
+    class Registrar(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+
+        def datagram_received(self, raw, address):
+            request = sip.parse_message(raw)
+            if request.method == "REGISTER":
+                if request.header("Authorization"):
+                    response = sip.build_uas_response(request, 200, "OK", to_tag="r",
+                        extra_headers=(("Contact", request.header("Contact")), ("Expires", request.header("Expires"))))
+                else:
+                    response = sip.build_uas_response(request, 401, "Unauthorized", to_tag="r",
+                        extra_headers=(("WWW-Authenticate", challenge),))
+            elif request.method == "INVITE":
+                udp_invites.append(len(raw))
+                response = sip.build_uas_response(request, 486, "Busy Here", to_tag="udp")
+            else:
+                return
+            self.transport.sendto(response, address)
+
+    async def provider(reader, writer):
+        try:
+            while True:
+                raw = await read_sip_stream_message(reader)
+                if not raw:
+                    break
+                request = sip.parse_message(raw)
+                if request.method == "ACK":
+                    if len(tcp_invites) == 2:
+                        break
+                    continue
+                tcp_invites.append(raw)
+                if len(tcp_invites) == 1:
+                    header = "WWW-Authenticate" if status == 401 else "Proxy-Authenticate"
+                    response = sip.build_uas_response(request, status, "Challenge", to_tag="peer",
+                        extra_headers=((header, challenge),))
+                else:
+                    response = sip.build_uas_response(request, 486, "Busy Here", to_tag="peer")
+                writer.write(response)
+                await writer.drain()
+        except Exception as exc:
+            failures.append(exc)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    peer, _ = await asyncio.get_running_loop().create_datagram_endpoint(Registrar, local_addr=("127.0.0.1", 0))
+    port = peer.get_extra_info("sockname")[1]
+    server = await asyncio.start_server(provider, "127.0.0.1", port)
+    trunk = sip_trunk.SipTrunkClient(config=sip_trunk.SipTrunkConfig(
+        enabled=True, transport="udp", server="127.0.0.1", port=port, domain="provider.example",
+        username="line", auth_username="line", password="fixture-only", expires=300,
+        options_interval=30, media_nat_mode="direct", allow_large_invite_tcp=True),
+        local_ip="127.0.0.1", local_sip_port=5060)
+    client = sip_client.SipCallClient(
+        local_ip="127.0.0.1", local_name="Reception panel",
+        local_uri_user="original-caller", local_sip_port=0, local_rtp_port=41000,
+        supported_formats=[audio_format.AudioFormat(16000, frame_ms=20)],
+        username="line", password="fixture-only", include_common_codecs=False,
+        local_video_rtp_port=41002, video_formats=(sdp.DEFAULT_VIDEO_FORMATS[3], sdp.CONSTRAINED_BASELINE_H264_FORMAT),
+        video_direction="recvonly")
+    try:
+        await trunk._connect_udp()
+        trunk._ensure_receive_task()
+        assert await trunk.register(timeout=2) == "registered"
+        lease = trunk.transport
+        assert reuse_registered_trunk_flow(trunk, client)
+        result = await client.invite(target="425", remote_host="provider.example", remote_sip_port=5060,
+                                     request_uri="sip:425@provider.example", timeout=2)
+        assert not failures
+        assert not udp_invites
+        assert result == "busy"
+        assert len(tcp_invites) == 2
+        first, retry = map(sip.parse_message, tcp_invites)
+        assert len(tcp_invites[0]) < 1300 <= len(tcp_invites[1])
+        assert first.body == retry.body
+        assert [fmt.encoding for fmt in sdp.offered_video_formats(first.body)] == ["JPEG", "H264"]
+        for label, raw in zip(("first", "retry"), tcp_invites, strict=True):
+            record_property(label + "_bytes", len(raw))
+        record_property("sdp_bytes", len(first.body))
+        assert not first.header("Authorization") and not first.header("Proxy-Authorization")
+        _check_digest(retry, "Authorization" if status == 401 else "Proxy-Authorization", nonce, "auth", "MD5")
+        assert trunk.registered and trunk.transport is lease and not lease.is_closing()
+        assert not trunk._outbound_dialogs
+    finally:
+        await client.close()
+        await trunk.stop()
+        server.close()
+        await server.wait_closed()
+        peer.close()

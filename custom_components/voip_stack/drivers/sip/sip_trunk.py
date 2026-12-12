@@ -27,6 +27,7 @@ from .sip_capture import send_sip_datagram
 from ...core import sip
 from ...core.codec_policy import DEFAULT_AUDIO_CODECS
 from ...core.sip_transport import bind_flow_usage, default_tls_context
+from ...core.sip_invite_size import DigestBudget, InviteSizePolicy
 from ...core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from ...core.sip_resolution import SipServerResolver, SipServerTarget
 from ...core.sip_transaction import SIP_T1, SIP_T2, SIP_TIMER_F, SipClientTransaction, transaction_key
@@ -107,7 +108,6 @@ class SipTrunkConfig:
     path_mtu: int = 0
 
     def __post_init__(self):
-        from ...core.sip_invite_size import InviteSizePolicy
 
         TRUNK_OPTIONS_FIELD.validate(self.options_interval)
         InviteSizePolicy(allow_large_tcp=self.allow_large_invite_tcp, path_mtu=self.path_mtu)
@@ -188,6 +188,7 @@ class SipTrunkClient:
         self._registrar_candidate_index = -1
         instance_key = f"voip-stack:trunk:{self.trunk_id}" if self.trunk_id else f"{local_ip}:{self.domain}:{config.username}"
         self._instance_id = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, instance_key)}"
+        self.digest_budget: DigestBudget | None = None
         self.public_gruu = ""
         self.temporary_gruu = ""
         self._flow_timer = 0.0
@@ -1332,6 +1333,7 @@ class SipTrunkClient:
                 granted_expires = _registration_expires(msg, expires_value, self.contact_uri)
                 self.registered = expires_value > 0 and granted_expires > 0
                 self.expires_at = time.time() + granted_expires if self.registered else 0.0
+                self.digest_budget = DigestBudget.from_registration(auth_values, request_uri) if self.registered else None
                 if self.registered:
                     for raw_contact in msg.header_values("Contact"):
                         _uri, parameters = sip._split_semicolon_params(raw_contact)

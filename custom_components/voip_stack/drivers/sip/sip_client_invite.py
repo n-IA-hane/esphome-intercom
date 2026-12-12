@@ -577,7 +577,11 @@ class SipInviteTransactions:
             try:
                 exchange.request = self._build_sized_pending_invite()
                 bound = self.invite_sent_at is not None or self._reused_udp_next_hop is not None
-                selected = choose_invite_transport(exchange.request, policy=policy,
+                reserve = 0
+                if (not bound and self.signaling_transport == "UDP" and policy.allow_large_tcp
+                        and self.password and not self._pending_invite_auth and policy.digest_budget):
+                    reserve = policy.digest_budget.for_invite(self._pending_request_uri)
+                selected = choose_invite_transport(exchange.request, policy=policy, reserved_bytes=reserve,
                     transport=self.signaling_transport, flow_bound=bound)
             except InviteSizeError as error:
                 return self._transport_failure(OSError(errno.EMSGSIZE, str(error)),

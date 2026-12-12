@@ -219,6 +219,15 @@ continues on UDP. Enable this setting only for a provider that accepts calls
 over TCP. After compaction the TCP threshold is 1300 bytes, or the known
 path MTU minus 200 bytes if that is smaller.
 
+When registration used Digest authentication, the PBX estimates the size of
+a challenged INVITE before sending the first one. It uses the byte count of
+the registration credentials on the wire, adjusted for the called URI and
+the longer proxy header name. This estimate stores only lengths. If the
+compacted retry would still reach the threshold, the call starts on TCP.
+The audio and video formats keep their negotiated preference order.
+A provider can use different challenges for registration and calls, so the
+actual retry size can differ from the estimate.
+
 An RFC 5626 Outbound flow stays pinned. Once an INVITE has been sent, its
 authenticated retry uses the same transport. Each SIP request still has
 to fit in one UDP datagram. Explicit TCP

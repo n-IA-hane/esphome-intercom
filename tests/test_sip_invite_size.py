@@ -8,6 +8,7 @@ import pytest
 from .voip_phase1_support import sip, sip_auth
 from custom_components.voip_stack.core.sdp_parser import parse_media_sections, section_rtpmap
 from custom_components.voip_stack.core.sip_invite_size import (
+    DigestBudget,
     InviteSizeError,
     InviteSizePolicy,
     choose_invite_transport,
@@ -276,3 +277,27 @@ def test_known_smaller_path_reliable_margin_only_applies_to_a_permitted_unbound_
     assert compact_invite(raw, policy=policy).request == raw
     assert choose_invite_transport(raw, policy=policy, transport="UDP") == "TCP"
     assert choose_invite_transport(raw, policy=policy, transport="UDP", flow_bound=True) == "UDP"
+
+
+def test_digest_projection_counts_bytes_without_retaining_registration_data():
+    assert DigestBudget.from_registration({}, "sip:example.org") is None
+    headers = {"Authorization": 'Digest username="café", uri="sip:example.org", nonce="private"'}
+    budget = DigestBudget.from_registration(headers, "sip:example.org")
+    assert budget is not None
+    expected = 'Proxy-Authorization: Digest username="café", uri="sip:office@example.org", nonce="private"\r\n'
+    assert budget.for_invite("sip:office@example.org") == len(expected.encode())
+    assert "private" not in repr(budget)
+
+
+@pytest.mark.parametrize("mtu, threshold", [(0, 1300), (1492, 1292)])
+def test_retry_projection_preserves_udp_if_equivalent_compaction_fits(mtu, threshold):
+    raw = _with_size(_request(), 1150)
+    policy = InviteSizePolicy(allow_large_tcp=True, path_mtu=mtu)
+    smallest = compact_invite(raw, policy=policy, reserved_bytes=threshold)
+    assert len(smallest.request) < len(raw)
+    assert _media_contract(smallest.body) == _media_contract(MINIMAL_SDP)
+    margin = threshold - len(smallest.request)
+    assert choose_invite_transport(raw, policy=policy, transport="UDP", reserved_bytes=margin - 1) == "UDP"
+    assert choose_invite_transport(raw, policy=policy, transport="UDP", reserved_bytes=margin) == "TCP"
+    assert choose_invite_transport(raw, policy=policy, transport="UDP", reserved_bytes=margin, flow_bound=True) == "UDP"
+    assert choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", reserved_bytes=1300) == "UDP"
