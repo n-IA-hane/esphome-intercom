@@ -70,4 +70,5 @@ def test_ws3_native_lz4_decoder(tmp_path):
     build = tmp_path / "build"
     subprocess.run(["cmake", "-S", str(FIXTURE), "-B", str(build), f"-DLVGL_SOURCE={source}"], check=True)
     subprocess.run(["cmake", "--build", str(build), "--target", "image_oracle", "--parallel", "3"], check=True)
-    subprocess.run([str(build / "image_oracle")], input=stream, check=True)
+    for args in ([], ["existing-cache"]):
+        subprocess.run([str(build / "image_oracle"), *args], input=stream, check=True, timeout=10)

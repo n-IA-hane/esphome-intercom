@@ -22,9 +22,14 @@ reads and non-LVGL display drawing are unsupported.
 
 LVGL's built-in decoder needs a contiguous 259,200-byte pixel buffer per open
 360 × 360 image, plus alignment and metadata. ESPHome initially targets PSRAM
-for these buffers. The component adds no persistent image cache, so a redraw
-can require another decode. A payload size estimate excludes decoder code
-and linker padding. Check actual display latency, memory pressure and audio
+for these buffers. With LVGL 9.6.0 and an unused image cache, the first
+360 × 360 widget enables a 259,200-byte cache budget. Partial redraws can
+reuse one decoded surface during a refresh. At refresh completion each
+registered static image drops only its own descriptor. A different image
+can transiently require a second buffer before LVGL evicts the first.
+Existing user caches retain their own size and eviction policy.
+
+A payload size estimate excludes decoder code and linker padding. Check actual display latency, memory pressure and audio
 continuity on the board before adopting this option.
 
 For the host comparison, set `LVGL_HOST_SOURCE` to the managed LVGL 9.6.0
