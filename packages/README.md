@@ -5,7 +5,7 @@ change its `firmware_features` list to choose what is compiled. You do not need 
 find and remove a microphone callback, mixer input, button and timer in separate
 files to remove a feature.
 
-The recommended builder for the Intercom 2026.12 recipes is ESPHome 2026.11.1. Their
+Development recipes require ESPHome 2026.12.0 or newer and select ESP-IDF 6.1.1. Their
 shared packages select the required external components. The earlier Intercom
 2026.11.0 recipes use ESPHome 2026.10. See the
 [builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).

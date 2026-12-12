@@ -5,7 +5,7 @@ This guide covers installation, firmware selection and network settings.
 and video use UDP in both cases.
 
 VoIP Stack requires Home Assistant 2026.11.1 or newer and
-uses the official ESPHome 2026.11.1 release recorded in
+the current development firmware requires ESPHome 2026.12.0 or newer with ESP-IDF 6.1.1. See
 [stabilization](STABILIZATION.md). The earlier 2026.11.0 release retains its Home Assistant
 2026.7 and ESPHome 2026.10 requirements. HA and ESP firmware do not need matching version
 numbers: a HACS update and a device firmware update are separate operations.

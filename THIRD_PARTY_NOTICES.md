@@ -58,8 +58,8 @@ Component Manager. They are not vendored here; their upstream licenses apply.
 | `espressif/esp_audio_effects` | ESP Audio Stack rate/format/channel conversion. |
 | `espressif/esp_codec_dev` | ESP Audio Stack codec-backed I2S paths. |
 | `espressif/esp-dsp`, `espressif/esp-sr`, `espressif/gmf_ai_audio` | ESP AEC/AFE profiles. |
-| `espressif/esp_video` 2.4.1, `esp_ipa` 2.3.x | P4 V4L2 camera, ISP and image-processing pipeline. Espressif MIT license; see `licenses/ESPRESSIF-MIT.txt`. |
-| `esp_cam_sensor` 2.4.x, compatible `esp_sccb_intf` | P4 camera-sensor and SCCB drivers. Apache-2.0; see `licenses/APACHE-2.0.txt`. |
+| `espressif/esp_video` 2.6.0, `esp_ipa` 2.5.x | P4 V4L2 camera, ISP and image-processing pipeline. Espressif MIT license; see `licenses/ESPRESSIF-MIT.txt`. |
+| `esp_cam_sensor` 2.7.x, compatible `esp_sccb_intf` | P4 camera-sensor and SCCB drivers. Apache-2.0; see `licenses/APACHE-2.0.txt`. |
 | `espressif/esp_h264` 1.3.6 | Optional P4 hardware H.264 encoder and software decoder. Apache-2.0; see `licenses/APACHE-2.0.txt`. |
 | `espressif/esp_image_effects` 1.1.0 | Optional P4 H.264 I420-to-PPA color-layout conversion. Espressif Modified MIT; see `licenses/ESPRESSIF-MODIFIED-MIT.txt`. |
 
@@ -68,11 +68,9 @@ products/SoCs.
 
 ## Opus audio
 
-The optional SIP Opus codec uses unmodified `esphome-libs/micro-opus` at
-`93bf9c10196e368405ee1501bfd72f0be2518741`. That component includes Opus
-`22244de5a79bd1d6d623c32e72bf1954b56235be` and microOggDemuxer
-`865ad9d831e7dc76bb9c142607bae33fc75648e7` as upstream submodules.
-ESPHome media paths can also use micro-opus independently of SIP codec selection.
+ESPHome selects micro-opus for SIP and media playback. The December beta
+selects 0.4.1. Check the resolved version and its upstream notices before
+distributing a firmware binary.
 
 | Component | License and original notices |
 |---|---|

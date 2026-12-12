@@ -551,7 +551,8 @@ paths.
 <a id="home-assistant-through-hacs"></a>
 
 VoIP Stack requires **Home Assistant 2026.11.1 or newer**.
-Use **ESPHome Device Builder 2026.11.1** for the maintained firmware
+The development firmware requires **ESPHome Device Builder 2026.12.0** or newer.
+Use the [migration guide](docs/BREAKING_CHANGES.md) for existing device
 profiles. Each profile loads its required components, including the selected
 December backports. The [component compatibility reference](docs/STABILIZATION.md) lists
 their sources. The earlier **VoIP Stack 2026.11.0** release retains its

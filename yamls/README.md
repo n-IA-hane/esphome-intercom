@@ -43,7 +43,7 @@ words and media playback. Choose the profile for the job you need.
 
 ## How to use
 
-The recommended builder for the Intercom 2026.12 profiles is ESPHome 2026.11.1. Select
+Development profiles require ESPHome 2026.12.0 or newer and select ESP-IDF 6.1.1. Select
 the YAML for your board as usual. The earlier Intercom 2026.11.0 profiles use
 ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 

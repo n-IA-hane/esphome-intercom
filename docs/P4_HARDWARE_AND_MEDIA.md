@@ -8,31 +8,24 @@ corresponding target libraries when compiling. Firmware already built for an
 earlier revision does not change its linked libraries when moved to another
 board.
 
-Audio Stack selects esp_audio_effects 1.3 for pre-v3 P4; newer library variants
-require instructions absent from that silicon. Other dependency upgrades and
-explicit ESP-IDF overrides require their own boot, OTA and media qualification.
-Without an explicit framework version, the installed ESPHome release selects
-its default SDK. Updating the P4 SDK does not by itself prove that C6 firmware
-must be replaced; check the applicable ESP-Hosted MCU compatibility contract.
+Audio Stack selects esp_audio_effects 1.3.0~1 on pre-v3 P4 and 1.4.6 on
+production silicon. G.722 keeps esp_audio_codec 2.5.0 because 2.6.0 and
+newer require P4 rev 3 or later. Never raise the minimum silicon revision
+on a rev 1.3 board to satisfy a binary library.
 
 ## SDK selection and official build-local fixes
 
-Maintained P4 profiles follow ESPHome's recommended ESP-IDF without a framework
-source pin. At the recorded Core baseline, the default is official v5.5.6,
-commit `880a203ae603d08a94d06aa01e0d6761958e5e9e`. That tag lacks the official
-SDMMC reset-order and PPA task/interrupt coordination fixes.
-`p4_sdmmc_reset` and `p4_ppa_backport` apply those corrections to checksummed
-build-local copies on the original IDF targets, preserving target settings and
-leaving the installed SDK untouched. The vendored PPA/CSI replacement components
-remain retired.
+The development profiles select ESP-IDF 6.1.1, commit
+`051e4c4eb20346e043cdd47bc388fde75ff8af63`. The P4 SDMMC hook verifies
+the exact source, moves the SDMMC reset before MSPI reset and checks the
+resulting build-local file. It leaves the installed SDK untouched.
+The SDK already serializes PPA queue changes with the engine spinlock
+and handles the DMA remainder after 90° and 270° rotations. The old PPA
+patches therefore stay disabled on this SDK. A failed DMA enqueue still
+needs separate validation. See [component details](ESPRESSIF_COMPONENTS.md).
 
-The same bounded backports support the true v6.0.3 tag,
-`76f5dedd9950a3012fee8fb7d5586df21fc67802`, which also lacks both fixes.
-Already-fixed sources are recognized without another copy; unrecognized inputs
-fail closed. A directory named after an SDK version does not establish its Git
-identity. The actual tag6 build, archive and one matching JPEG digital-media
-check have passed. Optical panel behaviour and other profiles remain separate
-qualification items; public profiles still follow the recommended SDK.
+The build-local hooks for 5.5.6 and 6.0.3 remain for older configurations.
+Check ESP-Hosted MCU compatibility before changing the C6 firmware.
 
 The camera component selects official `esp_video` source containing its pre-v3
 CSI correction. Check the resolved lock and compiled source rather than

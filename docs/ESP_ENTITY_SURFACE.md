@@ -2,7 +2,7 @@
 
 Starting with 2026.10.0, the VoIP component supplies its Home Assistant
 interface directly. No VoIP HA package is required. Maintained recipes
-use **ESPHome 2026.11.1** with their coordinated component sources.
+use **ESPHome 2026.12.0 or newer** with their coordinated component sources.
 
 Keep your board's network, microphone and/or speaker configuration. Add the
 native API option below alongside any existing API encryption settings:

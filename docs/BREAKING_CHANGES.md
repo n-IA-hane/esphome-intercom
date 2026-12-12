@@ -1,5 +1,20 @@
 # Breaking changes
 
+## Development firmware for ESPHome 2026.12
+
+Use ESPHome 2026.12.0 or newer. The first qualification builder is
+2026.12.0b3. The S3 and P4 packages explicitly select ESP-IDF 6.1.1.
+Remove copied framework source overrides and old audio HTTP and wake-word
+component pins. Update the device package and external components together.
+The Home Assistant integration keeps its separate Core requirement.
+
+Keep the ESPHome name, encryption key, Wi-Fi and OTA credentials. Record
+volume, gain and other restored settings before switching firmware.
+ESPHome can migrate small preferences to native NVS integers on write.
+Older firmware may no longer read those entries after a downgrade.
+Restoring a previous firmware image does not guarantee restoration of
+preferences. Check available OTA space and keep a working recovery path.
+
 ## 2026.11 to 2026.12: SIP accounts and browser clients
 
 A SIP account owns the calling identity, extension and account policy. A browser

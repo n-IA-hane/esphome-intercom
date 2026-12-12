@@ -46,10 +46,12 @@ below; retiring ESPHome audio providers does not remove that vendor pin.
 
 ### Development P4 SDK policy
 
-P4 follows the selected ESPHome version's recommended ESP-IDF without a
-framework source override. The manifest records official v5.5.6 commit
-`880a203ae603d08a94d06aa01e0d6761958e5e9e` as a resolved qualification reference,
-not as an SDK pin. The installed framework is never patched.
+The S3 and P4 profiles select ESP-IDF 6.1.1. For the engineering-sample
+P4, the [SDMMC reset](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_system/port/soc/esp32p4/system_internal.c#L84-L116)
+still follows MSPI reset. The build reorders it in a checksummed local copy.
+The SDK's [PPA queue](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_driver_ppa/src/ppa_core.c#L483-L544)
+and [rotation workaround](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_driver_ppa/src/ppa_srm.c#L164-L200)
+already include the corresponding corrections.
 
 On ESP-IDF 5.5.6 and 6.0.3, the P4 build includes Espressif's corrections
 for SDMMC reset order, PPA engine completion and DMA completion of rotated
@@ -63,7 +65,7 @@ each missing fix to local copies on the original IDF targets.
 | PPA 90° and 270° rotation (DIG-734) | [e106b16b](https://github.com/espressif/esp-idf/commit/e106b16b9adf5af60785a3ee8032cf6e877edfe4) | [8e4e73b0](https://github.com/espressif/esp-idf/commit/8e4e73b0ddd98f2423490c45423d54fe2370d576) |
 
 The 6.0.3 reference is the official tag at `76f5dedd9950a3012fee8fb7d5586df21fc67802`.
-Other SDK versions use the installed driver. Each backport can be removed when
+Unrecognized SDK versions use the installed driver. Each backport can be removed when
 the recommended SDK includes it and passes the corresponding P4 workload.
 
 Sendspin uses the native ESPHome client, including its pairing controls and
@@ -103,7 +105,7 @@ available and qualified. Keep the producer option while its default remains
 INTERNAL-first; removing the fork does not imply removing that option.
 
 The profile also resolves
-`espressif/esp_image_effects` 1.1.0 for its optimized I420-to-O_UYY_E_VYY
+`espressif/esp_image_effects` 1.2.2 for its optimized I420-to-O_UYY_E_VYY
 conversion. `p4_video_renderer` hands that PPA-native layout to the display
 owner's ESP-IDF scale/rotate/color-conversion transaction; JPEG and audio-only
 profiles do not resolve either H.264 dependency. `esp_h264` is Apache-2.0;
@@ -111,10 +113,11 @@ profiles do not resolve either H.264 dependency. `esp_h264` is Apache-2.0;
 products. The corresponding notices are retained under `licenses/`.
 
 Each wrapper declares its supported version range or exact dependency pin.
-The processors explicitly select ESP-SR 2.6.0. The AFE
-integration selects official GMF at commit `5adde3e2`, whose manifest accepts
-ESP-SR 2.6.*. Its manager implementation matches the former provider; the DSP
-version stays explicitly pinned while the provider is changed. The wrapper uses
+Both AEC and AFE select ESP-SR 2.6.2 and its required ESP-DL 3.3.13.
+ESP-DL 3.3.16 removed the registration file used by older ESP-SR builds.
+AFE uses the official GMF 1.2.0 manager at commit `622c7e1e`.
+Audio Stack uses esp_audio_effects 1.4.6 on S3 and production P4. Early P4
+silicon requires 1.3.0~1. ESPHome supplies the mixer. The wrapper uses
 the official Manager API rather than the element pipeline. The firmware's generated
 `dependencies.lock` records the complete resolved versions and source hashes.
 Do not infer automatic use of the latest registry release from the component

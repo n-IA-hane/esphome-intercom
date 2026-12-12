@@ -2,6 +2,10 @@
 
 ## 2026.12.1-dev
 
+- **Firmware breaking change.** Development profiles require ESPHome 2026.12.0
+  and select ESP-IDF 6.1.1 on S3 and P4. See [migration and downgrade
+  notes](docs/BREAKING_CHANGES.md#development-firmware-for-esphome-202612).
+
 - Open **Media > VoIP Stack** in Home Assistant to browse voicemail,
   recordings, transcripts and SIP text messages by account. Existing files and playback links stay in place.
 

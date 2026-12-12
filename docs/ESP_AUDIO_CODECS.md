@@ -92,7 +92,8 @@ change G.722 on the network: it still carries 16 kHz audio with its negotiated
 packet time. A G.722-only profile keeps local playback at 16 kHz.
 
 The ESP backend uses Espressif `esp_audio_codec` 2.5.0 through its direct G.722
-APIs. This version supports early P4 profiles. Do not raise a board's minimum
+APIs. Version 2.6.0 and later require P4 revision 3 or newer. The 2.5.0
+selection preserves support for P4 revision 1.3. Do not raise a board's minimum
 chip revision merely to satisfy a newer codec package.
 
 ## Opus
@@ -130,12 +131,12 @@ not establish safe coexistence with Assist, wake words, music and video.
 
 ### Opus licenses and firmware redistribution
 
-The SIP Opus backend uses the official micro-opus component, which combines an
+ESPHome selects micro-opus for all components that request the codec, including SIP.
+The library combines an
 Apache-2.0 wrapper with the BSD-3-Clause Opus codec. The licenses permit use and
 redistribution, including commercial use, subject to their conditions.
 When distributing a compiled firmware, provide the copyright, license,
-disclaimer and NOTICE texts with it. The exact upstream texts and their source
-revisions are listed in [Third-party notices](../THIRD_PARTY_NOTICES.md#opus-audio).
+disclaimer and NOTICE texts with it. The upstream texts are listed in [Third-party notices](../THIRD_PARTY_NOTICES.md#opus-audio).
 The firmware candidate bundler includes these materials; if sharing a binary
 directly from another build tool, provide the notice and license files alongside
 it. These texts do not need to be stored in the ESP's runtime memory.
