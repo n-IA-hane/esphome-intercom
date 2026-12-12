@@ -1504,6 +1504,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     evidence=current.audio_evidence,
                     codec_policy=self.codec_policy,
                     capabilities=HA_AUDIO_CAPABILITIES,
+                    previous_payloads=current.audio_payloads if current.remote_rtp_port else None,
                     # A delayed initial offer has only a signaling seed.
                     # RTP identity starts with the first remote media endpoint.
                     established=media_negotiator.LegContract(

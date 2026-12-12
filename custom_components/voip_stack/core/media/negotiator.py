@@ -190,9 +190,39 @@ def answer_offer(
     )
     if receive_capabilities is not None:
         policy = replace(policy, receive_capabilities=tuple(receive_capabilities))
-    return _remember_payloads(
-        leg.answer_offer(remote_sdp, policy, established=established), previous_payloads
-    )
+    result = leg.answer_offer(remote_sdp, policy, established=established)
+    if previous_payloads is not None and isinstance(result, LegContract) and result.dtmf_direction:
+        result = _retain_event_numbers(result, previous_payloads)
+    return _remember_payloads(result, previous_payloads)
+
+
+def _retain_event_numbers(result: LegContract, previous: PayloadMap) -> LegContract:
+    """A peer becoming the offerer still advertises its own receive numbers.
+
+    Preserve the local numbers for previously negotiated telephone events.
+    Keep the new event intersections and clock preference. Payload history
+    still rejects a peer changing the meaning of its own number.
+    """
+    events = result.dtmf_direction
+    if not events or not previous.receive_history:
+        return result
+
+    def local(event):
+        if event is None:
+            return None
+        identity = (TELEPHONE_EVENT, event.sample_rate, 1)
+        if previous.send_history.get(event.payload_type) != identity:
+            return event
+        for mappings in (previous.receive, previous.receive_history):
+            for number, mapping in mappings.items():
+                if mapping == identity:
+                    return replace(event, payload_type=number)
+        return event
+
+    receive = local(events.recv)
+    updated = replace(events, recv=receive,
+                      recv_formats=tuple(dict.fromkeys(local(fmt) for fmt in events.recv_formats)))
+    return replace(result, dtmf=receive, dtmf_direction=updated)
 
 
 def apply_answer(

@@ -142,3 +142,45 @@ def test_video_rate_recommendation_does_not_change_the_payloads_codec_identity()
         description((0, "PCMU/8000"), video=video_section(103, "H264", fps=15)), video=(formats[0],))
     assert candidate is not None
     assert candidate.video_payloads is original.video_payloads
+
+
+async def test_remote_video_upgrade_keeps_both_receivers_telephone_event_numbers():
+    """Audio accepted without video, then the answerer offers H.264 in the same dialog."""
+    from custom_components.voip_stack.core.audio_format import HA_TRUNK_AUDIO_FORMATS
+
+    opus = (98, "opus/48000/2")
+    local = description(opus, (9, "G722/8000"), (101, "telephone-event/8000"),
+                        (96, "telephone-event/48000"), video=(
+                            "m=video 40004 RTP/AVP 26 105\r\na=rtpmap:26 JPEG/90000\r\n"
+                            "a=rtpmap:105 H264/90000\r\na=fmtp:105 profile-level-id=42c01f;packetization-mode=1\r\n"))
+    remote = description(opus, (9, "G722/8000"), (101, "telephone-event/48000"),
+                         (97, "telephone-event/8000"), video=(
+                             "m=video 0 RTP/AVP 105 116\r\na=rtpmap:105 H264/90000\r\n"
+                             "a=fmtp:105 profile-level-id=42e020;packetization-mode=1\r\n"
+                             "a=rtpmap:116 VP8/90000\r\na=sendrecv\r\n"))
+    client = SipCallClient(local_name="Home", local_ip="192.0.2.1", local_sip_port=5060, local_rtp_port=40002,
+                           local_video_rtp_port=40004, video_direction="sendrecv",
+                           video_formats=tuple(sdp.offered_video_formats(local)),
+                           supported_formats=list(HA_TRUNK_AUDIO_FORMATS))
+    client._send_ack = lambda *a, **k: True
+    client._local_sdp_body = local
+    answer = sip.parse_message(sip.build_response(200, "OK", [
+        ("Content-Type", "application/sdp"), ("To", "<sip:peer@192.0.2.2>;tag=peer"),
+        ("Contact", "<sip:peer@192.0.2.2>")], remote.encode()))
+    assert await client._commit_200_ok(answer, "peer", "192.0.2.2", 5060, "sip:peer@192.0.2.2",
+                                       "sip:home@192.0.2.1", "sip:peer@192.0.2.2")
+    assert client.dialog.video_format is None
+    def reoffer(body):
+        request = sip.parse_message(sip.build_request("INVITE", "sip:home@192.0.2.1",
+            [("Content-Type", "application/sdp")], body.encode()))
+        return client._answer_remote_offer(request, advertise_media=False)
+
+    upgrade = remote.replace("m=video 0 ", "m=video 41002 ")
+    result = reoffer(upgrade)
+    assert result is not None
+    updated, response = result
+    assert updated.video_format.encoding == "H264"
+    assert {(f.payload_type, f.sample_rate) for f in updated.send_dtmf_formats} == {(101, 48000), (97, 8000)}
+    assert {(f.payload_type, f.sample_rate) for f in sdp.offered_dtmf_formats(response)} == {(96, 48000), (101, 8000)}
+    assert updated.send_dtmf_payload_type == 101 and updated.dtmf_payload_type == 96
+    assert reoffer(upgrade.replace("telephone-event/48000", "telephone-event/16000")) is None
