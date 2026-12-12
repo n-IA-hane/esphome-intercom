@@ -13,7 +13,7 @@ DEPENDENCIES = ["esp32"]
 CONFIG_SCHEMA = cv.Schema({})
 
 _LOGGER = logging.getLogger(__name__)
-_SDK_VERSIONS = (cv.Version(5, 5, 6), cv.Version(6, 0, 3))
+_SDK_VERSIONS = (cv.Version(5, 5, 6), cv.Version(6, 0, 3), cv.Version(6, 1, 1))
 _HOOK = "p4_sdmmc_reset.cmake"
 
 
@@ -24,7 +24,7 @@ async def to_code(config):
     version = esp32.idf_version()
     if version not in _SDK_VERSIONS:
         _LOGGER.warning(
-            "P4 SDMMC reset backport not applied to SDK %s: only exact ESP-IDF 5.5.6 and 6.0.3 are supported",
+            "P4 SDMMC reset backport not applied to SDK %s: only exact ESP-IDF 5.5.6, 6.0.3 and 6.1.1 are supported",
             version,
         )
         return

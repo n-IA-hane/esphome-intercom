@@ -265,7 +265,7 @@ def test_official_build_backports_are_separate_from_runtime_provider_overrides()
     for name, fix in fixes.items():
         entry = manifest["build_backports"][name]
         assert entry["official_fix_revision"] == fix
-        assert entry["apply_when"] == {"variant": "ESP32P4", "framework": "esp-idf", "versions": ["5.5.6", "6.0.3"]}
+        assert entry["apply_when"] == {"variant": "ESP32P4", "framework": "esp-idf", "versions": ["5.5.6", "6.0.3"] + (["6.1.1"] if name == "p4_sdmmc_reset" else [])}
         assert entry["scope"] == "build_directory_only"
         assert entry["installed_sdk_modified"] is False
         assert entry["removal_condition"]

@@ -201,7 +201,8 @@
         "framework": "esp-idf",
         "versions": [
           "5.5.6",
-          "6.0.3"
+          "6.0.3",
+          "6.1.1"
         ]
       },
       "scope": "build_directory_only",
@@ -209,8 +210,8 @@
       "outside_supported_version": "no_build_hook; fix presence and qualification must be checked separately for each SDK tag",
       "adaptation": "Reset SDMMC before memory-bus and other peripheral resets using a build-local system_internal.c copy",
       "source_sha256": {
-        "__init__.py": "313dce7861e4a72cadd51453cbf4ac471788f168818fd3cc02e7e870eb705671",
-        "p4_sdmmc_reset.cmake": "7c440402a87e037205996c7987741dae20b0453654a21b4d3e1f6c1af8326aa5"
+        "__init__.py": "7a21e8e104c87c36a316e779fade6dfab9e3a6595d2c10a42c9b74b40571c370",
+        "p4_sdmmc_reset.cmake": "18d76fb6cd1778fa6ca1c73273bc477ed6479012060b7daa47aeedf93bfcc704"
       },
       "removal_condition": "The ESPHome-recommended official SDK contains and qualifies this fix, making the build-local backport unnecessary",
       "source_references": {
@@ -221,6 +222,12 @@
         "6.0.3": {
           "tag": "v6.0.3",
           "revision": "76f5dedd9950a3012fee8fb7d5586df21fc67802"
+        },
+        "6.1.1": {
+          "tag": "v6.1.1",
+          "revision": "051e4c4eb20346e043cdd47bc388fde75ff8af63",
+          "original_sha256": "054866432a5cea089dbd4258b20c2b3ec5d45385999764434c76fd4a731b7059",
+          "patched_sha256": "0ffa726c0adc0a94cf2e7302c9593e8a9849274c6c0f1b4ceae95c7e72a47c7b"
         }
       },
       "official_release6_fix_revision": "2c454e88e7439d872659f5ffa4e409988c9e37b3",

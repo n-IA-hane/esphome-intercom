@@ -26,11 +26,16 @@ def configure(tmp_path, *, target="esp32p4", version="5.5.6", corrupt=False,
     original = sdk / "components/esp_system/port/soc/esp32p4/system_internal.c"
     original.parent.mkdir(parents=True)
     fixture = (
-        ROOT / "tests/fixtures/p4_default_sdk/esp-idf-6.0.3/components/esp_system/port/soc/esp32p4/system_internal.c"
-        if version == "6.0.3" else FIXTURE
+        ROOT / f"tests/fixtures/p4_default_sdk/esp-idf-{version}/components/esp_system/port/soc/esp32p4/system_internal.c"
+        if version in ("6.0.3", "6.1.1") else FIXTURE
     )
     original.write_bytes(fixture.read_bytes() + (b"\n/* changed SDK */\n" if corrupt else b""))
-    if already_fixed:
+    if already_fixed and version == "6.1.1":
+        data = original.read_text()
+        start = data.index("    // The DMA inside SDMMC Host")
+        end = data.index("\n\n", start) + 2
+        original.write_text(data.replace(data[start:end], "").replace("    // Set Peripheral clk rst", data[start:end] + "    // Set Peripheral clk rst"))
+    elif already_fixed:
         subprocess.run(["git", "apply", str(ROOT / "tests/fixtures/p4_default_sdk/dd47ea36.patch")],
                        cwd=sdk, check=True, capture_output=True, text=True)
     version_file = sdk / "tools/cmake/version.cmake"
@@ -129,7 +134,7 @@ def test_official_source_is_copied_with_only_the_early_sdmmc_reset(tmp_path):
         assert value in commands[0]["command"]
 
 
-@pytest.mark.parametrize("version", ["5.5.6", "6.0.3"])
+@pytest.mark.parametrize("version", ["5.5.6", "6.0.3", "6.1.1"])
 def test_source_and_target_properties_survive_replacement(tmp_path, version):
     result, _, build, _ = configure(tmp_path, version=version)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -169,7 +174,7 @@ def test_true_sdk6_tag_uses_same_reset_move_and_preserves_sdk_input(tmp_path):
     assert selected.read_text().index("LP_CLKRST_RST_EN_SDMMC") < selected.read_text().index("HP_SYS_CLKRST_REG_RST_EN_MSPI_AXI")
 
 
-@pytest.mark.parametrize("version", ["5.5.6", "6.0.3"])
+@pytest.mark.parametrize("version", ["5.5.6", "6.0.3", "6.1.1"])
 def test_officially_fixed_sdk_makes_no_build_local_copy(tmp_path, version):
     result, original, build, _ = configure(tmp_path, version=version, already_fixed=True)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -240,7 +245,7 @@ def component(monkeypatch, tmp_path, target="ESP32P4", version="5.5.6"):
     return module, CORE, esp32
 
 
-@pytest.mark.parametrize("version", ["5.5.6", "6.0.3"])
+@pytest.mark.parametrize("version", ["5.5.6", "6.0.3", "6.1.1"])
 def test_codegen_uses_existing_native_idf_copy_and_cmake_interfaces(monkeypatch, tmp_path, version):
     module, core, esp32 = component(monkeypatch, tmp_path, version=version)
     core.cmake_args["CMAKE_PROJECT_INCLUDE"] = "/existing/project-hook.cmake"
@@ -261,3 +266,13 @@ def test_codegen_does_not_claim_other_sdk_or_targets(monkeypatch, tmp_path, capl
     assert not core.cmake_args
     assert not core.data[esp32.KEY_ESP32][esp32.KEY_EXTRA_BUILD_FILES]
     assert "not applied" in caplog.text
+
+
+def test_idf611_build_local_sdmmc_order(tmp_path):
+    result, source, build, _ = configure(tmp_path, version="6.1.1")
+    assert result.returncode == 0, result.stderr
+    fixed = Path((build / "sources.txt").read_text())
+    assert fixed != source
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == "054866432a5cea089dbd4258b20c2b3ec5d45385999764434c76fd4a731b7059"
+    assert hashlib.sha256(fixed.read_bytes()).hexdigest() == "0ffa726c0adc0a94cf2e7302c9593e8a9849274c6c0f1b4ceae95c7e72a47c7b"
+    assert fixed.read_text().index("LP_CLKRST_RST_EN_SDMMC") < fixed.read_text().index("HP_SYS_CLKRST_REG_RST_EN_MSPI_AXI")
