@@ -63,7 +63,7 @@
       "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
       "adaptations": [
         "Driver-owned RGB565 output with one public PPA scale/conversion/rotation transaction and bounded logical input",
-        "16-byte PPA bursts for display transforms sharing PSRAM with DSI scanout",
+        "128-byte PPA bursts for paired rotation and 16 bytes for single-buffer transforms",
         "Paired DPI buffers on P4 FULL with one presentation per LVGL refresh and deferred release",
         "One serialized UI/video submission owner with task/ISR-aware completion and coherent compatibility canvas",
         "Nonblocking logical framebuffer readback into caller-owned storage without exposing the panel buffer"
@@ -75,7 +75,7 @@
         "display.py": "0fa4105ebae8c95501074b04320f9a25ec2c4e38befcc4b181d2d2690ce01031",
         "light/__init__.py": "2773828ad9d8a673d80e2c3ae0a5f586ffd18bfd40fbea99ad9544d26baff801",
         "light/mipi_dsi_light.h": "4d78f631252ea548b13b262568d2b888e0bf29b1626b0ecbb4dc2ba250d2ad8c",
-        "mipi_dsi.cpp": "4d55ab1dd4211caf78e561d828eda58aaaa837b21af8e2aadecf26a1113367ca",
+        "mipi_dsi.cpp": "d53bc9e274c16ceb419b044886685d9fd005c5523b3391179c558a393528e0fb",
         "mipi_dsi.h": "0499d8eeaf2b13fd683d0914fabc37e60d322554486ef6078c39a78db3b7fe8e",
         "models/__init__.py": "10e35f0f679fb9d18d5fbbde4e72f7a113f5112d65757b73b5df533dc2c9cc94",
         "models/guition.py": "35cc4ea1b6b5784d452f835c1f5236b00ede214ee83e23369dd5c2d644ba0d3f",

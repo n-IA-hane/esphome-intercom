@@ -99,6 +99,7 @@ enum ppa_srm_rotation_angle_t {
 static constexpr int PPA_TRANS_MODE_BLOCKING = 0,
                      PPA_TRANS_MODE_NON_BLOCKING = 1, PPA_OPERATION_SRM = 0;
 static constexpr unsigned PPA_DATA_BURST_LENGTH_16 = 16;
+static constexpr unsigned PPA_DATA_BURST_LENGTH_128 = 128;
 struct ppa_client_config_t {
   int oper_type{};
   unsigned max_pending_trans_num{}, data_burst_length{};

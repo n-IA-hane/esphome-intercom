@@ -14,10 +14,9 @@ AXI priorities and upstream IDF 5/6 setup are retained.
   into the DPI-owned RGB565 framebuffer, then submits that rectangle. The
   rectangle is logical and the supplied operation has rotation zero. Input
   pixel modes include packed YUV420; no codec or renderer state lives here.
-- The display's PPA client requests 16-byte bursts instead of the SDK
-  default of 128 bytes to reduce contention with continuous DSI reads from
-  PSRAM during scrolling. This can increase transform time. The camera and
-  LVGL drawing clients retain their own settings.
+- Paired panels use the SDK's 128-byte PPA transfers for display rotation.
+  Single-buffer panels retain 16-byte transfers. LVGL fills use a separate
+  client with the short burst length specified in the board package.
 - Normal little-endian RGB565 bulk rotation uses the same display owner.
   A single mutex covers transformation, compatibility-canvas mirroring and
   panel transfer completion. The producer retains its source until return.

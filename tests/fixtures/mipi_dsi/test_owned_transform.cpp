@@ -221,6 +221,7 @@ TEST_F(MipiOwned, RejectedPanelSubmitNeverWaitsForAnAbsentCallback) {
 }
 TEST_F(MipiOwned, ThreeRotatedStripsArePresentedTogetherAndPartialUpdatesKeepVideo) {
   auto rig = new_owned(true);
+  EXPECT_EQ(rig.panel->transform_burst_bytes, 128u);
   auto *driver = rig.driver;
   driver->set_rotation(display::DISPLAY_ROTATION_270_DEGREES);
   auto *panel = rig.panel;
