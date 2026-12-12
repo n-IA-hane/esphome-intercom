@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <sstream>
 #include <utility>
 
 #include <esp_heap_caps.h>
@@ -52,48 +51,57 @@ const char *task_core_to_str(BaseType_t core, char *buf, size_t len) {
 #endif
 }
 
-void append_heap(std::ostringstream &out, const char *name, uint32_t caps) {
+void append_heap(std::string &out, const char *name, uint32_t caps) {
   multi_heap_info_t info{};
   heap_caps_get_info(&info, caps);
-  out << "\"" << name << "\":{"
-      << "\"free\":" << heap_caps_get_free_size(caps)
-      << ",\"largest\":" << heap_caps_get_largest_free_block(caps)
-      << ",\"min_free\":" << heap_caps_get_minimum_free_size(caps)
-      << ",\"allocated\":" << info.total_allocated_bytes
-      << ",\"blocks\":" << info.allocated_blocks
-      << "}";
+  out += "\"";
+  out += name;
+  out += "\":{";
+  out += "\"free\":";
+  out += std::to_string(heap_caps_get_free_size(caps));
+  out += ",\"largest\":";
+  out += std::to_string(heap_caps_get_largest_free_block(caps));
+  out += ",\"min_free\":";
+  out += std::to_string(heap_caps_get_minimum_free_size(caps));
+  out += ",\"allocated\":";
+  out += std::to_string(info.total_allocated_bytes);
+  out += ",\"blocks\":";
+  out += std::to_string(info.allocated_blocks);
+  out += "}";
 }
 
-void append_json_string(std::ostringstream &out, const std::string &value) {
-  out << "\"";
+void append_json_string(std::string &out, const std::string &value) {
+  out += "\"";
   for (unsigned char ch : value) {
     switch (ch) {
       case '\\':
-        out << "\\\\";
+        out += "\\\\";
         break;
       case '"':
-        out << "\\\"";
+        out += "\\\"";
         break;
       case '\n':
-        out << "\\n";
+        out += "\\n";
         break;
       case '\r':
-        out << "\\r";
+        out += "\\r";
         break;
       case '\t':
-        out << "\\t";
+        out += "\\t";
         break;
       default:
         if (ch < 0x20) {
           static constexpr char HEX[] = "0123456789abcdef";
-          out << "\\u00" << HEX[ch >> 4] << HEX[ch & 0x0f];
+          out += "\\u00";
+          out += HEX[ch >> 4];
+          out += HEX[ch & 0x0f];
         } else {
-          out << static_cast<char>(ch);
+          out += static_cast<char>(ch);
         }
         break;
     }
   }
-  out << "\"";
+  out += "\"";
 }
 
 }  // namespace
@@ -157,7 +165,7 @@ void RuntimeDiag::set_context(const char *key, const char *value) {
 void RuntimeDiag::capture(const char *reason) {
   const char *safe_reason = reason == nullptr ? "" : reason;
   const std::string snapshot = this->build_snapshot_(safe_reason);
-  constexpr size_t CHUNK_SIZE = 180;
+  constexpr size_t CHUNK_SIZE = 100;
   const size_t chunks = std::max<size_t>(1, (snapshot.size() + CHUNK_SIZE - 1) / CHUNK_SIZE);
   for (size_t offset = 0, index = 0; offset < snapshot.size(); offset += CHUNK_SIZE, index++) {
     const auto length = static_cast<int>(std::min(CHUNK_SIZE, snapshot.size() - offset));
@@ -289,33 +297,40 @@ void RuntimeDiag::stop_heap_trace(const char *reason) {
 }
 
 std::string RuntimeDiag::build_snapshot_(const char *reason) {
-  std::ostringstream out;
-  out << "{"
-      << "\"reason\":";
+  std::string out;
+  out += "{";
+  out += "\"reason\":";
   append_json_string(out, reason == nullptr ? "" : std::string(reason));
-  out << ",\"uptime_ms\":" << millis()
-      << ",\"loop\":{\"count\":" << this->loop_count_
-      << ",\"max_gap_ms\":" << this->max_loop_gap_ms_ << "}"
-      << ",\"api\":{\"last_connected_ms\":" << this->last_api_connected_ms_
-      << ",\"last_disconnected_ms\":" << this->last_api_disconnected_ms_ << "}"
-      << ",\"context\":{";
+  out += ",\"uptime_ms\":";
+  out += std::to_string(millis());
+  out += ",\"loop\":{\"count\":";
+  out += std::to_string(this->loop_count_);
+  out += ",\"max_gap_ms\":";
+  out += std::to_string(this->max_loop_gap_ms_);
+  out += "}";
+  out += ",\"api\":{\"last_connected_ms\":";
+  out += std::to_string(this->last_api_connected_ms_);
+  out += ",\"last_disconnected_ms\":";
+  out += std::to_string(this->last_api_disconnected_ms_);
+  out += "}";
+  out += ",\"context\":{";
   for (size_t i = 0; i < this->context_.size(); i++) {
     if (i != 0)
-      out << ",";
+      out += ",";
     append_json_string(out, this->context_[i].first);
-    out << ":";
+    out += ":";
     append_json_string(out, this->context_[i].second);
   }
-  out << "}"
-      << ",\"heap\":{";
+  out += "}";
+  out += ",\"heap\":{";
   append_heap(out, "internal", MALLOC_CAP_INTERNAL);
-  out << ",";
+  out += ",";
   append_heap(out, "dma", MALLOC_CAP_DMA);
 #ifdef MALLOC_CAP_SPIRAM
-  out << ",";
+  out += ",";
   append_heap(out, "psram", MALLOC_CAP_SPIRAM);
 #endif
-  out << "}";
+  out += "}";
 
 #if configUSE_TRACE_FACILITY
   constexpr UBaseType_t MAX_TASKS = RuntimeDiag::MAX_TASK_SAMPLES;
@@ -332,10 +347,14 @@ std::string RuntimeDiag::build_snapshot_(const char *reason) {
                                      static_cast<int64_t>(UINT32_MAX)))
                                : 0;
   const uint32_t total_delta = have_delta ? total_runtime - this->previous_total_runtime_ : 0;
-  out << ",\"task_window\":{\"wall_us\":" << wall_us
-      << ",\"total_runtime_delta\":" << total_delta
-      << ",\"first\":" << (have_delta ? "false" : "true") << "}";
-  out << ",\"tasks\":[";
+  out += ",\"task_window\":{\"wall_us\":";
+  out += std::to_string(wall_us);
+  out += ",\"total_runtime_delta\":";
+  out += std::to_string(total_delta);
+  out += ",\"first\":";
+  out += (have_delta ? "false" : "true");
+  out += "}";
+  out += ",\"tasks\":[";
   for (UBaseType_t i = 0; i < count; i++) {
     uint32_t previous_runtime = 0;
     bool found_previous = false;
@@ -356,27 +375,35 @@ std::string RuntimeDiag::build_snapshot_(const char *reason) {
                                                          wall_us)
                                  : 0;
     if (i != 0)
-      out << ",";
+      out += ",";
     char core_buf[16];
-    out << "{"
-        << "\"name\":";
+    out += "{";
+    out += "\"name\":";
     append_json_string(out, tasks[i].pcTaskName == nullptr ? "" : std::string(tasks[i].pcTaskName));
-    out << ",\"state\":\"" << task_state_to_str(tasks[i].eCurrentState) << "\""
-        << ",\"core\":";
+    out += ",\"state\":\"";
+    out += task_state_to_str(tasks[i].eCurrentState);
+    out += "\"";
+    out += ",\"core\":";
 #if configTASKLIST_INCLUDE_COREID
     append_json_string(out, task_core_to_str(tasks[i].xCoreID, core_buf, sizeof(core_buf)));
 #else
     append_json_string(out, "?");
 #endif
-    out << ",\"prio\":" << tasks[i].uxCurrentPriority
-        << ",\"base_prio\":" << tasks[i].uxBasePriority
-        << ",\"stack_hwm\":" << tasks[i].usStackHighWaterMark
-        << ",\"runtime\":" << tasks[i].ulRunTimeCounter
-        << ",\"delta\":" << delta
-        << ",\"pct_x10\":" << pct_x10;
-    out << "}";
+    out += ",\"prio\":";
+    out += std::to_string(tasks[i].uxCurrentPriority);
+    out += ",\"base_prio\":";
+    out += std::to_string(tasks[i].uxBasePriority);
+    out += ",\"stack_hwm\":";
+    out += std::to_string(tasks[i].usStackHighWaterMark);
+    out += ",\"runtime\":";
+    out += std::to_string(tasks[i].ulRunTimeCounter);
+    out += ",\"delta\":";
+    out += std::to_string(delta);
+    out += ",\"pct_x10\":";
+    out += std::to_string(pct_x10);
+    out += "}";
   }
-  out << "]";
+  out += "]";
   for (UBaseType_t i = 0; i < count && i < MAX_TASKS; i++) {
     this->previous_tasks_[i].number = tasks[i].xTaskNumber;
     this->previous_tasks_[i].runtime = static_cast<uint32_t>(tasks[i].ulRunTimeCounter);
@@ -386,10 +413,10 @@ std::string RuntimeDiag::build_snapshot_(const char *reason) {
   this->previous_task_sample_us_ = now_us;
   this->have_previous_tasks_ = true;
 #else
-  out << ",\"tasks\":\"trace_facility_disabled\"";
+  out += ",\"tasks\":\"trace_facility_disabled\"";
 #endif
-  out << "}";
-  return std::move(out).str();
+  out += "}";
+  return out;
 }
 
 }  // namespace runtime_diag

@@ -31,9 +31,9 @@ int main(int argc, char **argv) {
   std::string value;
   for (size_t i = 0; i < hex.size(); i += 2)
     value.push_back(static_cast<char>(std::stoul(hex.substr(i, 2), nullptr, 16)));
-  std::ostringstream out;
+  std::string out;
   append_json_string(out, value);
-  std::cout << "{\"reason\":" << out.str() << "}";
+  std::cout << "{\"reason\":" << out << "}";
 }
 '''
     )
