@@ -46,7 +46,11 @@ esp_audio_stack:
       pa_gain: 7.6
   use_tdm_reference: true
   tdm_total_slots: 4
-  tdm_mic_slots: ${ [0, 2] if _v2_afe or _v2_average else [0] }
+  # Only the dual AFE path has an ordered pair. Keep the hardware reference on slot 1.
+  tdm_mic_slots: >-
+    ${ [2, 0] if _v2_afe and not _v2_average and
+    (swap_afe_microphones | default(false) | string | lower) == 'true'
+    else [0, 2] if _v2_afe or _v2_average else [0] }
   mic_mix: ${mic_mix}
   tdm_ref_slot: 1
 microphone:

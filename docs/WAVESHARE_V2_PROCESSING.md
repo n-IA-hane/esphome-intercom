@@ -37,6 +37,31 @@ independent switch in the dual-microphone profile. VAD remains available as
 **Voice Activity Detector** and **Voice Detected**. **Echo Cancellation** and
 **AEC Mode** keep their existing names; AFE also contains an AEC stage.
 
+### Choosing the first microphone during playback
+
+On the 1.85C BOX V2 with dual-microphone AFE, compare both input orders
+if wake words become unreliable while the speaker is playing. Add the
+following to the existing board substitutions to try the other microphone
+first:
+
+```yaml
+substitutions:
+  audio_processor: afe
+  mic_mix: passthrough
+  swap_afe_microphones: true
+```
+
+The default order is TDM slots 0 and 2. This changes it to 2 and 0,
+keeping both microphones, the playback reference on slot 1 and the same
+wake-word model. The change applies to the shared processed microphone,
+including Assist and VoIP. AEC-only and averaged inputs keep their original
+layout. No extra inference or audio processing stage is added.
+
+Use the same speaker volume, microphone gain, phrase and speaking position
+when comparing builds. Check recognition in quiet and during playback,
+false activations with playback alone and call audio in both directions.
+Remove the substitution to return to the original order.
+
 Maintained FULL presets start in **SR HIGH** (`sr_high_perf`) and expose only
 SR HIGH and **SR LOW** (`sr_low_cost`). The separate VoIP-only presets retain
 FD choices. The historical FD measurements below describe their identified

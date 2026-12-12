@@ -119,3 +119,21 @@ def test_v2_uppercase_choices_resolve_same_backend(tmp_path):
     # `config --no-defaults` preserves scalar spelling; codegen receives the
     # validated lower-case enum from the VoIP component's existing schema.
     assert str(document['voip_stack']['transport']).lower() == 'tcp'
+
+
+@pytest.mark.parametrize('backend, mix, expected', [
+    ('afe', 'passthrough', [2, 0]),
+    ('afe', 'average', [0, 2]),
+    ('aec', 'passthrough', [0]),
+    ('aec', 'average', [0, 2]),
+])
+def test_v2_swap_only_changes_dual_afe_input_order(tmp_path, backend, mix, expected):
+    document = _expand(_config(tmp_path, audio_processor=backend, mic_mix=mix,
+                               swap_afe_microphones='true'))
+    audio = document['esp_audio_stack']
+    assert audio['tdm_mic_slots'] == expected
+    assert audio['tdm_ref_slot'] == 1
+    assert audio['codec']['input']['ref_channel'] == 2
+    if expected == [2, 0]:
+        assert document['esp_afe']['mic_num'] == 2
+        assert document['esp_afe']['se_enabled'] is True
