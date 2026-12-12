@@ -2,12 +2,7 @@
 packages:
   runtime: !include '../round_runtime.yaml'
   layout: !include '../layouts/round_240.yaml'
-binary_sensor:
-- id: !extend 'usb_connected'
-  on_press:
-  - script.execute: backlight_timer
-  on_release:
-  - script.execute: backlight_timer
+  status_labels: !include ../round_status.yaml
 
 defaults:
   _settings_afe: true

@@ -7,7 +7,7 @@ esphome:
   platformio_options:
     board_build.arduino.memory_type: qio_opi
   on_boot:
-    priority: 600
+  - priority: 600
     then:
     - output.turn_on: speaker_enable
 esp32:

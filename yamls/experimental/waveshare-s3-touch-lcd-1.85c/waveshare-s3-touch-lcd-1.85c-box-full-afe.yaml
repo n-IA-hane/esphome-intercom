@@ -69,7 +69,7 @@ substitutions:
   esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
   esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
   gmf_ai_audio_source: ""
-  firmware_features: [voice, wake_word, voip, music, sendspin, timers, display, diagnostics]
+  firmware_features: [voice, wake_word, voip, music, sendspin, timers, display, battery_saver, diagnostics]
   # firmware_timer_stop_word: true  # Experimental. Say "Stop" to silence a ringing timer.
   # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
   # Experimental board profile. Keep the slug stable across future variants so

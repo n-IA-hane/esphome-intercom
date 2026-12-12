@@ -12,6 +12,7 @@ packages:
   display: ${ _phone_ui if 'voip' in firmware_features and 'display' in firmware_features else {} }
   maintenance: !include '../features/shared/standalone_phone_maintenance.yaml'
 substitutions:
+  _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features and 'voip' in firmware_features }
   firmware_phone_has_display: true
   firmware_phone_redraw:
   - script.execute: draw_call_screen

@@ -73,4 +73,4 @@ def test_v2_phone_source_channels_roundtrip_without_local_public_paths(tmp_path:
     assert tool.mode(candidate) == 'local'
     assert list(tool.source_errors(candidate, None, False)) == []
     assert yaml_util.load_yaml(candidate)['substitutions']['firmware_features'] == [
-        'voip', 'directory', 'blf', 'mwi', 'display', 'diagnostics']
+        'voip', 'directory', 'blf', 'mwi', 'display', 'battery_saver', 'diagnostics']

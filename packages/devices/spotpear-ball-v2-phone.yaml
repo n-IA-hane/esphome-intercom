@@ -20,6 +20,8 @@ packages:
     }
   maintenance: !include '../features/shared/standalone_phone_maintenance.yaml'
 substitutions:
+  _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features and 'voip' in firmware_features }
+  _battery_saver_enabled: ${ 'id(battery_saver).state' if _fw_battery_saver else 'false' }
   firmware_maintenance_stop_inputs:
   - speaker.stop: ringtone_speaker
   - speaker.stop: ringtone_speaker_mix

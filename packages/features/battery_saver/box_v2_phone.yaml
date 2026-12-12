@@ -1,0 +1,7 @@
+# The phone UI calls this standby hint usb_connected; it is a voltage
+# heuristic, not USB detection. Copy V2 state without another ADC or polling loop.
+binary_sensor:
+  - platform: copy
+    id: usb_connected
+    source_id: battery_above_standby_threshold
+    internal: true

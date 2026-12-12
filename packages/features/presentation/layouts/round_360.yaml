@@ -25,28 +25,8 @@ font:
   extras:
   - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
     glyphs:
-    - 󰁹
-    - 󰂎
-    - 󰁺
-    - 󰁻
-    - 󰁼
-    - 󰁽
-    - 󰁾
-    - 󰁿
-    - 󰂀
-    - 󰂁
-    - 󰂂
+    - ${ "󰁹󰂎󰁺󰁻󰁼󰁽󰁾󰁿󰂀󰂁󰂂󰢟󰢜󰂆󰂇󰂈󰢝󰂉󰢞󰂊󰂋" if _fw_battery_saver else "" }
     - 󰕓
-    - 󰢟
-    - 󰢜
-    - 󰂆
-    - 󰂇
-    - 󰂈
-    - 󰢝
-    - 󰂉
-    - 󰢞
-    - 󰂊
-    - 󰂋
     - 󰢿
     - 󰢼
     - 󰢽
@@ -313,70 +293,6 @@ script:
       ${ _round_timer_layout if _round_has_timers else '' }
 
       ${ _round_phone_layout if _round_has_phone else '' }
-- id: update_idle_labels
-  then:
-  - lvgl.label.update:
-      id: top_clock_label
-      text:
-        format: '%02d:%02d'
-        args:
-        - id(my_time).now().hour
-        - id(my_time).now().minute
-  - if:
-      condition:
-      - lambda: return id(battery_percentage).has_state() && !std::isnan(id(battery_percentage).state);
-      then:
-      - lvgl.label.update:
-          id: top_battery_label
-          text: !lambda |-
-            bool charging = false;  // V2 has no USB/charge-status GPIO.
-            // Match the whole-percent battery value displayed by Home Assistant.
-            float bat = std::round(id(battery_percentage).state);
-            float wifi = ${ 'id(wifi_pct).state' if 'diagnostics' in firmware_features else 'std::max(0.0f, std::min(100.0f, 2.0f * (wifi::global_wifi_component->wifi_rssi() + 100.0f)))' };
-            std::string ret;
-            if (bat < 10) ret = charging ? "\U000F089F" : "\U000F008E";
-            else if (bat < 20) ret = charging ? "\U000F089C" : "\U000F007A";
-            else if (bat < 30) ret = charging ? "\U000F0086" : "\U000F007B";
-            else if (bat < 40) ret = charging ? "\U000F0087" : "\U000F007C";
-            else if (bat < 50) ret = charging ? "\U000F0088" : "\U000F007D";
-            else if (bat < 60) ret = charging ? "\U000F089D" : "\U000F007E";
-            else if (bat < 70) ret = charging ? "\U000F0089" : "\U000F007F";
-            else if (bat < 80) ret = charging ? "\U000F089E" : "\U000F0080";
-            else if (bat < 90) ret = charging ? "\U000F008A" : "\U000F0081";
-            else if (bat < 100) ret = charging ? "\U000F008B" : "\U000F0082";
-            else ret = "\U000F0079";
-            if (wifi < 20) ret += "\U000F08BF";
-            else if (wifi < 55) ret += "\U000F08BC";
-            else if (wifi < 80) ret += "\U000F08BD";
-            else ret += "\U000F08BE";
-            ret += api::global_api_server->is_connected() ? "\U000F07D0" : "\U000F15D0";
-            return ret;
-      else:
-      - lvgl.label.update:
-          id: top_battery_label
-          text: !lambda |-
-            std::string ret;
-            return ret;
-- id: backlight_timer
-  mode: restart
-  then:
-  - light.turn_on:
-      id: backlight
-      brightness: 100%
-  - delay: 30s
-  - light.turn_on:
-      id: backlight
-      brightness: 60%
-  - delay: 120s
-  - if:
-      condition:
-        binary_sensor.is_on: battery_above_standby_threshold
-      then:
-      - light.turn_on:
-          id: backlight
-          brightness: 20%
-      else:
-      - light.turn_off: backlight
 packages:
   phone_list_geometry: ${ _round_phone_list_geometry if 'voip' in firmware_features else {} }
 defaults:

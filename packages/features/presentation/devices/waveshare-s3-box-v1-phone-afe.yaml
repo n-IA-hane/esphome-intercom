@@ -106,7 +106,14 @@ lvgl:
   pages:
   - id: call_page
     bg_color: 0
-    widgets:
+    widgets: ${ _call_controls + (_legacy_saver.widgets if _fw_battery_saver else []) }
+defaults:
+  _legacy_saver: !include
+    file: ../settings/legacy_battery_saver.yaml
+    vars:
+      row_align: TOP_MID
+      row_y: 73
+  _call_controls:
     - label:
         align: TOP_MID
         y: 30
@@ -151,7 +158,7 @@ lvgl:
         - voip_stack.call_toggle: null
 esphome:
   on_boot:
-    priority: 600
+  - priority: 600
     then:
     - light.turn_on:
         id: display_backlight
@@ -159,4 +166,5 @@ esphome:
     - script.execute: draw_call_screen
 
 packages:
+  battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   visibility: !include '../visibility.yaml'

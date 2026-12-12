@@ -1,0 +1,48 @@
+# Only built for round displays with the battery_saver firmware feature.
+packages:
+  controls: !include ../battery_saver/control.yaml
+
+binary_sensor:
+  - id: !extend ${_round_standby_sensor}
+    on_press:
+      - script.execute: backlight_timer
+    on_release:
+      - script.execute: backlight_timer
+
+script:
+  - id: apply_battery_saver
+    mode: restart
+    then:
+      - script.stop: backlight_timer
+      - script.execute: update_idle_labels
+      - if:
+          condition:
+            switch.is_on: battery_saver
+          then:
+            - script.execute: backlight_timer
+          else:
+            - lambda: |-
+                // Restore the user's last requested state, including manual off.
+                id(backlight).make_call().set_state(id(backlight).remote_values.is_on())
+                  .set_publish(false).set_save(false).perform();
+
+  - id: backlight_timer
+    mode: restart
+    then:
+      - if:
+          condition:
+            switch.is_on: battery_saver
+          then:
+            # Temporary levels use the light's normal transition and gamma
+            # without changing the saved or published manual brightness.
+            - lambda: id(backlight).turn_on().set_brightness(1.0f).set_publish(false).set_save(false).perform();
+            - delay: 30s
+            - lambda: id(backlight).turn_on().set_brightness(0.6f).set_publish(false).set_save(false).perform();
+            - delay: 120s
+            - if:
+                condition:
+                  binary_sensor.is_on: ${_round_standby_sensor}
+                then:
+                  - lambda: id(backlight).turn_on().set_brightness(0.2f).set_publish(false).set_save(false).perform();
+                else:
+                  - lambda: id(backlight).turn_off().set_publish(false).set_save(false).perform();

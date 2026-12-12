@@ -54,64 +54,20 @@ i2c:
   sda: ${touch_i2c_sda_pin}
   scl: ${touch_i2c_scl_pin}
   scan: false
-sensor:
-- platform: adc
-  pin: ${battery_adc_pin}
-  name: Battery Voltage
-  id: battery_voltage
-  attenuation: 12db
-  accuracy_decimals: 2
-  update_interval: 10s
-  unit_of_measurement: V
-  icon: mdi:battery
-  filters:
-  - multiply: 2.0
-  - median:
-      window_size: 7
-      send_every: 7
-      send_first_at: 1
-  - throttle: 1min
-- platform: template
-  id: battery_percentage
-  name: Battery Percentage
-  lambda: "if (!id(battery_voltage).has_state() || std::isnan(id(battery_voltage).state))\n  return NAN;\nreturn\
-    \ id(battery_voltage).state;"
-  accuracy_decimals: 0
-  unit_of_measurement: '%'
-  icon: mdi:battery-medium
-  filters:
-  - calibrate_linear:
-      method: exact
-      datapoints:
-      - 2.80 -> 0.0
-      - 3.10 -> 10.0
-      - 3.30 -> 20.0
-      - 3.45 -> 30.0
-      - 3.60 -> 40.0
-      - 3.70 -> 50.0
-      - 3.75 -> 60.0
-      - 3.80 -> 70.0
-      - 3.90 -> 80.0
-      - 4.00 -> 90.0
-      - ${spotpear_battery_full_voltage} -> 100.0
-  - lambda: 'if (x > 100) return 100;
-
-      if (x < 0) return 0;
-
-      return x;'
 output:
 - platform: gpio
   id: speaker_enable
   pin: ${speaker_enable_pin}
   inverted: false
 packages:
+  battery_voltage: !include
+    file: ${ '../features/battery_saver/voltage.yaml' if _fw_battery_saver else '../features/shared/absent.yaml' }
+    vars:
+      battery_divider: 2.0
+      battery_full_voltage: ${spotpear_battery_full_voltage}
+  battery_state: !include ${ '../features/battery_saver/round.yaml' if _fw_battery_saver else '../features/shared/absent.yaml' }
   platform: !include '../platform/esp32s3_base.yaml'
 binary_sensor:
-- platform: template
-  name: USB Connected
-  id: usb_connected
-  device_class: plug
-  lambda: return id(battery_voltage).state > 3.9;
 - platform: gpio
   pin:
     number: ${main_button_pin}

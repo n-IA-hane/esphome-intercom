@@ -11,6 +11,7 @@ defaults:
   _phone_display: !include '../board/waveshare_s3_box_v2_display.yaml'
   _phone_diagnostics: !include '../diagnostics/native.yaml'
 packages:
+  battery_hint: !include ${ '../features/battery_saver/box_v2_phone.yaml' if _fw_battery_saver else '../features/shared/absent.yaml' }
   hardware: !include '../board/waveshare_s3_box_v2.yaml'
   audio: !include '../audio/profiles/waveshare-s3-box-v2-aec.yaml'
   # V2 audio already owns microphone mute. Reuse every phone binding except
@@ -23,6 +24,8 @@ packages:
   status: !include '../features/voip/no_status_light.yaml'
   maintenance: !include '../features/shared/standalone_phone_maintenance.yaml'
 substitutions:
+  _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features and 'voip' in firmware_features }
+  _battery_saver_enabled: ${ 'id(battery_saver).state' if _fw_battery_saver else 'false' }
   _v2_afe: false
   _v2_average: ${ (mic_mix | lower) == 'average' }
   v2_compiler_optimization: PERF
@@ -34,10 +37,3 @@ substitutions:
   firmware_phone_has_display: true
   firmware_phone_redraw:
     - script.execute: draw_display
-# The phone UI calls this standby hint usb_connected; it is a voltage
-# heuristic, not USB detection. Copy V2 state without another ADC or polling loop.
-binary_sensor:
-  - platform: copy
-    id: usb_connected
-    source_id: battery_above_standby_threshold
-    internal: true

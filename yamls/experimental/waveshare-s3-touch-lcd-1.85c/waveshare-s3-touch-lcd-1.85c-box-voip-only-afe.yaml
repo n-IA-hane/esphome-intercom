@@ -55,7 +55,7 @@ substitutions:
   ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
   runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
   gmf_ai_audio_source: ""
-  firmware_features: [voip, display]
+  firmware_features: [voip, display, battery_saver]
   name: waveshare-s3-185c-voip
   friendly_name: "Waveshare S3 Touch LCD 1.85C VoIP"
 

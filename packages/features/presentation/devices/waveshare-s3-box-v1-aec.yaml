@@ -33,28 +33,8 @@ font:
   extras:
   - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
     glyphs:
-    - 󰁹
-    - 󰂎
-    - 󰁺
-    - 󰁻
-    - 󰁼
-    - 󰁽
-    - 󰁾
-    - 󰁿
-    - 󰂀
-    - 󰂁
-    - 󰂂
+    - ${ "󰁹󰂎󰁺󰁻󰁼󰁽󰁾󰁿󰂀󰂁󰂂󰢟󰢜󰂆󰂇󰂈󰢝󰂉󰢞󰂊󰂋" if _fw_battery_saver else "" }
     - 󰕓
-    - 󰢟
-    - 󰢜
-    - 󰂆
-    - 󰂇
-    - 󰂈
-    - 󰢝
-    - 󰂉
-    - 󰢞
-    - 󰂊
-    - 󰂋
     - 󰢿
     - 󰢼
     - 󰢽
@@ -363,10 +343,7 @@ script:
       lv_img_set_src(id(mood_bg), mood);
       id(text_response).publish_state(t);
   - script.stop: reply_pagination_timer
-  - script.stop: backlight_timer
-  - light.turn_on:
-      id: backlight
-      brightness: 100%
+  - lambda: ${_round_display_hold}
   - if:
       condition:
         lambda: !lambda |-
@@ -496,70 +473,6 @@ script:
           then:
           - script.execute: reply_pagination_timer
   - script.execute: draw_display
-- id: update_idle_labels
-  then:
-  - lvgl.label.update:
-      id: top_clock_label
-      text:
-        format: '%02d:%02d'
-        args:
-        - id(my_time).now().hour
-        - id(my_time).now().minute
-  - if:
-      condition:
-      - lambda: !lambda |-
-          return id(battery_percentage).has_state() && !std::isnan(id(battery_percentage).state);
-      then:
-      - lvgl.label.update:
-          id: top_battery_label
-          text: !lambda |-
-            bool charging = id(usb_connected).state;
-            float bat = id(battery_percentage).state;
-            float wifi = id(wifi_pct).state;
-            std::string ret;
-            if (bat < 10) ret = charging ? "\U000F089F" : "\U000F008E";
-            else if (bat < 20) ret = charging ? "\U000F089C" : "\U000F007A";
-            else if (bat < 30) ret = charging ? "\U000F0086" : "\U000F007B";
-            else if (bat < 40) ret = charging ? "\U000F0087" : "\U000F007C";
-            else if (bat < 50) ret = charging ? "\U000F0088" : "\U000F007D";
-            else if (bat < 60) ret = charging ? "\U000F089D" : "\U000F007E";
-            else if (bat < 70) ret = charging ? "\U000F0089" : "\U000F007F";
-            else if (bat < 80) ret = charging ? "\U000F089E" : "\U000F0080";
-            else if (bat < 90) ret = charging ? "\U000F008A" : "\U000F0081";
-            else if (bat < 100) ret = charging ? "\U000F008B" : "\U000F0082";
-            else ret = "\U000F0079";
-            if (wifi < 20) ret += "\U000F08BF";
-            else if (wifi < 55) ret += "\U000F08BC";
-            else if (wifi < 80) ret += "\U000F08BD";
-            else ret += "\U000F08BE";
-            ret += api::global_api_server->is_connected() ? "\U000F07D0" : "\U000F15D0";
-            return ret;
-      else:
-      - lvgl.label.update:
-          id: top_battery_label
-          text: !lambda |-
-            std::string ret;
-            return ret;
-- id: backlight_timer
-  mode: restart
-  then:
-  - light.turn_on:
-      id: backlight
-      brightness: 100%
-  - delay: 30s
-  - light.turn_on:
-      id: backlight
-      brightness: 60%
-  - delay: 120s
-  - if:
-      condition:
-        binary_sensor.is_on: usb_connected
-      then:
-      - light.turn_on:
-          id: backlight
-          brightness: 20%
-      else:
-      - light.turn_off: backlight
 button:
 - platform: factory_reset
   id: factory_reset_btn
@@ -584,6 +497,11 @@ interval:
   then:
   - script.execute: update_idle_labels
 defaults:
+  _legacy_saver: !include
+    file: ../settings/legacy_battery_saver.yaml
+    vars:
+      row_align: TOP_MID
+      row_y: 617
   _v1_phone: !include '../../voip/presentation/waveshare-s3-box-v1-aec.yaml'
   _v1_timers: !include '../../timers/presentation/waveshare-s3-box-v1-aec.yaml'
   _v1_artwork: !include '../../../media_player/sendspin_artwork.yaml'
@@ -592,12 +510,12 @@ defaults:
     media_player:
     - id: !extend 'speaker_media_player'
       on_play:
-      - script.execute: backlight_timer
+      - lambda: ${_round_display_activity}
       on_pause:
-      - script.execute: backlight_timer
+      - lambda: ${_round_display_activity}
       on_idle:
       - delay: 200ms
-      - script.execute: backlight_timer
+      - lambda: ${_round_display_activity}
   _v1_boot_fallback_0:
   - globals.set:
       id: init_in_progress
@@ -619,7 +537,7 @@ defaults:
       id(g_settings_pages).clear();
       id(g_settings_pages).push_back(id(settings_continuous_page)->obj);
   _v1_boot_4:
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   _v1_boot_5:
   - micro_wake_word.stop: null
   _v1_boot_6:
@@ -1230,7 +1148,7 @@ defaults:
     widgets: ${ _v1_setting_0 + _v1_setting_1 + _v1_setting_2 + (_v1_setting_3 + _v1_setting_4 if not _fw_voice else []) + _v1_setting_5 +
       _v1_setting_6 + _v1_setting_7 + (_v1_setting_8 if _fw_voip else []) + (_v1_setting_9 if _fw_voip else [])
       + _v1_setting_10 + _v1_setting_11 + _v1_setting_12 + _v1_setting_13 + (_v1_setting_14 if _fw_wake_word else
-      []) + _v1_setting_15 }
+      []) + (_legacy_saver.widgets if _fw_battery_saver else []) + _v1_setting_15 }
   _v1_top_status:
   - label:
       id: top_clock_label
@@ -1558,7 +1476,7 @@ defaults:
   _v1_setting_15:
   - obj:
       align: TOP_MID
-      y: 652
+      y: ${ 740 if _fw_battery_saver else 652 }
       width: 1
       height: 1
       bg_opa: TRANSP
@@ -1738,7 +1656,7 @@ defaults:
   _v1_render_0:
   - script.execute: runtime_project_ui_phase
   _v1_render_1:
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   _v1_render_2:
   - if:
       condition:
@@ -1763,6 +1681,7 @@ defaults:
   _v1_render_4:
   - script.execute: draw_display
 packages:
+  status_labels: !include ../round_status.yaml
   round_text: !include
     file: ${ '../round_text.yaml' if _fw_voice else '../../shared/absent.yaml' }
   in_call_keypad: !include
@@ -1786,6 +1705,7 @@ packages:
       _visibility_idle_widget_id: idle_anim
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }
   phase: !include '../phase.yaml'
+  battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   settings_navigation: !include '../../../lvgl/lvgl_settings_navigation.yaml'
   settings_volume: !include '../../../lvgl/lvgl_settings_sync_volumes.yaml'
   settings_mute: !include '../../../lvgl/lvgl_settings_sync_mute.yaml'
@@ -1797,11 +1717,6 @@ packages:
   player: ${ _v1_player if _fw_playback else {} }
   content: !include '../round_content.yaml'
 binary_sensor:
-- id: !extend 'usb_connected'
-  on_press:
-  - script.execute: backlight_timer
-  on_release:
-  - script.execute: backlight_timer
 - platform: template
   id: is_idle_screen
   lambda: !lambda |-
@@ -1815,7 +1730,7 @@ switch:
 touchscreen:
 - id: !extend 'touch'
   on_touch:
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   - if:
       condition:
         runtime_controller.is_active:

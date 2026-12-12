@@ -22,10 +22,6 @@ touchscreen:
   i2c_id: internal_i2c
   address: 93
   display: main_display
-  on_touch:
-  - output.set_level:
-      id: backlight_pwm
-      level: 100%
 light:
 - platform: monochromatic
   id: display_backlight
@@ -40,4 +36,8 @@ output:
   inverted: false
   frequency: 1000Hz
 packages:
+  battery_policy: !include
+    file: ${ '../features/battery_saver/dimming.yaml' if _fw_battery_saver else '../features/shared/absent.yaml' }
+    vars:
+      battery_touch_id: main_touch
   ppa: !include '../lvgl/p4_ppa.yaml'

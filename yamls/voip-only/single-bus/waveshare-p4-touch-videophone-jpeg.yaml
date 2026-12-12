@@ -49,7 +49,7 @@ substitutions:
   gmf_ai_audio_source: ""
   intercom_idf_root: ""
   intercom_idf_ref: "dev"
-  firmware_features: [voip, directory, blf, mwi, display, video]
+  firmware_features: [voip, directory, blf, mwi, display, battery_saver, video]
   # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
   p4_video_width: "800"
   p4_video_height: "800"

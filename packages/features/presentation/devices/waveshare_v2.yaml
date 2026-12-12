@@ -2,12 +2,11 @@
 packages:
   runtime: !include '../round_runtime.yaml'
   layout: !include '../layouts/round_360.yaml'
-binary_sensor:
-- id: !extend 'battery_above_standby_threshold'
-  on_press:
-  - script.execute: backlight_timer
-  on_release:
-  - script.execute: backlight_timer
+  status_labels: !include
+    file: ../round_status.yaml
+    vars:
+      _round_standby_sensor: battery_above_standby_threshold
+      _round_charge_hint: 'false'  # No charge-status GPIO on V2.
 
 defaults:
   _settings_afe: ${ _v2_afe }

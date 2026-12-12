@@ -420,13 +420,6 @@ esphome:
     then: ${ (_p4_boot_m100_0) + (_p4_boot_m100_1) + (_p4_boot_m100_2) + (_p4_boot_m100_3) + (_p4_boot_m100_4) +
       (_p4_boot_m100_5) + (_p4_boot_m100_6) + (_p4_boot_m100_7 if _fw_wake_word else []) + (_p4_boot_m100_8) + (_p4_boot_m100_9
       if _fw_wake_word else []) }
-touchscreen:
-- id: !extend 'main_touch'
-  on_touch:
-  - output.set_level:
-      id: backlight_pwm
-      level: 100%
-  - script.execute: backlight_timer
 packages:
   phone_presentation: !include
     file: ${ '../phone.yaml' if _fw_voip else '../../shared/absent.yaml' }
@@ -453,7 +446,7 @@ packages:
   settings_sync: !include '../../../lvgl/lvgl_settings_p4_unified_boot.yaml'
   artwork: ${ _p4_artwork if _fw_sendspin else {} }
   timers: ${ _p4_timers if _fw_timers else {} }
-  playback: ${ _p4_player if _fw_playback else {} }
+  playback: ${ _p4_player if _fw_playback and _fw_battery_saver else {} }
   phone_hooks: ${ _p4_phone_hooks if _fw_voip else {} }
   phone_lifecycle: ${ _p4_phone_lifecycle if _fw_voip else {} }
 defaults:
@@ -1054,7 +1047,6 @@ defaults:
         }
   - id: !extend 'ui_va_end'
     then:
-    - script.execute: backlight_timer
     - text_sensor.template.publish:
         id: text_request
         state: ''
@@ -1065,7 +1057,7 @@ defaults:
     - script.execute: set_idle_or_mute_phase
     - script.execute: draw_display
   - id: !extend 'render_ui_state'
-    then: ${ _p4_render_0 + _p4_render_1 + _p4_render_2 + (_p4_render_3 if _fw_voip else []) + _p4_render_4 }
+    then: ${ _p4_render_0 + (_p4_render_1 if _fw_battery_saver else []) + _p4_render_2 + (_p4_render_3 if _fw_voip else []) + _p4_render_4 }
   - id: !extend 'ui_tts_started'
     then:
     - lambda: !lambda |-
@@ -1091,10 +1083,7 @@ defaults:
         id(runtime_visual_source) = mood == id(mood_happy) ? 2 :
                                     mood == id(mood_angry) ? 3 : 1;
         id(runtime_response_text_ready) = !t.empty();
-    - script.stop: backlight_timer
-    - output.set_level:
-        id: backlight_pwm
-        level: 100%
+        ${ 'if (id(battery_saver).state) { id(backlight_timer).stop(); id(backlight_pwm).set_level(1.0f); }' if _fw_battery_saver else '' }
     - if:
         condition:
           lambda: !lambda |-
@@ -1284,20 +1273,6 @@ defaults:
               id(forecast_dow)[i] = tm.tm_wday;
             }
         - script.execute: update_weather_display
-  - id: backlight_timer
-    mode: restart
-    then:
-    - output.set_level:
-        id: backlight_pwm
-        level: 100%
-    - delay: 60s
-    - output.set_level:
-        id: backlight_pwm
-        level: 60%
-    - delay: 120s
-    - output.set_level:
-        id: backlight_pwm
-        level: 20%
   _p4_phone_scripts:
   - id: show_voip_keypad
     mode: single
@@ -1371,15 +1346,16 @@ defaults:
     - script.execute: runtime_ui_call_begin
     - script.stop: ai_animation_loop
     - lambda: !lambda |-
+        ${ 'id(backlight_timer).execute();' if _fw_battery_saver else '' }
         id(peer_name) = id(phone).get_active_peer_name();
     - lvgl.label.update:
         id: call_ringing_out_status_label
         text: CALLING
-    - script.execute: backlight_timer
     - script.execute: draw_display
   - id: !extend 'ui_call_dest_ringing'
     then:
     - lambda: !lambda |-
+        ${ 'id(backlight_timer).execute();' if _fw_battery_saver else '' }
         id(peer_name) = id(phone).get_active_peer_name();
     - lvgl.label.update:
         id: call_ringing_out_peer_label
@@ -1388,7 +1364,6 @@ defaults:
     - lvgl.label.update:
         id: call_ringing_out_status_label
         text: RINGING
-    - script.execute: backlight_timer
   - id: !extend 'ui_call_ended'
     mode: restart
     then:
@@ -1416,7 +1391,6 @@ defaults:
           else if (r == "bridge_error")    label = "Bridge error";
           else                             label = r.empty() ? std::string("Ended") : ("Declined: " + r);
           return std::string("Reason: ") + label;
-    - script.execute: backlight_timer
     - script.execute: draw_display
     - delay: 4s
     - if:

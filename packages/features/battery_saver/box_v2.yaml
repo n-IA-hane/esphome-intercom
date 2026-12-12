@@ -1,0 +1,5 @@
+binary_sensor:
+- platform: template
+  id: battery_above_standby_threshold
+  internal: true
+  lambda: return id(battery_voltage).state > 3.9;

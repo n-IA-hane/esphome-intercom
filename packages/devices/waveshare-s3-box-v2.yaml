@@ -7,6 +7,8 @@ defaults:
   aec_mode_options: ${ aec_mode_options | default(["sr_low_cost", "sr_high_perf"]) }
   afe_mode_options: ${ afe_mode_options | default(["sr_low_cost", "sr_high_perf"]) }
 substitutions:
+  _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features }
+  _battery_saver_enabled: ${ 'id(battery_saver).state' if _fw_battery_saver else 'false' }
   audio_processor: ${audio_processor}
   mic_mix: ${mic_mix}
   mic_id: ${mic_id}

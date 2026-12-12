@@ -311,12 +311,15 @@ substitutions:
   _settings_left_widgets: ${ _settings_audio_widgets + _settings_speaker_widgets
     + (_settings_playback_widgets if _fw_playback else []) + _settings_number_widgets
     + _settings_speaker_mute_widgets + _settings_mic_mute_widgets
-    + (_settings_camera_quality_widgets if _settings_camera_jpeg_quality else []) }
+    + (_settings_camera_quality_widgets if _settings_camera_jpeg_quality else [])
+    + (_settings_switches['battery_saver']['widgets'] if _fw_battery_saver | default(false) else []) }
   _settings_right_widgets: ${ _settings_processing_widgets + (_settings_aec_widgets if settings_aec_switch_id else []) + (_settings_mode_widgets if settings_processing_mode_id else [])
     + (_settings_ns_widgets if settings_ns_switch_id else []) + (_settings_agc_widgets if settings_agc_switch_id else []) + (_settings_vad_widgets if settings_vad_switch_id else []) + (_settings_voice_heading
     + _settings_wake_word_widgets if _fw_wake_word else [])
     + (_settings_sendspin_widgets if _fw_sendspin else []) }
+  _settings_battery_callback: ${ _settings_switches['battery_saver']['callback'] }
   _settings_audio_callbacks: !lambda |-
+    ${ _settings_battery_callback if _fw_battery_saver | default(false) else '' }
     ${ _settings_speaker_callback }
     ${ _settings_number_callbacks }
     ${ _settings_speaker_mute_callback }
@@ -330,7 +333,7 @@ substitutions:
     ${ _settings_playback_callback if _fw_playback else '' }
     ${ _settings_sendspin_callback if _fw_sendspin else '' }
     ${ _settings_camera_quality_callback if _settings_camera_jpeg_quality else '' }
-  _settings_audio_sync: ${ _settings_numbers['master']['refresh'] + _settings_switches['speaker_mute']['refresh'] + _settings_switches['mic_mute']['refresh'] }
+  _settings_audio_sync: ${ (_settings_switches['battery_saver']['refresh'] if _fw_battery_saver | default(false) else []) + _settings_numbers['master']['refresh'] + _settings_switches['speaker_mute']['refresh'] + _settings_switches['mic_mute']['refresh'] }
 
   _settings_refresh_aec: ${ _settings_switches['aec']['refresh'] }
   _settings_refresh_mode:
@@ -346,6 +349,7 @@ substitutions:
     - script.execute: settings_sync_sendspin
   _settings_refresh_audio: ${ _settings_audio_sync + _settings_number_refresh + (_settings_refresh_aec if settings_aec_switch_id else []) + (_settings_refresh_mode if settings_processing_mode_id else []) + (_settings_refresh_ns if settings_ns_switch_id else []) + (_settings_refresh_agc if settings_agc_switch_id else []) + (_settings_refresh_vad if settings_vad_switch_id else []) + (_settings_refresh_wake_word if _fw_wake_word else []) + (_settings_refresh_playback if _fw_playback else []) + (_settings_refresh_sendspin if _fw_sendspin else []) + (_settings_refresh_camera_quality if _settings_camera_jpeg_quality else []) }
 packages:
+  battery_saver: ${ _settings_switches['battery_saver']['package'] if _fw_battery_saver | default(false) else {} }
   camera_quality: ${ _settings_camera_quality_package if _settings_camera_jpeg_quality else {} }
   speaker: ${ _settings_speaker_package }
   mic_number: ${ _settings_numbers['mic']['package'] if _settings_has_mic_gain else {} }

@@ -4,6 +4,7 @@ defaults:
   firmware_processing_modes: ${afe_mode_options}
   _p4_diagnostics: !include '../diagnostics/native_no_wifi_signal.yaml'
 substitutions:
+  _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features }
   firmware_lvgl: true
   firmware_display_package: ../features/presentation/devices/waveshare-p4-full-portrait.yaml
   firmware_primary_button_id: boot_button

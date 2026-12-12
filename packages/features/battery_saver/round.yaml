@@ -1,0 +1,6 @@
+binary_sensor:
+- platform: template
+  name: USB Connected
+  id: usb_connected
+  device_class: plug
+  lambda: return id(battery_voltage).state > 3.9;

@@ -3,6 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -93,7 +94,8 @@ def test_round_bootstrap_preserves_settings_registry_and_owner_callbacks(scene, 
     actions = text(startup[0]["then"])
     assert "id(g_settings_pages).clear();" in actions
     assert "id(g_settings_pages).push_back(id(settings_continuous_page)->obj);" in actions
-    assert "backlight_timer" in actions
+    assert "backlight_timer" not in actions
+    assert "apply_battery_saver" in text([entry for entry in boot if entry["priority"] == -200])
     assert "init_in_progress" in actions
     lifecycle = [entry for entry in boot if entry["priority"] == 700]
     assert len(lifecycle) == 1
@@ -102,7 +104,10 @@ def test_round_bootstrap_preserves_settings_registry_and_owner_callbacks(scene, 
     assert "boot_start" in text(lifecycle[0]) and "boot_ready" in text(lifecycle[0])
     assert any("delay" in action for action in lifecycle[0]["then"])
     assert any(entry["priority"] == -100 for entry in boot)
-    registrations = [entry for entry in boot if entry["priority"] == -200]
+    registrations = [entry for entry in boot if entry["priority"] == -200 and "settings_sync_widgets" in text(entry)]
+    battery = [entry for entry in boot if entry["priority"] == -200 and "apply_battery_saver" in text(entry)]
+    assert len(battery) == 1
+    assert "id(battery_saver).add_on_state_callback" in text(battery[0])
     assert len(registrations) == 1
     for marker in ("master_volume", "LV_EVENT_SCREEN_LOADED", "settings_sync_widgets"):
         assert marker in text(registrations[0])
@@ -125,6 +130,7 @@ def test_settings_match_compiled_capabilities(scene, variant):
     assert ("ns_switch" in ids) is mono_afe
     assert ("agc_switch" in ids) is mono_afe
     owners = {
+        "ui_battery_saver_sw": ("battery_saver" in scene_features(scene, variant), "battery_saver"),
         "ui_auto_answer_sw": (has_voip, "auto_answer_switch"),
         "ui_dnd_sw": (has_voip, "dnd_switch"),
         "ui_playback_vol_slider": (has_player, "speaker_media_player"),
@@ -306,7 +312,9 @@ def test_round_bootstrap_is_present_in_generated_cpp(tmp_path, scene):
     assert result.returncode == 0, result.stdout + result.stderr
     generated = (tmp_path / "build/src/main.cpp").read_text()
     for priority in (700, 600, -100, -200):
-        assert re.search(r"StartupTrigger\(" + str(priority) + r"(?:\.0f)?\)", generated)
+        # ESPHome 2026.12 encodes startup priorities as IEEE-754 template arguments.
+        bits = struct.pack(">f", priority).hex().upper()
+        assert re.search(r"new\(\w+\) StartupCallback<[^,]+, 0x" + bits + r">\(\);", generated)
     assert "g_settings_pages->value().push_back(settings_continuous_page->obj);" in generated
     for event in ("boot_start", "boot_ready"):
         assert f'set_event(ESPHOME_F("{event}"))' in generated

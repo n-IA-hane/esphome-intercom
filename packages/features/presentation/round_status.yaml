@@ -1,0 +1,50 @@
+# Clock and network status also belong on mains-powered displays.
+defaults:
+  _round_standby_sensor: usb_connected
+  _round_charge_hint: id(usb_connected).state
+  _round_battery_icon: |-
+    if (${_battery_saver_enabled} && id(battery_percentage).has_state() && std::isfinite(id(battery_percentage).state)) {
+      const bool charging = ${_round_charge_hint};
+      const float bat = std::round(id(battery_percentage).state);
+      if (bat < 10) ret = charging ? "\U000F089F" : "\U000F008E";
+      else if (bat < 20) ret = charging ? "\U000F089C" : "\U000F007A";
+      else if (bat < 30) ret = charging ? "\U000F0086" : "\U000F007B";
+      else if (bat < 40) ret = charging ? "\U000F0087" : "\U000F007C";
+      else if (bat < 50) ret = charging ? "\U000F0088" : "\U000F007D";
+      else if (bat < 60) ret = charging ? "\U000F089D" : "\U000F007E";
+      else if (bat < 70) ret = charging ? "\U000F0089" : "\U000F007F";
+      else if (bat < 80) ret = charging ? "\U000F089E" : "\U000F0080";
+      else if (bat < 90) ret = charging ? "\U000F008A" : "\U000F0081";
+      else if (bat < 100) ret = charging ? "\U000F008B" : "\U000F0082";
+      else ret = "\U000F0079";
+    }
+substitutions:
+  _round_display_activity: ${ 'id(backlight_timer).execute();' if _fw_battery_saver else '' }
+  _round_display_hold: ${ 'if (id(battery_saver).state) { id(backlight_timer).stop(); id(backlight).turn_on().set_brightness(1.0f).set_publish(false).set_save(false).perform(); }' if _fw_battery_saver else '' }
+packages:
+  battery: !include
+    file: ${ 'round_battery.yaml' if _fw_battery_saver else '../shared/absent.yaml' }
+    vars:
+      _round_standby_sensor: ${_round_standby_sensor}
+script:
+  - id: update_idle_labels
+    then:
+      - lvgl.label.update:
+          id: top_clock_label
+          text:
+            format: '%02d:%02d'
+            args:
+              - id(my_time).now().hour
+              - id(my_time).now().minute
+      - lvgl.label.update:
+          id: top_battery_label
+          text: !lambda |-
+            std::string ret;
+            ${ _round_battery_icon if _fw_battery_saver else '' }
+            const float wifi = ${ 'id(wifi_pct).state' if 'diagnostics' in firmware_features else 'std::max(0.0f, std::min(100.0f, 2.0f * (wifi::global_wifi_component->wifi_rssi() + 100.0f)))' };
+            if (wifi < 20) ret += "\U000F08BF";
+            else if (wifi < 55) ret += "\U000F08BC";
+            else if (wifi < 80) ret += "\U000F08BD";
+            else ret += "\U000F08BE";
+            ret += api::global_api_server->is_connected() ? "\U000F07D0" : "\U000F15D0";
+            return ret;

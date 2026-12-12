@@ -1,0 +1,40 @@
+# Panels without a battery gauge use the existing two-stage idle dimmer.
+packages:
+  control: !include control.yaml
+touchscreen:
+  - id: !extend ${battery_touch_id}
+    on_touch:
+      - script.execute: backlight_timer
+script:
+  - id: apply_battery_saver
+    mode: restart
+    then:
+      - script.stop: backlight_timer
+      - if:
+          condition:
+            switch.is_on: battery_saver
+          then:
+            - script.execute: backlight_timer
+          else:
+            - lambda: |-
+                float level;
+                id(display_backlight).current_values_as_brightness(&level);
+                id(backlight_pwm).set_level(level);
+  - id: backlight_timer
+    mode: restart
+    then:
+      - if:
+          condition:
+            switch.is_on: battery_saver
+          then:
+            - output.set_level:
+                id: backlight_pwm
+                level: 100%
+            - delay: 60s
+            - output.set_level:
+                id: backlight_pwm
+                level: 60%
+            - delay: 120s
+            - output.set_level:
+                id: backlight_pwm
+                level: 20%

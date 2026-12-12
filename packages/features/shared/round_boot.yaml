@@ -24,15 +24,12 @@ defaults:
       then: ${ _spotpear_boot_fallback_state + (_spotpear_boot_fallback_display if _fw_display else []) + (_spotpear_boot_fallback_wake_word
         if _fw_wake_word else []) }
   _spotpear_default_display:
-  - light.turn_on:
-      id: backlight
-      brightness: 100%
+  - light.turn_on: backlight
   - lambda: |-
       id(g_settings_pages).clear();
       id(g_settings_pages).push_back(id(settings_continuous_page)->obj);
       id(current_mode) = ${ 1 if not _fw_voice and _fw_voip else 0 };
       id(settings_active) = ${ 'true' if not _fw_voice and not _fw_voip else 'false' };
-  - script.execute: backlight_timer
 esphome:
   on_boot:
   - priority: 600

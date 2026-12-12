@@ -8,7 +8,7 @@ script:
   - script.execute: runtime_ui_call_begin
   - script.stop: reply_pagination_timer
   - lambda: id(peer_name) = peer;
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   - script.execute: update_call_idle_labels
   - script.execute: draw_display
 - id: !extend 'ui_call_ended'
@@ -35,7 +35,7 @@ script:
         else if (r == "protocol_error")  return std::string("Protocol error");
         else if (r == "bridge_error")    return std::string("Bridge error");
         return r.empty() ? std::string("Ended") : ("Declined: " + r);
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   - script.execute: draw_display
   - delay: 4s
   - if:

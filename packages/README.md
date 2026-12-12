@@ -125,6 +125,25 @@ editing the original YAML, and do not add `--show-secrets` to share a config.
 For codec-free stereo microphones and the available acquisition layouts, see
 [Audio Stack microphone delivery](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md#1-choose-how-microphones-reach-the-processor).
 
+## Battery saver
+
+The supplied Waveshare P4, Waveshare 1.85-inch and Spotpear Ball V2 display
+recipes include `battery_saver` in `firmware_features`. It starts enabled on
+first use. Open **Options > Battery saver** on the panel or change the same
+switch in Home Assistant. The V1 telephone with a single screen places the
+switch on that screen. ESPHome remembers the selection across restarts.
+
+Turning the switch off cancels the idle timer and hides the battery icon.
+Manual backlight control and speaker mute remain available. On panels with a
+battery gauge the voltage sensors remain available to Home Assistant.
+P4 profiles dim in two stages and do not estimate a battery percentage.
+
+For a fixed installation, remove just `battery_saver` from the feature list
+and rebuild. This omits the switch, its widget, automatic dimming, battery
+sensors and battery icons. Keep `display` for the rest of the interface.
+For example, a standalone display phone can use
+`firmware_features: [voip, directory, blf, mwi, display]`.
+
 ## On-device Options
 
 Spotpear Ball v2, Waveshare Box V2 and P4 FULL displays share one Options page.
@@ -409,7 +428,11 @@ feature list to remove a complete feature.
 
 One restartable script owns OTA entry and recovery. It stops selected sources in
 order, stops the speaker adapter before suspending its Audio Stack hardware,
-and pauses LVGL before the asynchronous audio-idle wait. Recovery cancels
+and shows update progress on LVGL displays before the asynchronous audio-idle
+wait. The screen reports the received percentage and reaches 100% after
+verification. An interrupted update restores the previous screen and backlight.
+The firmware already running on the panel draws this screen, so it first
+appears on the next network update after installation. Recovery cancels
 pending actions from an earlier phase, including after an interrupted update.
 Audio Stack owns deferred hardware teardown and its restart barrier; a YAML wait
 is not presented as a barrier inside ESPHome's blocking OTA network transfer. Music and announcements

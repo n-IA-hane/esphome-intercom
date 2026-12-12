@@ -1,0 +1,19 @@
+# One persisted state shared by Home Assistant and the on-device switch.
+switch:
+  - platform: template
+    name: Battery saver
+    id: battery_saver
+    icon: mdi:battery-heart-outline
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+esphome:
+  on_boot:
+    - priority: -200
+      then:
+        - lambda: |-
+            id(battery_saver).add_on_state_callback([](bool) {
+              id(apply_battery_saver).execute();
+            });
+        - script.execute: apply_battery_saver

@@ -4,6 +4,8 @@ defaults:
   firmware_processing_modes: ${aec_mode_options}
   _v1_diagnostics: !include '../diagnostics/native.yaml'
 substitutions:
+  _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features }
+  _battery_saver_enabled: ${ 'id(battery_saver).state' if _fw_battery_saver else 'false' }
   firmware_lvgl: true
   firmware_primary_button_id: main_button
   firmware_display_package: ../features/presentation/devices/waveshare-s3-box-v1-aec.yaml
@@ -94,13 +96,11 @@ substitutions:
   firmware_boot_display_actions:
   - light.turn_on:
       id: backlight
-      brightness: 100%
   - script.execute: compute_layout_metrics
   - script.execute: reposition_widgets
   - lambda: |-
       id(g_settings_pages).clear();
       id(g_settings_pages).push_back(id(settings_continuous_page)->obj);
-  - script.execute: backlight_timer
 runtime_controller:
   storage_in_psram: true
 packages:

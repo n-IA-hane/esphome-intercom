@@ -151,10 +151,7 @@ script:
                                   mood == id(mood_angry) ? 3 : 1;
       id(runtime_response_text_ready) = !t.empty();
   - script.stop: reply_pagination_timer
-  - script.stop: backlight_timer
-  - light.turn_on:
-      id: backlight
-      brightness: 100%
+  - lambda: ${_round_display_hold}
   - if:
       condition:
         lambda: return id(current_mode) == 0 && id(ui_state) == ${ui_state_va_replying};
@@ -233,12 +230,12 @@ defaults:
     media_player:
     - id: !extend 'speaker_media_player'
       on_play:
-      - script.execute: backlight_timer
+      - lambda: ${_round_display_activity}
       on_pause:
-      - script.execute: backlight_timer
+      - lambda: ${_round_display_activity}
       on_idle:
       - delay: 200ms
-      - script.execute: backlight_timer
+      - lambda: ${_round_display_activity}
   _round_draw_base:
   - lambda: !lambda |-
       // Determine target page
@@ -357,13 +354,13 @@ defaults:
       then:
       - script.execute: update_idle_labels
   _round_touch_common:
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   _round_phone_ui: !include '../voip/presentation/round.yaml'
   _round_timer_ui: !include '../timers/presentation/round.yaml'
   _round_artwork: !include '../../media_player/sendspin_artwork.yaml'
   _round_render_before_phone:
   - script.execute: runtime_project_ui_phase
-  - script.execute: backlight_timer
+  - lambda: ${_round_display_activity}
   - if:
       condition:
         lambda: return id(ui_state) == ${ui_state_va_listening};
