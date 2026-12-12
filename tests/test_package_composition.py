@@ -261,6 +261,7 @@ def test_announcement_attenuation_keeps_existing_volume_owners(
 
 @pytest.mark.parametrize('profile_path', [
     'yamls/full-experience/single-bus/waveshare-s3-full-afe.yaml',
+    'yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml',
     'yamls/full-experience/single-bus/waveshare-p4-touch-full-afe-portrait.yaml',
 ])
 def test_optional_g722_comment_keeps_package_pcm_defaults(tmp_path: Path, profile_path: str) -> None:
@@ -268,7 +269,8 @@ def test_optional_g722_comment_keeps_package_pcm_defaults(tmp_path: Path, profil
     original = (ROOT / profile_path).read_text()
     commented = original[original.index('# voip_stack:\n'):].split('\n#\n', 1)[0]
     assert '#       - codec: g722' in commented
-    config = device_config(tmp_path, FULL, profile_path)
+    profile = yaml_util.load_yaml(ROOT / profile_path)
+    config = device_config(tmp_path, profile['substitutions']['firmware_features'], profile_path)
     config.write_text(config.read_text() + '\n' + '\n'.join(
         line[2:] for line in commented.splitlines() if line.startswith('# ')
     ) + '\n')

@@ -9,9 +9,10 @@ earlier revision does not change its linked libraries when moved to another
 board.
 
 Audio Stack selects esp_audio_effects 1.3.0~1 on pre-v3 P4 and 1.4.6 on
-production silicon. G.722 keeps esp_audio_codec 2.5.0 because 2.6.0 and
-newer require P4 rev 3 or later. Never raise the minimum silicon revision
-on a rev 1.3 board to satisfy a binary library.
+production silicon. Optional [G.722](ESP_AUDIO_CODECS.md) selects
+esp_audio_codec 2.5.0 on pre-v3 P4 and 2.7.0 on production P4.
+Never raise the minimum silicon revision on a rev 1.3 board to satisfy a
+binary library.
 
 ## SDK selection and official build-local fixes
 

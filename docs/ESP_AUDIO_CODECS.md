@@ -91,10 +91,11 @@ for local playback, such as the FULL mixer's 48 kHz. This conversion does not
 change G.722 on the network: it still carries 16 kHz audio with its negotiated
 packet time. A G.722-only profile keeps local playback at 16 kHz.
 
-The ESP backend uses Espressif `esp_audio_codec` 2.5.0 through its direct G.722
-APIs. Version 2.6.0 and later require P4 revision 3 or newer. The 2.5.0
-selection preserves support for P4 revision 1.3. Do not raise a board's minimum
-chip revision merely to satisfy a newer codec package.
+Declaring G.722 selects Espressif `esp_audio_codec` 2.7.0 on ESP32-S3 and
+production ESP32-P4 (revision 3 or newer). Earlier P4 boards, including
+revision 1.3, keep 2.5.0 because [newer releases require P4 revision 3](https://github.com/espressif/esp-adf-libs/blob/a5c20cf1a98c9a4c2cc2f8791a81b2dcb0578117/esp_audio_codec/CMakeLists.txt).
+Both versions use the direct G.722 APIs. Select the [P4 target](P4_HARDWARE_AND_MEDIA.md)
+that matches the board.
 
 ## Opus
 
