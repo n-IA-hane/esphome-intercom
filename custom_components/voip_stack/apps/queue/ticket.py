@@ -33,6 +33,9 @@ class QueueOfferObserver:
         """Return the logical agents observed during this Dial attempt."""
         return tuple(self._attempts)
 
+    def owns_reservation(self, endpoint_id: str) -> bool:
+        return not self.ticket.closed and self.coordinator.reservations.get(endpoint_id) is self.ticket
+
     def started(self, endpoint_id: str, *, rang: bool) -> None:
         """Coalesce ringing updates from the contacts of one logical agent."""
         offer = self._attempts.get(endpoint_id)

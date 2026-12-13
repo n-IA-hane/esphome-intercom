@@ -77,6 +77,7 @@ class ForwardGroup:
         self.ringing_indicated = False
         self.timeout_continuation = None
         self.dial_attempt = None
+        self.live_contacts = None
 
     def settle(self, state, reason, **kwargs):
         registry = self.operation.registry
@@ -379,11 +380,7 @@ class ForwardGroup:
                     for offer in documents)
                 pending_sip = (
                     fork_result.outcome.disposition is DialDisposition.TIMEOUT
-                    and any(
-                        attempt.endpoint_id == endpoint_id
-                        and attempt.client.dialog_ids.call_id not in results
-                        for attempt in self.candidates.attempts
-                    )
+                    and self.candidates.pending_sip(endpoint_id, set(results))
                 )
                 outcome = account_offer_outcome(
                     list(results.values()), pending=pending_browser or pending_sip
@@ -431,6 +428,13 @@ class ForwardGroup:
                 await asyncio.gather(continuation, return_exceptions=True)
             raise
 
+    def _bind_live_sip(self, add_contact):
+        from ...runtime.entry import sip_registrar
+        from .live_account import live_account_contacts
+
+        self.live_contacts = live_account_contacts(
+            self, add_contact, partial(sip_registrar, self.operation.runtime.hass))
+
     async def select_winner(self):
         self.route_future = asyncio.get_running_loop().create_future()
         self.observe_leg = group_leg_observer(
@@ -453,6 +457,7 @@ class ForwardGroup:
                 self.publish_ringing()
 
         redirect = LocalAccountRedirect(
+            group=self,
             hass=self.operation.runtime.hass, config=self.operation.runtime.config,
             local_ip=self.operation.runtime.local_ip, session=self.session,
             registry=self.operation.registry, endpoint_registry=self.endpoints,
@@ -535,6 +540,7 @@ class ForwardGroup:
                 follow_redirect=follow_redirect,
                 ring_timeout=self.operation.plan.ring_timeout,
                 invite_timeout=self.operation.runtime.config.get(SIP_INVITE_TIMEOUT),
+                bind_live_sip=self._bind_live_sip,
             )
             self.dial_attempt.routing_request = self.operation.plan
             if self.candidates.browser_legs:
@@ -554,6 +560,7 @@ class ForwardGroup:
                 invite=self.operation.invite,
 
                 adopt_winner=self.adopt_winner,
+                live=self.live_contacts,
                 commit_winner=lambda _candidate, _outcome: (
                     self.operation.registry.is_generation_current(
                         self.operation.source.call_id, self.generation

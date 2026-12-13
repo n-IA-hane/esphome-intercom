@@ -7,6 +7,7 @@ from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 import asyncio
+from types import SimpleNamespace
 
 from homeassistant.core import callback
 import pytest
@@ -31,7 +32,10 @@ from custom_components.voip_stack.pbx.dial.route_abort import RouteAbortContext
 from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
 from custom_components.voip_stack.ha.runtime.entry import require_runtime_data
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from custom_components.voip_stack.apps.queue.ticket import QueueOfferObserver
+from custom_components.voip_stack.pbx.dial.offers import DialDisposition, DialOutcome, ForkResult
 from .test_automation_call import application as application
+from .test_call_queues import manager as manager
 
 
 pytestmark = pytest.mark.ha
@@ -121,3 +125,32 @@ async def test_shared_account_settlement_has_one_committed_cause(application, si
         for attempt in group.candidates.attempts:
             await attempt.client.close()
             attempt.ports.release()
+
+
+async def test_superseded_queue_contact_does_not_count_as_missed(application, manager):
+    app, *_ = application
+    manager.configure("1002", {"auto_pause_after": 1, "strategy": "ring_all"})
+    ticket = manager.enqueue("1002", "call", 1)
+    operation = SimpleNamespace(
+        queue_offer=QueueOfferObserver(manager, ticket),
+        runtime=ForwardRuntime(app.hass, {}, "127.0.0.1", None, None, None),
+        plan=SimpleNamespace(destination="1002", decision=RouteDecision(RouteAction.GROUP)),
+    )
+    group = ForwardGroup(operation)
+    group.dial_attempt = SimpleNamespace(offers=DocumentOffers(current=None))
+    for endpoint in manager.claim_turn(ticket):
+        group.offer_start(endpoint, rang=True)
+
+    def contact(endpoint, key):
+        return OutboundLeg(member=endpoint, uri=parse_sip_uri("sip:desk@192.0.2.2"),
+            endpoint_id=endpoint, candidate_id=key, ports=SimpleNamespace(released=False),
+            client=SimpleNamespace(dialog_ids=SimpleNamespace(call_id=key)))
+
+    replacement = contact("sip:1", "new")
+    group.candidates.attempts.extend([contact("sip:1", "old"), replacement, contact("sip:2", "pending")])
+    assert group.candidates.try_retire_superseded("old")
+    group.leg_outcome(replacement, DialOutcome(DialDisposition.BUSY))
+    group.finish_offers(ForkResult(DialOutcome(DialDisposition.TIMEOUT)), winner_id="")
+    assert manager.agent_states["1002"]["sip:1"] == "available"
+    assert manager.agent_stats["1002"]["sip:1"]["consecutive_misses"] == 0
+    assert manager.agent_states["1002"]["sip:2"] == "paused"

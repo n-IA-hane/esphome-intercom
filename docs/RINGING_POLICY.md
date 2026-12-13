@@ -51,6 +51,17 @@ The current step and the overall ringing deadline can end the wait earlier.
 For example, a 32-second initial timeout with 5 seconds left in the step
 allows at most 5 seconds. Unlimited ringing still limits the initial wait.
 
+## Registration changes while ringing
+
+When a phone wakes and registers during an active offer, its new contact can
+answer the same call. It shares the time left in the current step. A contact
+with the same SIP Outbound instance and registration ID can replace its old
+address. Other devices can still answer until one wins.
+
+A registration cannot reopen a finished step or recall a previous queue
+member. If no eligible attempt remains, the PBX continues normal routing.
+To wake a phone with a push notification, configure a separate automation.
+
 ## Accounts, groups, queues and parking
 
 - **Account:** inherit the PBX duration, or disable inheritance and enter a

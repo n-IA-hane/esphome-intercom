@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ....pbx.call.session import CallSession
     from ....pbx.call.claims import EndpointClaimReceipt
     from .group_candidates import GroupCandidateRuntime
+    from .forward_group import ForwardGroup
     from ....drivers.ws.dial import BrowserLeg
     from ....pbx.runtime.registry import CallRegistry
     from ....pbx.plan.peer import Peer
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from ....drivers.sip.sip_listener import SipInvite
 
 from ....core import sip
+from ....pbx.call.causes import TerminalReason
 from ....pbx.dial.dial_fork import DialDisposition, DialOutcome, LegCloseMode, reduce_dial_failures
 from ....pbx.plan.dial_plan import RingPolicy
 from ...configuration.duration_policy import resolve_service_timeout
@@ -32,11 +34,11 @@ from ....drivers.sip.admission import phone_refusal_response
 from ....pbx.plan.targets import resolve_phone_target
 from ...sip.trunk_access import admit_selection
 from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg
-from .ring_group_fork import build_offer_candidates
+from .ring_group_fork import build_offer_candidates, live_sip_candidate
 from ....pbx.plan.routing import RouteAction
 from ....pbx.call.route_selection import DestinationSelection
 from ....pbx.plan.errors import PlanAdmissionError
-from ...runtime.entry import require_runtime_data
+from ...runtime.entry import require_runtime_data, sip_registrar
 from ....core.task_cleanup import async_wait_for_cleanup
 from ...sip.trunk_access import call_external_call_denied, is_any_trunk_uri
 from ....drivers.sip.dialog_observations import has_outbound_signaling
@@ -76,6 +78,7 @@ class LocalAccountRedirect:
     redirected_attempts: list[OutboundLeg] = field(default_factory=list)
     selection: DestinationSelection | None = None
     claims: dict[str, EndpointClaimReceipt] = field(default_factory=dict)
+    group: ForwardGroup | None = None
 
     async def close_candidate(self, attempt, mode):
         if self.on_leg_close is not None:
@@ -111,6 +114,7 @@ class LocalAccountRedirect:
 
     async def follow(self, outbound, dial_sip):
         from ....drivers.sip.endpoint_admission import local_redirect_contacts
+        from .live_account import RedirectOffers, live_account_contacts, redirect_instance_entry
         endpoint = self.endpoint_registry.get(outbound.endpoint_id)
         try:
             contacts = local_redirect_contacts(outbound, endpoint)
@@ -126,13 +130,22 @@ class LocalAccountRedirect:
             source_endpoint_id=self.source_endpoint_id)
         targets = []
         failures = []
-        seen_targets = set()
+        seen_targets = {}
+        instance_targets = {}
         for preference, contact in contacts:
             # The Contact supplies a destination, never a caller identity or
             # permission. Local aliases and external URIs use the normal plan.
-            member = contact.user if sip.sip_uri_targets_listener(contact,
+            local = sip.sip_uri_targets_listener(contact,
                 listener_hosts=(self.local_ip, str(self.config.get("advertise_host") or "")),
-                listener_port=int(self.config["sip_port"])) else str(contact)
+                listener_port=int(self.config["sip_port"]))
+            member = contact.user if local else str(contact)
+            instance = None
+            if local and any(key.casefold() == "gr" for key, _ in contact.params):
+                instance = redirect_instance_entry(sip_registrar(self.hass), contact, self.entries)
+                if instance is None:
+                    failures.append(RedirectRefusal.REFUSED.outcome(response=SipTerminalResponse(404, "Not Found")))
+                    continue
+                member = instance.account_username
             decision = resolver.route(member, self.entries)
             selected_by = outbound.selection or self.selection
             if selected_by is not None:
@@ -171,9 +184,18 @@ class LocalAccountRedirect:
             if identity in path:
                 failures.append(RedirectRefusal.LOOP.outcome())
                 continue
-            if identity not in seen_targets:
-                targets.append((decision.entry.id if decision.entry else member, identity, preference, decision.selection))
-                seen_targets.add(identity)
+            if instance is not None and identity != instance.reference.endpoint_id:
+                failures.append(RedirectRefusal.REFUSED.outcome())
+                continue
+            # A public and a temporary GRUU can name the same device. Keep
+            # distinct instances, without expanding an instance offer to the AoR.
+            seen = seen_targets.setdefault(identity, set())
+            leases = tuple(lease.generation for lease in instance.contact_leases) if instance else ()
+            if seen and (not leases or () in seen or leases in seen):
+                continue
+            seen.add(leases)
+            targets.append((decision.entry.id if decision.entry else member, identity, preference,
+                            decision.selection, contact if instance is not None else None))
         if not targets:
             return reduce_dial_failures(failures)
 
@@ -196,17 +218,28 @@ class LocalAccountRedirect:
             browser_tiers = {}
             sip_tiers = {}
             tiers = {q: index for index, q in enumerate(sorted({item[2] for item in targets}, reverse=True))}
-            for member, endpoint_id, preference, selected_by in targets:
+            for index, (member, endpoint_id, preference, selected_by, gruu) in enumerate(targets):
                 first_attempt = len(prepared.attempts)
                 first_browser = len(prepared.browser_legs)
-                await async_prepare_account_candidates(prepared, self.preparation,
+                preparation, entries = self.preparation, self.entries
+                if gruu is not None:
+                    instance = redirect_instance_entry(sip_registrar(self.hass), gruu, self.entries)
+                    if instance is None or instance.reference.endpoint_id != endpoint_id:
+                        continue
+                    # A GRUU cannot ring a sibling browser or a different SIP device.
+                    preparation = replace(preparation, browser_legs_for_member=lambda *_: ())
+                    entries = [instance]
+                await async_prepare_account_candidates(prepared, preparation,
                     call_id=self.session.call_id, members=[member], peers=self.peers,
-                    roster_entries=self.entries, local_name=self.invite.caller,
+                    roster_entries=entries, local_name=self.invite.caller,
                     ring_policy=policy, source_endpoint_id=self.source_endpoint_id,
                     source=GroupOfferSource(invite=self.invite), selection=selected_by)
                 self.claims.update(prepared.claims)
                 self.redirected_attempts.extend(prepared.attempts[first_attempt:])
                 for attempt in prepared.attempts[first_attempt:]:
+                    if gruu is not None:
+                        attempt.candidate_id += f":gruu:{index}"
+                        instance_targets[attempt.candidate_id] = gruu
                     attempt.redirect_path = (*path, endpoint_id)
                     sip_tiers[attempt.candidate_id] = (tiers[preference], attempt.tier)
                 browser_tiers.update({leg.candidate_id: (tiers[preference], 0)
@@ -214,7 +247,9 @@ class LocalAccountRedirect:
             ranked = redirect_tier_ranks((*sip_tiers.values(), *browser_tiers.values()))
             for attempt in prepared.attempts:
                 attempt.tier = ranked[sip_tiers[attempt.candidate_id]]
-            browser_tiers = {identity: ranked[priority] for identity, priority in browser_tiers.items()}
+            prepared.browser_legs[:] = [
+                replace(leg, tier=ranked[browser_tiers[leg.candidate_id]]) for leg in prepared.browser_legs
+            ]
 
             async def close(attempt, mode):
                 try:
@@ -241,7 +276,6 @@ class LocalAccountRedirect:
                 # The redirect adds only genuinely new protocol offers.
                 if leg.candidate_id in dial.offers.pending:
                     return None
-                leg = replace(leg, tier=browser_tiers[leg.candidate_id])
                 candidate = dial.offers.candidate(leg)
                 self.browser_legs.append(leg)
                 route = self.registry.artifact_for(self.session.call_id, "pending_route")
@@ -251,14 +285,40 @@ class LocalAccountRedirect:
                 self.publish_browser([leg])
                 return candidate
 
+            async def dial_initial(attempt):
+                # The GRUU may have expired while a higher preference rang.
+                gruu = instance_targets.get(attempt.candidate_id)
+                if gruu is not None:
+                    instance = redirect_instance_entry(sip_registrar(self.hass), gruu, self.entries)
+                    if instance is None or not any(lease.uri == str(attempt.uri) for lease in instance.contact_leases):
+                        return DialOutcome(DialDisposition.UNAVAILABLE, cause=TerminalReason.UNAVAILABLE)
+                return await dial_sip(attempt)
+
             candidates, payloads = build_offer_candidates(attempts=prepared.attempts,
                 browser_legs=prepared.browser_legs, preflight_failures=prepared.preflight_failures,
-                dial_sip=dial_sip, close_sip=close, browser_candidate=browser_candidate)
+                dial_sip=dial_initial, close_sip=close, browser_candidate=browser_candidate)
             # browser_candidate installs the canonical object used by its
             # document mailbox, including the redirect's Contact tier.
             payloads.update({candidate.candidate_id: dial.offers.pending[candidate.candidate_id].leg
                 for candidate in candidates if candidate.candidate_id in dial.offers.pending})
-            result = await dial.extend(candidates, payloads,
+            live = None
+            if self.group is not None and prepared.claims:
+
+                def add_contact(leg):
+                    leg.redirect_path = (*path, leg.endpoint_id)
+                    return live_sip_candidate(
+                        leg, attempts=prepared.attempts, payloads=payloads,
+                        dial_sip=dial_sip, close_sip=close, redirected_attempts=self.redirected_attempts,
+                    )
+
+                # Only this child fork owns the redirected targets. Contact
+                # preference and registration q are separate priority axes.
+                redirect = RedirectOffers(prepared, policy, path[0],
+                    {rank: priority[1] for priority, rank in ranked.items()}, instance_targets)
+                live = live_account_contacts(self.group, add_contact,
+                    lambda: sip_registrar(self.hass), redirect=redirect)
+
+            result = await dial.extend(candidates, payloads, live=live,
                 overall_timeout=self.overall_timeout, step_timeout=policy.step_timeout)
             if result.winner is not None:
                 transferred = payloads[result.winner.candidate_id]
