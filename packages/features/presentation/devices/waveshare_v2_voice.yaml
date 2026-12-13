@@ -1,0 +1,32 @@
+# The HTTPS reader runs at priority 2. On the S3 it can keep the priority-1
+# ESPHome loop waiting through the TLS handshake. Share that priority only
+# during startup, for the first URL of a response. Both callbacks execute
+# on the ESPHome loop. Never change the audio tasks or retain a task handle.
+globals:
+  - id: ws3_response_started
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+voice_assistant:
+  id: va
+  on_start:
+    - lambda: id(ws3_response_started) = false;
+  on_intent_progress:
+    - lambda: &ws3_response_url |-
+        if (x.empty() || id(ws3_response_started)) return;
+        id(ws3_response_started) = true;
+        if (x.compare(0, 8, "https://") == 0) id(ws3_share_loop_time).execute();
+  on_tts_end:
+    - lambda: *ws3_response_url
+script:
+  - id: ws3_share_loop_time
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return uxTaskPriorityGet(nullptr) == 1;
+          then:
+            - lambda: vTaskPrioritySet(nullptr, 2);
+            - delay: 1200ms
+            - lambda: |-
+                if (uxTaskPriorityGet(nullptr) == 2) vTaskPrioritySet(nullptr, 1);

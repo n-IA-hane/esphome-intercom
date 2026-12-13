@@ -1,6 +1,7 @@
 # Waveshare V2 presentation uses the common round runtime and its native 360-pixel layout.
 packages:
   runtime: !include '../round_runtime.yaml'
+  voice_startup: !include ${ 'waveshare_v2_voice.yaml' if _fw_voice else '../../shared/absent.yaml' }
   layout: !include '../layouts/round_360.yaml'
   status_labels: !include
     file: ../round_status.yaml
