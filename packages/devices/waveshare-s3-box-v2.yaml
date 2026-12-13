@@ -14,7 +14,7 @@ substitutions:
   mic_id: ${mic_id}
   _v2_afe: ${ (audio_processor | lower) == 'afe' }
   _v2_average: ${ (mic_mix | lower) == 'average' }
-  _fw_wake_filter: ${ ((_v2_afe and not _v2_average) or (not _v2_afe and _v2_average)) and 'voice' in firmware_features and 'wake_word' in firmware_features and 'wake_filter' in firmware_features }
+  _fw_wake_filter: ${ (not _v2_afe or not _v2_average) and 'voice' in firmware_features and 'wake_word' in firmware_features and 'wake_filter' in firmware_features }
   # FULL display profiles need size optimization for the existing OTA slots,
   # with either AEC or AFE. DSP algorithms and assets remain unchanged.
   v2_compiler_optimization: ${ 'SIZE' if 'display' in firmware_features else 'PERF' }

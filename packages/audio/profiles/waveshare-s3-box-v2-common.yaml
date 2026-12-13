@@ -50,7 +50,7 @@ esp_audio_stack:
   tdm_mic_slots: >-
     ${ [2, 0] if ((_v2_afe and not _v2_average) or (_fw_wake_filter | default(false))) and
     (swap_afe_microphones | default(false) | string | lower) == 'true'
-    else [0, 2] if _v2_afe or _v2_average else [0] }
+    else [0, 2] if _v2_afe or _v2_average or (_fw_wake_filter | default(false)) else [0] }
   mic_mix: ${mic_mix}
   tdm_ref_slot: 1
 microphone:

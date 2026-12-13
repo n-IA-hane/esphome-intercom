@@ -143,7 +143,7 @@ def test_v2_swap_only_changes_dual_afe_input_order(tmp_path, backend, mix, expec
 
 
 @pytest.mark.parametrize('panel', [True, False])
-@pytest.mark.parametrize('processor,mix', [('afe', 'passthrough'), ('aec', 'average')])
+@pytest.mark.parametrize('processor,mix', [('afe', 'passthrough'), ('aec', 'average'), ('aec', 'passthrough')])
 def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
     from tests.test_package_composition import device_config
 
@@ -201,7 +201,7 @@ def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
 
 @pytest.mark.parametrize('processor,mix,wake', [
     ('afe', 'average', True),
-    ('aec', 'passthrough', True),
+    ('aec', 'passthrough', False),
     ('afe', 'passthrough', False),
 ])
 def test_v2_wake_filter_requires_two_physical_inputs_and_mww(tmp_path, processor, mix, wake):
