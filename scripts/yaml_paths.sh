@@ -29,6 +29,9 @@ P4_VOIP_YAML_ROOT = ROOT / "yamls/voip-only/single-bus"
 URLS = {url: path for url, path in REPOS.values()}
 CAMERA_URLS = (CAMERA_URL, LEGACY_CAMERA_URL)
 URLS[LEGACY_CAMERA_URL] = CAMERA_ROOT
+GIF_URL = "github://" + SOURCE_RESOLVER["REPOSITORIES"]["esphome-lvgl-gif"]
+URLS[GIF_URL] = Path(os.environ.get("LVGL_GIF_REPO", ROOT.parent / "esphome-lvgl-gif")).resolve()
+ROOT_COMPONENT_URLS = (*CAMERA_URLS, GIF_URL)
 OWNED_URLS = tuple(url for url in URLS if url != LEGACY_CAMERA_URL)
 EXACT_SOURCES = {}
 
@@ -242,7 +245,7 @@ def rewrite_sources(path, ref):
                               + r"(?=(?:\.git)?(?:[\s\"']|$))",
                               lambda match: "https://github.com/" + camera_url.removeprefix("github://"), line)
             for url, root in URLS.items():
-                component_dir = "components" if url in CAMERA_URLS else "esphome/components"
+                component_dir = "components" if url in ROOT_COMPONENT_URLS else "esphome/components"
                 local_source = str(root / component_dir) if path.is_relative_to(ROOT / "packages") else relative(path.parent, root / component_dir)
                 remote_url, remote_ref = remote_source(url, ref)
                 line = re.sub(re.escape(local_source) + r"(?=['\" )}]|$)", lambda match: remote_url + "@" + remote_ref, line)
@@ -272,7 +275,7 @@ def rewrite_sources(path, ref):
             # A package default is evaluated after expansion from the entrypoint.
             # Absolute local checkout paths avoid a package-relative ambiguity.
             for url, root in URLS.items():
-                component_dir = "components" if url in CAMERA_URLS else "esphome/components"
+                component_dir = "components" if url in ROOT_COMPONENT_URLS else "esphome/components"
                 source = str(root / component_dir) if path.is_relative_to(ROOT / "packages") else relative(path.parent, root / component_dir)
                 line = re.sub(re.escape(url) + r'@[\w./-]+', lambda match: source, line)
         lines[index] = line
@@ -340,7 +343,7 @@ def mode(path):
     local |= bool(re.search(r'^\s*gmf_ai_audio_source:\s*"[^"\s][^"]*"', text, re.MULTILINE))
     for url, root in URLS.items():
         remote |= bool(re.search(r'(?m)^\s*-\s*source:\s*[\'"]?' + re.escape(url) + r'@', text))
-        component_dir = "components" if url in CAMERA_URLS else "esphome/components"
+        component_dir = "components" if url in ROOT_COMPONENT_URLS else "esphome/components"
         source = relative(path.parent, root / component_dir)
         local |= bool(re.search(r'(?m)^\s*-\s*source:\s*[\'"]?' + re.escape(source) + r'(?:[\'"\s]|$)', text))
     if remote and local:

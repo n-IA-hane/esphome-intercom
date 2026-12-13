@@ -1,0 +1,30 @@
+# One forward stream per display. The player supplies the hold and return path.
+external_components:
+  - source: ${ lvgl_gif_components_source | default("github://n-IA-hane/esphome-lvgl-gif@dev") }
+    components: [lvgl_gif]
+
+lvgl_gif:
+  - id: idle_gif
+    frame_duration: 115ms
+    resize: ${_avatar_size}
+    frames:
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_00.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_01.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_02.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_03.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_04.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_05.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_06.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_07.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_08.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_09.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_10.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_11.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_12.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_13.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_14.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_15.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_16.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_17.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_18.png
+      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_19.png

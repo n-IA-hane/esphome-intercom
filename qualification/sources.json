@@ -28,6 +28,10 @@
     "esphome-screenshot": {
       "path": "../esphome-screenshot",
       "repository": "n-IA-hane/esphome-screenshot"
+    },
+    "esphome-lvgl-gif": {
+      "path": "../esphome-lvgl-gif",
+      "repository": "n-IA-hane/esphome-lvgl-gif"
     }
   },
   "phone_profiles": {

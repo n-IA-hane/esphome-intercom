@@ -18,6 +18,7 @@ def test_default_and_exact_manifest():
     assert refs['esphome-voip-stack'] == 'dev'
     assert refs['esphome-video-renderer'] == 'dev'
     assert refs['esphome-screenshot'] == 'dev'
+    assert refs['esphome-lvgl-gif'] == 'dev'
     assert refs['esphome-esp-video-camera'] == 'dev'
     components = {name: {'repository': repo, 'sha': str(i)*40}
                   for i, (name, repo) in enumerate(module.REPOSITORIES.items(), 1)}

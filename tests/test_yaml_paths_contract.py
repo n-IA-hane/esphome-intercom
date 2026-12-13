@@ -421,3 +421,23 @@ def test_exact_manifest_preserves_per_repository_revisions(tmp_path: Path, camer
     assert not list(tool.source_errors(config, "main", True))
     for name, item in components.items():
         assert f"github://{item['repository']}@{item['sha']}" in config.read_text()
+
+
+def test_round_avatar_provider_switches_with_component_sources(tmp_path, monkeypatch):
+    paths = _load_yaml_paths()
+    monkeypatch.setattr(paths, "ROOT", tmp_path)
+    package = tmp_path / "packages/round_avatar.yaml"
+    package.parent.mkdir()
+    package.write_text((ROOT / "packages/features/presentation/round_avatar.yaml").read_text())
+    paths.rewrite_sources(package, "local")
+    local = package.read_text()
+    assert str(paths.URLS[paths.GIF_URL] / "components") in local
+    assert "esphome/components" not in local
+    paths.rewrite_sources(package, "dev")
+    assert "github://n-IA-hane/esphome-lvgl-gif@dev" in package.read_text()
+    assert not list(paths.source_errors(package, "dev", True))
+    paths.EXACT_SOURCES["esphome-lvgl-gif"] = (paths.GIF_URL, "a" * 40)
+    paths.rewrite_sources(package, "dev")
+    assert paths.GIF_URL + "@" + "a" * 40 in package.read_text()
+    paths.rewrite_sources(package, "local")
+    assert package.read_text() == local

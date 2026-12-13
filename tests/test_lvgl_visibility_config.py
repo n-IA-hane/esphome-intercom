@@ -11,6 +11,7 @@ from esphome import yaml_util
 ROOT = Path(__file__).resolve().parents[1]
 
 PROFILES = [
+    "full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml",
     "full-experience/single-bus/spotpear-ball-v2-full-afe.yaml",
     "voip-only/single-bus/spotpear-ball-v2-voip.yaml",
     "full-experience/single-bus/waveshare-p4-touch-full-afe-portrait.yaml",
@@ -129,3 +130,27 @@ def test_all_maintained_display_families_bind_visibility(profile, tmp_path):
     assert "lvgl_visibility" in value
     if "voip-only" in profile:
         assert "runtime_controller" not in value
+    change = str(value["lvgl_visibility"]["on_change"])
+    if "voip-only" in profile or "waveshare-p4" in profile:
+        assert "lvgl_gif" not in value
+        if "full-experience" in profile:
+            assert "lv_animimg_delete(id(idle_animation))" in change
+        return
+
+    size = 240 if "spotpear" in profile else 360
+    animation, = value["lvgl_gif"]
+    assert animation["resize"] == f"{size}x{size}"
+    assert animation["frame_duration"] == "115ms"
+    assert [Path(frame).name for frame in animation["frames"]] == [
+        f"idle_{index:02}.png" for index in range(20)
+    ]
+    assert not any(str(item.get("id", "")).startswith("idle_") for item in value["image"])
+    idle = next(page for page in value["lvgl"]["pages"] if page["id"] == "idle_page")
+    player = idle["widgets"][0]["gif_player"]
+    assert player["src"] == animation["id"]
+    assert player["mode"] == "ping_pong"
+    assert player["repeat_count"] == 1
+    assert player["end_delay"] == "2s"
+    assert player["auto_start"] is False
+    assert "is_visible(id(idle_anim).obj)" in change
+    assert "id(idle_anim).stop();" in change

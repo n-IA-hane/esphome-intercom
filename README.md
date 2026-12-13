@@ -138,6 +138,13 @@ speaking, error, timer and mood artwork. Select an avatar for your device and
 configure its conversation agent's personality. The interface can have character
 without making every phone in the house look like an office desk terminal.
 
+On round Spotpear and Waveshare S3 assistant displays,
+[lvgl_gif](https://github.com/n-IA-hane/esphome-lvgl-gif) encodes all 20 idle
+frames at build time. For a custom theme, keep `idle_00.png` through
+`idle_19.png` under `assets/images/assistant/<ai_avatar>/` at your
+`assets_base`. The player pauses for two seconds at the last frame and
+plays backwards. It stops when the idle screen is hidden.
+
 <table>
   <tr>
     <td align="center"><img src="docs/images/assistant-animated.gif" width="200" alt="Animated assistant on an ESP display"/><br/><b>Animated assistant</b></td>

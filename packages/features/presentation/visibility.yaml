@@ -9,6 +9,7 @@ lvgl_visibility:
 defaults:
   _visibility_extra_code: ""
   _visibility_has_avatar: false
+  _visibility_gif: false
   _visibility_has_pagination: false
   _visibility_idle_widget_id: idle_anim
 packages:

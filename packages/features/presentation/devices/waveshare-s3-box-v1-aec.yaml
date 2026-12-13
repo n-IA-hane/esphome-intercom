@@ -129,126 +129,6 @@ image:
   type: RGB565
   transparency: alpha_channel
 - platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_00.png
-  id: idle_00
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_01.png
-  id: idle_01
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_02.png
-  id: idle_02
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_03.png
-  id: idle_03
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_04.png
-  id: idle_04
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_05.png
-  id: idle_05
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_06.png
-  id: idle_06
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_07.png
-  id: idle_07
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_08.png
-  id: idle_08
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_09.png
-  id: idle_09
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_10.png
-  id: idle_10
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_11.png
-  id: idle_11
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_12.png
-  id: idle_12
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_13.png
-  id: idle_13
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_14.png
-  id: idle_14
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_15.png
-  id: idle_15
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_16.png
-  id: idle_16
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_17.png
-  id: idle_17
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_18.png
-  id: idle_18
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_19.png
-  id: idle_19
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
   file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
   id: mood_happy
   resize: 360x360
@@ -566,67 +446,15 @@ defaults:
     bg_color: 0
     on_swipe_up: ${ _v1_gesture_52 if _fw_voip else [] }
     widgets:
-    - animimg:
+    - gif_player:
         id: idle_anim
         align: CENTER
         width: 360
         height: 360
-        src:
-        - idle_00
-        - idle_01
-        - idle_02
-        - idle_03
-        - idle_04
-        - idle_05
-        - idle_06
-        - idle_07
-        - idle_08
-        - idle_09
-        - idle_10
-        - idle_11
-        - idle_12
-        - idle_13
-        - idle_14
-        - idle_15
-        - idle_16
-        - idle_17
-        - idle_18
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_19
-        - idle_18
-        - idle_17
-        - idle_16
-        - idle_15
-        - idle_14
-        - idle_13
-        - idle_12
-        - idle_11
-        - idle_10
-        - idle_09
-        - idle_08
-        - idle_07
-        - idle_06
-        - idle_05
-        - idle_04
-        - idle_03
-        - idle_02
-        - idle_01
-        duration: 6600ms
+        src: idle_gif
+        mode: ping_pong
+        end_delay: 2s
+        repeat_count: 1
         auto_start: false
   _v1_page_listening_page:
   - id: listening_page
@@ -1598,7 +1426,7 @@ defaults:
       bool page_changed = (target != lv_disp_get_scr_act(nullptr));
       if (page_changed) {
         // Stop animation before page switch to prevent split-screen glitch
-        lv_anim_del(id(idle_anim), nullptr);
+        id(idle_anim).stop();
         // Honour swipe-driven animation hint, otherwise instant load.
         if (id(nav_anim) != 0) {
           lv_scr_load_anim(target,
@@ -1613,7 +1441,7 @@ defaults:
       // idle animation loop immediately when VA idle becomes the visible
       // page, instead of waiting for the template binary_sensor refresh.
       id(display_visibility).reconcile();
-      if (target == id(idle_page)->obj && id(display_visibility).is_visible(id(idle_anim))) {
+      if (target == id(idle_page)->obj && id(display_visibility).is_visible(id(idle_anim).obj)) {
         if (!id(ai_animation_loop).is_running()) id(ai_animation_loop).execute();
       } else if (id(ai_animation_loop).is_running()) {
         id(ai_animation_loop).stop();
@@ -1682,6 +1510,10 @@ defaults:
   _v1_render_4:
   - script.execute: draw_display
 packages:
+  avatar: !include
+    file: ../round_avatar.yaml
+    vars:
+      _avatar_size: 360x360
   status_labels: !include ../round_status.yaml
   round_text: !include
     file: ${ '../round_text.yaml' if _fw_voice else '../../shared/absent.yaml' }
@@ -1702,6 +1534,7 @@ packages:
     file: ../visibility.yaml
     vars:
       _visibility_has_avatar: true
+      _visibility_gif: true
       _visibility_has_pagination: true
       _visibility_idle_widget_id: idle_anim
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }

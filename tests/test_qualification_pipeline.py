@@ -55,6 +55,7 @@ def _candidate(head: str) -> dict[str, object]:
             "esphome-esp-video-camera": {"commit": "camera", "dirty": False},
             "esphome-video-renderer": {"commit": "renderer", "dirty": False},
             "esphome-screenshot": {"commit": "screenshot", "dirty": False},
+            "esphome-lvgl-gif": {"commit": "gif", "dirty": False},
         },
         "toolchain": {},
     }

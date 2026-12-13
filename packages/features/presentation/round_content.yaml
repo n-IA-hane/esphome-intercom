@@ -30,19 +30,17 @@ script:
   mode: single
   then:
   - lambda: !lambda |-
-      lv_animimg_set_repeat_count(id(idle_anim), 0);
-      lv_animimg_start(id(idle_anim));
-      lv_anim_del(id(idle_anim), nullptr);
+      id(idle_anim).stop();
   - while:
       condition:
         lambda: !lambda |-
           return id(current_mode) == 0 &&
-                 id(display_visibility).is_visible(id(idle_anim)) &&
+                 id(display_visibility).is_visible(id(idle_anim).obj) &&
                  id(voice_assistant_phase) == ${voice_assist_idle_phase_id} &&
                  !id(init_in_progress);
       then:
       - lambda: !lambda |-
-          lv_animimg_start(id(idle_anim));
+          id(idle_anim).restart();
       - delay: 25s
 - id: update_replying_text
   then: ${ _round_update_replying_actions if _fw_voice else [] }

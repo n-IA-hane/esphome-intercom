@@ -126,54 +126,6 @@ image:
   resize: 360x360
   type: RGB565
   transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_00.png
-  id: idle_00
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_03.png
-  id: idle_03
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_05.png
-  id: idle_05
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_08.png
-  id: idle_08
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_11.png
-  id: idle_11
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_14.png
-  id: idle_14
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_16.png
-  id: idle_16
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_19.png
-  id: idle_19
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
 - platform: ${_ws3_static_platform}
   file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
   id: mood_happy
@@ -199,9 +151,6 @@ lvgl:
   color_depth: 16
   log_level: WARN
   on_boot:
-  - lambda: |-
-      lv_animimg_set_reverse_duration(id(idle_anim), 2300);
-      lv_animimg_set_reverse_delay(id(idle_anim), 2000);
   - script.execute: compute_layout_metrics
   - script.execute: reposition_widgets
   top_layer:
@@ -295,6 +244,10 @@ script:
 
       ${ _round_phone_layout if _round_has_phone else '' }
 packages:
+  avatar: !include
+    file: ../round_avatar.yaml
+    vars:
+      _avatar_size: 360x360
   phone_list_geometry: ${ _round_phone_list_geometry if 'voip' in firmware_features else {} }
 defaults:
   _ws3_compress_static: ${ (lvgl_lz4_static | default(false) | string | lower) == 'true' }
@@ -324,21 +277,15 @@ defaults:
     bg_color: 0
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - animimg:
+    - gif_player:
         id: idle_anim
         align: CENTER
         width: 360
         height: 360
-        src:
-        - idle_00
-        - idle_03
-        - idle_05
-        - idle_08
-        - idle_11
-        - idle_14
-        - idle_16
-        - idle_19
-        duration: 2300ms
+        src: idle_gif
+        mode: ping_pong
+        end_delay: 2s
+        repeat_count: 1
         auto_start: false
   _round_page_listening_page:
   - id: listening_page
