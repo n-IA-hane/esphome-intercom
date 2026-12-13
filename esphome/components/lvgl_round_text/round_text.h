@@ -9,7 +9,6 @@
 #include <cstring>
 #include <limits>
 #include <new>
-#include <new>
 
 namespace esphome::lvgl_round_text {
 
@@ -25,7 +24,7 @@ class RoundText {
   };
   struct Line { uint32_t offset{0}, length{0}; };
 #ifdef USE_LVGL_ROUND_TEXT_DEBUG
-  struct Statistics { size_t allocations{0}, copied_bytes{0}, measurements{0}, label_updates{0}; };
+  struct Statistics { size_t allocations{0}, copied_bytes{0}, measurements{0}, glyph_queries{0}, layout_updates{0}, label_updates{0}; };
   const Statistics &statistics() const { return this->statistics_; }
 #endif
 
@@ -39,9 +38,12 @@ class RoundText {
 
   bool setup() {
     if (this->ready_) return true;
-    if (!this->reserve_initial_(this->arena_, 2048, 4096) ||
+    // ESPHome passes at most 500 bytes to each voice text trigger. The
+    // transaction also stages wrap intervals (two per word plus page padding).
+    // Keep room for a 500-byte, 90-word reply without growing during speech.
+    if (!this->reserve_initial_(this->arena_, 512, 4096) ||
         !this->reserve_initial_(this->indices_, 64 * sizeof(Line), 128 * sizeof(Line)) ||
-        !this->reserve_initial_(this->scratch_, 128, 1024) ||
+        !this->reserve_initial_(this->scratch_, 2048, 2048) ||
         !this->reserve_initial_(this->counter_, 64, 64)) {
       this->release_all_(); return false;
     }
@@ -68,6 +70,12 @@ class RoundText {
     return index < this->line_count_ ? reinterpret_cast<const Line *>(this->indices_.active)[index] : Line{};
   }
 
+  template<typename Width> void prepare_layout(const lv_font_t *thinking, const lv_font_t *reply,
+                                              const Width *chords, size_t count = ROWS) {
+    if (thinking != nullptr) this->prepare_rows_(this->thinking_layout_, thinking, chords, count);
+    if (reply != nullptr) this->prepare_rows_(this->reply_layout_, reply, chords, count);
+  }
+
   template<typename Width> bool set_thinking(const char *text, size_t length, const lv_font_t *font,
                                             const Width *chords, size_t chord_count = ROWS) {
     if (!this->ready_ || font == nullptr || chord_count == 0 || !this->bound_(this->thinking_labels_)) return false;
@@ -78,10 +86,13 @@ class RoundText {
     if (!this->prepare_(scratch, this->scratch_, normalized + 1)) return false;
     this->normalize_(text, length, scratch.target, normalized);
     std::array<Line, ROWS> rows{};
+    this->prepare_rows_(this->thinking_layout_, font, chords, chord_count);
     size_t cursor = 0;
     const size_t first = chord_count / 2 >= 3 ? chord_count / 2 - 3 : 0;
     for (size_t row = first; row < ROWS && row < chord_count && cursor < normalized; ++row)
-      if (chords[row] > 0) rows[row] = this->next_line_(scratch.target, normalized, cursor, font, chords[row]);
+      if (chords[row] > 0)
+        rows[row] = this->next_line_(scratch.target, normalized, cursor, font, chords[row],
+                                     this->thinking_layout_.limit(row, chords[row]));
     if (!this->render_(this->thinking_labels_, this->thinking_, scratch.target, rows, true)) return false;
     scratch.target[0] = '\0'; this->commit_(scratch);
     return true;
@@ -303,25 +314,86 @@ class RoundText {
     }
     destination[output] = '\0';
   }
-  Line next_line_(char *text, size_t length, size_t &cursor, const lv_font_t *font, int chord) {
+  // The byte estimate is part of the existing line-break policy. Keep one
+  // threshold per physical row. Legacy profiles can have more than ten chords.
+  struct Layout {
+    std::array<int16_t, ROWS> widths{};
+    std::array<uint16_t, ROWS> limits{};
+    int average{0};
+    size_t limit(size_t row, int width) const {
+      if (this->average == 0) return SIZE_MAX;
+      if (row >= ROWS || width > INT16_MAX) return width / this->average;
+      return this->limits[row];
+    }
+  };
+  template<typename Width> void prepare_rows_(Layout &layout, const lv_font_t *font, const Width *chords,
+                                             size_t count) {
+    const int average = lv_font_get_line_height(font) * 2 / 3;
+    for (size_t i = 0; i < ROWS; ++i) {
+      const int width = i < count ? chords[i] : 0;
+      if (layout.average == average && layout.widths[i] == width) continue;
+      layout.widths[i] = width > 0 && width <= INT16_MAX ? width : 0;
+      layout.limits[i] = average > 0 ? layout.widths[i] / average : 0;
+#ifdef USE_LVGL_ROUND_TEXT_DEBUG
+      ++this->statistics_.layout_updates;
+#endif
+    }
+    layout.average = average;
+  }
+
+  int advance_(const lv_font_t *font, uint32_t letter, uint32_t next) {
+#ifdef USE_LVGL_ROUND_TEXT_DEBUG
+    ++this->statistics_.glyph_queries;
+#endif
+    return lv_font_get_glyph_width(font, letter, next);
+  }
+
+  // With zero letter spacing the width is the sum of pair-kerned advances.
+  // Leave the last glyph pending: extending a candidate changes its neighbour
+  // from NUL to space. LVGL handles complex encodings and malformed input.
+  struct Prefix {
+    size_t offset;
+    int width{0};
+    uint32_t last{0};
+    bool fallback{false};
+  };
+  bool exceeds_(char *text, size_t start, size_t end, Prefix &prefix, const lv_font_t *font, int chord) {
+    while (!prefix.fallback && prefix.offset < end) {
+      uint32_t letter = static_cast<uint8_t>(text[prefix.offset++]);
+      prefix.fallback = letter < 32 || letter >= 127;
+#if LV_TXT_ENC == LV_TXT_ENC_UTF8
+      if (letter >= 0xC2 && letter <= 0xDF && prefix.offset < end && (text[prefix.offset] & 0xC0) == 0x80) {
+        letter = ((letter & 0x1F) << 6) | (text[prefix.offset++] & 0x3F);
+        prefix.fallback = false;
+      }
+#endif
+      if (prefix.fallback) break;
+      if (prefix.last != 0) prefix.width += this->advance_(font, prefix.last, letter);
+      if (prefix.width > chord) return true;
+      prefix.last = letter;
+    }
+    if (!prefix.fallback) return prefix.width + this->advance_(font, prefix.last, 0) > chord;
+    const char saved = text[end];
+    text[end] = '\0';
+    lv_point_t size;
+    lv_text_get_size(&size, text + start, font, 0, 0, INT32_MAX, LV_TEXT_FLAG_NONE);
+    text[end] = saved;
+#ifdef USE_LVGL_ROUND_TEXT_DEBUG
+    ++this->statistics_.measurements;
+#endif
+    return size.x > chord;
+  }
+
+  Line next_line_(char *text, size_t length, size_t &cursor, const lv_font_t *font, int chord, size_t limit) {
     const size_t start = cursor;
     size_t end = start;
-    const int average = lv_font_get_line_height(font) * 2 / 3;
+    Prefix prefix{start};
     while (cursor < length) {
       size_t word_end = cursor;
       while (word_end < length && text[word_end] != ' ') ++word_end;
-      if (static_cast<int>((word_end - start) * average) > chord) {
-        const char saved = text[word_end]; text[word_end] = '\0';
-        lv_point_t size;
-        lv_text_get_size(&size, text + start, font, 0, 0, INT32_MAX, LV_TEXT_FLAG_NONE);
-        text[word_end] = saved;
-#ifdef USE_LVGL_ROUND_TEXT_DEBUG
-        ++this->statistics_.measurements;
-#endif
-        if (size.x > chord) {
-          if (cursor == start) { end = word_end; cursor = word_end < length ? word_end + 1 : length; }
-          break;
-        }
+      if (word_end - start > limit && this->exceeds_(text, start, word_end, prefix, font, chord)) {
+        if (cursor == start) { end = word_end; cursor = word_end < length ? word_end + 1 : length; }
+        break;
       }
       end = word_end; cursor = word_end < length ? word_end + 1 : length;
     }
@@ -329,11 +401,14 @@ class RoundText {
   }
   template<typename Width, typename Sink> size_t wrap_reply_(char *text, size_t length, size_t words,
                     const lv_font_t *font, const Width *chords, size_t chord_count, Sink sink) {
+    this->prepare_rows_(this->reply_layout_, font, chords, chord_count);
     size_t cursor = 0, safety = 0, count = 0;
     while (cursor < length && safety++ < words * 2) {
-      const int chord = chords[count % chord_count];
+      const size_t row = count % chord_count;
+      const int chord = chords[row];
       Line line{};
-      if (chord > 0) line = this->next_line_(text, length, cursor, font, chord);
+      if (chord > 0)
+        line = this->next_line_(text, length, cursor, font, chord, this->reply_layout_.limit(row, chord));
       sink(count++, line);
     }
     while (count != 0 && count % ROWS != 0) sink(count++, Line{});
@@ -368,6 +443,7 @@ class RoundText {
     return true;
   }
 
+  Layout thinking_layout_{}, reply_layout_{};
   Allocator allocator_{};
   Buffer arena_{}, indices_{}, scratch_{}, counter_{};
   std::array<Buffer, ROWS> thinking_{}, reply_{};

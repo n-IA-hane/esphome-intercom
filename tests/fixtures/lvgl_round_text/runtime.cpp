@@ -102,6 +102,13 @@ static void differential() {
   for (size_t i=0; i<1200; ++i) oversized += "word"+std::to_string(i)+" ";
   examples.push_back(oversized);
   for (const auto &input:examples) scene.compare(input);
+  // Exercise kerning when a former end-of-line glyph is followed by a space,
+  // accented vowels and fallback within a partially measured prefix.
+  for (int width = 8; width <= 360; ++width) {
+    scene.chords.fill(width);
+    scene.compare("AV To WA già più città perché però è lì AV caffè a b c 中文 a b c");
+  }
+  scene.chords={70,130,170,200,220,220,200,170,130,70};
   std::mt19937 random(1979);
   const std::array<std::string,7> words{"I", "ill", "WWWWWWWW", "caffè", "κόσμος", "中文", "longer_word"};
   const std::array<std::string,4> separators{" ", "\n", "\r", "\t"};
@@ -207,9 +214,46 @@ static void failed_allocation() {
   }
 }
 static void work() {
+  {
+    Scene cold;
+    cold.chords.fill(240);
+    cold.text.prepare_layout(cold.font, cold.font, cold.chords.data(), cold.chords.size());
+    const auto at_boot = cold.allocations.calls;
+    std::string phrase;
+    for (int i = 0; i < 89; ++i) phrase += (i < 50 ? "cielo " : "casa ");
+    phrase += "ponte";
+    assert(phrase.size() == 500);
+    for (unsigned turn = 0; turn < 4; ++turn) {
+      cold.compare(phrase);
+      cold.text.clear();
+      assert(cold.allocations.calls == at_boot);
+    }
+  }
   Scene scene; std::string input;
   for (size_t i=0; i<60; ++i) input += "long_word_"+std::to_string(i)+" ";
-  const auto baseline=legacy_wrap(input, scene.chords, scene.font, false);
+  scene.text.prepare_layout(scene.font, scene.font, scene.chords.data());
+  const auto prepared = scene.text.statistics();
+  assert(prepared.layout_updates == RoundText::ROWS * 2);
+  scene.compare("Caffè già più città perché però è lì vicino all’ingresso");
+  const auto italian = scene.text.statistics();
+  scene.compare("Caffè già più città perché però è lì vicino alla porta");
+  assert(scene.text.statistics().measurements == italian.measurements);
+  assert(scene.text.statistics().glyph_queries > italian.glyph_queries);
+  assert(scene.text.statistics().layout_updates == prepared.layout_updates);
+  // Count actual font callbacks on the same input independently of debug
+  // counters. Keep the timing loop on the unmodified production font.
+  lv_font_t probe = *scene.font;
+  size_t calls = 0;
+  probe.user_data = &calls;
+  probe.get_glyph_dsc = [](const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t ch, uint32_t next) {
+    ++*static_cast<size_t *>(font->user_data);
+    return lv_font_montserrat_14.get_glyph_dsc(font, dsc, ch, next);
+  };
+  const auto baseline=legacy_wrap(input, scene.chords, &probe, false);
+  const size_t legacy_calls = calls;
+  calls = 0;
+  assert(scene.text.set_reply(input.data(), input.size(), &probe, scene.chords.data()));
+  assert(calls > 0 && calls < legacy_calls);
   scene.compare(input); scene.text.clear();
   assert(scene.text.set_reply(input.data(), input.size(), scene.font, scene.chords.data()));
   assert(scene.text.show_reply(0));
@@ -224,10 +268,14 @@ static void work() {
   auto legacy=std::chrono::steady_clock::now()-start;
   const auto after=scene.text.statistics();
   assert(scene.allocations.calls == allocations);
+  assert(after.layout_updates == prepared.layout_updates);
+  assert(after.measurements == before.measurements && old_measures > 0);
   std::cout << "METRICS allocations=" << scene.allocations.calls-allocations
             << " copied_bytes=" << after.copied_bytes-before.copied_bytes
             << " candidate_bytes_legacy=" << old_bytes
             << " measurements=" << after.measurements-before.measurements
+            << " font_calls_per_reply=" << calls << " legacy_font_calls_per_reply=" << legacy_calls
+            << " glyph_queries=" << after.glyph_queries-before.glyph_queries
             << " measurements_legacy=" << old_measures
             << " elapsed_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(optimized).count()
             << " legacy_elapsed_ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(legacy).count() << '\n';
@@ -240,6 +288,7 @@ static void wrapper() {
   assert(!owner.loop_enabled && !owner.failed);
   owner.bind_thinking(scene.thinking.data()); owner.bind_reply(scene.reply.data(), scene.counter);
   owner.set_thinking_font(scene.font); owner.set_reply_font(scene.font);
+  owner.prepare_layout(scene.chords.data(), scene.chords.size());
   assert(owner.set_thinking("a request", scene.chords.data()));
   const std::array<int, 10> legacy_widths{70,130,170,200,220,220,200,170,130,70};
   assert(owner.set_reply("legacy and current share the same owner", legacy_widths.data(), legacy_widths.size()));

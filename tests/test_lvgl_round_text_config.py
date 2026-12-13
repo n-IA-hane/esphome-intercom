@@ -42,8 +42,9 @@ def test_public_round_profiles_generate_one_native_text_owner(tmp_path, profile,
         assert not (generated / "lvgl_round_text").exists()
         return
     assert code.count("new(round_text) lvgl_round_text::LvglRoundText()") == 1
-    assert "round_text->bind_thinking(lines)" in code
-    assert "round_text->bind_reply(lines, reply_page_counter)" in code
+    assert code.count("round_text->bind_thinking(think)") == 1
+    assert code.count("round_text->bind_reply(reply, reply_page_counter)") == 1
+    assert code.count("round_text->prepare_layout(cw.data(), cw.size())") == 1
     assert "round_text->set_thinking(x, chord_widths_cache->value().data()" in code
     assert "round_text->set_reply(x, chord_widths_cache->value().data()" in code
     assert "round_text->show_reply" in code and "round_text->clear()" in code

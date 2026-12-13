@@ -71,12 +71,22 @@ int main() {{
  Scene scene; scene.chords.fill(40);
  CallerAdapter round_text{{scene.text,scene.font}};
  auto &chord_widths_cache=scene.chords;
- {''.join(f'auto *reply_line_{i}=scene.reply[{i}];' for i in range(10))}
- auto *reply_page_counter=scene.counter;
+ auto *reply_line_0=scene.reply[0];
+ scene.text.prepare_layout(scene.font,scene.font,scene.chords.data(),scene.chords.size());
  int reply_page_index=0,reply_total_pages=1,current_mode=0;
  int voice_assistant_phase=voice_assist_replying_phase_id,ui_state=ui_state_va_replying;
  int runtime_visual_source=0; bool runtime_response_text_ready=false;
  Visibility display_visibility;
+ struct Power {{
+   bool state=true;
+   void stop() {{}}
+   Power &turn_on() {{return *this;}}
+   Power &set_brightness(float) {{return *this;}}
+   Power &set_publish(bool) {{return *this;}}
+   Power &set_save(bool) {{return *this;}}
+   void perform() {{}}
+ }};
+ [[maybe_unused]] Power battery_saver,backlight_timer,backlight;
  esphome::image::Image neutral,happy,angry,background;
  auto *mood_neutral=&neutral,*mood_happy=&happy,*mood_angry=&angry,*mood_bg=&background;
  Sensor text_response;

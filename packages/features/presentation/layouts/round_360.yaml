@@ -290,6 +290,7 @@ script:
       }
 
       lv_obj_set_y(id(reply_page_counter), ym[12]);
+      ${ _round_prepare_text if _fw_voice else '' }
       ${ _round_timer_layout if _round_has_timers else '' }
 
       ${ _round_phone_layout if _round_has_phone else '' }

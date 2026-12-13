@@ -26,13 +26,18 @@ class LvglRoundText : public Component {
                   this->buffers_in_psram_ ? "external" : "internal");
 #ifdef USE_LVGL_ROUND_TEXT_DEBUG
     const auto &stats = this->text_.statistics();
-    ESP_LOGCONFIG("lvgl_round_text", "Allocations: %u, copied bytes: %u, measurements: %u, label updates: %u",
+    ESP_LOGCONFIG("lvgl_round_text", "Allocations: %u, copied bytes: %u, full measurements: %u, label updates: %u",
                   static_cast<unsigned>(stats.allocations), static_cast<unsigned>(stats.copied_bytes),
                   static_cast<unsigned>(stats.measurements), static_cast<unsigned>(stats.label_updates));
+    ESP_LOGCONFIG("lvgl_round_text", "Incremental glyph queries: %u, row thresholds updated: %u",
+                  static_cast<unsigned>(stats.glyph_queries), static_cast<unsigned>(stats.layout_updates));
 #endif
   }
   void bind_thinking(lv_obj_t *const *labels) { this->text_.bind_thinking(labels); }
   void bind_reply(lv_obj_t *const *labels, lv_obj_t *counter) { this->text_.bind_reply(labels, counter); }
+  template<typename Width> void prepare_layout(const Width *chords, size_t count = RoundText::ROWS) {
+    this->text_.prepare_layout(this->thinking_font_, this->reply_font_, chords, count);
+  }
   template<typename Width> bool set_thinking(const std::string &text, const Width *chords,
                                             size_t count = RoundText::ROWS) {
     return this->text_.set_thinking(text.data(), text.size(), this->thinking_font_, chords, count);
