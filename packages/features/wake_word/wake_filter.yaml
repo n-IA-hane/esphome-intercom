@@ -1,0 +1,96 @@
+# Only Micro Wake Word consumes this second microphone. Calibration shares
+# the hardware output through its own mixer input so cancellation stays local.
+substitutions:
+  _wake_filter_settings:
+    id: wake_dsp
+    source: ${mic_id}
+    max_gain: 12
+    speaker: wake_calibration_speaker
+    calibration: automatic
+    can_calibrate: !lambda |-
+      const auto player = id(speaker_media_player).state;
+      return !id(init_in_progress) && !id(g_ota_in_progress) &&
+             !id(wake_calibration_speaker).is_failed() && !id(audio_mixer).is_failed() && !id(hw_speaker).is_failed() &&
+             !id(mute).state && !id(speaker_mute).state &&
+             id(mww).is_running() && !id(va).is_running() &&
+             player != media_player::MEDIA_PLAYER_STATE_PLAYING &&
+             player != media_player::MEDIA_PLAYER_STATE_ANNOUNCING &&
+             id(tts_mixer_input).is_stopped() &&
+             ${ 'id(media_mixer_input).is_stopped()' if _fw_music else 'true' } &&
+             ${ 'id(phone).is_idle() && id(voip_mixer_input).is_stopped()' if _fw_voip else 'true' } &&
+             ${ '!id(runtime).is_activity_active("timer_ringing")' if _fw_timers else 'true' };
+
+microphone:
+  - platform: esp_audio_stack
+    id: mic_focus
+    wake_filter: ${ dict(_wake_filter_settings, initial_profile=wake_filter_initial_profile) if wake_filter_initial_profile is defined else _wake_filter_settings }
+
+speaker:
+  - id: !extend audio_mixer
+    source_speakers:
+      - id: wake_calibration_speaker
+        timeout: 1s
+        buffer_duration: 100ms
+        sample_rate: 48000
+        bits_per_sample: 16
+        num_channels: 1
+
+button:
+  - platform: template
+    name: Calibrate wake filter (plays sound)
+    id: wake_calibration_start
+    icon: mdi:volume-high
+    entity_category: config
+    on_press:
+      - lambda: |-
+          if (!id(wake_dsp).is_calibrating()) id(wake_dsp).start_calibration();
+      - script.execute: wake_calibration_progress
+  - platform: template
+    name: Cancel wake filter calibration
+    id: wake_calibration_cancel
+    icon: mdi:stop
+    entity_category: config
+    on_press:
+      - lambda: |-
+          if (id(wake_dsp).is_calibrating()) id(wake_dsp).cancel_calibration();
+
+# Sample only during a user-initiated run. Both interfaces see the same
+# progress and final result, including a rejected start.
+text_sensor:
+  - platform: template
+    id: wake_calibration_status
+    name: Wake filter calibration
+    entity_category: diagnostic
+    update_interval: never
+
+esphome:
+  on_boot:
+    - priority: -200
+      then:
+        - script.execute: wake_calibration_publish
+
+script:
+  - id: wake_calibration_progress
+    mode: restart
+    then:
+      - while:
+          condition:
+            lambda: return id(wake_dsp).is_calibrating();
+          then:
+            - script.execute: wake_calibration_publish
+            - delay: 250ms
+      - script.execute: wake_calibration_publish
+  - id: wake_calibration_publish
+    then:
+      - lambda: |-
+          const char *status = id(wake_dsp).calibration_status();
+          char progress[96];
+          if (id(wake_dsp).is_calibrating()) {
+            snprintf(progress, sizeof(progress), "%s %d%%", status, int(id(wake_dsp).calibration_progress()));
+            status = progress;
+          }
+          if (id(wake_calibration_status).get_state() != status)
+            id(wake_calibration_status).publish_state(status);
+
+packages:
+  display: !include ${ '../presentation/settings/wake_filter.yaml' if 'display' in firmware_features else '../shared/absent.yaml' }

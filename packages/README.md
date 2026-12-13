@@ -125,6 +125,24 @@ editing the original YAML, and do not add `--show-secrets` to share a config.
 For codec-free stereo microphones and the available acquisition layouts, see
 [Audio Stack microphone delivery](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md#1-choose-how-microphones-reach-the-processor).
 
+### Optional wake filter on Box V2 FULL
+
+For dual-microphone AFE (`audio_processor: afe`, `mic_mix: passthrough`),
+add `wake_filter` to the existing `firmware_features` list alongside `voice`
+and `wake_word`, then rebuild. Keep your other selected features. The filter
+feeds only Micro Wake Word. Assist and SIP calls keep the original AFE input.
+Omitting the feature removes its microphone, calibration speaker input and
+controls. Mono AFE and standalone AEC skip this feature.
+
+**Calibration plays a test sound.** Place the device in its usual position
+in a quiet room. Enable Wake Word, unmute the microphone and speaker, then
+wait for calls, Assist, timers and playback to finish. On the panel, open
+**Options > Voice > Wake filter calibration**, tap **Start** and keep quiet
+until the status changes. The panel shows progress and offers **Cancel**.
+In Home Assistant the same controls are **Calibrate wake filter (plays sound)**
+and **Cancel wake filter calibration**. The **Wake filter calibration** sensor
+shows progress and the final result. Playback requires an explicit start.
+
 ## Battery saver
 
 The supplied Waveshare P4, Waveshare 1.85-inch and Spotpear Ball V2 display
@@ -345,6 +363,7 @@ removing one feature does not promise that every related library disappears.
 | --- | --- | --- |
 | `voice` | Voice Assistant binding, response playback, stop/start coordination and voice controls | The board supplies its microphone and speaker |
 | `wake_word` | MWW models, startup/mute handling and detector controls | Requires `voice` |
+| `wake_filter` | Dedicated wake-word microphone and audible calibration | Box V2 FULL dual AFE with `voice` and `wake_word` |
 | `voip` | SIP binding, call controls, phone settings, media input, call callbacks and phone UI attachments | Preserves the selected audio directions and codec |
 | `music` | HTTP music source, player input and playback coordination | Shares the physical speaker |
 | `sendspin` | Sendspin source and its player binding, plus artwork where the display supports it | Requires `music`; the native ESPHome client owns its protocol |

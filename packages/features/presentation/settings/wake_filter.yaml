@@ -1,0 +1,75 @@
+# The panel and Home Assistant use the same buttons and calibration owner.
+substitutions:
+  _settings_wake_filter_widgets:
+    - label:
+        text: Wake filter calibration
+        width: ${_settings_control_width}
+        text_color: 8956671
+        text_font: ${_settings_font}
+    - label:
+        text: "Sound will play.\nKeep the room quiet."
+        width: ${_settings_control_width}
+        text_color: 0xFFFFFF
+        text_font: ${_settings_font}
+        long_mode: WRAP
+    - label:
+        id: ui_wake_calibration_status
+        text: ""
+        width: ${_settings_control_width}
+        text_color: 0xFFFFFF
+        text_font: ${_settings_font}
+        long_mode: WRAP
+    - obj:
+        width: ${_settings_control_width}
+        height: SIZE_CONTENT
+        bg_opa: TRANSP
+        border_width: 0
+        pad_all: 0
+        scrollable: false
+        layout:
+          type: FLEX
+          flex_flow: ROW
+          flex_align_main: SPACE_BETWEEN
+        widgets:
+          - button:
+              id: ui_wake_calibration_start
+              width: 47%
+              height: ${_settings_row_height}
+              on_click:
+                - button.press: wake_calibration_start
+              widgets:
+                - label:
+                    text: Start
+                    text_font: ${_settings_font}
+                    align: CENTER
+          - button:
+              id: ui_wake_calibration_cancel
+              width: 47%
+              height: ${_settings_row_height}
+              on_click:
+                - button.press: wake_calibration_cancel
+              widgets:
+                - label:
+                    text: Cancel
+                    text_font: ${_settings_font}
+                    align: CENTER
+  _settings_refresh_wake_filter:
+    - script.execute: settings_sync_wake_filter
+
+text_sensor:
+  - id: !extend wake_calibration_status
+    on_value:
+      - script.execute: settings_sync_wake_filter
+
+script:
+  - id: settings_sync_wake_filter
+    then:
+      - lambda: |-
+          if (lv_screen_active() != id(${_settings_page_id})->obj ||
+              lv_obj_is_scrolling(id(settings_page_wrapper))) return;
+          const bool active = id(wake_dsp).is_calibrating();
+          lv_obj_set_state(id(ui_wake_calibration_start), LV_STATE_DISABLED, active);
+          lv_obj_set_state(id(ui_wake_calibration_cancel), LV_STATE_DISABLED, !active);
+          const auto &status = id(wake_calibration_status).get_state();
+          if (status != lv_label_get_text(id(ui_wake_calibration_status)))
+            lv_label_set_text(id(ui_wake_calibration_status), status.c_str());

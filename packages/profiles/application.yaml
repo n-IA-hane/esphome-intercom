@@ -30,7 +30,7 @@ substitutions:
   _fw_ringtone: ${ _fw_voip and firmware_ringtone }
   _fw_announcements: ${ _fw_voice or _fw_timers or _fw_ringtone }
   _fw_playback: ${ _fw_music or _fw_announcements }
-  _fw_mixed: ${ ((_fw_announcements | int) + (_fw_music | int) + (_fw_voip | int)) >= 2 }
+  _fw_mixed: ${ ((_fw_announcements | int) + (_fw_music | int) + (_fw_voip | int) + (_fw_wake_filter | default(false) | int)) >= 2 }
   _fw_core_package: !include ../features/shared/runtime.yaml
   _fw_mixer_package: !include ../features/shared/mixer.yaml
   _fw_player_package: !include ../features/shared/player.yaml

@@ -81,6 +81,9 @@ def test_v2_native_choices_bind_one_processor_and_same_consumer(tmp_path, backen
     for consumer in ('voice_assistant', 'micro_wake_word', 'voip_stack'):
         assert 'custom_processed_mic' in str(document[consumer]['microphone'])
     assert str(document['microphone'][0]['id']) == 'custom_processed_mic'
+    assert len(document['microphone']) == 1
+    assert 'wake_calibration' not in str(document['button'])
+    assert 'ui_wake_calibration' not in str(document['lvgl'])
     if backend == 'afe':
         processor = document['esp_afe']
         assert processor['mic_num'] == (1 if mix == 'average' else 2)
@@ -137,3 +140,74 @@ def test_v2_swap_only_changes_dual_afe_input_order(tmp_path, backend, mix, expec
     if expected == [2, 0]:
         assert document['esp_afe']['mic_num'] == 2
         assert document['esp_afe']['se_enabled'] is True
+
+
+@pytest.mark.parametrize('panel', [True, False])
+def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel):
+    from tests.test_package_composition import device_config
+
+    features = ['voice', 'wake_word', 'wake_filter']
+    if panel:
+        features += ['voip', 'music', 'timers', 'display', 'sendspin']
+    config = device_config(tmp_path, features, PUBLIC, overrides={
+        'audio_processor': 'afe', 'mic_mix': 'passthrough', 'mic_id': 'custom_processed_mic',
+    })
+    document = _expand(config)
+    mics = {m['id']: m for m in document['microphone']}
+    assert set(mics) == {'custom_processed_mic', 'mic_focus'}
+    wake = mics['mic_focus']['wake_filter']
+    assert wake['id'] == 'wake_dsp'
+    assert wake['source'] == 'custom_processed_mic'
+    assert wake['calibration'] == 'automatic'
+    assert wake['max_gain'] == 12
+    assert 'initial_profile' not in wake
+    assert 'mic_focus' in str(document['micro_wake_word']['microphone'])
+    assert 'custom_processed_mic' in str(document['voice_assistant']['microphone'])
+    mixer = next(s for s in document['speaker'] if s['id'] == 'audio_mixer')
+    port = next(s for s in mixer['source_speakers'] if s['id'] == wake['speaker'])
+    assert port['id'] == 'wake_calibration_speaker'
+    assert (port['sample_rate'], port['bits_per_sample'], port['num_channels']) == (48000, 16, 1)
+    guard = str(wake['can_calibrate'])
+    for owner in ('va', 'speaker_media_player', 'mute', 'speaker_mute', 'mww', 'tts_mixer_input'):
+        assert f'id({owner})' in guard
+    buttons = {b.get('id'): str(b) for b in document['button']}
+    assert 'start_calibration()' in buttons['wake_calibration_start']
+    assert 'cancel_calibration()' in buttons['wake_calibration_cancel']
+    assert 'wake_calibration_progress' in buttons['wake_calibration_start']
+    publish = next(s for s in document['script'] if s['id'] == 'wake_calibration_publish')
+    assert 'calibration_progress()' in str(publish)
+    assert 'calibration_status()' in str(publish)
+    sensor = next(s for s in document['text_sensor'] if s['id'] == 'wake_calibration_status')
+    assert sensor['update_interval'] == 'never'
+    if panel:
+        assert 'custom_processed_mic' in str(document['voip_stack']['microphone'])
+        assert 'id(phone).is_idle()' in guard
+        assert 'id(media_mixer_input).is_stopped()' in guard
+        assert 'timer_ringing' in guard
+        page = str(document['lvgl'])
+        for marker in ('wake_calibration_start', 'wake_calibration_cancel', 'ui_wake_calibration_status',
+                       'Sound will play', 'Keep the room quiet'):
+            assert marker in page
+        assert 'settings_sync_wake_filter' in str(sensor)
+        sync = next(s for s in document['script'] if s['id'] == 'settings_sync_wake_filter')
+        assert 'id(wake_calibration_status).get_state()' in str(sync)
+    else:
+        assert 'lvgl' not in document
+        assert 'settings_sync_wake_filter' not in str(sensor)
+
+
+@pytest.mark.parametrize('processor,mix,wake', [
+    ('afe', 'average', True),
+    ('aec', 'passthrough', True),
+    ('afe', 'passthrough', False),
+])
+def test_v2_wake_filter_requires_dual_afe_and_mww(tmp_path, processor, mix, wake):
+    from tests.test_package_composition import device_config
+
+    features = ['voice', 'wake_filter'] + (['wake_word'] if wake else [])
+    document = _expand(device_config(tmp_path, features, PUBLIC, overrides={
+        'audio_processor': processor, 'mic_mix': mix,
+    }))
+    assert len(document['microphone']) == 1
+    assert 'wake_calibration' not in str(document['button'])
+    assert 'wake_calibration' not in str(document['speaker'])
