@@ -884,6 +884,27 @@ def setup_mailbox(page, outcome='success'):
     page.get_by_role('button', name='Listen: Fixture,').wait_for(state='visible')
 
 
+def test_mailbox_badge_tracks_unread_and_button_tracks_total(popup_page):
+    page = popup_page
+    setup_mailbox(page)
+    page.get_by_role("button", name="Return", exact=True).click()
+    button = page.get_by_role("button", name="Voicemail", exact=True)
+    badge = button.locator(".voicemail-count")
+    assert badge.is_visible() and badge.inner_text() == "1"
+    for unread, total in [(0, 1), (0, 0), (1, 1), (2, 3), (0, 3)]:
+        page.evaluate("""([count,total]) => push({voicemail:{
+            enabled:true,available:true,new:count,old:total-count,total
+        }})""", [unread, total])
+        page.wait_for_function("""([count,total]) => {
+            const box = mailboxCard._accountSnapshot.voicemail;
+            return box.new === count && box.total === total;
+        }""", arg=[unread, total])
+        assert button.is_visible() == (total > 0)
+        assert badge.is_visible() == (unread > 0)
+        if unread:
+            assert badge.inner_text() == str(unread)
+
+
 def test_mailbox_last_delete_hides_message_indicator_from_authoritative_zero(popup_page):
     page = popup_page
     setup_mailbox(page)

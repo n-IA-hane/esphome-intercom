@@ -850,6 +850,7 @@ export function buildMainCardSkeleton(cardVersion) {
         overflow-y: auto;
         user-select: text;
       }
+      .voicemail-count[hidden] { display: none; }
       .voicemail-count {
         display: inline-flex; align-items: center; justify-content: center;
         min-width: 1.3em; padding: 1px 4px; border-radius: 999px;
