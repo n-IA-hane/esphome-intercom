@@ -46,9 +46,10 @@ esp_audio_stack:
       pa_gain: 7.6
   use_tdm_reference: true
   tdm_total_slots: 4
-  # Wake calibration and dual AFE both use ordered microphone slots. Keep the hardware reference on slot 1.
+  # AEC passthrough always sends slot 0 to Assist and calls. The optional
+  # wake filter can add slot 2 without changing the primary microphone.
   tdm_mic_slots: >-
-    ${ [2, 0] if ((_v2_afe and not _v2_average) or (_fw_wake_filter | default(false))) and
+    ${ [2, 0] if ((_v2_afe and not _v2_average) or (_v2_average and (_fw_wake_filter | default(false)))) and
     (swap_afe_microphones | default(false) | string | lower) == 'true'
     else [0, 2] if _v2_afe or _v2_average or (_fw_wake_filter | default(false)) else [0] }
   mic_mix: ${mic_mix}

@@ -58,9 +58,11 @@ including Assist and VoIP.
 
 With the [optional wake filter](../packages/README.md#optional-wake-filter-on-box-v2-full),
 both AEC modes also keep two ordered slots. The detector uses both microphones
-during playback. With AEC passthrough the first slot feeds Assist and calls.
-With AEC average their input remains the same mean in either order. Recalibrate
-after changing slot order. Without the filter the AEC layouts are unchanged.
+during playback. AEC passthrough keeps slot 0 for Assist and calls even if
+`swap_afe_microphones` is set. The filter alone needs the additional slot 2.
+With AEC average, Assist and calls receive the same mean in either order.
+Recalibrate the wake filter after changing slot order. Without the filter
+the AEC layouts are unchanged.
 
 Use the same speaker volume, microphone gain, phrase and speaking position
 when comparing builds. Check recognition in quiet and during playback,

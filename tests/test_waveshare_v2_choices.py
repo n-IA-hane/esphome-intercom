@@ -155,7 +155,10 @@ def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
         'swap_afe_microphones': 'true',
     })
     document = _expand(config)
-    assert document['esp_audio_stack']['tdm_mic_slots'] == [2, 0]
+    expected_slots = [0, 2] if (processor, mix) == ('aec', 'passthrough') else [2, 0]
+    assert document['esp_audio_stack']['tdm_mic_slots'] == expected_slots
+    assert document['esp_audio_stack']['mic_mix'] == mix
+    assert document['esp_audio_stack']['tdm_ref_slot'] == 1
     mics = {m['id']: m for m in document['microphone']}
     assert set(mics) == {'custom_processed_mic', 'mic_focus'}
     wake = mics['mic_focus']['wake_filter']
