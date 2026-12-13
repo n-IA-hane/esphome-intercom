@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping, Any
 
+from ...core.sip_transaction import DEFAULT_SIP_INVITE_TIMEOUT, SIP_TIMER_B
+
 
 @dataclass(frozen=True, slots=True)
 class IntegerPolicyField:
@@ -75,6 +77,10 @@ class RegistrarPolicy:
     @property
     def auth_block_enabled(self) -> bool:
         return bool(self.auth_failure_threshold and self.auth_block_duration)
+
+# The application may give up on an unanswered INVITE earlier than Timer B.
+SIP_INVITE_TIMEOUT = "sip_invite_timeout"
+SIP_INVITE_TIMEOUT_FIELD = IntegerPolicyField(DEFAULT_SIP_INVITE_TIMEOUT, 1, int(SIP_TIMER_B))
 
 LOCAL_REDIRECT_MAX_HOPS = "local_redirect_max_hops"
 LOCAL_REDIRECT_HOPS_FIELD = IntegerPolicyField(5, 1, 32)

@@ -2874,6 +2874,66 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sends), 1)
         self.assertGreater(read_timeouts[-1], 1.0)
 
+    async def test_invite_authentication_shares_initial_response_deadline(self) -> None:
+        client = sip_client.SipCallClient(
+            local_ip="127.0.0.1", local_name="HA", local_sip_port=5060,
+            local_rtp_port=41000, username="HA", password="test", signaling_transport="TCP",
+        )
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        requests = []
+        waits = []
+
+        async def send(raw, host, port):
+            requests.append(sip.parse_message(raw))
+
+        async def read(timeout):
+            nonlocal now
+            waits.append(timeout)
+            if len(waits) > 1:
+                now += timeout
+                return None
+            now += 0.9
+            invite = requests[0]
+            headers = [(key, invite.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
+            headers.append(("WWW-Authenticate", 'Digest realm="pbx", nonce="test", algorithm=MD5'))
+            return sip.parse_message(sip.build_response(401, "Unauthorized", headers)), ("127.0.0.2", 5060)
+
+        with (
+            patch.object(loop, "time", lambda: now),
+            patch.object(client, "_select_initial_signaling_target", return_value=None),
+            patch.object(client, "_send_raw", send),
+            patch.object(client, "_read_response", read),
+        ):
+            result = await client.invite(target="ESP", remote_host="127.0.0.2", remote_sip_port=5060, timeout=1)
+        self.assertEqual(result, "timeout")
+        self.assertTrue(requests[-1].header("Authorization"))
+        self.assertAlmostEqual(waits[-1], 0.1, places=4)
+
+    async def test_retry_after_cannot_send_an_invite_beyond_the_initial_deadline(self) -> None:
+        client = sip_client.SipCallClient(
+            local_ip="127.0.0.1", local_name="HA", local_sip_port=5060, local_rtp_port=41000,
+        )
+        requests = []
+
+        async def send(raw, host, port):
+            requests.append(sip.parse_message(raw))
+
+        async def read(timeout):
+            headers = [(key, requests[0].header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
+            headers.append(("Retry-After", "1"))
+            raw = sip.build_response(503, "Service Unavailable", headers)
+            return sip.parse_message(raw), ("127.0.0.2", 5060)
+
+        with (
+            patch.object(client, "start", return_value=None),
+            patch.object(client, "_send_raw", send),
+            patch.object(client, "_read_response", read),
+        ):
+            result = await client.invite(target="ESP", remote_host="127.0.0.2", remote_sip_port=5060, timeout=0.1)
+        self.assertEqual(result, "timeout")
+        self.assertEqual([request.method for request in requests], ["INVITE"])
+
     async def test_invite_tries_next_rfc3263_target_before_provisional(self) -> None:
         selected: list[tuple[str, int]] = []
         sent_branches: list[str] = []
@@ -2905,12 +2965,15 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         async def send(raw: bytes, _host: str, _port: int) -> None:
             sent_branches.append(sip.parse_via(sip.parse_message(raw).header("Via")).branch)
 
-        reads = 0
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        waits = []
 
-        async def read(_timeout: float):
-            nonlocal reads
-            reads += 1
-            if reads == 1:
+        async def read(timeout: float):
+            nonlocal now
+            waits.append(timeout)
+            if len(waits) == 1:
+                now += timeout
                 return None
             response = sip.build_response(
                 180,
@@ -2932,14 +2995,17 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         client._send_raw = send  # type: ignore[method-assign]
         client._read_response = read  # type: ignore[method-assign]
 
-        result = await client.invite(
-            target="ESP",
-            remote_host="example.test",
-            remote_sip_port=5060,
-            request_uri="sip:ESP@example.test",
-            timeout=1,
-        )
+        with patch.object(loop, "time", lambda: now):
+            result = await client.invite(
+                target="ESP",
+                remote_host="example.test",
+                remote_sip_port=5060,
+                request_uri="sip:ESP@example.test",
+                timeout=1,
+            )
 
+        self.assertAlmostEqual(waits[0], 0.5, places=4)
+        self.assertAlmostEqual(waits[1], 0.5, places=4)
         self.assertEqual(result, "ringing")
         self.assertEqual(selected, [("192.0.2.20", 5060), ("192.0.2.21", 5060)])
         self.assertEqual(len(sent_branches), 2)

@@ -35,6 +35,22 @@ are not replaced with the configured ringing duration. In particular, unlimited
 ringing can remain pending after a provisional response if the peer disappears;
 the caller must hang up in that case.
 
+## Initial SIP INVITE timeout
+
+Open **Reconfigure > General settings > Advanced settings** to set **Initial
+SIP INVITE timeout** to a whole number from 1 to 32 seconds. New and existing
+installations use 8 seconds until you change it. This setting applies to
+outbound SIP contacts in account and group calls.
+
+The wait starts with the first INVITE. Authentication challenges, address
+failover and 100 Trying do not restart the clock. When DNS supplies multiple
+addresses, each silent target gets a share of the remaining time. Once a
+target responds it can use the rest of the budget. A progress response such as
+180 Ringing or 183 Session Progress hands control to the ringing policy.
+The current step and the overall ringing deadline can end the wait earlier.
+For example, a 32-second initial timeout with 5 seconds left in the step
+allows at most 5 seconds. Unlimited ringing still limits the initial wait.
+
 ## Accounts, groups, queues and parking
 
 - **Account:** inherit the PBX duration, or disable inheritance and enter a

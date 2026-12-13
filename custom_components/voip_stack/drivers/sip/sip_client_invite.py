@@ -19,7 +19,10 @@ from ...core.sip_reliable import next_reliable_provisional
 from ...core.sip_transport import SIP_UDP_MAX_REQUEST_BYTES
 from ...core.sip_auth import DigestChallengeTracker
 from ...core.sip_dialog import apply_remote_offer_media, build_dialog_request
-from ...core.sip_transaction import SIP_T1, SIP_T2, SIP_TIMER_B, SIP_TIMER_F, SipClientTransaction, async_run_dialog_request_transaction, matches_response
+from ...core.sip_transaction import (
+    DEFAULT_SIP_INVITE_TIMEOUT, SIP_T1, SIP_T2, SIP_TIMER_B, SIP_TIMER_F,
+    SipClientTransaction, async_run_dialog_request_transaction, matches_response,
+)
 import logging
 
 from .sip_client_types import (_is_invite_progress_response, _sip_decline_reason)
@@ -333,7 +336,7 @@ class SipInviteTransactions:
         remote_sip_port: int,
         request_uri: str = "",
         target_display_name: str = "",
-        timeout: float = 8.0,
+        timeout: float = DEFAULT_SIP_INVITE_TIMEOUT,
         delayed_offer: bool = False,
         answer_mode: str = "",
         audio_direction: str = "sendrecv",
@@ -398,7 +401,7 @@ class SipInviteTransactions:
         remote_sip_port: int,
         request_uri: str = "",
         target_display_name: str = "",
-        timeout: float = 8.0,
+        timeout: float = DEFAULT_SIP_INVITE_TIMEOUT,
         delayed_offer: bool = False,
         answer_mode: str = "",
         audio_direction: str = "sendrecv",
@@ -717,18 +720,30 @@ class SipInviteTransactions:
         return transaction
 
 
+    def _initial_target_transaction(self, exchange: InviteExchange, deadline: float) -> SipClientTransaction:
+        """Reserve time for the remaining addresses until a target responds."""
+        remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+        alternatives = sum(transport == self.signaling_transport
+                           for _, _, transport in exchange.endpoints[exchange.next_index:])
+        return self._new_initial_transaction(remaining / (1 + alternatives), exchange.request)
+
+
     async def _failover_initial_transaction(
-        self, exchange: InviteExchange, timeout: float,
+        self, exchange: InviteExchange, deadline: float,
     ) -> SipClientTransaction[tuple[sip.SipMessage, tuple[str, int]]] | None:
-        if self._received_provisional:
+        if self._received_provisional or asyncio.get_running_loop().time() >= deadline:
             return None
-        while await self._select_next_invite_target(exchange):
-            self._refresh_invite_for_next_hop(exchange)
-            try:
-                await self._send_raw(exchange.request, exchange.host, exchange.port)
-            except (ConnectionError, OSError, RuntimeError):
-                continue
-            return self._new_initial_transaction(timeout, exchange.request)
+        try:
+            async with asyncio.timeout_at(deadline):
+                while await self._select_next_invite_target(exchange):
+                    self._refresh_invite_for_next_hop(exchange)
+                    try:
+                        await self._send_raw(exchange.request, exchange.host, exchange.port)
+                    except (ConnectionError, OSError, RuntimeError):
+                        continue
+                    return self._initial_target_transaction(exchange, deadline)
+        except TimeoutError:
+            return None
         return None
 
 
@@ -853,7 +868,9 @@ class SipInviteTransactions:
 
 
     async def _exchange_initial_responses(self, exchange: InviteExchange, timeout: float) -> str:
-        transaction = self._new_initial_transaction(timeout, exchange.request)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        transaction = self._initial_target_transaction(exchange, deadline)
         auth_challenges = DigestChallengeTracker()
 
         async def retransmit() -> None:
@@ -880,7 +897,7 @@ class SipInviteTransactions:
                         self._invite_transaction_active = False
                         self._cancel_transaction = None
                         return "cancelled"
-                    transaction = await self._failover_initial_transaction(exchange, timeout)
+                    transaction = await self._failover_initial_transaction(exchange, deadline)
                     if transaction is None:
                         return "timeout"
                     continue
@@ -890,7 +907,7 @@ class SipInviteTransactions:
                     self._invite_transaction_active = False
                     self._cancel_transaction = None
                     return "cancelled"
-                transaction = await self._failover_initial_transaction(exchange, timeout)
+                transaction = await self._failover_initial_transaction(exchange, deadline)
                 if transaction is None:
                     return self._transport_failure(err, exchange.target, exchange.host, exchange.port)
                 continue
@@ -913,6 +930,10 @@ class SipInviteTransactions:
                 continue
             sip.mark_sip_event(self, "SIP_RESPONSE", int(msg.status_code or 0), msg.reason)
             _LOGGER.debug("SIP RX %s %s from %s:%s", msg.status_code, msg.reason, addr[0], addr[1])
+            # A responding target owns the remaining budget. A proceeding
+            # transaction has already handed its deadline to the ringing policy.
+            if transaction.deadline is not None:
+                transaction.reset_deadline(max(0.0, deadline - loop.time()))
             if msg.status_code is not None and 100 <= msg.status_code < 200:
                 result = await self._handle_invite_provisional(exchange, transaction, msg, addr)
                 if result is not None:
@@ -921,10 +942,16 @@ class SipInviteTransactions:
             if msg.status_code and 200 <= msg.status_code < 300:
                 return await self._handle_invite_success(exchange, msg)
             if msg.status_code in {401, 407} and self.password:
-                error = await self._retry_initial_authentication(exchange, msg, addr, auth_challenges)
+                try:
+                    async with asyncio.timeout_at(transaction.deadline):
+                        error = await self._retry_initial_authentication(exchange, msg, addr, auth_challenges)
+                except TimeoutError:
+                    return "timeout"
                 if error is not None:
                     return error
-                transaction = self._new_initial_transaction(timeout, exchange.request)
+                if transaction.deadline is None:
+                    deadline = loop.time() + timeout
+                transaction = self._new_initial_transaction(max(0.0, deadline - loop.time()), exchange.request)
                 self._received_provisional = False
                 self._reliable_rseq.clear()
                 continue
@@ -933,14 +960,22 @@ class SipInviteTransactions:
                     self.last_redirect_contacts = tuple(msg.header_values("Contact"))
                 self._send_invite_error_ack(msg, addr[0], addr[1])
                 try:
-                    retry = await self._retry_initial_options_profile(exchange, msg)
-                    if retry is None:
-                        retry = await self._retry_invite_after(msg, remote_host=exchange.host, remote_sip_port=exchange.port)
+                    async with asyncio.timeout_at(transaction.deadline):
+                        retry = await self._retry_initial_options_profile(exchange, msg)
+                        if retry is None:
+                            retry = await self._retry_invite_after(
+                                msg, remote_host=exchange.host, remote_sip_port=exchange.port)
+                except TimeoutError:
+                    self._invite_transaction_active = False
+                    return "timeout"
                 except (ConnectionError, OSError, RuntimeError, InviteSizeError) as err:
                     return self._transport_failure(err, exchange.target, exchange.host, exchange.port)
                 if retry is not None:
                     exchange.request = retry
                     self._warn_large_udp_invite(retry, self._invite_cseq)
+                    if transaction.deadline is None:
+                        deadline = loop.time() + timeout
+                        transaction.reset_deadline(timeout)
                     transaction.restart_retransmissions()
                     self._reliable_rseq.clear()
                     continue

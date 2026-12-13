@@ -6,6 +6,7 @@ from ....pbx.call.pending_route import PendingRoute
 
 from ....pbx.call.phases import LegKind
 from ....drivers.sip import calls as sip_calls
+from ....drivers.sip.sip_registration_policy import SIP_INVITE_TIMEOUT
 
 
 from ....pbx.plan.routing import RouteAction
@@ -532,6 +533,8 @@ class ForwardGroup:
                 on_leg_state=self.leg_state, on_leg_outcome=self.leg_outcome,
                 on_leg_close=close_leg,
                 follow_redirect=follow_redirect,
+                ring_timeout=self.operation.plan.ring_timeout,
+                invite_timeout=self.operation.runtime.config.get(SIP_INVITE_TIMEOUT),
             )
             self.dial_attempt.routing_request = self.operation.plan
             if self.candidates.browser_legs:

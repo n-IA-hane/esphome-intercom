@@ -205,6 +205,36 @@ class RingGroupForkTest(unittest.IsolatedAsyncioTestCase):
             _Disposition.SOURCE_CANCELLED,
         )
 
+    async def test_initial_invite_preserves_default_and_respects_shorter_limits(self):
+        timer_b = importlib.import_module(f"{PACKAGE}.core.sip_transaction").SIP_TIMER_B
+
+        class Client:
+            dialog = None
+            last_sip_status_code = 0
+
+            async def invite(self, **kwargs):
+                self.budget = kwargs["timeout"]
+                return "timeout"
+
+        for member, limit, configured, expected in (
+            ("desk", None, None, 8), ("mobile", 45, None, 8), ("mobile", 5, None, 5),
+            ("mobile", None, 1, 1), ("mobile", 45, 60, timer_b), ("desk", 5, 32, 5),
+        ):
+            with self.subTest(member=member, limit=limit, configured=configured):
+                client = Client()
+                leg = _OutboundLeg(member=member, client=client, ports=None,
+                    uri=_parse_uri(f"sip:{member}@phone.local"), endpoint_id=member,
+                    candidate_id=f"sip:{member}")
+                fork, _, _ = self._fork(sip_port=5070, ring_timeout=limit, invite_timeout=configured,
+                    route_future=asyncio.get_running_loop().create_future(),
+                    attempts=[leg], browser_legs=[], preflight_failures=[])
+                try:
+                    await fork[0].dial()
+                    self.assertEqual(client.budget, expected)
+                finally:
+                    await fork[0].close(_CloseMode.CLOSE)
+                    CLOSE_CALLS.clear()
+
     async def test_sip_answer_and_loser_cleanup_preserve_signaling(self) -> None:
         CLOSE_CALLS.clear()
         future = asyncio.get_running_loop().create_future()

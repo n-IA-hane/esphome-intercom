@@ -55,13 +55,15 @@ def entry_assist_config(entry: ConfigEntry | None = None) -> dict:
 def entry_transport_config(entry: ConfigEntry | None = None) -> dict:
     data = entry.data if entry is not None else {}
     from ...drivers.sip.sip_registration_policy import (validate_registrar_policy, AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD,
-        LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD)
+        LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD, SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD)
     policy = validate_registrar_policy(data) if entry is not None else {}
     if entry is not None:
         policy[AUDIO_RTCP_MIN_INTERVAL] = AUDIO_RTCP_INTERVAL_FIELD.validate(data[AUDIO_RTCP_MIN_INTERVAL])
         policy[LOCAL_REDIRECT_MAX_HOPS] = LOCAL_REDIRECT_HOPS_FIELD.validate(data[LOCAL_REDIRECT_MAX_HOPS])
     return {
         **policy,
+        SIP_INVITE_TIMEOUT: SIP_INVITE_TIMEOUT_FIELD.validate(
+            data.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default)),
         EXTERNAL_CALL_BLOCKED_ENDPOINTS: tuple(data.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())),
         CONF_REGISTRAR_ENABLED: bool(data.get(CONF_REGISTRAR_ENABLED, False)),
         "default_ringing_timeout": data.get("default_ringing_timeout"),

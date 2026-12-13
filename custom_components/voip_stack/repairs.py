@@ -399,7 +399,7 @@ def _repair_field_constraints(kind, field):
     from .drivers.sip.sip_registration_policy import (
         AUDIO_RTCP_INTERVAL_FIELD, AUDIO_RTCP_MIN_INTERVAL,
         LOCAL_REDIRECT_HOPS_FIELD, LOCAL_REDIRECT_MAX_HOPS,
-        REGISTRAR_POLICY_FIELDS, TRUNK_OPTIONS_FIELD,
+        REGISTRAR_POLICY_FIELDS, TRUNK_OPTIONS_FIELD, SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD,
     )
 
     name = field.path[-1]
@@ -407,6 +407,7 @@ def _repair_field_constraints(kind, field):
         minimum, maximum = SERVICE_TIMEOUT_LIMITS[field.name]
     elif kind in {"advanced", "trunk"}:
         policy_field = (TRUNK_OPTIONS_FIELD if kind == "trunk" else
+            SIP_INVITE_TIMEOUT_FIELD if name == SIP_INVITE_TIMEOUT else
             AUDIO_RTCP_INTERVAL_FIELD if name == AUDIO_RTCP_MIN_INTERVAL else
             LOCAL_REDIRECT_HOPS_FIELD if name == LOCAL_REDIRECT_MAX_HOPS else REGISTRAR_POLICY_FIELDS[name])
         return policy_field.minimum, policy_field.maximum, True, False

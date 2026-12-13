@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from ....core.sip_transaction import DEFAULT_SIP_INVITE_TIMEOUT, SIP_TIMER_B
 from ....pbx.dial.dial_fork import (
     DialCandidate,
     DialDisposition,
@@ -114,6 +115,7 @@ def build_ring_group_fork(
     on_leg_outcome: Callable[[OutboundLeg, DialOutcome], None] | None = None,
     on_leg_close: Callable[[OutboundLeg, LegCloseMode], Awaitable[None]] | None = None,
     ring_timeout: float | None = None,
+    invite_timeout: float | None = None,
     follow_redirect: Callable[..., Awaitable[DialOutcome]] | None = None,
     claims: tuple[EndpointClaimReceipt, ...] = (),
 ) -> tuple[
@@ -123,6 +125,9 @@ def build_ring_group_fork(
 ]:
     """Adapt prepared branches to the common deterministic fork controller."""
 
+    initial_budget = min(SIP_TIMER_B, DEFAULT_SIP_INVITE_TIMEOUT if invite_timeout is None else invite_timeout)
+    if ring_timeout is not None:
+        initial_budget = min(initial_budget, ring_timeout)
     ringing_published = False
 
     from ....pbx.dial.dial_attempt import DialAttempt
@@ -166,7 +171,7 @@ def build_ring_group_fork(
         if not attempt_owner.account_offered(outbound.endpoint_id):
             return DialOutcome(DialDisposition.CANCELLED)
         outcome = await async_dial_outbound_leg(outbound,
-            invite_timeout=8.0 if ring_timeout is None else min(8.0, ring_timeout),
+            invite_timeout=initial_budget,
             ringing_timeout=ring_timeout, on_state=state_changed)
         if outbound.client.last_sip_status_code == 302 and follow_redirect is not None:
             redirected = await follow_redirect(outbound, _dial_sip)

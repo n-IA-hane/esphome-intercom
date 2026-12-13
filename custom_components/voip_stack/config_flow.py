@@ -70,7 +70,7 @@ def _pbx_advanced_fields(existing):
     from .ha.configuration.duration_config import initial_service_timeouts
     from .pbx.plan.durations import SERVICE_TIMEOUT_LIMITS
     from .drivers.sip.sip_registration_policy import (REGISTRAR_POLICY_FIELDS, AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD,
-        LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD)
+        LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD, SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD)
     values = initial_service_timeouts(existing.get("service_timeouts"))
     fields = {vol.Required(key, default=values[key]): NumberSelector(NumberSelectorConfig(
         min=limits[0], max=limits[1], step=0.1, mode="box", unit_of_measurement="s"))
@@ -78,6 +78,9 @@ def _pbx_advanced_fields(existing):
     fields.update({vol.Required(key, default=existing.get(key, field.default)): NumberSelector(NumberSelectorConfig(
         min=field.minimum, max=field.maximum, step=1, mode="box"))
         for key, field in REGISTRAR_POLICY_FIELDS.items()})
+    field = SIP_INVITE_TIMEOUT_FIELD
+    fields[vol.Required(SIP_INVITE_TIMEOUT, default=existing.get(SIP_INVITE_TIMEOUT, field.default))] = NumberSelector(
+        NumberSelectorConfig(min=field.minimum, max=field.maximum, step=1, mode="box", unit_of_measurement="s"))
     field = AUDIO_RTCP_INTERVAL_FIELD
     fields[vol.Required(AUDIO_RTCP_MIN_INTERVAL, default=existing.get(AUDIO_RTCP_MIN_INTERVAL, field.default))] = NumberSelector(
         NumberSelectorConfig(min=field.minimum, max=field.maximum, step=1, mode="box", unit_of_measurement="s"))
@@ -91,7 +94,8 @@ def _apply_pbx_advanced(user_input, existing):
     """Materialize choices at the form boundary, never in runtime readers."""
     from .ha.configuration.duration_config import initial_service_timeouts
     from .drivers.sip.sip_registration_policy import (registrar_policy_defaults, validate_registrar_policy,
-        AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD, LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD)
+        AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD, LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD,
+        SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD)
     advanced = user_input.pop("advanced", {})
     if not isinstance(advanced, Mapping):
         raise ValueError("Invalid advanced settings")
@@ -99,6 +103,8 @@ def _apply_pbx_advanced(user_input, existing):
                 **{key: value for key, value in advanced.items() if key in initial_service_timeouts()}}
     user_input["service_timeouts"] = initial_service_timeouts(settings)
     policy = {**registrar_policy_defaults(), **existing, **advanced}
+    user_input[SIP_INVITE_TIMEOUT] = SIP_INVITE_TIMEOUT_FIELD.validate(
+        policy.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default))
     validated = validate_registrar_policy(policy)
     user_input.update(validated)
     user_input[AUDIO_RTCP_MIN_INTERVAL] = AUDIO_RTCP_INTERVAL_FIELD.validate(

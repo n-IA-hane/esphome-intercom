@@ -120,12 +120,13 @@ def _validate_policy(kind: str, data: Mapping) -> None:
     elif kind == "advanced":
         from ...drivers.sip.sip_registration_policy import (
             AUDIO_RTCP_INTERVAL_FIELD, AUDIO_RTCP_MIN_INTERVAL,
-            LOCAL_REDIRECT_HOPS_FIELD, LOCAL_REDIRECT_MAX_HOPS,
+            LOCAL_REDIRECT_HOPS_FIELD, LOCAL_REDIRECT_MAX_HOPS, SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD,
             registrar_policy_defaults, validate_registrar_policy,
         )
 
         validate_registrar_policy({**registrar_policy_defaults(), **data})
         for key, field in ((AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD),
+                           (SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD),
                            (LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD)):
             if key in data:
                 field.validate(data[key])
@@ -160,12 +161,12 @@ def duration_repair_owners(entry, *, invalid_only: bool = True) -> list[Duration
             fields = [DurationRepairField(key, (key,)) for key in SERVICE_TIMEOUT_LIMITS if key in data]
         elif kind == "advanced":
             from ...drivers.sip.sip_registration_policy import (
-                AUDIO_RTCP_MIN_INTERVAL, LOCAL_REDIRECT_MAX_HOPS, REGISTRAR_POLICY_FIELDS,
+                AUDIO_RTCP_MIN_INTERVAL, LOCAL_REDIRECT_MAX_HOPS, REGISTRAR_POLICY_FIELDS, SIP_INVITE_TIMEOUT,
             )
 
             counts = {"registrar_contact_limit", "registrar_auth_failure_threshold", LOCAL_REDIRECT_MAX_HOPS}
             fields = [DurationRepairField(key, (key,), None if key in counts else "s")
-                      for key in (*REGISTRAR_POLICY_FIELDS, AUDIO_RTCP_MIN_INTERVAL, LOCAL_REDIRECT_MAX_HOPS)
+                      for key in (*REGISTRAR_POLICY_FIELDS, AUDIO_RTCP_MIN_INTERVAL, LOCAL_REDIRECT_MAX_HOPS, SIP_INVITE_TIMEOUT)
                       if key in data]
         elif kind == "trunk":
             from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL

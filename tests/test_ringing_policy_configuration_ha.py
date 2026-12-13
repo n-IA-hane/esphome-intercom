@@ -60,6 +60,49 @@ async def test_global_edit_does_not_restart_already_ringing_call(hass, ringing):
     assert ringing.calls.resource_for("call-one", "deadline:phone_policy") is first
 
 
+def test_invite_policy_preserves_legacy_entries_and_independent_durations():
+    from custom_components.voip_stack.config_flow import _apply_pbx_advanced, _pbx_advanced_fields
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.core.sip_transaction import SIP_TIMER_B
+    import voluptuous as vol
+
+    assert entry_transport_config()["sip_invite_timeout"] == 8
+    previous = {"default_ringing_timeout": 0, "service_timeouts": {"contact_step_timeout": 15}}
+    form = vol.Schema(_pbx_advanced_fields(previous))
+    assert form({})["sip_invite_timeout"] == 8
+    data = {"advanced": form({"sip_invite_timeout": 32, "contact_step_timeout": 12}),
+            "default_ringing_timeout": 0}
+    _apply_pbx_advanced(data, previous)
+    assert data["service_timeouts"]["contact_step_timeout"] == 12
+    assert data["default_ringing_timeout"] == 0
+    assert entry_transport_config(MockConfigEntry(domain="voip_stack", data=data))["sip_invite_timeout"] == 32
+    edited = {}
+    _apply_pbx_advanced(edited, data)
+    assert edited["sip_invite_timeout"] == 32
+    for invalid in (False, None, 0, -1, 1.5, SIP_TIMER_B + 1):
+        with pytest.raises(ValueError):
+            _apply_pbx_advanced({"advanced": {"sip_invite_timeout": invalid}}, previous)
+
+
+def test_missing_or_invalid_invite_timeout_during_upgrade():
+    from custom_components.voip_stack.core.sip_transaction import SIP_TIMER_B
+    from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
+    from custom_components.voip_stack.ha.configuration.duration_repair import duration_repair_owners
+    from custom_components.voip_stack.repairs import _repair_field_constraints
+
+    data = initialize_duration_config({})
+    assert data.pop("sip_invite_timeout") == 8
+    legacy = MockConfigEntry(domain="voip_stack", data=data)
+    assert entry_transport_config(legacy)["sip_invite_timeout"] == 8
+    assert duration_repair_owners(legacy) == []
+    bad = MockConfigEntry(domain="voip_stack", data={**data, "sip_invite_timeout": 0})
+    owner, = duration_repair_owners(bad)
+    field = next(field for field in owner.fields if field.name == "sip_invite_timeout")
+    assert _repair_field_constraints(owner.kind, field) == (1, SIP_TIMER_B, True, False)
+    assert owner.validated({"sip_invite_timeout": 7})["sip_invite_timeout"] == 7
+
+
 async def test_first_form_prefills_stored_configuration_and_keeps_explicit_zero(hass):
     from custom_components.voip_stack.config_flow import VoipStackConfigFlow
     flow = VoipStackConfigFlow()
