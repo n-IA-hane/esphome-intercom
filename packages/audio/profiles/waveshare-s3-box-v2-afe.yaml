@@ -1,12 +1,12 @@
-# Separate inputs retain dual-mic BSS. Downmix explicitly selects mono AFE.
+# The wake filter retains both inputs before the AFE downmix.
 substitutions:
   afe_agc_restore_mode: RESTORE_DEFAULT_OFF
 esp_afe:
   id: afe_processor
   type: ${ afe_initial_mode.split('_', 1)[0] }
   mode: ${ afe_initial_mode.split('_', 1)[1] }
-  mic_num: ${ 1 if _v2_average else 2 }
-  output_prebuffer_frames: ${ 0 if _v2_average else 1 }
+  mic_num: 1
+  output_prebuffer_frames: 0
   aec_filter_length: 4
   aec_nlp_level: normal
   memory_alloc_mode: more_psram
@@ -19,7 +19,7 @@ esp_afe:
   fetch_task_core: 1
   fetch_task_priority: 9
   fetch_task_stack_size: 3072
-  se_enabled: ${ not _v2_average }
+  se_enabled: false
   ns_enabled: true
   vad_enabled: true
   continuous_vad: true
@@ -32,5 +32,5 @@ external_components:
   components: [esp_afe]
 packages:
   hardware: !include waveshare-s3-box-v2-common.yaml
-  processor_controls: !include ${ '../../esp_afe/single_mic_entities.yaml' if _v2_average else '../../esp_afe/dual_mic_entities.yaml' }
+  processor_controls: !include '../../esp_afe/single_mic_entities.yaml'
   gmf_source: !include '../gmf_source.yaml'

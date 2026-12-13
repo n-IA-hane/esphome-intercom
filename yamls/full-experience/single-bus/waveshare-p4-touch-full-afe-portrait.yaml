@@ -1,6 +1,6 @@
 # =============================================================================
 # Waveshare ESP32-P4 WiFi6 Touch LCD: VA + VoIP + MWW (LVGL)
-# Profile: FULL / dual-mic AFE / P4 portrait LVGL display
+# Profile: FULL / averaged AFE / P4 portrait LVGL display
 # Composition: Preset + component bindings + common UI projection; mixer/player + LVGL stay here.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
@@ -14,7 +14,7 @@
 #                              [audio_stack: 48 → 16 kHz]
 #                                           │
 #                                           ▼
-#                          [afe_processor: AEC + dual-mic SE]
+#                          [afe_processor: AEC + noise suppression]
 #                                           │
 #                                           ▼
 #                                       [mic_afe]──┬─► VA
@@ -147,7 +147,7 @@ substitutions:
   settings_switch_height: "36"
   settings_label_font: font_body
 
-  # P4 AFE profile: dual mic keeps SE/BSS structural. AEC remains runtime
+  # P4 AFE profile: both microphones feed mono AFE. AEC remains runtime
   # togglable, but defaults ON because this ES7210/ES8311 path degrades
   # audibly when AEC is disabled.
   afe_aec_restore_mode: ALWAYS_ON

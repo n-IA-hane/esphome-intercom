@@ -70,13 +70,12 @@ def test_v2_native_choices_bind_one_processor_and_same_consumer(tmp_path, backen
     assert ('esp_afe' in document) is (backend == 'afe')
     assert 'audio_dsp_iram' not in document
     audio = document['esp_audio_stack']
-    assert audio['mic_mix'] == mix
+    assert audio['mic_mix'] == ('average' if backend == 'afe' else mix)
     assert audio['tdm_mic_slots'] == ([0, 2] if backend == 'afe' or mix == 'average' else [0])
     assert str(audio['processor_id']) == backend + '_processor'
     assert document['voip_stack']['transport'] == transport
-    dual_afe = backend == 'afe' and mix == 'passthrough'
-    assert document['voip_stack'].get('tx_task_core', 0) == (1 if dual_afe else 0)
-    assert document['micro_wake_word'].get('task_core', -1) == (1 if dual_afe else -1)
+    assert document['voip_stack'].get('tx_task_core', 0) == 0
+    assert document['micro_wake_word'].get('task_core', -1) == -1
     assert document['esp32']['framework']['advanced']['compiler_optimization'] == 'SIZE'
     for consumer in ('voice_assistant', 'micro_wake_word', 'voip_stack'):
         assert 'custom_processed_mic' in str(document[consumer]['microphone'])
@@ -86,12 +85,13 @@ def test_v2_native_choices_bind_one_processor_and_same_consumer(tmp_path, backen
     assert 'ui_wake_calibration' not in str(document['lvgl'])
     if backend == 'afe':
         processor = document['esp_afe']
-        assert processor['mic_num'] == (1 if mix == 'average' else 2)
-        assert processor['se_enabled'] is (mix == 'passthrough')
-        assert processor['output_prebuffer_frames'] == (0 if mix == 'average' else 1)
+        assert processor['mic_num'] == 1
+        assert processor['se_enabled'] is False
+        assert processor['ns_enabled'] is True
+        assert processor['output_prebuffer_frames'] == 0
         assert processor['agc_enabled'] is False
         agc = [item['agc'] for item in document['switch'] if 'agc' in item]
-        assert bool(agc) is (mix == 'average')
+        assert len(agc) == 1
         if agc:
             assert agc[0]['restore_mode'] == 'RESTORE_DEFAULT_OFF'
     components = {component for provider in document['external_components']
@@ -125,25 +125,22 @@ def test_v2_uppercase_choices_resolve_same_backend(tmp_path):
 
 
 @pytest.mark.parametrize('backend, mix, expected', [
-    ('afe', 'passthrough', [2, 0]),
+    ('afe', 'passthrough', [0, 2]),
     ('afe', 'average', [0, 2]),
     ('aec', 'passthrough', [0]),
     ('aec', 'average', [0, 2]),
 ])
-def test_v2_swap_only_changes_dual_afe_input_order(tmp_path, backend, mix, expected):
+def test_v2_swap_does_not_change_average_without_wake_filter(tmp_path, backend, mix, expected):
     document = _expand(_config(tmp_path, audio_processor=backend, mic_mix=mix,
                                swap_afe_microphones='true'))
     audio = document['esp_audio_stack']
     assert audio['tdm_mic_slots'] == expected
     assert audio['tdm_ref_slot'] == 1
     assert audio['codec']['input']['ref_channel'] == 2
-    if expected == [2, 0]:
-        assert document['esp_afe']['mic_num'] == 2
-        assert document['esp_afe']['se_enabled'] is True
 
 
 @pytest.mark.parametrize('panel', [True, False])
-@pytest.mark.parametrize('processor,mix', [('afe', 'passthrough'), ('aec', 'average'), ('aec', 'passthrough')])
+@pytest.mark.parametrize('processor,mix', [('afe', 'average'), ('afe', 'passthrough'), ('aec', 'average'), ('aec', 'passthrough')])
 def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
     from tests.test_package_composition import device_config
 
@@ -157,7 +154,7 @@ def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
     document = _expand(config)
     expected_slots = [0, 2] if (processor, mix) == ('aec', 'passthrough') else [2, 0]
     assert document['esp_audio_stack']['tdm_mic_slots'] == expected_slots
-    assert document['esp_audio_stack']['mic_mix'] == mix
+    assert document['esp_audio_stack']['mic_mix'] == ('average' if processor == 'afe' else mix)
     assert document['esp_audio_stack']['tdm_ref_slot'] == 1
     mics = {m['id']: m for m in document['microphone']}
     assert set(mics) == {'custom_processed_mic', 'mic_focus'}
@@ -203,7 +200,7 @@ def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
 
 
 @pytest.mark.parametrize('processor,mix,wake', [
-    ('afe', 'average', True),
+    ('afe', 'average', False),
     ('aec', 'passthrough', False),
     ('afe', 'passthrough', False),
 ])
@@ -217,3 +214,28 @@ def test_v2_wake_filter_requires_two_physical_inputs_and_mww(tmp_path, processor
     assert len(document['microphone']) == 1
     assert 'wake_calibration' not in str(document['button'])
     assert 'wake_calibration' not in str(document['speaker'])
+
+
+@pytest.mark.parametrize('path', [
+    LEGACY_PROFILES['afe'],
+    'full-experience/single-bus/waveshare-s3-full-afe.yaml',
+    'experimental/esp32-s3-box-3/esp32-s3-box-3-full-afe.yaml',
+    'full-experience/single-bus/waveshare-p4-touch-full-afe-portrait.yaml',
+    'full-experience/single-bus/waveshare-p4-touch-full-afe-landscape-videophone-jpeg.yaml',
+    'voip-only/single-bus/waveshare-p4-touch-videophone-jpeg.yaml',
+    'voip-only/single-bus/waveshare-p4-touch-videophone-h264.yaml',
+])
+def test_two_physical_inputs_remain_available_before_mono_afe(path):
+    document = profile(path)
+    stack, afe = document['esp_audio_stack'], document['esp_afe']
+    slots = stack.get('tdm_mic_slots', stack.get('rx_mic_slots'))
+    assert len(set(slots)) == 2
+    assert stack.get('tdm_ref_slot') not in slots
+    assert stack['mic_mix'] == 'average'
+    assert afe['mic_num'] == 1
+    assert afe['se_enabled'] is False
+    assert afe['ns_enabled'] is True
+    assert afe['agc_enabled'] is False
+    for control in document.get('switch', []):
+        if 'agc' in control:
+            assert control['agc']['restore_mode'] == 'RESTORE_DEFAULT_OFF'

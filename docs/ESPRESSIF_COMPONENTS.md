@@ -210,12 +210,12 @@ it. Phone-only profiles keep their existing FD/VoIP modes independently.
 The current generated-code snapshots confirm:
 
 - Waveshare P4 landscape AFE: TDM ES7210 input and ES8311 output go through
-  `esp_codec_dev`; dual mic is structural with SE/BSS enabled, VAD/AEC boot ON.
+  `esp_codec_dev`; both microphones are averaged before AFE. VAD and AEC start enabled.
   It uses `gmf_ai_audio` and the
   same ESP-SR v2 generation as the S3 dual-mic target, not the historical
   standalone P4 ESP-SR 2.3.x override.
 - Waveshare S3 full AFE: TDM ES7210 input and ES8311 output also go through
-  `esp_codec_dev`; dual mic is structural with SE/BSS enabled.
+  `esp_codec_dev`; both microphones feed mono AFE with noise suppression.
 - Spotpear FULL AFE: ES8311 stereo RX supplies one microphone and the separate
   right-channel DAC reference. AFE uses a single microphone without SE/BSS,
   with SR high-performance as the default.

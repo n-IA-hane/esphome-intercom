@@ -1,6 +1,6 @@
 # =============================================================================
 # Waveshare ESP32-S3-AUDIO-Board: VA + VoIP + MWW (no display)
-# Profile: FULL / dual-mic AFE / LED and physical buttons
+# Profile: FULL / averaged AFE / LED and physical buttons
 # Composition: Preset + component bindings + shared mono mixer/player; codec/AFE bindings below.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
@@ -14,7 +14,7 @@
 #                              [audio_stack: 48 → 16 kHz]
 #                                           │
 #                                           ▼
-#                          [afe_processor: AEC + dual-mic SE]
+#                          [afe_processor: AEC + noise suppression]
 #                                           │
 #                                           ▼
 #                                      [mic_main]──┬─► VA

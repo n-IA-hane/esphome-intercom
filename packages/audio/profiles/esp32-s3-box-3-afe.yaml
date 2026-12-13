@@ -1,3 +1,5 @@
+substitutions:
+  afe_agc_restore_mode: RESTORE_DEFAULT_OFF
 # Physical audio/backend configuration; local GMF selection is explicit.
 esp_audio_stack:
   i2s_lrclk_pin: ${i2s_lrclk_pin}
@@ -8,6 +10,7 @@ esp_audio_stack:
   sample_rate: 48000
   output_sample_rate: 16000
   processor_id: afe_processor
+  mic_mix: average
   aec_reference: previous_frame
   rx_slot_mode: stereo
   rx_mic_slots:
@@ -30,10 +33,10 @@ esp_afe:
   id: afe_processor
   type: ${ afe_initial_mode.split('_', 1)[0] }
   mode: ${ afe_initial_mode.split('_', 1)[1] }
-  mic_num: 2
-  se_enabled: true
+  mic_num: 1
+  se_enabled: false
   aec_enabled: true
-  ns_enabled: false
+  ns_enabled: true
   agc_enabled: false
   vad_enabled: true
   aec_filter_length: 4
@@ -79,5 +82,5 @@ packages:
   mute: !include '../../features/shared/microphone_mute.yaml'
   speaker_mute: !include '../../voip/speaker_mute_runtime.yaml'
   controls: !include '../../esp_audio_stack/controls.yaml'
-  processor_controls: !include '../../esp_afe/dual_mic_entities.yaml'
+  processor_controls: !include '../../esp_afe/single_mic_entities.yaml'
   gmf_source: !include '../gmf_source.yaml'

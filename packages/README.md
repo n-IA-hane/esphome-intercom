@@ -96,18 +96,16 @@ Home Assistant can bridge separately negotiated UDP and TCP legs.
 | --- | --- | --- |
 | `aec` + `average` | Both physical microphones averaged | One input to standalone AEC, the unified YAML's default |
 | `aec` + `passthrough` | First microphone | Existing single-microphone standalone AEC |
-| `afe` + `passthrough` | Two separate channels | Dual-microphone AFE with SE/BSS |
 | `afe` + `average` | Both microphones averaged | Mono AFE, with `mic_num: 1` and SE/BSS disabled |
 
-Audio Stack owns extraction and optional downmix. AFE receives one or two
-microphone channels using its normal contract; it does not need to know whether
-a mono signal came from one microphone or a two-microphone average. The playback
-reference stays separate. The package configures the matching AFE channel count;
-inconsistent manual overrides fail ESPHome's normal configuration validation.
-Other application features still come from `firmware_features`.
+The maintained two-microphone AFE packages average both physical inputs
+before AFE and keep the playback reference separate. WebRTC noise
+suppression is enabled by default. In the V2 package, older AFE YAMLs with
+`mic_mix: passthrough` also use the average. Standalone AEC still supports
+both choices. See [the channel selection tests](../docs/WAVESHARE_V2_PROCESSING.md#why-the-afe-profiles-average-both-microphones).
 
 The older V2 `full-aec.yaml` and `full-afe.yaml` filenames remain compatibility
-entrypoints with their previous single-mic AEC and separate dual-mic AFE choices.
+entrypoints for standalone AEC and averaged AFE.
 Both delegate to the same device implementation. Custom microphone IDs, GPIOs,
 source refs and buffer settings can still be overridden in root substitutions.
 These selectors currently belong to the V2 device package, not every board.
@@ -134,11 +132,12 @@ Choose the input for Assist and calls separately.
 
 | `audio_processor` | `mic_mix` | Assist and SIP calls |
 | --- | --- | --- |
-| `afe` | `passthrough` | Dual-microphone AFE with source separation |
+| `afe` | `average` | Mono AFE on the average of both microphones |
 | `aec` | `average` | Standalone AEC on the average of both microphones |
 | `aec` | `passthrough` | Standalone AEC on the first microphone |
 
-Mono AFE skips the feature. Without `wake_filter`, the extra microphone,
+The wake filter receives both microphone signals before averaging.
+Without `wake_filter`, the extra wake listener,
 calibration speaker input and controls are omitted. On AEC passthrough
 the second microphone is then no longer needed.
 
@@ -205,7 +204,7 @@ Audio comes first: master volume, playback volume, microphone gain and mutes.
 Master controls the complete speaker output, including calls. Playback volume
 is shared by music and announcements. Processing controls follow the chosen
 backend: AEC and processing mode, plus NS, AGC and VAD where available. The
-dual-microphone AFE profile has no runtime BSS switch. The mode selector retains
+maintained profiles omit BSS. The mode selector retains
 the backend's existing restrictions during active Assist or VoIP sessions.
 
 Maintained FULL AEC/AFE profiles start in **SR HIGH** (`sr_high_perf`) and offer

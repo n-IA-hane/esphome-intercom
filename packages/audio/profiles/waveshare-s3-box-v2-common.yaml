@@ -49,10 +49,11 @@ esp_audio_stack:
   # AEC passthrough always sends slot 0 to Assist and calls. The optional
   # wake filter can add slot 2 without changing the primary microphone.
   tdm_mic_slots: >-
-    ${ [2, 0] if ((_v2_afe and not _v2_average) or (_v2_average and (_fw_wake_filter | default(false)))) and
+    ${ [2, 0] if _v2_average and (_fw_wake_filter | default(false)) and
     (swap_afe_microphones | default(false) | string | lower) == 'true'
-    else [0, 2] if _v2_afe or _v2_average or (_fw_wake_filter | default(false)) else [0] }
-  mic_mix: ${mic_mix}
+    else [0, 2] if _v2_average or (_fw_wake_filter | default(false)) else [0] }
+  # Older AFE entrypoints requested passthrough. Keep invalid spellings visible to validation.
+  mic_mix: ${ 'average' if _v2_afe and (mic_mix | lower) == 'passthrough' else mic_mix }
   tdm_ref_slot: 1
 microphone:
 - platform: esp_audio_stack

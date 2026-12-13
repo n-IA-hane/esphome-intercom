@@ -8,12 +8,11 @@
 #
 # Choose independently, then rebuild:
 #   audio_processor: aec | afe
-#   mic_mix: average | passthrough
+#   mic_mix: average | passthrough (standalone AEC only)
 #   voip_transport: udp | tcp (SIP only, RTP audio always uses UDP)
 # AEC + average: both microphones averaged into one AEC input.
 # AEC + passthrough: the first microphone, without downmix.
-# AFE + passthrough: two separate microphones, with structural SE/BSS.
-# AFE + average: mono AFE, without dual-microphone SE/BSS.
+# AFE averages both microphones and keeps the playback reference separate.
 # Both backends share this board's calibrated analog playback reference.
 # Direct ESP calls require matching SIP transports; HA can bridge mixed transports.
 #

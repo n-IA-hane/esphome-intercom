@@ -5,16 +5,15 @@ For other boards and microphone wiring, see Audio Stack's
 
 Use the [unified FULL YAML](../yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml)
 for the V2 board (SKU 30684). V1 and the headless Waveshare S3 Audio are different
-hardware profiles. Maintained recipes use ESPHome 2026.11.1; the
-2026-10-22 measurements below retain their original builder and firmware.
+hardware profiles. The measurements dated 2026-10-22 retain their original builder and firmware.
 
 The V2 FULL profile is supported, including standalone AEC/downmix and
-dual-microphone AFE choices. Use the unified entrypoint for new installations;
-older V2 entrypoints remain compatibility aliases.
+averaged AFE. Use the unified entrypoint for new installations.
+Older V2 entrypoints remain compatibility aliases.
 
 ## Select the microphone delivery and processor
 
-The three root substitutions are independent compile-time choices:
+Choose the processor and SIP transport at build time. Standalone AEC also accepts a microphone delivery choice.
 
 ```yaml
 substitutions:
@@ -27,42 +26,41 @@ substitutions:
 | --- | --- | --- |
 | `aec`, `average` | Mean of the two physical microphones | Standalone mono AEC, the unified entrypoint default |
 | `aec`, `passthrough` | First microphone | Standalone mono AEC |
-| `afe`, `passthrough` | Two separate microphone channels | Dual-microphone AFE with structural SE/BSS |
 | `afe`, `average` | Mean of the two microphones | Mono AFE, no dual-microphone SE/BSS |
 
-The package selects AFE's matching channel count automatically. A manual override
-that combines downmix with `mic_num: 2` fails native ESPHome validation at
-`mic_mix`, with an explanation of the required mono AFE settings. BSS is not an
-independent switch in the dual-microphone profile. VAD remains available as
-**Voice Activity Detector** and **Voice Detected**. **Echo Cancellation** and
-**AEC Mode** keep their existing names; AFE also contains an AEC stage.
+## Why the AFE profiles average both microphones
 
-### Choosing the first microphone during playback
+With ESP-SR 2.6.2 in SR High Performance mode, WakeNet off, and two
+microphones, blind source separation (BSS) changed its two internal outputs
+when only the second input changed. The delivered audio stayed identical
+sample for sample. The same held with VADNet channel selection enabled.
+With speech on the second microphone alone, VADNet detected speech in
+96 of 128 blocks while the returned audio remained silent. A voice activity
+event does not establish that the speaker reaches the listener.
 
-On the 1.85C BOX V2 with dual-microphone AFE, compare both input orders
-if wake words become unreliable while the speaker is playing. Add the
-following to the existing board substitutions to try the other microphone
-first:
+These controlled input tests ran on an ESP32-S3 LCD V2. They explain
+the shared package choice, without claiming identical results for every
+board, acoustic environment or ESP-SR version. Espressif describes the
+[echo-cancelled fallback without WakeNet](https://github.com/espressif/esp-sr/issues/271#issuecomment-7028447621).
+Dual-input BSS also takes precedence over noise suppression in this pipeline.
 
-```yaml
-substitutions:
-  audio_processor: afe
-  mic_mix: passthrough
-  swap_afe_microphones: true
-```
+Maintained AFE profiles on boards with two microphone slots deliver their
+mean to mono AFE with a separate echo reference. Older Box V2 AFE recipes
+that specify `passthrough` now get this same average. A custom Audio Stack
+configuration can still use separate inputs and BSS. AFE retains echo
+cancellation and WebRTC noise suppression. On FULL devices **Voice Activity
+Detector** controls detection and **Voice Detected** reports speech.
+The optional wake filter and ESPHome Micro Wake Word operate independently
+of WakeNet.
 
-The default order is TDM slots 0 and 2. This changes it to 2 and 0,
-keeping both microphones, the playback reference on slot 1 and the same
-wake-word model. The change applies to the shared processed microphone,
-including Assist and VoIP.
+### Ordering the wake filter inputs
 
-With the [optional wake filter](../packages/README.md#optional-wake-filter-on-box-v2-full),
-both AEC modes also keep two ordered slots. The detector uses both microphones
-during playback. AEC passthrough keeps slot 0 for Assist and calls even if
-`swap_afe_microphones` is set. The filter alone needs the additional slot 2.
-With AEC average, Assist and calls receive the same mean in either order.
-Recalibrate the wake filter after changing slot order. Without the filter
-the AEC layouts are unchanged.
+The optional [wake filter](../packages/README.md#optional-wake-filter-on-box-v2-full)
+receives both physical inputs before averaging. With either averaged processor,
+`swap_afe_microphones: true` reverses its input order from slots 0 and 2 to
+2 and 0. The mean is unchanged and the playback reference stays on slot 1.
+Recalibrate after changing that order. Standalone AEC passthrough keeps slot
+0 for Assist and calls and adds slot 2 only for the wake filter.
 
 Use the same speaker volume, microphone gain, phrase and speaking position
 when comparing builds. Check recognition in quiet and during playback,

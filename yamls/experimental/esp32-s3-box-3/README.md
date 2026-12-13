@@ -7,12 +7,12 @@ and configuration before testing.
 | Profile | Microphones | Processing | Validation |
 | --- | --- | --- | --- |
 | [Full AEC](esp32-s3-box-3-full-aec.yaml) | MIC1 | Lightweight AEC | Original profile tested by contributor mwhdc, see [#80](https://github.com/n-IA-hane/esphome-intercom/issues/80) |
-| [Full dual-mic AFE](esp32-s3-box-3-full-afe.yaml) | MIC1 and MIC2 | AFE echo cancellation and speech enhancement | Experimental candidate for [#116](https://github.com/n-IA-hane/esphome-intercom/issues/116); physical validation pending |
+| [Full averaged AFE](esp32-s3-box-3-full-afe.yaml) | MIC1 and MIC2 | AFE echo cancellation and noise suppression | Experimental candidate for [#116](https://github.com/n-IA-hane/esphome-intercom/issues/116); physical validation pending |
 
 The dual-mic profile reuses the existing Audio Stack implementation. It enables
 ES7210 ADC inputs MIC1/MIC2 (`mic_selected: 0x03`) and captures the two standard
-I2S slots with `rx_mic_slots: [left, right]`. AFE consumes both microphones and
-a software playback reference, then supplies one processed mono microphone to
+I2S slots with `rx_mic_slots: [left, right]`. Audio Stack averages both inputs before AFE. AFE also receives a software
+playback reference and supplies one processed mono microphone to
 Assist, Micro Wake Word and VoIP. This configuration does not use a hardware
 TDM reference slot.
 
@@ -22,10 +22,8 @@ The codec driver maps the two-channel standard-I2S output to MIC1/MIC2;
 confirm both physical channels using the level sensors below.
 
 The current FULL AFE package starts in `sr_high_perf` and offers the SR low-cost
-alternative, with both microphones, AEC and speech
-enhancement enabled. Dual-mic speech enhancement takes priority over standalone
-noise suppression in ESP-SR. AGC is disabled in this initial profile, as in the
-maintained dual-mic reference configuration. The inherited codec gain is 30 dB;
+alternative. AEC and noise suppression start enabled. AGC defaults to off.
+The inherited codec gain is 30 dB and
 its acoustic suitability on this board still needs measurement.
 
 ## What to test

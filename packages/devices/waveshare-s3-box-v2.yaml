@@ -13,8 +13,8 @@ substitutions:
   mic_mix: ${mic_mix}
   mic_id: ${mic_id}
   _v2_afe: ${ (audio_processor | lower) == 'afe' }
-  _v2_average: ${ (mic_mix | lower) == 'average' }
-  _fw_wake_filter: ${ (not _v2_afe or not _v2_average) and 'voice' in firmware_features and 'wake_word' in firmware_features and 'wake_filter' in firmware_features }
+  _v2_average: ${ _v2_afe or (mic_mix | lower) == 'average' }
+  _fw_wake_filter: ${ 'voice' in firmware_features and 'wake_word' in firmware_features and 'wake_filter' in firmware_features }
   # FULL display profiles need size optimization for the existing OTA slots,
   # with either AEC or AFE. DSP algorithms and assets remain unchanged.
   v2_compiler_optimization: ${ 'SIZE' if 'display' in firmware_features else 'PERF' }
@@ -88,7 +88,7 @@ substitutions:
   firmware_wake_word_binding:
     micro_wake_word:
       id: mww
-      task_core: ${ 1 if _v2_afe and not _v2_average else -1 }
+      task_core: -1
       microphone:
         microphone: ${ 'mic_focus' if _fw_wake_filter else mic_id }
         gain_factor: 1
@@ -101,8 +101,7 @@ substitutions:
       calling_timeout: ${ voip_calling_timeout | default('120s') }
       task_stacks_in_psram: true
       audio_task_stacks_in_psram: ${voip_audio_task_stacks_in_psram}
-      # Keep TX off the core shared by dual-mic AFE feed, video RTP and audio RX.
-      tx_task_core: ${ 1 if _v2_afe and not _v2_average else 0 }
+      tx_task_core: 0
       tx_task_stack_size: ${voip_tx_task_stack_size}
       rx_task_stack_size: ${voip_rx_task_stack_size}
       signaling_buffers_in_psram: true
@@ -177,8 +176,8 @@ substitutions:
   settings_voip_gain_id: ${ 'voip_tx_gain' if 'voip' in firmware_features and (voip_tx_gain_enabled | default('voice' in firmware_features) | string | lower) == 'true' else '' }
   settings_aec_switch_id: aec_switch
   settings_processing_mode_id: aec_mode_select
-  settings_ns_switch_id: ${ 'ns_switch' if _v2_afe and _v2_average else '' }
-  settings_agc_switch_id: ${ 'agc_switch' if _v2_afe and _v2_average else '' }
+  settings_ns_switch_id: ${ 'ns_switch' if _v2_afe else '' }
+  settings_agc_switch_id: ${ 'agc_switch' if _v2_afe else '' }
   settings_vad_switch_id: ${ 'vad_switch' if _v2_afe else '' }
 runtime_controller:
   id: runtime

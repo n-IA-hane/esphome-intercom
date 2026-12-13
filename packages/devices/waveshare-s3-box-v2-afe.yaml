@@ -2,7 +2,7 @@
 # devices/waveshare-s3-box-v2.yaml without copying this device's wiring.
 substitutions:
   audio_processor: afe
-  mic_mix: passthrough
+  mic_mix: average
   mic_id: mic_afe
 packages:
   device: !include waveshare-s3-box-v2.yaml

@@ -4,7 +4,7 @@
 # Maintainer has no BOX-3: compile validation is not hardware qualification.
 # Keep esp32-s3-box-3-full-aec.yaml as the single-mic reference.
 #
-#  MIC1 + MIC2 -> ES7210 (0x40) -> STD I2S left/right -> dual-mic AFE
+#  MIC1 + MIC2 -> ES7210 (0x40) -> STD I2S left/right -> mean -> AFE
 #                                                       ^       |
 #  Speaker playback -> software AEC reference -----------+       v
 #                                                     mono microphone
@@ -12,13 +12,13 @@
 #  Media / TTS / VoIP -> mixer -> ES8311 (0x18) -> amplifier / speaker
 #
 # Two physical microphones share the ES7210 data output on GPIO16.
-# Select ADC MIC1/MIC2 (0x03), capture both STD slots and feed MMR to AFE.
+# Select ADC MIC1/MIC2 (0x03), capture both STD slots and feed their mean to mono AFE.
 # There is no hardware playback-reference slot in this configuration.
 # Do not copy the Waveshare four-slot TDM mapping onto this board.
 #
 # Codec I2C GPIO8/18; I2S MCLK2, BCLK17, LRCLK45, DIN16, DOUT15; amp46.
 # Existing display, touch, dock, buttons and playback configuration are retained.
-# Low-cost FD keeps both microphones, AEC and speech enhancement enabled.
+# SR High Performance uses both microphones, AEC and noise suppression.
 # This first candidate requires measurements of channel levels, echo, available
 # internal/DMA memory and concurrent Assist/VoIP/media operation on real hardware.
 # Support: https://github.com/sponsors/n-IA-hane

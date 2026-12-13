@@ -11,6 +11,7 @@ esp_audio_stack:
   sample_rate: 48000
   output_sample_rate: 16000
   processor_id: afe_processor
+  mic_mix: average
   audio_effects:
     rate_cvt_complexity: 3
     rate_cvt_perf_type: speed
@@ -52,11 +53,11 @@ esp_afe:
   fetch_task_priority: ${p4_afe_fetch_task_priority}
   type: fd
   mode: high_perf
-  mic_num: 2
+  mic_num: 1
   aec_enabled: true
   aec_filter_length: 4
   aec_nlp_level: normal
-  se_enabled: true
+  se_enabled: false
   ns_enabled: true
   vad_enabled: false
   continuous_vad: false

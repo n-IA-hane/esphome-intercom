@@ -108,8 +108,8 @@ substitutions:
   settings_voip_gain_id: ${ 'voip_tx_gain' if 'voip' in firmware_features and (voip_tx_gain_enabled | default('voice' in firmware_features) | string | lower) == 'true' else '' }
   settings_aec_switch_id: aec_switch
   settings_processing_mode_id: aec_mode_select
-  settings_ns_switch_id: ''
-  settings_agc_switch_id: ''
+  settings_ns_switch_id: ns_switch
+  settings_agc_switch_id: agc_switch
   settings_vad_switch_id: vad_switch
 packages:
   hardware: !include '../board/waveshare-p4-full-landscape.yaml'
