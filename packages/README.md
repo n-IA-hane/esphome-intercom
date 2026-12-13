@@ -127,12 +127,13 @@ For codec-free stereo microphones and the available acquisition layouts, see
 
 ### Optional wake filter on Box V2 FULL
 
-For dual-microphone AFE (`audio_processor: afe`, `mic_mix: passthrough`),
-add `wake_filter` to the existing `firmware_features` list alongside `voice`
+With dual AFE (`audio_processor: afe`, `mic_mix: passthrough`) or standalone
+AEC (`audio_processor: aec`, `mic_mix: average`), add `wake_filter` to the existing `firmware_features` list alongside `voice`
 and `wake_word`, then rebuild. Keep your other selected features. The filter
-feeds only Micro Wake Word. Assist and SIP calls keep the original AFE input.
+feeds only Micro Wake Word. Assist and SIP calls keep the selected
+processor. With AEC the filter reads both microphones before averaging.
 Omitting the feature removes its microphone, calibration speaker input and
-controls. Mono AFE and standalone AEC skip this feature.
+controls. Mono AFE and single-input AEC skip this feature.
 
 **Calibration plays a test sound.** Place the device in its usual position
 in a quiet room. Enable Wake Word, unmute the microphone and speaker, then
@@ -363,7 +364,7 @@ removing one feature does not promise that every related library disappears.
 | --- | --- | --- |
 | `voice` | Voice Assistant binding, response playback, stop/start coordination and voice controls | The board supplies its microphone and speaker |
 | `wake_word` | MWW models, startup/mute handling and detector controls | Requires `voice` |
-| `wake_filter` | Dedicated wake-word microphone and audible calibration | Box V2 FULL dual AFE with `voice` and `wake_word` |
+| `wake_filter` | Dedicated wake-word microphone and audible calibration | Box V2 FULL dual AFE or averaged AEC with `voice` and `wake_word` |
 | `voip` | SIP binding, call controls, phone settings, media input, call callbacks and phone UI attachments | Preserves the selected audio directions and codec |
 | `music` | HTTP music source, player input and playback coordination | Shares the physical speaker |
 | `sendspin` | Sendspin source and its player binding, plus artwork where the display supports it | Requires `music`; the native ESPHome client owns its protocol |

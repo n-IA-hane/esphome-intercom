@@ -143,16 +143,19 @@ def test_v2_swap_only_changes_dual_afe_input_order(tmp_path, backend, mix, expec
 
 
 @pytest.mark.parametrize('panel', [True, False])
-def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel):
+@pytest.mark.parametrize('processor,mix', [('afe', 'passthrough'), ('aec', 'average')])
+def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
     from tests.test_package_composition import device_config
 
     features = ['voice', 'wake_word', 'wake_filter']
     if panel:
         features += ['voip', 'music', 'timers', 'display', 'sendspin']
     config = device_config(tmp_path, features, PUBLIC, overrides={
-        'audio_processor': 'afe', 'mic_mix': 'passthrough', 'mic_id': 'custom_processed_mic',
+        'audio_processor': processor, 'mic_mix': mix, 'mic_id': 'custom_processed_mic',
+        'swap_afe_microphones': 'true',
     })
     document = _expand(config)
+    assert document['esp_audio_stack']['tdm_mic_slots'] == [2, 0]
     mics = {m['id']: m for m in document['microphone']}
     assert set(mics) == {'custom_processed_mic', 'mic_focus'}
     wake = mics['mic_focus']['wake_filter']
@@ -201,7 +204,7 @@ def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel):
     ('aec', 'passthrough', True),
     ('afe', 'passthrough', False),
 ])
-def test_v2_wake_filter_requires_dual_afe_and_mww(tmp_path, processor, mix, wake):
+def test_v2_wake_filter_requires_two_physical_inputs_and_mww(tmp_path, processor, mix, wake):
     from tests.test_package_composition import device_config
 
     features = ['voice', 'wake_filter'] + (['wake_word'] if wake else [])
