@@ -382,7 +382,12 @@ def test_p4_full_profile_has_native_camera_and_sip_jpeg() -> None:
                           'device': 'jpeg', 'resolution': '800x800', 'jpeg_quality': 10,
                           'max_framerate': 10, 'rotation': 270, 'buffer_count': 2}.items():
         assert (float(camera[key]) if key == 'max_framerate' else camera[key]) == expected
-    assert config['esp_afe']['output_prebuffer_frames'] == 1
+    # ESP-SR AFE prebuffering is dual-input only. Both physical slots
+    # remain present, but the maintained profile now feeds their mean.
+    assert config['esp_audio_stack']['tdm_mic_slots'] == [0, 2]
+    assert config['esp_audio_stack']['mic_mix'] == 'average'
+    assert config['esp_afe']['mic_num'] == 1
+    assert config['esp_afe']['output_prebuffer_frames'] == 0
     assert 'gmf_output_delay_samples' not in config['esp_afe']
     video = config['voip_stack']['video']
     assert (video['codec'], int(video['width']), int(video['height']), int(video['framerate'])) == ('jpeg', 800, 800, 10)

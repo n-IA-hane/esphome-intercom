@@ -123,11 +123,25 @@ editing the original YAML, and do not add `--show-secrets` to share a config.
 For codec-free stereo microphones and the available acquisition layouts, see
 [Audio Stack microphone delivery](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md#1-choose-how-microphones-reach-the-processor).
 
+The maintained Waveshare S3 and P4 two-microphone AFE profiles start with
+echo cancellation, WebRTC noise suppression and voice activity detection
+enabled. Their switches are **Echo Cancellation**, **Noise Suppression**
+and **Voice Activity Detector**. **Voice Detected** reports speech.
+The standalone P4 phone monitors voice only while capture is running.
+The VAD switch starts on at boot. The P4 echo switch also starts on.
+Noise suppression restores the saved selection and defaults to on.
+Standalone AEC profiles do not load AFE controls. The optional telephone
+NSNet stage is absent from the maintained YAMLs.
+
 ### Optional wake filter on Box V2 FULL
 
 Add `wake_filter` to the existing `firmware_features` list alongside `voice`
 and `wake_word`, then rebuild. Keep your other selected features. The filter
 uses both physical microphones and the speaker reference for Micro Wake Word.
+The P4 FULL portrait and landscape packages accept the same optional
+feature experimentally. Use the existing P4 feature list and add only
+`wake_filter`. Calibrate on that device. Never copy a Box V2 calibration
+to a P4.
 Choose the input for Assist and calls separately.
 
 | `audio_processor` | `mic_mix` | Assist and SIP calls |

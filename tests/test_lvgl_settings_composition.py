@@ -224,7 +224,10 @@ def test_standalone_p4_options_reuse_real_owner_bindings_and_jpeg_quality(scene)
         assert widget in controls and owner in ids and owner in text(controls[widget])
     assert ("ui_camera_jpeg_quality_slider" in controls) is (scene == "p4-phone-jpeg")
     assert "ui_voip_gain_slider" not in controls and "voip_tx_gain" not in ids
-    for unsupported in ("ui_ns_sw", "ui_agc_sw", "ui_vad_sw", "ui_aec_mode_dd"):
+    for widget, owner in (("ui_ns_sw", "ns_switch"), ("ui_vad_sw", "vad_switch")):
+        assert widget in controls and owner in ids and owner in text(controls[widget])
+    assert "voice_presence" in ids
+    for unsupported in ("ui_agc_sw", "ui_aec_mode_dd"):
         assert unsupported not in controls
     assert "ui_aec_sw" in controls and "ui_dnd_sw" in controls
     assert "on_scroll" not in page

@@ -4,6 +4,7 @@ defaults:
   firmware_processing_modes: ${afe_mode_options}
   _p4_diagnostics: !include '../diagnostics/native_no_wifi_signal.yaml'
 substitutions:
+  _fw_wake_filter: ${ 'voice' in firmware_features and 'wake_word' in firmware_features and 'wake_filter' in firmware_features }
   _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features }
   firmware_lvgl: true
   firmware_display_package: ../features/presentation/devices/waveshare-p4-full-portrait.yaml
@@ -24,7 +25,7 @@ substitutions:
     micro_wake_word:
       id: mww
       microphone:
-        microphone: mic_afe
+        microphone: ${ 'mic_focus' if _fw_wake_filter else 'mic_afe' }
         gain_factor: 1
       stop_after_detection: false
       models:
@@ -116,5 +117,6 @@ packages:
     else ''../features/shared/absent.yaml'' }'
   audio: !include '../audio/profiles/waveshare-p4-full-portrait.yaml'
   application: !include '../profiles/application.yaml'
+  wake_filter: !include ${ '../features/wake_word/wake_filter.yaml' if _fw_wake_filter else '../features/shared/absent.yaml' }
   flac_memory: !include '../audio/flac_codecs_psram.yaml'
   diagnostics: ${ _p4_diagnostics if 'diagnostics' in firmware_features else {} }

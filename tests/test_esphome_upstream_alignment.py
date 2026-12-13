@@ -134,7 +134,9 @@ def test_owned_audio_formats_reach_official_consumers(native_full_build):
     stack = document["esp_audio_stack"]
     assert stack["sample_rate"] == 48000
     assert stack["output_sample_rate"] == 16000
-    assert document["esp_afe"]["mic_num"] == 2
+    assert document["esp_afe"]["mic_num"] == 1
+    assert document["esp_afe"]["se_enabled"] is False
+    assert stack["mic_mix"] == "average"
     assert stack["tdm_mic_slots"] == [0, 2]
     mic = document["microphone"][0]
     assert mic["platform"] == "esp_audio_stack"

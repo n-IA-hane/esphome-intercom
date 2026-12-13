@@ -235,7 +235,28 @@ def test_two_physical_inputs_remain_available_before_mono_afe(path):
     assert afe['mic_num'] == 1
     assert afe['se_enabled'] is False
     assert afe['ns_enabled'] is True
+    assert afe['vad_enabled'] is True
+    assert afe.get('aec_enabled', True) is True
+    switches = {name: control[name] for control in document['switch']
+                for name in ('aec', 'ns', 'vad') if name in control}
+    assert switches.keys() == {'aec', 'ns', 'vad'}
+    assert all(item['restore_mode'] in ('ALWAYS_ON', 'RESTORE_DEFAULT_ON') for item in switches.values())
     assert afe['agc_enabled'] is False
     for control in document.get('switch', []):
         if 'agc' in control:
             assert control['agc']['restore_mode'] == 'RESTORE_DEFAULT_OFF'
+
+
+@pytest.mark.parametrize('orientation', ['portrait', 'landscape-videophone-jpeg'])
+def test_p4_wake_filter_is_an_explicit_separate_microphone(tmp_path, orientation):
+    from tests.test_package_composition import device_config
+
+    path = f'yamls/full-experience/single-bus/waveshare-p4-touch-full-afe-{orientation}.yaml'
+    document = _expand(device_config(tmp_path, ['voice', 'wake_word', 'wake_filter', 'voip', 'display'], path))
+    assert document['esp_audio_stack']['mic_mix'] == 'average'
+    assert set(document['esp_audio_stack']['tdm_mic_slots']) == {0, 2}
+    assert document['esp_audio_stack']['tdm_ref_slot'] == 1
+    assert 'mic_focus' in str(document['micro_wake_word']['microphone'])
+    assert 'mic_afe' in str(document['voice_assistant']['microphone'])
+    assert 'mic_afe' in str(document['voip_stack']['microphone'])
+    assert 'wake_calibration_start' in str(document['button'])

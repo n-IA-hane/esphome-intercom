@@ -59,7 +59,8 @@ esp_afe:
   aec_nlp_level: normal
   se_enabled: false
   ns_enabled: true
-  vad_enabled: false
+  vad_enabled: true
+  # The phone opens capture for calls only. VAD follows that lifetime.
   continuous_vad: false
   agc_enabled: false
   feed_buf_in_psram: false
@@ -85,6 +86,12 @@ speaker:
   bits_per_sample: 16
   timeout: 1s
   buffer_duration: 128ms
+binary_sensor:
+- platform: esp_afe
+  esp_afe_id: afe_processor
+  vad:
+    id: voice_presence
+    name: Voice Detected
 switch:
 - platform: esp_afe
   esp_afe_id: afe_processor
@@ -92,6 +99,16 @@ switch:
     id: aec_switch
     name: Echo Cancellation
     icon: mdi:ear-hearing
+    restore_mode: ALWAYS_ON
+  ns:
+    id: ns_switch
+    name: Noise Suppression
+    icon: mdi:volume-off
+    restore_mode: RESTORE_DEFAULT_ON
+  vad:
+    id: vad_switch
+    name: Voice Activity Detector
+    icon: mdi:account-voice
     restore_mode: ALWAYS_ON
 packages:
   speaker_mute: !include '../../voip/speaker_mute.yaml'

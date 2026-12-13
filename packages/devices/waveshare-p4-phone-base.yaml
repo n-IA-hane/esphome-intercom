@@ -38,9 +38,9 @@ substitutions:
   settings_voip_gain_id: ''
   settings_aec_switch_id: aec_switch
   settings_processing_mode_id: ''
-  settings_ns_switch_id: ''
+  settings_ns_switch_id: ns_switch
   settings_agc_switch_id: ''
-  settings_vad_switch_id: ''
+  settings_vad_switch_id: vad_switch
   settings_home_page_id: videophone_page
   settings_options_back_button: true
 defaults:
