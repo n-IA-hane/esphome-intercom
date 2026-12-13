@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from ..call.session import CallSession
 from .dial_attempt import DialAttempt
 from .dial_fork import DialForkController
+from .live import LiveOffers
 from .offers import DialCandidate, ForkResult, ForkRetirement, WinnerCommit
 from ..plan.ring_settings import ForkStrategy
 
@@ -18,6 +19,7 @@ async def run_pickup_fork[Payload](
     strategy: ForkStrategy = ForkStrategy.PARALLEL,
     tier_strategies: Mapping[int, ForkStrategy | str] | None = None,
     overall_timeout: float = float("inf"), step_timeout: float | None = None,
+    live: LiveOffers | None = None,
     before_timeout: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[ForkResult, DialAttempt]:
     """Capture the admitted Dial before a control or external answer can suspend."""
@@ -62,7 +64,7 @@ async def run_pickup_fork[Payload](
     result = None
     try:
         result = await DialForkController(session, candidates,
-            before_timeout=expired, retire=retire_route, strategy=strategy,
+            live=live, before_timeout=expired, retire=retire_route, strategy=strategy,
             tier_strategies=tier_strategies, overall_timeout=overall_timeout, step_timeout=step_timeout).run(commit_winner)
         if result.winner is not None:
             if result.winner is candidate:
