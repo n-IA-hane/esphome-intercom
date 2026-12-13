@@ -206,7 +206,7 @@ def test_mailbox_actions_identify_caller_and_localized_date(card_page):
     # Intl locale data may pad the day/month; retain independent fixed dates.
     for day in [1, 2]:
         date = rf"0?{day}\/0?1\/2024, 12:00:00"
-        for action in ["Ascolta", "Elimina"]:
+        for action in ["Ascolta", "Segreteria"]:
             name = re.compile(rf"^{action}: Portone, {date}$")
             expect(page.get_by_role("button", name=name)).to_be_visible()
 
@@ -884,6 +884,8 @@ def test_transcript_replaces_phone_inside_card_before_mailbox_refresh(card_page,
     expect(back).to_be_focused()
     back.click()
     expect(preview).to_be_focused()
+    expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_hidden()
+    page.get_by_role("button", name="Indietro").click()
     expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_visible()
     expect(page.locator(".destination-row")).to_be_visible()
     assert not page.get_by_role("article").count()
@@ -925,4 +927,61 @@ def test_transcript_delete_returns_to_other_messages_without_showing_deleted_pre
     expect(preview).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("^Ascolta: Cucina"))).to_be_visible()
     page.evaluate("finishRefresh()")
+    expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_hidden()
+    page.get_by_role("button", name="Indietro").click()
     expect(page.get_by_role("button", name="Chiama", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize('width,height', [(275, 195), (340, 305), (690, 445)])
+def test_mailbox_list_uses_one_play_target_per_row(card_page, width, height):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.set_viewport_size({"width": width + 40, "height": height + 80})
+    page.evaluate("""([width,height])=>{
+      card.style.width=width+'px';card.style.height=height+'px';
+      card._accountSnapshot.voicemail={enabled:true,total:2,new:1};
+      const messages=[
+        {id:'one',caller:'Front desk '+ 'Z'.repeat(90),created_at:1704110400,read:false,
+          transcription:{status:'complete',text:'<b>literal</b> '+ 'W'.repeat(130)}},
+        {id:'two',caller:'Office',created_at:1704110460,read:true}
+      ];
+      card._hass.callWS=async request=>{
+        if(request.type==='voip_stack/voicemail/list')
+          return new Promise(resolve=>window.completeList=()=>resolve({total:2,messages}));
+        throw Error(request.type);
+      };
+      card._render();
+    }""", [width, height])
+    button = page.get_by_role('button', name='Segreteria', exact=True)
+    button.click()
+    expect(page.locator('.button-container')).to_be_hidden()
+    expect(page.locator('.destination-row')).to_be_hidden()
+    expect(page.locator('.runtime-controls')).to_be_hidden()
+    page.evaluate("completeList()")
+    rows = page.locator('.mailbox-item')
+    expect(rows).to_have_count(2)
+    expect(rows.locator('time')).to_have_text(['12:00', '12:01'])
+    expect(rows.locator('.mailbox-excerpt')).to_have_count(1)
+    expect(rows.first.locator('.mailbox-excerpt')).to_contain_text('<b>literal</b>')
+    assert not rows.locator('summary, details, .mailbox-excerpt b').count()
+    assert rows.locator('.mailbox-play ha-icon[icon="mdi:play"]').count() == 2
+    assert page.evaluate("""() => {
+      const list=card.shadowRoot.querySelector('.mailbox-rows');
+      const [text,voice]=list.querySelectorAll('.mailbox-item');
+      return list.scrollWidth<=list.clientWidth && text.offsetHeight>voice.offsetHeight &&
+        [text,voice].every(row=>{
+          const [preview,play]=[...row.children].map(c=>c.getBoundingClientRect());
+          const icon=row.querySelector('ha-icon').getBoundingClientRect();
+          return play.left>preview.right && play.width>=44 && play.height>=44 &&
+            Math.abs(play.height-preview.height)<1 &&
+            Math.abs((icon.top+icon.bottom)-(preview.top+preview.bottom))<2;
+        });
+    }""")
+    rows.last.locator('.mailbox-preview').click()
+    expect(page.get_by_role('article').get_by_role('heading')).to_have_text('Office')
+    page.get_by_role('button', name='Indietro').click()
+    expect(rows.last.locator('.mailbox-preview')).to_be_focused()
+    page.get_by_role('button', name='Indietro').click()
+    expect(page.locator('.destination-row')).to_be_visible()
+    expect(button).to_be_focused()

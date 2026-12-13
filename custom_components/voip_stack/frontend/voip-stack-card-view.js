@@ -45,29 +45,95 @@ function installWheelScrollHandoff(scroller) {
   }, { passive: false });
 }
 
+function mailboxButton(label, icon, handler, caption = "") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  const glyph = document.createElement("ha-icon");
+  glyph.setAttribute("icon", icon);
+  glyph.setAttribute("aria-hidden", "true");
+  button.append(glyph);
+  if (caption) button.append(caption);
+  button.onclick = handler;
+  return button;
+}
+
+function mailboxToolbar(translate, onBack) {
+  const toolbar = document.createElement("div");
+  toolbar.className = "mailbox-reader-tools";
+  const back = mailboxButton(translate("Return"), "mdi:arrow-left", onBack, translate("Return"));
+  toolbar.append(back);
+  return { toolbar, back };
+}
+
+export function buildMailboxList(messages, language, translate, { busy, onBack, onOpen, onPlay }) {
+  const page = document.createElement("section");
+  page.className = "mailbox-reader mailbox-list";
+  const { toolbar, back } = mailboxToolbar(translate, onBack);
+  const heading = document.createElement("h3");
+  heading.textContent = translate("Voicemail");
+  toolbar.append(heading);
+  const list = document.createElement("div");
+  list.className = "mailbox-rows";
+  page.append(toolbar, list);
+  const clock = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  for (const message of messages) {
+    const row = document.createElement("div");
+    row.className = "mailbox-item";
+    const caller = message.caller || translate("Unknown");
+    const date = new Date(message.created_at * 1000);
+    const valid = Number.isFinite(date.getTime());
+    const label = valid ? `${caller}, ${date.toLocaleString(language)}` : caller;
+    const transcript = message.transcription?.status === "complete" && message.transcription.text;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "mailbox-preview";
+    open.dataset.messageId = message.id;
+    open.disabled = busy;
+    open.setAttribute("aria-label", `${translate(transcript ? "Read transcript" : "Voicemail")}: ${label}`);
+    open.title = label;
+    open.onclick = () => onOpen(message, !!transcript);
+    const meta = document.createElement("span");
+    meta.className = "mailbox-meta";
+    if (!message.read) meta.classList.add("unread");
+    if (valid) {
+      const time = document.createElement("time");
+      time.dateTime = date.toISOString();
+      time.textContent = clock.format(date);
+      meta.append(time);
+    }
+    const sender = document.createElement("bdi");
+    sender.textContent = caller;
+    meta.append(sender);
+    open.append(meta);
+    if (transcript) {
+      const preview = document.createElement("span");
+      preview.className = "mailbox-excerpt";
+      preview.dir = "auto";
+      preview.textContent = transcript;
+      open.append(preview);
+    }
+    const play = mailboxButton(`${translate("Listen")}: ${label}`, "mdi:play", () => onPlay(message));
+    play.className = "mailbox-play";
+    play.disabled = busy;
+    row.append(open, play);
+    list.append(row);
+  }
+  return { page, list, back };
+}
+
 // Keep the reader in the same card and tab order. Only the transcript body
 // scrolls, so both navigation and deletion stay reachable on short cards.
-export function buildMailboxReader(message, language, translate, onBack, onDelete) {
+export function buildMailboxReader(message, language, translate, onBack, onDelete, onPlay) {
   const article = document.createElement("article");
   article.className = "mailbox-reader";
   article.setAttribute("aria-labelledby", "voip-message-caller");
-  const toolbar = document.createElement("div");
-  toolbar.className = "mailbox-reader-tools";
-  const action = (label, icon, handler) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    const glyph = document.createElement("ha-icon");
-    glyph.setAttribute("icon", icon);
-    glyph.setAttribute("aria-hidden", "true");
-    button.append(glyph, translate(label));
-    button.onclick = handler;
-    toolbar.appendChild(button);
-    return button;
-  };
-  const back = action("Return", "mdi:arrow-left", onBack);
+  const { toolbar, back } = mailboxToolbar(translate, onBack);
   back.title = translate("Back to messages");
-  const remove = action("Delete", "mdi:delete-outline", onDelete);
+  const remove = mailboxButton(translate("Delete"), "mdi:delete-outline", onDelete, translate("Delete"));
   remove.className = "mailbox-delete";
+  toolbar.append(remove);
   const sender = document.createElement("h3");
   sender.id = "voip-message-caller";
   sender.dir = "auto";
@@ -81,9 +147,14 @@ export function buildMailboxReader(message, language, translate, onBack, onDelet
   const body = document.createElement("p");
   body.tabIndex = 0;
   body.dir = "auto";
-  body.textContent = message.transcription.text;
-  article.append(toolbar, sender, time, body);
-  return { article, message, back, remove };
+  body.textContent = message.transcription?.text ||
+    (message.transcription?.status === "failed" ? translate("Transcription unavailable") : "");
+  const play = mailboxButton(translate("Listen"), "mdi:play", onPlay, translate("Listen"));
+  play.className = "mailbox-play";
+  article.append(toolbar, sender, time);
+  if (body.textContent) article.append(body);
+  if (!message.transcription?.text) article.append(play);
+  return { article, message, back, remove, play };
 }
 
 function buildMembershipControls(id, title, translate) {
@@ -659,12 +730,60 @@ export function buildMainCardSkeleton(cardVersion) {
       .card.dashboard-inline-controls .runtime-controls {
         margin-top: 0;
       }
-      .card.dashboard-inline-mailbox > :not(.runtime-controls):not(#voip-voicemail-panel) {
-        display: none !important;
+      .mailbox-list .mailbox-reader-tools { margin-bottom: 4px; }
+      .mailbox-list .mailbox-reader-tools h3 { font-size: 1em; margin-inline-end: 8px; }
+      .mailbox-rows { min-height: 0; overflow-y: auto; padding: 3px; }
+      .mailbox-item {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 46px;
+        align-items: stretch;
+        gap: 6px;
       }
-      .card.dashboard-inline-mailbox > .runtime-controls {
-        display: none !important;
+      .mailbox-item + .mailbox-item { margin-top: 8px; }
+      .mailbox-preview, .mailbox-play {
+        display: flex;
+        justify-content: center;
+        min-width: 0;
+        min-height: 46px;
+        margin: 0;
+        border: 1px solid var(--divider-color, #bbb);
+        border-radius: 10px;
+        font: inherit;
+        cursor: pointer;
+        color: var(--primary-text-color);
+        background: var(--voip-control-surface);
       }
+      .mailbox-preview {
+        flex-direction: column;
+        padding: 8px 10px;
+        gap: 4px;
+        text-align: start;
+      }
+      .mailbox-meta { display: flex; align-items: center; gap: 9px; font-weight: 500; }
+      .mailbox-meta time {
+        font-size: .88em;
+        font-variant-numeric: tabular-nums;
+        color: var(--secondary-text-color);
+      }
+      .mailbox-meta.unread time { color: var(--primary-color, #1976d2); }
+      .mailbox-meta.unread::before {
+        content: ""; flex: 0 0 7px; height: 7px; border-radius: 50%;
+        background: var(--primary-color, #1976d2);
+      }
+      .mailbox-meta bdi, .mailbox-excerpt {
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .mailbox-excerpt { color: var(--secondary-text-color); font-size: .92em; }
+      .mailbox-play {
+        align-items: center;
+        padding: 0;
+        gap: 6px;
+        color: var(--primary-color, #1976d2);
+        --mdc-icon-size: 26px;
+      }
+      article .mailbox-play { margin-top: 12px; }
+      .mailbox-preview:hover, .mailbox-play:hover { background: var(--voip-control-hover-surface); }
+      .mailbox-reader button:disabled { opacity: .5; cursor: default; }
       .card.mailbox-reading > :not(#voip-voicemail-panel):not(.error),
       .card.mailbox-reading > .error:empty { display: none !important; }
       .card.mailbox-reading > #voip-voicemail-panel:not([hidden]) {
@@ -709,7 +828,6 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .mailbox-reader-tools ha-icon { --mdc-icon-size: 20px; }
       .mailbox-reader-tools .mailbox-delete { color: var(--error-color, #c62828); }
-      .mailbox-reader-tools button:disabled { opacity: .5; cursor: default; }
       .mailbox-reader-tools button:hover { background: var(--voip-control-hover-surface); }
       .mailbox-reader :focus-visible { outline: 2px solid var(--primary-color, #1976d2); outline-offset: -2px; }
       .mailbox-reader h3 {
@@ -736,10 +854,6 @@ export function buildMainCardSkeleton(cardVersion) {
         display: inline-flex; align-items: center; justify-content: center;
         min-width: 1.3em; padding: 1px 4px; border-radius: 999px;
         background: var(--error-color, #db4437); color: white; font-size: 12px;
-      }
-      .card.dashboard-inline-mailbox .runtime-controls [aria-controls="voip-keypad-panel"],
-      .card.dashboard-inline-mailbox .runtime-controls [aria-controls="voip-settings-panel"] {
-        display: none !important;
       }
       .card.dashboard-inline-options {
         border: 0;

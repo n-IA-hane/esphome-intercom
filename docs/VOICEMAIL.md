@@ -87,14 +87,18 @@ Caller numbers are announced digit by digit, including leading zeroes. A named
 caller is announced by name; the stored caller identity remains unchanged.
 
 The SIP account card, popup and Dashboard show **Voicemail** whenever the
-account has saved messages, including messages already read. Select an audio-only
-message to listen through `*97`. Its Delete button waits for confirmation from the
-mailbox call. A message with a transcript shows a preview. Open the preview to
-read the full text inside the card, or choose **Options → Listen** for the audio.
-Reading marks the message read. **Return** opens the list. **Delete** removes
-the selected message, its audio and its transcript. Deleting the last message
-closes the mailbox view. Reading or deleting from the text view works during
-another call.
+account has saved messages, including messages already read. Open **Voicemail**
+to replace the phone controls with the list. Each row shows the time, the
+caller and a preview when a transcript is available. The **Listen** triangle
+on the right plays the recording through `*97` and restores the call controls.
+
+Tap a preview to read the full transcript. Opening it marks the message read.
+For a voice-only message, tap the caller to open the message details.
+**Delete** removes the selected message, its recording and any transcript.
+Voice-only deletion waits for confirmation from the voicemail call.
+Reading or deleting a transcript also works during another call.
+**Return** takes you from the message to the list and from the list to
+the phone. Deleting the last message closes the mailbox.
 
 Registered SIP phones can subscribe to `message-summary`. RFC 3842 MWI reports
 new and old message counts through the existing SIP SUBSCRIBE/NOTIFY dialogs.

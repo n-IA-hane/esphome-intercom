@@ -881,13 +881,14 @@ def setup_mailbox(page, outcome='success'):
     }""", outcome)
     page.wait_for_function("mailboxCard._accountSnapshot?.voicemail?.total===1")
     page.get_by_role('button', name='Voicemail', exact=True).click()
-    page.get_by_role('button', name='Delete: Fixture,').wait_for(state='visible')
+    page.get_by_role('button', name='Listen: Fixture,').wait_for(state='visible')
 
 
 def test_mailbox_last_delete_hides_message_indicator_from_authoritative_zero(popup_page):
     page = popup_page
     setup_mailbox(page)
-    page.get_by_role('button', name='Delete: Fixture,').click()
+    page.get_by_role('button', name='Voicemail: Fixture,').click()
+    page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
     assert page.evaluate('digits.join("")') == '01#2'
     assert page.evaluate('mailboxCard._accountSnapshot.voicemail.total') == 0
@@ -898,7 +899,8 @@ def test_mailbox_last_delete_hides_message_indicator_from_authoritative_zero(pop
 def test_mailbox_dtmf_call_never_requests_camera_with_global_send_camera_enabled(popup_page):
     page = popup_page
     setup_mailbox(page)
-    page.get_by_role('button', name='Delete: Fixture,').click()
+    page.get_by_role('button', name='Voicemail: Fixture,').click()
+    page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
     assert page.evaluate('cameraRequests') == 0
     assert page.evaluate('originations[0].send_video') is False
@@ -910,7 +912,8 @@ def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_p
     peer = setup_camera_sender(page, request)
     page.evaluate("__voipStackEngine.setCameraSendPreference(true)")
     setup_mailbox(page)
-    page.get_by_role('button', name='Delete: Fixture,').click()
+    page.get_by_role('button', name='Voicemail: Fixture,').click()
+    page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
     assert page.evaluate('originations[0].send_video') is False
     assert page.evaluate('cameraRequests') == 0
@@ -953,7 +956,8 @@ def test_mailbox_failed_delete_keeps_authoritative_message_count(popup_page):
     page = popup_page
     page.clock.install()
     setup_mailbox(page, 'failed')
-    page.get_by_role('button', name='Delete: Fixture,').click()
+    page.get_by_role('button', name='Voicemail: Fixture,').click()
+    page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
     page.wait_for_function("digits.join('')==='01#2'")
     page.clock.fast_forward(10001)
     page.wait_for_function('!mailboxCard._mailboxBusy')
@@ -2726,7 +2730,9 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
     preview = host.get_by_role("button", name="Read transcript: Courier,")
     expect(preview).to_be_visible()
     expect(host.get_by_role("button", name="Listen: Fixture,")).to_be_visible()
-    host.locator("summary").filter(has_text="Options").click()
+    expect(host.locator(".mailbox-list summary")).to_have_count(0)
+    expect(host.locator(".destination-row")).to_be_hidden()
+    expect(host.locator(".button-container")).to_be_hidden()
     expect(host.get_by_role("button", name="Listen: Courier,")).to_be_visible()
     preview.click()
     expect(host.get_by_text(page.evaluate("fullText"), exact=True)).to_be_visible()
@@ -2742,9 +2748,9 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
     host.get_by_role("button", name="Return", exact=True).click()
     expect(preview).to_be_focused()
     if surface == "dashboard":
-        expect(host.locator(".dashboard-header")).to_be_visible()
+        expect(host.locator(".dashboard-header")).to_be_hidden()
     if surface == "popup":
-        expect(host.get_by_role("button", name="Answer", exact=True)).to_be_visible()
+        expect(host.get_by_role("button", name="Answer", exact=True)).to_be_hidden()
     page.evaluate("""()=>{savedMessages=savedMessages.filter(m=>m.id==='text');push({voicemail:counts()});}""")
     expect(host.get_by_role("button", name="Listen: Fixture,")).to_have_count(0)
     preview.click()
@@ -2837,7 +2843,7 @@ def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_pag
       savedMessages[0].transcription={status:"complete",text:"A message"};
       push({voicemail:{...current.voicemail,revision:"ready"}});
     }""")
-    page.locator("summary").filter(has_text="Options").click()
+    assert page.locator(".mailbox-list summary").count() == 0
     page.get_by_role("button", name="Listen: Fixture,").click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&digits.join('')==='01#'")
     assert page.evaluate("originations.map(data=>data.destination)") == ["*97"]
