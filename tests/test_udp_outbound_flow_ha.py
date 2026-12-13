@@ -213,7 +213,7 @@ async def call_from_document(lab, endpoint, document_id, context, resources, dat
         await asyncio.gather(command, return_exceptions=True)
 
 
-async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120):
+async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120, expected_contacts=1):
     phone = phone or wire.a
     uri = f"sip:127.0.0.1:{wire.listener[1]}"
     contact = f"<{contact_uri or sip.SipUri(username, *phone.address)}>"
@@ -240,7 +240,9 @@ async def register_phone(wire, *, username="outbound-phone", outbound=True, phon
     if expires == 0:
         assert not wire.registrar.registered_contacts(username)
         return None
-    binding, = wire.registrar.registered_contacts(username)
+    contacts = wire.registrar.registered_contacts(username)
+    assert len(contacts) == expected_contacts
+    binding, = (item for item in contacts if item.source_port == phone.address[1])
     if discover:
         async with asyncio.timeout(2):
             while binding.capabilities is None:
@@ -1209,3 +1211,150 @@ async def test_unknown_pcm_only_contact_refuses_the_initial_baseline_and_release
     assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
     assert not wire.manager.udp_server.endpoint._dialog_queues
     assert not wire.manager.udp_server.endpoint._reused_dialog_keys
+
+
+@pytest.mark.parametrize(("outbound", "late_status", "bye_fails"), [
+    (False, 480, False), (True, 480, False), (True, 200, False),
+    pytest.param(True, 480, True, id="failed-bye"),
+])
+async def test_new_udp_port_answers_existing_browser_call_without_receiver_document(
+    wire_lab, monkeypatch, hass_admin_user, outbound, late_status, bye_fails,
+):
+    from custom_components.voip_stack.ha.services import browser_originate
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+
+    wire, lab = wire_lab, wire_lab.lab
+    target = PhoneEndpoint(endpoint_id="wire-account", username="outbound-phone", name="Wire account",
+                           kind=EndpointKind.SIP_ACCOUNT, device_id="wire-account-device", availability="available")
+    source = PhoneEndpoint(endpoint_id="wire-browser", username="wire-browser", name="Browser source",
+                           kind=EndpointKind.BROWSER, device_id="wire-browser-device", availability="available")
+    lab.runtime.endpoints.register(target)
+    lab.runtime.endpoints.register(source)
+    monkeypatch.setattr(browser_originate, "_resolve_target_device", AsyncMock(return_value=None))
+    await register_phone(wire, outbound=outbound, discover=False)
+    receive = wire.a.datagram_received
+    first_invite = asyncio.get_running_loop().create_future()
+
+    def sleeping(raw, address):
+        msg = sip.parse_message(raw)
+        if msg.method == "INVITE":
+            if not first_invite.done():
+                first_invite.set_result((msg, raw, address))
+            elif msg.header("Call-ID") != first_invite.result()[0].header("Call-ID"):
+                # Ordinary registration still includes this port on redial.
+                # Reject only the new attempt and keep the original silent.
+                wire.a.transport.sendto(sip.build_uas_response(
+                    msg, 480, "Temporarily Unavailable", to_tag="second-attempt"), address)
+            return
+        receive(raw, address)
+
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_state_observer
+
+    transitions = []
+
+    def observe(payload, context):
+        if ((payload["previous"] or {}).get("state") == "in_call"
+                and (payload["phone"] or {}).get("state") == "idle"):
+            transitions.append((payload, context))
+
+    def assert_idle(session, original_context):
+        assert sorted(data["endpoint_id"] for data, _ in transitions) == sorted((source.endpoint_id, target.endpoint_id))
+        for data, event_context in transitions:
+            assert data["call"]["call_id"] == session.call_id
+            assert data["call"]["generation"] == session.generation
+            assert event_context == original_context
+        transitions.clear()
+
+    monkeypatch.setattr(wire.a, "datagram_received", sleeping)
+    async with AsyncExitStack() as resources:
+        observer = phone_state_observer(lab.hass)
+        resources.callback(observer.subscribe(observe))
+        context = await resources.enter_async_context(document_contact(
+            lab, source, hass_admin_user, "mobile-origin"))
+        document = await call_from_document(lab, source, "mobile-origin", context, resources,
+            {"device_id": source.device_id, "destination": target.name})
+        first, raw, address = await asyncio.wait_for(first_invite, 8)
+        call_id = document.media.call_id
+        assert lab.calls.resolve_session_id(first.header("Call-ID")) == call_id
+        assert not lab.runtime.browser_documents.count(target.endpoint_id)
+        await register_phone(wire, phone=wire.b, outbound=outbound, cseq=3, discover=False,
+                             expected_contacts=1 if outbound else 2)
+        second, _ = await wire.b.receive("INVITE")
+        assert second.header("Call-ID") != first.header("Call-ID")
+        assert lab.calls.resolve_session_id(second.header("Call-ID")) == call_id
+        ack, _ = await wire.b.receive("ACK")
+        assert ack.header("Call-ID") == second.header("Call-ID")
+        session = lab.calls.get_session(call_id)
+        async with asyncio.timeout(3):
+            while not session.answer_committed or any(
+                observer.previous[endpoint.endpoint_id]["state"] != "in_call" for endpoint in (source, target)
+            ):
+                await asyncio.sleep(0)
+        original_context = lab.calls.ha_context(call_id)
+        assert original_context is not None
+        if bye_fails:
+            failed = asyncio.Event()
+
+            def refuse_bye():
+                failed.set()
+                return False
+
+            monkeypatch.setattr(session.artifacts.dial_attempt.selected_payload.client, "bye", refuse_bye)
+        hangup = asyncio.create_task(lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": source.device_id, "call_id": call_id,
+        }, blocking=True, context=context))
+        try:
+            await asyncio.wait_for(session.termination_started.wait(), 3)
+            if bye_fails:
+                await asyncio.wait_for(failed.wait(), 2)
+                # The silent INVITE still owns the cleanup barrier.
+                await asyncio.wait((hangup,), timeout=0.1)
+                assert not hangup.done()
+                assert lab.runtime.endpoints.require(source.endpoint_id).active_call_id == call_id
+                assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == call_id
+                return
+            bye, _ = await wire.b.receive("BYE")
+            assert bye.header("Call-ID") == second.header("Call-ID")
+            states = observer.previous
+            assert states[source.endpoint_id]["state"] != "in_call"
+            assert states[target.endpoint_id]["state"] != "in_call"
+            await asyncio.wait_for(asyncio.shield(hangup), 2)
+            assert not session.terminated.is_set()
+            assert not lab.runtime.endpoints.require(source.endpoint_id).active_call_id
+            assert not lab.runtime.endpoints.require(target.endpoint_id).active_call_id
+            redial = await call_from_document(lab, source, "mobile-origin", context, resources,
+                {"device_id": source.device_id, "destination": target.name})
+            retry, _ = await wire.b.receive("INVITE")
+            assert retry.header("Call-ID") != second.header("Call-ID")
+            retry_ack, _ = await wire.b.receive("ACK")
+            assert retry_ack.header("Call-ID") == retry.header("Call-ID")
+            next_id = redial.media.call_id
+            assert next_id != call_id
+            assert lab.calls.resolve_session_id(retry.header("Call-ID")) == next_id
+        finally:
+            if late_status == 200:
+                wire.a.contact = wire.a
+                receive(raw, address)
+            else:
+                wire.a.transport.sendto(sip.build_uas_response(
+                    first, 480, "Temporarily Unavailable", to_tag="retired"), address)
+            await asyncio.wait_for(hangup, 6)
+        if late_status == 200:
+            late_ack, _ = await wire.a.receive("ACK")
+            late_bye, _ = await wire.a.receive("BYE")
+            assert late_ack.header("Call-ID") == late_bye.header("Call-ID") == first.header("Call-ID")
+        await asyncio.wait_for(session.terminated.wait(), 3)
+        assert_idle(session, original_context)
+        assert lab.runtime.endpoints.require(source.endpoint_id).active_call_id == next_id
+        assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == next_id
+        successor = lab.calls.get_session(next_id)
+        async with asyncio.timeout(3):
+            while not successor.answer_committed:
+                await asyncio.sleep(0)
+        retry_context = lab.calls.ha_context(next_id)
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": source.device_id, "call_id": next_id,
+        }, blocking=True, context=context)
+        assert_idle(successor, retry_context)
+        assert not lab.calls.sessions
+        assert set(lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports

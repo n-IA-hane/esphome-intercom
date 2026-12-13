@@ -1,6 +1,9 @@
 """Capture, revocation and terminal transport work have one deterministic order."""
 
+import asyncio
 from dataclasses import dataclass
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -156,6 +159,25 @@ async def test_failed_wire_action_does_not_skip_other_captured_dialogs_or_media(
     assert len(first.actions) == len(second.actions) == 1
     assert not second.active_dialogs and closed == [True]
     assert result.errors == ("signaling:ExceptionGroup",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [None, OSError("no transport")])
+async def test_failed_outgoing_bye_denies_early_redial_and_still_drains(error):
+    _, session, _, _ = call(answered=True)
+    leg = session.legs["source-wire"]
+    client = leg.dialog = SimpleNamespace(dialog=object(), bye=Mock(return_value=False, side_effect=error))
+    started = asyncio.get_running_loop().create_future()
+    prepared = sip.SipTerminationPreparation(session, session.control, (leg,), (),
+        outgoing=(leg, client), bye_started=started)
+    closed = []
+    session.add_resource("media", object(), lambda reason: closed.append(reason))
+    intent = terminal.TerminationIntent(causes.TerminalReason.LOCAL_HANGUP)
+    result = await session.terminate(intent, preparation=prepared)
+    client.bye.assert_called_once_with()
+    assert started.result() is False
+    assert closed == [intent.reason]
+    assert bool(result.errors) == (error is not None)
 
 
 @pytest.mark.parametrize("reason,initiator,status", [

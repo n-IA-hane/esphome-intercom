@@ -3149,6 +3149,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         task.add_done_callback(completed)
 
 
+    @property
+    def awaiting_initial_response(self) -> bool:
+        """Whether the initial INVITE is still silent and cannot yet send CANCEL."""
+        return self._invite_transaction_active and self.dialog is None and not self._received_provisional
+
     def snapshot(self) -> dict[str, Any]:
         dialog = self.dialog
         return {

@@ -46,6 +46,8 @@ async def async_prepare_ha_outbound_call(
         for session in tuple(registry.sessions.values()):
             if session.participants.endpoint_id != endpoint_id or session.live:
                 continue
+            if getattr(session.termination_preparation, "redial_endpoint_id", "") == endpoint_id:
+                continue
             try:
                 await registry.terminate_call_wait(session.call_id,
                     intent=session.termination_intent, generation=session.generation)

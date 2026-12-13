@@ -31,6 +31,9 @@ def _snapshot(runtime, selected_endpoint_id=None):
         "transferring": "confirmed",
     }
     for session in tuple(calls.sessions.values()):
+        # Signaling cleanup can outlive the logical call by a transaction timer.
+        if session.termination_started.is_set():
+            continue
         legs = {}
         for leg in session.legs.values():
             if leg.endpoint_id and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}:
