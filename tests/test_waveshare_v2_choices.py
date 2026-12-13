@@ -162,7 +162,7 @@ def test_v2_wake_filter_only_feeds_wake_word(tmp_path, panel, processor, mix):
     assert wake['id'] == 'wake_dsp'
     assert wake['source'] == 'custom_processed_mic'
     assert wake['calibration'] == 'automatic'
-    assert wake['max_gain'] == 12
+    assert wake['max_gain'] == 20
     assert 'initial_profile' not in wake
     assert 'mic_focus' in str(document['micro_wake_word']['microphone'])
     assert 'custom_processed_mic' in str(document['voice_assistant']['microphone'])

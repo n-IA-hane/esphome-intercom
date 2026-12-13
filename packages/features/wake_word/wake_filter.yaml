@@ -4,7 +4,7 @@ substitutions:
   _wake_filter_settings:
     id: wake_dsp
     source: ${mic_id}
-    max_gain: 12
+    max_gain: 20
     speaker: wake_calibration_speaker
     calibration: automatic
     can_calibrate: !lambda |-
