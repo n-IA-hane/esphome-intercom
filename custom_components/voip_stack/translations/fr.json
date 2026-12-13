@@ -4535,7 +4535,7 @@
         },
         "mailbox": {
           "name": "Boîte source",
-          "description": "Sélectionnez la boîte vocale et indiquez l’identifiant du message pour envoyer sa transcription enregistrée."
+          "description": "Sélectionnez la boîte vocale et indiquez l'identifiant du message pour envoyer sa transcription enregistrée."
         },
         "message_id": {
           "name": "ID du message"

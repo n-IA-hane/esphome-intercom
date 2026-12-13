@@ -1,4 +1,4 @@
-# Optional static images for the Waveshare S3 360-pixel layout
+# Optional static images for the 360-pixel display
 
 The default configuration uses ESPHome's file images. To enable lossless
 compression of the ten static assistant, error and mood pictures, set this

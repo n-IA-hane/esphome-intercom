@@ -4535,7 +4535,7 @@
         },
         "mailbox": {
           "name": "Casella di origine",
-          "description": "Seleziona la casella e indica l’ID del messaggio per inviare la trascrizione salvata."
+          "description": "Seleziona la casella e indica l'ID del messaggio per inviare la trascrizione salvata."
         },
         "message_id": {
           "name": "ID messaggio"

@@ -234,7 +234,7 @@ static void work() {
   scene.text.prepare_layout(scene.font, scene.font, scene.chords.data());
   const auto prepared = scene.text.statistics();
   assert(prepared.layout_updates == RoundText::ROWS * 2);
-  scene.compare("Caffè già più città perché però è lì vicino all’ingresso");
+  scene.compare("Caffè già più città perché però è lì vicino all\u2019ingresso");
   const auto italian = scene.text.statistics();
   scene.compare("Caffè già più città perché però è lì vicino alla porta");
   assert(scene.text.statistics().measurements == italian.measurements);

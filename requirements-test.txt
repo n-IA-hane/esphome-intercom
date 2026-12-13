@@ -12,7 +12,8 @@ pytest==9.0.3
 pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 pytest-timeout==2.4.0
-PyYAML==6.0.4
+# Home Assistant 2026.11.1 pins 6.0.3 and ESPHome 2026.12 pins 6.0.4.
+PyYAML>=6.0.3,<=6.0.4
 requests==2.34.2
 ruff==0.15.21
 # HA and ESPHome constrain different compatible schema-library versions.
