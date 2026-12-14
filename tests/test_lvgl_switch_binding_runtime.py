@@ -116,6 +116,11 @@ int main() {
     source.write_text(code)
     include = tmp_path / "include/esphome/core"
     include.mkdir(parents=True)
+    # Core also includes "defines.h" relative to its own headers. Stage those
+    # headers alongside the host flags so the IDE-only defaults cannot leak in.
+    for header in (Path(esphome.__file__).parent / "core").glob("*.h"):
+        if header.name != "defines.h":
+            shutil.copyfile(header, include / header.name)
     (include / "defines.h").write_text("#pragma once\n#define USE_HOST\n#define USE_SWITCH\n")
     flags = [compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", str(tmp_path / "include"),
              "-I", str(Path(esphome.__file__).parent.parent)]

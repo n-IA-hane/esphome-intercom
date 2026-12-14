@@ -21,6 +21,12 @@ inline FixtureNetwork *global_wifi_component = &fixture_network;
 
 namespace esphome::ui_fixture {
 
+// Only the GIF playback boundary is needed by the production page transition.
+struct UiIdleAnimation {
+  uint32_t stops{0};
+  void stop() { ++this->stops; }
+};
+
 inline uint32_t voip_action_writes{0};
 inline uint32_t dial_requests{0};
 inline uint32_t stop_requests{0};

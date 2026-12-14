@@ -2,8 +2,7 @@
 
 The production source setup/loop and mixer accounting statements are compiled.
 FreeRTOS events, input buffers and the output sink are host adapters. The tests
-cover contiguous contributions, including zero-valued PCM, rather than claiming
-arbitrary intermittent contributions have exact attribution.
+cover continuous contributions and rejoining after all pending frames drain.
 """
 import subprocess
 
@@ -25,10 +24,11 @@ def method(source, signature):
 @pytest.fixture(scope='module')
 def mixer_binary(tmp_path_factory):
     source = (NATIVE_COMPONENTS / 'mixer/speaker/mixer_speaker.cpp').read_text()
-    start = source.index('          // Set playback delay for newly contributing source\n')
+    speaker = (NATIVE_COMPONENTS / 'speaker/speaker.h').read_text()
+    start = source.index('if (speakers_with_data[0]->pending_playback_frames_.load(')
     end = source.index('\n        } else {', start)
     single = source[start:end]
-    start = source.index('        // Get current pipeline depth for delay calculation')
+    start = source.index('uint32_t current_pipeline_frames = this_mixer->frames_in_pipeline_.load(')
     end = source.index('\n      }\n    }', start)
     mixed = source[start:end]
     code = r'''
@@ -43,7 +43,10 @@ def mixer_binary(tmp_path_factory):
 #include <optional>
 #include <vector>
 using esp_err_t=int; constexpr int ESP_OK=0,ESP_ERR_NO_MEM=1,ESP_ERR_NOT_SUPPORTED=2,ESP_ERR_INVALID_ARG=3,ESP_ERR_INVALID_STATE=4;
-namespace speaker {enum State {STATE_STOPPED,STATE_STARTING,STATE_RUNNING,STATE_STOPPING};}
+namespace speaker {
+''' + method(speaker, 'enum State :') + r''';
+}
+using namespace speaker;
 constexpr unsigned SOURCE_SPEAKER_COMMAND_START=1,SOURCE_SPEAKER_COMMAND_STOP=2,SOURCE_SPEAKER_COMMAND_FINISH=4,STOPPING_TIMEOUT_MS=5000;
 unsigned clock_ms=1000;unsigned millis(){return clock_ms;}
 unsigned xEventGroupGetBits(unsigned *p){return *p;}
@@ -67,8 +70,9 @@ struct MixerSpeaker {
 };
 struct SourceSpeaker {
  MixerSpeaker *parent_;unsigned bits=0,*event_group_=&bits;
- speaker::State state_=speaker::STATE_STOPPED;
- std::atomic<bool> has_contributed_{false};
+ std::atomic<speaker::State> state_{speaker::STATE_STOPPED};
+ ''' + method(speaker, 'bool is_running() const') + r'''
+ bool has_buffered_data() const;bool has_unplayed_audio() const;
  std::atomic<uint32_t> pending_playback_frames_{0},playback_delay_frames_{0};
  std::shared_ptr<Input> audio_source_=std::make_shared<Input>();
  unsigned stopping_start_ms_=0,last_seen_data_ms_=0;
@@ -85,6 +89,7 @@ bool create_event_group(unsigned *&,void*){return true;}
 '''
     code += method(source, 'static inline uint32_t atomic_subtract_clamped(') + '\n'
     for signature in ('void SourceSpeaker::setup()', 'void SourceSpeaker::loop()',
+                      'bool SourceSpeaker::has_buffered_data() const', 'bool SourceSpeaker::has_unplayed_audio() const',
                       'void SourceSpeaker::enter_stopping_state_()', 'void MixerSpeaker::setup()'):
         code += method(source, signature) + '\n'
     code += r'''
@@ -135,13 +140,19 @@ int main(int argc,char **argv){
   h.complete(40);h.a.loop();assert(h.a.state_==speaker::STATE_STOPPED);
   h.produce(2,20);h.complete(20);assert(h.b.state_==speaker::STATE_RUNNING);
   assert(h.mixer.output.stops==0);
- }else{
+ }else if(scenario==3){
   h.produce(1,40);h.a.bits=SOURCE_SPEAKER_COMMAND_FINISH;h.a.loop();
   assert(h.a.state_==speaker::STATE_RUNNING);h.drain();h.a.loop();h.a.loop();
   assert(h.a.state_==speaker::STATE_STOPPED && h.mixer.output.stops==0);
   // A new source session resets its first-contribution delay with other audio queued.
   h.produce(2,23);h.start(h.a);h.produce(1,19);h.complete(23);
   assert(h.observed[0]==40);h.complete(19);assert(h.observed[0]==59);
+ }else{
+  // An idle source rejoins without starting a new session. The other source
+  // still has frames queued, so those callbacks belong only to that source.
+  h.produce(3,12);h.complete(12);h.a.loop();assert(h.a.state_==speaker::STATE_IDLE);
+  h.produce(2,23);h.produce(3,19);h.a.loop();assert(h.a.state_==speaker::STATE_RUNNING);
+  h.complete(23);assert(h.observed[0]==12);h.complete(19);assert(h.observed[0]==31);
  }
 }
 '''
@@ -149,11 +160,14 @@ int main(int argc,char **argv){
     cpp, binary = work / 'counter.cpp', work / 'counter'
     cpp.write_text(code)
     subprocess.run(['g++', '-std=c++17', '-O1', '-fsanitize=address,undefined', str(cpp), '-o', str(binary)],
-                   check=True, capture_output=True, text=True)
+                   check=True)
     return binary
 
 
-@pytest.mark.parametrize('scenario', range(4), ids=['overlap', 'continuous-silence', 'independent-stop', 'new-session'])
+@pytest.mark.parametrize(
+    'scenario', range(5),
+    ids=['overlap', 'continuous-silence', 'independent-stop', 'new-session', 'idle-rejoin'],
+)
 def test_standard_stream_accounting_and_source_lifecycle(mixer_binary, scenario):
     result = subprocess.run([str(mixer_binary), str(scenario)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -146,8 +146,11 @@ int main() {
     include = tmp_path / "include/esphome/core"
     include.mkdir(parents=True)
     # Real StringRef with a host feature config, rather than its IDE-only flags.
-    (include / "defines.h").write_text("#pragma once\n")
+    (include / "defines.h").write_text("#pragma once\n#define USE_HOST\n")
     esphome_root = Path(esphome.__file__).parent.parent
+
+    # Newer ESPHome releases implement writable Number ranges out of line.
+    traits_sources = list((esphome_root / "esphome/components/number").glob("number_traits.cpp"))
 
     def compile_lambdas(name, release_code, refresh_code):
         source = tmp_path / (name + ".cpp")
@@ -155,7 +158,7 @@ int main() {
                           + "auto release=" + release_code + ";\n" + checks)
         binary = tmp_path / name
         result = subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror",
-            "-I", str(tmp_path / "include"), "-I", str(esphome_root), str(source), "-o", str(binary)],
+            "-I", str(tmp_path / "include"), "-I", str(esphome_root), str(source), *traits_sources, "-o", str(binary)],
             capture_output=True, text=True)
         return result, binary
 

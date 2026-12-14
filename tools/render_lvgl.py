@@ -342,10 +342,8 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
                    "pages": contextual
                             + [yaml_input(p) for p in phone_pages] + [yaml_input(page)]})
     if pointer:
-        idle = next(p for p in target["pages"] if p["id"] == "idle_page")
-        idle["widgets"] = [{"obj": {"id": "idle_anim", "width": 1, "height": 1, "hidden": True}}]
         host["external_components"] = [{"source": str(ROOT / "tests/fixtures/lvgl_host"), "components": ["ui_fixture"]}]
-        host["ui_fixture"] = {}
+        host["ui_fixture"] = {"idle_animation_id": "idle_anim"}
     if top_layer:
         target["top_layer"] = yaml_input(top_layer)
     host["lvgl"] = target
@@ -576,7 +574,9 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
           if(id(g_settings_pages).size()!=1 || id(g_settings_pages)[0]!=id(SETTINGS_PAGE)->obj) ::exit(60);
           enter_view(0);
           gesture(id(idle_page)->obj,-1,id(idle_page)->obj);
+          const auto idle_stops = id(idle_anim).stops;
           gesture(id(idle_page)->obj,1,id(call_idle_page)->obj);
+          if(id(idle_anim).stops != idle_stops + 1) ::exit(100);
           gesture(id(call_idle_page)->obj,1,id(call_dialer_page)->obj);
           gesture(id(call_dial_row_123)->obj,1,id(SETTINGS_PAGE)->obj);
           // The preceding end snapshot deliberately left the title off-screen.

@@ -80,13 +80,15 @@ void lv_img_set_src(Widget *target, Image *source) { target->source=source; }
 Image *lv_img_get_src(Widget *target) { return target->source; }
 void lv_obj_invalidate(Widget *target) { ++target->invalidations; }
 struct Sensor { std::string state; void publish_state(const std::string &text) { state=text; } } text_response, text_request;
-struct Switch { bool state=false; } mute;
+struct Switch { bool state=false; } mute, battery_saver;
 struct Player { media_player::MediaPlayerState state=media_player::MEDIA_PLAYER_STATE_IDLE; } speaker_media_player;
 struct Runtime { bool announcement=false; bool is_activity_active(const char *) const { return announcement; } } runtime;
 int ui_state=0, voice_assistant_phase=1, current_mode=0, runtime_visual_source=1;
 bool runtime_response_text_ready=false, sendspin_artwork_available=false;
 void apply_artwork_impl(); void project();
 struct Script { void execute() { apply_artwork_impl(); } } apply_media_artwork;
+struct BacklightTimer { void execute() {} void stop() {} } backlight_timer;
+struct BacklightOutput { void set_level(float) {} } backlight_pwm;
 """
     source += constants
     source += "\nvoid apply_artwork_impl() {\n" + _actions(scripts["apply_media_artwork"]["then"]) + "\n}\n"
@@ -219,7 +221,7 @@ int main(int argc, char **argv) {
     binary = work / "artwork"
     subprocess.run(
         ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(binary)],
-        check=True, capture_output=True, text=True,
+        check=True,
     )
     return binary
 
