@@ -5,6 +5,7 @@
     "conversation",
     "dhcp",
     "esphome",
+    "mobile_app",
     "stream",
     "stt",
     "tts"
@@ -125,6 +126,7 @@
     "custom_components.voip_stack"
   ],
   "requirements": [
+    "aiortc==1.17.2",
     "dnspython==2.8.0",
     "ldap3==2.9.1",
     "phonenumbers==9.0.45",
