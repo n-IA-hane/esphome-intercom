@@ -76,15 +76,25 @@ later under **Settings > System > Repairs**.
 ### Add the dashboard phone
 
 1. Open a dashboard, edit it and add **VoIP Stack Card**.
-2. Choose **SIP account**, select **Kitchen** by name and save.
+2. Under **Card Mode**, choose **SIP account**. In the **SIP account** list
+   below it, select **Kitchen (101)** and save.
 3. On a second dashboard view, add another card for **Office**.
 4. Open Kitchen on one device and Office on another. Keep both views open.
    Allow microphone access when prompted. Use HTTPS for a browser on the network.
 
+Set **Card Name** to **Office** to show the name above the destination
+list. Here **Office** is ready to call **Kitchen**.
+
+<img src="images/phone-cards/softphone-ready.png" width="360" alt="Office phone ready to call Kitchen with the keypad and options below">
+
 ### Make local calls
 
 On Office, select **Kitchen** from the contacts or open the keypad and enter
-**101**. Press **Call**. On Kitchen, press **Answer**.
+**101**. Press **Call**.
+
+<img src="images/phone-cards/softphone-dial.png" width="360" alt="Keypad with extension 101 entered and the green Call button">
+
+On Kitchen, press **Answer**.
 
 <img src="images/phone-cards/softphone-ringing.png" width="360" alt="Kitchen ringing with Answer and Decline controls">
 
@@ -105,13 +115,19 @@ start with [audio troubleshooting](#when-something-goes-wrong).
 | --- | --- | --- |
 | Use a tablet as an extension | **VoIP Stack Card** in **SIP account** mode | On the tablet that answers |
 | Control a nearby ESP phone from a dashboard | **VoIP Stack Card** in **ESP mirror** mode | On the ESP phone |
-| Browse the shared contacts | **VoIP Stack Card** in **Phonebook** mode | Browse here. Dial from a phone card. |
+| Browse the shared contacts | **VoIP Stack Card** in **VoIP phonebook** mode | Browse here. Dial from a phone card. |
 | Watch several extensions and call from one place | **VoIP Dashboard** | On the selected calling phone |
 
-The visual editor lists phones by name. In **VoIP Dashboard**, set
-**Calling phone** first. The contact tiles show who is available and who is
-already talking. Selecting a different calling phone changes where the next
-call starts.
+The **SIP account** list shows the name and extension of the phone you
+want to use. Here the card belongs to **Office (102)**.
+
+<img src="images/phone-cards/card-mode.png" width="360" alt="Card Mode set to SIP account with Office (102) selected">
+
+In **VoIP Dashboard**, set **Calling phone** first. The extension tiles show
+who is available, offline or already talking. Selecting a different calling
+phone changes where the next call starts.
+
+<img src="images/phone-cards/dashboard-extensions.png" width="360" alt="Office (102) as the calling phone with Kitchen (101) available">
 
 If you edit YAML, the compact card is `custom:voip-stack-card`. Its three
 `mode` values are `sip_account`, `esp_mirror` and `phonebook`. The dashboard
