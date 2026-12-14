@@ -280,7 +280,7 @@ async def test_revoking_the_only_receiver_ends_its_invitation(canonical_browser,
                 "device_id": "browser-casa", "call_id": session.call_id}, blocking=True)
 
 
-@pytest.mark.parametrize("route", ["callback", "incoming"])
+@pytest.mark.parametrize("route", ["callback", "incoming", "callback_early_ready"])
 async def test_webrtc_companion_duplex_sip(
     canonical_browser, hass_admin_user, hass_client, hass_read_only_access_token,
     monkeypatch, route, record_property,
@@ -341,7 +341,7 @@ async def test_webrtc_companion_duplex_sip(
     connection.addTrack(Microphone())
     session = incoming = watcher = None
     try:
-        if route == "callback":
+        if route in {"callback", "callback_early_ready"}:
             result = await lab.hass.services.async_call("voip_stack", "call", {
                 "device_id": "browser-casa", "destination": "bedroom0",
             }, blocking=True, return_response=True)
@@ -383,11 +383,22 @@ async def test_webrtc_companion_duplex_sip(
         assert (await update("answer"))["state"] == "connecting"
         await connection.setLocalDescription(await connection.createOffer())
         answer = await update("offer", sdp=connection.localDescription.sdp)
-        await connection.setRemoteDescription(rtc.RTCSessionDescription(**answer))
-        await until(lambda: connection.connectionState == "connected" and
-                    invitation.peer.pc.connectionState == "connected", timeout=5)
-        assert not peer.invites and not session.answer_committed
-        assert (await update("ready"))["state"] == "active"
+        async with asyncio.timeout(6), asyncio.TaskGroup() as group:
+            ready = None
+            if route == "callback_early_ready":
+                # Hold the far side of the ICE handshake until the HTTP command
+                # is actually waiting. The account is still only ringing here.
+                ready = group.create_task(update("ready"))
+                await until(lambda: invitation.lock.locked())
+                assert not ready.done() and not invitation.peer.connected.is_set()
+            assert not peer.invites and not session.answer_committed
+            await connection.setRemoteDescription(rtc.RTCSessionDescription(**answer))
+            await until(lambda: connection.connectionState == "connected" and
+                        invitation.peer.pc.connectionState == "connected", timeout=5)
+            if ready is None:
+                assert not peer.invites and not session.answer_committed
+                ready = group.create_task(update("ready"))
+            assert (await ready)["state"] == "active"
         if incoming is not None:
             assert await incoming.wait_for_final(timeout=3) == "in_call"
             watcher = asyncio.create_task(incoming.wait_for_dialog_termination())
