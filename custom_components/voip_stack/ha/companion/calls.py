@@ -106,6 +106,9 @@ class Invitation:
                 await self.peer.candidate(data)
                 return {}
             elif action == "ready" and self.peer and self.state == "connecting":
+                # The handset may finish its ICE transition one event before the server.
+                await self.peer.connected.wait()
+                self.authorize(user)
                 if self.peer.pc.connectionState != "connected":
                     raise web.HTTPConflict
                 await self.handler.async_ready()

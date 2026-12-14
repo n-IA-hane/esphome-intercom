@@ -11,6 +11,8 @@ from aiortc.mediastreams import MediaStreamError
 from aiortc.sdp import candidate_from_sdp
 from av import AudioFrame, AudioResampler
 
+from ...core.task_runtime import create_deferred_task
+
 _LOGGER = logging.getLogger(__name__)
 RATE = 48000
 
@@ -64,7 +66,7 @@ class AudioPeer:
 
     def _track(self, track):
         if track.kind == "audio" and self.reader is None:
-            self.reader = asyncio.create_task(self._capture(track), name="companion-rtc-input")
+            self.reader = create_deferred_task(self._capture(track), name="companion-rtc-input")
 
     async def _capture(self, track):
         converter = AudioResampler(format="s16", layout="mono", rate=RATE)
