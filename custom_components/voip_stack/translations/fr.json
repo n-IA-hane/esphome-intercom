@@ -1469,6 +1469,9 @@
     }
   },
   "selector": {
+    "companion_phone_support": {
+      "value": "L’application Companion officielle ne prend pas encore en charge les appels natifs. Pour ajouter un téléphone, activez « Incoming calls » dans Companion Phone."
+    },
     "call_ingress": {
       "options": {
         "extension": "Appel local",

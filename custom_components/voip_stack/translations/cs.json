@@ -1469,6 +1469,9 @@
     }
   },
   "selector": {
+    "companion_phone_support": {
+      "value": "Oficiální aplikace Companion zatím nepodporuje nativní hovory. Chcete-li přidat telefon, zapněte v aplikaci Companion Phone volbu „Incoming calls“."
+    },
     "call_ingress": {
       "options": {
         "extension": "Místní hovor",

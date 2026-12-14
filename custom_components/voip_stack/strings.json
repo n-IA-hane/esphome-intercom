@@ -1469,6 +1469,9 @@
     }
   },
   "selector": {
+    "companion_phone_support": {
+      "value": "The official Companion app does not support native calls yet. To add a phone, enable “Incoming calls” in Companion Phone."
+    },
     "call_ingress": {
       "options": {
         "extension": "Local call",

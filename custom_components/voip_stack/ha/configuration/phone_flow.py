@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    ConstantSelector,
     NumberSelector,
     SelectSelector,
     TextSelector,
@@ -212,6 +213,18 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if selected.get(device) == user_id])] = SelectSelector({
                     "options": [{"value": key, "label": name} for key, (name, _) in self._companion_options.items()],
                     "multiple": True, "mode": "dropdown"})
+        else:
+            # HA's multiple select has no placeholder. Keep the notice out of the
+            # account's device list and replace it when a phone opts in.
+            fields[vol.Optional("companion_phone_support")] = ConstantSelector({
+                "value": "",
+                "translation_key": "companion_phone_support",
+                "label": translated.get(
+                    f"component.{DOMAIN}.selector.companion_phone_support.value",
+                    "The official Companion app does not support native calls yet. "
+                    "To add a phone, enable “Incoming calls” in Companion Phone.",
+                ),
+            })
         fields[vol.Optional("voicemail_enabled", default=bool(current.get("voicemail", {}).get("enabled")))] = BooleanSelector()
         return SectionedSchema(vol.Schema(fields), ACCOUNT_FORM_SECTIONS,
             errors=errors, error_key="phone_policy_invalid")

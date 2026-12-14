@@ -640,3 +640,41 @@ async def test_live_receiver_authorization(canonical_browser, hass_admin_user, h
                 "device_id": "browser-casa", "call_id": session.call_id}, blocking=True)
         await provider.async_unbind(phone.device_id)
         await companion.shutdown(lab.hass)
+
+
+@pytest.mark.parametrize("language, phrase", [("en", "official Companion app"), ("it", "Companion ufficiale")])
+async def test_companion_notice_only_without_eligible_devices(canonical_browser, mobile, monkeypatch, language, phrase):
+    from custom_components.voip_stack.ha.configuration.phone_flow import PhoneSubentryFlowHandler
+
+    lab = canonical_browser
+    entry = config_entry(lab.hass)
+    sub_id = lab.browser_subentry.subentry_id
+
+    async def editor():
+        flow = PhoneSubentryFlowHandler()
+        flow.hass = lab.hass
+        flow.context = {"language": language}
+        flow._get_entry = lambda: entry
+        flow._get_reconfigure_subentry = lambda: entry.subentries[sub_id]
+        schema = (await flow.async_step_reconfigure())["data_schema"]
+        return flow, schema, {key.schema: value for key, value in schema.schema.items()}
+
+    # An empty selection still has working choices. Only the absence of phones
+    # should replace the selector with a read-only notice.
+    await mobile.provider.async_unbind("one")
+    _, _, fields = await editor()
+    assert "companion_receivers" in fields and "companion_phone_support" not in fields
+    with monkeypatch.context() as patch:
+        patch.setattr(mobile, "devices", lambda: {})
+        flow, schema, fields = await editor()
+        assert "companion_receivers" not in fields
+        note = fields["companion_phone_support"]
+        assert note.selector_type == "constant" and note.config["value"] == ""
+        assert phrase in note.config["label"]
+        result = await flow.async_step_sip_account(schema({"companion_phone_support": ""}))
+        assert result["reason"] == "reconfigure_successful"
+        saved = entry.subentries[sub_id].data
+        assert "companion_phone_support" not in saved and not saved.get("companion_receivers")
+    _, _, fields = await editor()
+    assert "companion_phone_support" not in fields
+    assert len(fields["companion_receivers"].config["options"]) == 2
