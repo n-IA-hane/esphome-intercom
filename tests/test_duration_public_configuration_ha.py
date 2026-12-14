@@ -53,7 +53,8 @@ async def test_new_pbx_technical_settings_share_one_collapsed_section(hass):
     assert values["service_timeouts"]["conference_sip_ringing_timeout"] == 0
     assert values["registrar_contact_limit"] == 8 and values[AUDIO_RTCP_MIN_INTERVAL] == 7
     from custom_components.voip_stack.ha.configuration.config import entry_transport_config
-    projected = entry_transport_config(type("Stored", (), {"data": {**entry.data, **values}})())
+    hass.config_entries.async_update_entry(entry, data={**entry.data, **values})
+    projected = entry_transport_config(entry)
     assert projected[LOCAL_REDIRECT_MAX_HOPS] == 9
 
 

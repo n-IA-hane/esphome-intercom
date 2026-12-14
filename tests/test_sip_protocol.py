@@ -2727,20 +2727,39 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             await client.close()
 
     async def test_refer_deadline_includes_serialization_with_reader_active(self):
-        client, _current, _sent, _negotiated = self._confirmed_audio_client()
+        client, _current, sent, _negotiated = self._confirmed_audio_client()
         watcher = asyncio.create_task(client.wait_for_dialog_termination())
+        pending = [watcher]
         try:
-            await client._dialog_request_lock.acquire()
-            result = await asyncio.wait_for(client.refer(
-                sip_transfer.SipReferTarget("sip:next@127.0.0.1"), timeout=0.02), 0.3)
-            self.assertEqual(result.state, "timeout")
-            self.assertIsNone(client._refer_subscription)
-            self.assertFalse(watcher.done())
+            await asyncio.sleep(0)
+            self.assertIsNotNone(client._dialog_dispatcher)
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            # Keep the real asyncio timers and lock, but exclude CI scheduling stalls.
+            async with client._dialog_request_lock:
+                with patch.object(loop, "time", return_value=start) as clock:
+                    transfer = asyncio.create_task(client.refer(
+                        sip_transfer.SipReferTarget("sip:next@127.0.0.1"), timeout=0.02))
+                    pending.append(transfer)
+                    await asyncio.sleep(0)
+                    self.assertIsNotNone(client._refer_subscription)
+                    for elapsed, expired in ((0.019, False), (0.021, True)):
+                        clock.return_value = start + elapsed
+                        # Drain due timers and cancellation callbacks without advancing time.
+                        for _ in range(10):
+                            if transfer.done():
+                                break
+                            await asyncio.sleep(0)
+                        self.assertEqual(transfer.done(), expired)
+                    self.assertEqual(transfer.result().state, "timeout")
+                self.assertFalse(sent)
+                self.assertIsNone(client._refer_subscription)
+                self.assertFalse(client._outside_refer)
+                self.assertFalse(watcher.done())
         finally:
-            if client._dialog_request_lock.locked():
-                client._dialog_request_lock.release()
-            watcher.cancel()
-            await asyncio.gather(watcher, return_exceptions=True)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
             client.dialog = None
             client.transport = None
             await client.close()
