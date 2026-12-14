@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature request
+    url: https://github.com/n-IA-hane/esphome-intercom/discussions/categories/ideas
+    about: Suggest a feature, or vote for one that is already there. The most voted ideas are considered first.
+  - name: Question or help
+    url: https://github.com/n-IA-hane/esphome-intercom/discussions/categories/q-a
+    about: Ask how to set something up or how something works.
