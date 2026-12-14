@@ -5,26 +5,5 @@ external_components:
 
 lvgl_gif:
   - id: idle_gif
-    frame_duration: 115ms
+    file: ${ idle_animation_file | default(assets_base ~ 'assets/images/assistant/' ~ ai_avatar ~ '/idle.webp') }
     resize: ${_avatar_size}
-    frames:
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_00.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_01.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_02.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_03.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_04.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_05.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_06.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_07.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_08.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_09.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_10.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_11.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_12.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_13.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_14.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_15.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_16.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_17.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_18.png
-      - ${assets_base}assets/images/assistant/${ai_avatar}/idle_19.png

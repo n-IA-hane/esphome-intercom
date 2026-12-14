@@ -140,10 +140,8 @@ def test_all_maintained_display_families_bind_visibility(profile, tmp_path):
     size = 240 if "spotpear" in profile else 360
     animation, = value["lvgl_gif"]
     assert animation["resize"] == f"{size}x{size}"
-    assert animation["frame_duration"] == "115ms"
-    assert [Path(frame).name for frame in animation["frames"]] == [
-        f"idle_{index:02}.png" for index in range(20)
-    ]
+    assert "frames" not in animation and "frame_duration" not in animation
+    assert Path(animation["file"]).name == "idle.webp"
     assert not any(str(item.get("id", "")).startswith("idle_") for item in value["image"])
     idle = next(page for page in value["lvgl"]["pages"] if page["id"] == "idle_page")
     player = idle["widgets"][0]["gif_player"]
@@ -154,3 +152,19 @@ def test_all_maintained_display_families_bind_visibility(profile, tmp_path):
     assert player["auto_start"] is False
     assert "is_visible(id(idle_anim).obj)" in change
     assert "id(idle_anim).stop();" in change
+
+
+@pytest.mark.parametrize("avatar", ["default", "f_off", "starfleet"])
+def test_round_avatar_preserves_original_frames_and_timing(avatar):
+    from PIL import Image
+
+    directory = ROOT / "assets/images/assistant" / avatar
+    with Image.open(directory / "idle.webp") as animation:
+        assert animation.n_frames == 20
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            animation.load()
+            assert animation.info["duration"] == 115
+            with Image.open(directory / f"idle_{index:02}.png") as original:
+                assert animation.size == original.size
+                assert animation.convert("RGB").tobytes() == original.convert("RGB").tobytes()

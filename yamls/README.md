@@ -201,6 +201,21 @@ examples and migration of older includes. These firmware choices do not gate
 Home Assistant's PBX services. Standalone phones keep their lightweight callback
 path; FULL devices use the shared runtime coordinator.
 
+## Use your own idle animation on a round display
+
+For a FULL Waveshare S3 Touch LCD or Spotpear Ball V2 profile, put an animated
+GIF beside the device YAML. Add this line to the existing `substitutions:` block
+and rebuild the firmware.
+
+```yaml
+  idle_animation_file: idle.gif
+```
+
+ESPHome reads the timing from the file and resizes it for the display. The player
+runs the animation forward and backward. You only need the forward sequence.
+Leave the line commented to use the selected avatar's lossless animated WebP.
+The separate listening, thinking and error pictures still follow `ai_avatar`.
+
 ## Package map
 
 Follow `packages/devices/<profile>.yaml` from the chosen YAML. It links the board,
