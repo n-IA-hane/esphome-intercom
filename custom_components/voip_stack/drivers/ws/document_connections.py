@@ -22,6 +22,7 @@ from .web_participation_driver import WebLegDriver
 
 if TYPE_CHECKING:
     from .browser_application_source import BrowserApplicationSource
+    from .dial import FrameReceiver
     from ...pbx.call.route_selection import DestinationSelection
     from ...pbx.account.browser_documents import BrowserDocument, BrowserDocuments
     from ...pbx.call.facts import CallDocumentControllerBinding
@@ -81,7 +82,7 @@ class PreparedDocumentEndpoint:
     media_owner: MediaLeg
     descriptor: dict[str, object]
     playback: BrowserPlayback
-    presence: BrowserDocument
+    presence: BrowserDocument | FrameReceiver
     admission: DocumentAdmission | None
     controller_binding: CallDocumentControllerBinding
     previous_descriptor: dict[str, object] | None
@@ -123,13 +124,25 @@ class PreparedDocumentEndpoint:
                 or session.controllers.document_grant_for(leg.leg_id) is not self.controller_binding.grant
                 or registry.resource_for(session.call_id,
                     f"softphone_media_endpoint:{leg.endpoint_id}") is not self.descriptor
-                or not self.document_current(self.presence)):
+                or not self._contact_current()):
             raise RuntimeError("The prepared document participation changed")
         self.audio.validate_binding()
 
+    def _contact_current(self):
+        from ...pbx.account.browser_documents import BrowserDocument
+        if isinstance(self.presence, BrowserDocument):
+            return self.document_current(self.presence)
+        return self.presence.current()
+
     async def wait_ready(self):
+        from ...pbx.account.browser_documents import BrowserDocument
         self.validate()
-        async with asyncio.timeout(BROWSER_MEDIA_START_TIMEOUT):
+        # A receiver negotiated in-process has its own connection deadline.
+        # The enclosing Dial still cancels it when its ringing budget expires.
+        browser = isinstance(self.presence, BrowserDocument)
+        if not browser:
+            self.presence.attach(self)
+        async with asyncio.timeout(BROWSER_MEDIA_START_TIMEOUT if browser else None):
             await self.playback.wait_ready(fail_on_detach=True)
         self.validate()
 
@@ -283,6 +296,7 @@ def prepare_document_endpoint(
     registry: CallRegistry, documents: BrowserDocuments, document_current: Callable[[BrowserDocument], bool],
     session: CallSession, endpoint_id: str, media_client_id: str, *, selection: DestinationSelection | None,
     admission: DocumentAdmission | None, state: str, send_camera: bool, receive_video: bool,
+    receiver: FrameReceiver | None = None,
 ) -> PreparedDocumentEndpoint:
     """Prepare document media on the exact admitted account and presence."""
     session.ensure_live()
@@ -290,8 +304,16 @@ def prepare_document_endpoint(
         admission.validate()
     if not endpoint_id or not media_client_id:
         raise ValueError("A document participation requires account and document identities")
-    presence = next((row for row in documents.documents_for(endpoint_id)
-        if row.document_id == media_client_id), None)
+    if receiver is not None:
+        offer = (admission.attempt.offers.pending.get(f"browser:{endpoint_id}:{media_client_id}")
+                 if admission is not None else None)
+        if (offer is None or offer.leg.receiver is not receiver or receiver.client_id != media_client_id
+                or not receiver.current() or send_camera or receive_video):
+            raise RuntimeError("The audio receiver no longer owns this offer")
+        presence = receiver
+    else:
+        presence = next((row for row in documents.documents_for(endpoint_id)
+            if row.document_id == media_client_id), None)
     if presence is None:
         raise RuntimeError("The selected document disconnected")
     leg = find_document_participant(session, endpoint_id)
@@ -372,6 +394,9 @@ def prepare_document_endpoint(
             "media_transport": "websocket", "video_direction": "inactive", "leg_grant": True,
             "camera_send_authorized": send_camera, "video_receive_authorized": receive_video,
             "video_requested": send_camera or receive_video}
+        if receiver is not None:
+            descriptor["in_process_receiver"] = True
+            descriptor["media_transport"] = "webrtc"
         descriptor_name = f"softphone_media_endpoint:{endpoint_id}:{session.call_id}"
         if previous_descriptor is not None:
             registry.release_resource(session.call_id, descriptor_name, value=previous_descriptor)

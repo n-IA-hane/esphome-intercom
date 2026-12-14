@@ -257,10 +257,11 @@ def media_details(runtime, session, endpoint_id="", *, document_id="", leg_id=""
     details["last_sip_event"] = "SIP_RESPONSE" if details["sip_status_code"] else "INVITE"
     # Frame descriptors are local contracts, never invented RTP legs.
     if frames is not None:
-        details.update(media_transport="websocket",
+        transport = descriptor.get("media_transport", "websocket")
+        details.update(media_transport=transport,
             selected_tx_format=frames.input_format.wire_token(),
             selected_rx_format=frames.output_format.wire_token(),
-            selected_tx_rtp_format="local/websocket", selected_rx_rtp_format="local/websocket")
+            selected_tx_rtp_format=f"local/{transport}", selected_rx_rtp_format=f"local/{transport}")
     frame_video = descriptor.get("frame_video")
     relation = descriptor.get("native_video")
     if frame_video is not None:

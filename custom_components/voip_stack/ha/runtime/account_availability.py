@@ -1,8 +1,13 @@
-"""Project enabled accounts with SIP, live documents or durable popup receivers."""
+"""Project account availability from SIP, live documents and enabled HA receivers."""
 
 from dataclasses import replace
 
 from ...pbx.account.phone_endpoint import EndpointAvailability
+
+
+def has_saved_receiver(runtime, endpoint_id):
+    bindings = runtime.ha_bindings
+    return bool(bindings and getattr(bindings, "has_receiver_binding", bindings.has_popup_binding)(endpoint_id))
 
 
 def project_account_availability(runtime, configured, selected=None):
@@ -19,8 +24,7 @@ def project_account_availability(runtime, configured, selected=None):
             availability = EndpointAvailability.UNAVAILABLE
         elif ((registrar is not None and registrar.registered_contacts(endpoint.username))
               or runtime.browser_documents.count(endpoint.endpoint_id)
-              or (runtime.ha_bindings is not None
-                  and runtime.ha_bindings.has_popup_binding(endpoint.endpoint_id))):
+              or has_saved_receiver(runtime, endpoint.endpoint_id)):
             availability = EndpointAvailability.AVAILABLE
         else:
             availability = EndpointAvailability.OFFLINE

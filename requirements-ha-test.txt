@@ -8,6 +8,10 @@ homeassistant==2026.11.1
 pytest-homeassistant[bluetooth] @ git+https://github.com/home-assistant/core.git@d8a0dc698c8946b44e455d904000db563cfbf1ba#subdirectory=packages/pytest-homeassistant
 
 # Runtime requirements of the custom integration (manifest.json).
+aiortc==1.17.2
+# Native mobile_app push imports the HA camera integration via cloud.
+PyTurboJPEG==1.8.3
+PyNaCl==1.6.2
 dnspython==2.8.0
 phonenumbers==9.0.45
 pyasn1==0.6.5

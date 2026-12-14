@@ -111,7 +111,7 @@ class EndpointDialer:
         return self.browser_legs_for_endpoint(endpoint, member)
 
     def browser_legs_for_endpoint(self, endpoint, member: str, *, include_popup_wakeup=True) -> tuple[BrowserLeg, ...]:
-        """Offer live documents and one pending receiver for enabled call popups."""
+        """Offer live documents, the configured popup and any opted-in native receivers."""
         from ...runtime.entry import require_runtime_data
 
         if endpoint is None or not (endpoint.kind.is_legacy_browser or endpoint.supports_ha_client):
@@ -128,6 +128,9 @@ class EndpointDialer:
             # disconnects during ringing. No document, media or grant is invented.
             legs += (BrowserLeg(member, endpoint.endpoint_id, endpoint.name, endpoint.device_id,
                                 popup_pending=True),)
+        companion = getattr(runtime.ha_bindings, "companion", None)
+        if include_popup_wakeup and companion is not None:
+            legs += tuple(companion.offers(endpoint, member))
         return legs
 
     def prepare_outbound_leg(

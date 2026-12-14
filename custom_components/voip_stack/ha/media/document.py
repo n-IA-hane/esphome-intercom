@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ...pbx.bridge.application_connection import PreparedApplicationConnection
     from .local_call_media import LocalCallMedia
     from ...drivers.ws.document_connections import DocumentAdmission, PreparedDocumentEndpoint
+    from ...drivers.ws.dial import FrameReceiver
     from ...pbx.call.route_selection import DestinationSelection
     from ...pbx.call.session import CallSession
     from ...pbx.call.termination import TerminationIntent
@@ -30,6 +31,7 @@ def prepare_document_endpoint(
     hass: HomeAssistant, session: CallSession, endpoint_id: str, media_client_id: str, *,
     selection: DestinationSelection | None = None, admission: DocumentAdmission | None = None,
     state: str = "connecting", send_video: bool = False, accept_video: bool = False,
+    receiver: FrameReceiver | None = None,
 ) -> PreparedDocumentEndpoint:
     from ...drivers.ws.document_connections import prepare_document_endpoint as prepare_endpoint
     from ..runtime.entry import require_runtime_data
@@ -38,7 +40,7 @@ def prepare_document_endpoint(
     receive_allowed, send_allowed = HADocumentServices(hass, runtime).video_permissions(endpoint_id)
     return prepare_endpoint(runtime.sip, runtime.browser_documents,
         lambda captured: require_runtime_data(hass).browser_documents.is_current(captured),
-        session, endpoint_id, media_client_id, selection=selection, admission=admission, state=state,
+        session, endpoint_id, media_client_id, selection=selection, admission=admission, state=state, receiver=receiver,
         send_camera=bool(send_video and send_allowed), receive_video=bool(accept_video and receive_allowed))
 
 

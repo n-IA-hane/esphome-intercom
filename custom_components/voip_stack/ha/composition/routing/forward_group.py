@@ -486,13 +486,13 @@ class ForwardGroup:
             endpoint = prepare_document_endpoint(self.operation.runtime.hass,
                 self.session, leg.endpoint_id, leg.media_client_id, selection=leg.selection,
                 send_video=choice.send_video, accept_video=choice.accept_video,
-                admission=DocumentAdmission.capture(self.session, required=True))
+                receiver=leg.receiver, admission=DocumentAdmission.capture(self.session, required=True))
             try:
                 self.dial_attempt.offers.bind_participant(leg,
                     endpoint.leg, endpoint.controller_binding.grant, prepared=endpoint)
                 # An initial answer selects the document even without microphone access.
                 # Replacing an established media consumer still uses a prepared handoff.
-                if self.session.answer_committed:
+                if self.session.answer_committed or leg.receiver is not None:
                     await endpoint.wait_ready()
                 return endpoint
             except BaseException:

@@ -296,10 +296,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         selected = _preferred_phone_device_id(runtime.endpoints,
             str(entry.data.get(CONF_PREFERRED_PHONE_DEVICE_ID) or ""),
             ha_bound_endpoint_ids={endpoint.endpoint_id for endpoint in runtime.endpoints.endpoints
-                if runtime.ha_bindings is not None and runtime.ha_bindings.has_binding(endpoint.endpoint_id)})
+                if runtime.ha_bindings is not None and runtime.ha_bindings.has_card_binding(endpoint.endpoint_id)})
         runtime.preferred_phone_device_id = selected
         runtime.phones.set_preferred_phone_device_id(selected)
 
+    from .. import companion
+    companion.setup(hass)
     entry.runtime_data.ha_bindings = HaCardBindings(hass, entry, entry.runtime_data, bindings_changed)
     await entry.runtime_data.ha_bindings.async_start()
     recompute_account_availability(hass)
@@ -412,6 +414,8 @@ async def _async_close_runtime(hass: HomeAssistant, runtime) -> None:
     if runtime is not None and runtime.ha_bindings is not None:
         bindings, runtime.ha_bindings = runtime.ha_bindings, None
         await close(bindings)
+    from .. import companion
+    await companion.shutdown(hass)
     queues = runtime.queues if runtime is not None else None
     if queues is not None:
         queues.closed = True

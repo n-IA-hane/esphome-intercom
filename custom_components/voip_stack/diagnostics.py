@@ -35,6 +35,7 @@ TO_REDACT = {
     "_migration_previous_username",
     "legacy_phone_references",
     "ha_bindings",
+    "companion_receivers",
     "admin_username",
     "admin_password",
     "address",
