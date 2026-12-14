@@ -65,7 +65,7 @@ class Companion:
     def user_id(self, device_id):
         return self.user.id
 
-    async def invite(self, device_id, caller, timeout, handler):
+    async def ring_device(self, device_id, caller, timeout, handler):
         assert device_id not in self.invites
         self.invites[device_id] = handle = Invitation(handler, caller, timeout)
         return handle

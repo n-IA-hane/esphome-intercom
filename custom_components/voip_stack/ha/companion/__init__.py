@@ -107,7 +107,7 @@ class PhoneManager:
             self._audio = await self.hass.async_add_executor_job(_audio_factory)
         return self._audio
 
-    async def invite(self, device_id, caller, timeout, handler):
+    async def ring_device(self, device_id, caller, timeout, handler):
         self.refresh()
         phone = self._phones.get(device_id)
         if not phone or phone.user_id != handler.user_id or phone.channel is None or any(

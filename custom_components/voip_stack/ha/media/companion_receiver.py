@@ -44,7 +44,7 @@ class CompanionReceiver:
         caller = session.callee if offer.participant is not None and offer.participant.role == "callback" else session.caller
         self.provider.active.add(self)
         try:
-            self._handle = await self.manager.invite(self.binding.device_id, caller, timeout, self)
+            self._handle = await self.manager.ring_device(self.binding.device_id, caller, timeout, self)
             if self._handle is not None and self.current() and offer.owner.accepting:
                 return True
         except asyncio.CancelledError:
