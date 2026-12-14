@@ -6,10 +6,12 @@ import asyncio
 from fractions import Fraction
 import logging
 
-from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+from aiortc import AudioStreamTrack, RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
+from aiortc.rtcicetransport import parse_stun_turn_uri
 from aiortc.sdp import candidate_from_sdp
 from av import AudioFrame, AudioResampler
+from homeassistant.components import web_rtc
 
 from ...core.task_runtime import create_deferred_task
 
@@ -43,11 +45,39 @@ class Playback(AudioStreamTrack):
         return frame
 
 
+def ice_configuration(hass) -> RTCConfiguration:
+    """Resolve the current HA providers once per call, including temporary TURN credentials."""
+    try:
+        servers = web_rtc.async_get_ice_servers(hass)
+    except Exception as error:
+        # A failed dynamic provider must not prevent a direct LAN call.
+        _LOGGER.warning("Home Assistant ICE lookup failed (%s), trying direct audio", type(error).__name__)
+        return RTCConfiguration(iceServers=[])
+
+    result = []
+    for server in servers:
+        urls = [server.urls] if isinstance(server.urls, str) else server.urls
+        supported = []
+        for url in urls or ():
+            try:
+                # Match aiortc's URI parser. One incompatible URL must not break the rest.
+                if not isinstance(url, str):
+                    continue
+                parsed = parse_stun_turn_uri(url)
+                if parsed["scheme"] != "stuns" and 0 < parsed["port"] <= 65535:
+                    supported.append(url)
+            except ValueError:
+                continue
+        if supported:
+            result.append(RTCIceServer(urls=supported, username=server.username, credential=server.credential))
+    return RTCConfiguration(iceServers=result)
+
+
 class AudioPeer:
-    def __init__(self, receiver, disconnected):
+    def __init__(self, hass, receiver, disconnected):
         self.receiver = receiver
         self.disconnected = disconnected
-        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        self.pc = RTCPeerConnection(ice_configuration(hass))
         self.connected = asyncio.Event()
         self.ready = asyncio.Event()
         self.closing = False

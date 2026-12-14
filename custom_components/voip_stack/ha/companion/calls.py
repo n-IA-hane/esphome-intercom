@@ -98,7 +98,7 @@ class Invitation:
                     raise ValueError("Invalid SDP")
                 factory = await self.owner.audio_factory()
                 self.authorize(user)
-                self.peer = factory(self.handler, self.terminate)
+                self.peer = factory(self.owner.hass, self.handler, self.terminate)
                 answer = await self.peer.negotiate(sdp)
                 self.authorize(user)
                 return answer

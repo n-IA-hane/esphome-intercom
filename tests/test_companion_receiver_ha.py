@@ -300,6 +300,8 @@ async def test_webrtc_companion_duplex_sip(
     lab = canonical_browser
     user = hass_admin_user
     monkeypatch.setattr("aioice.ice.get_host_addresses", lambda **_kwargs: ["127.0.0.1"])
+    # Keep the loopback call independent of public STUN and verify a local-only provider.
+    monkeypatch.setattr("homeassistant.components.web_rtc.async_get_ice_servers", lambda _hass: [])
     webhook = uuid4().hex
     mobile = MockConfigEntry(domain="mobile_app", title="Companion", data={
         "device_id": "handset", "webhook_id": webhook, "user_id": user.id, "app_data": {"native_calls": 2}})

@@ -104,3 +104,50 @@ async def test_only_webrtc_capable_phones_are_selectable(hass, hass_admin_user):
         if name == "Kitchen":
             expected = device.id
     assert list(phones(hass)) == [expected]
+
+
+async def test_companion_uses_home_assistant_ice_and_rotates_relay_credentials(hass, hass_ws_client):
+    from homeassistant.components import web_rtc
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.voip_stack.ha.companion.rtc import ice_configuration
+
+    assert await async_setup_component(hass, "web_rtc", {})
+    original = web_rtc.async_get_ice_servers(hass)
+    assert original
+    assert ice_configuration(hass).iceServers[0].urls == original[0].urls
+    relay = "turns:relay.example.test:443?transport=tcp"
+    credentials = iter(("first", "second", "third"))
+
+    def provide():
+        return [web_rtc.RTCIceServer(relay, "user", next(credentials))]
+
+    remove = web_rtc.async_register_ice_servers(hass, provide)
+    try:
+        first = ice_configuration(hass).iceServers[-1]
+        assert first.urls == [relay] and first.username == "user" and first.credential == "first"
+        assert ice_configuration(hass).iceServers[-1].credential == "second"
+        client = await hass_ws_client(hass)
+        await client.send_json({"id": 1, "type": "web_rtc/ice_servers"})
+        reply = await client.receive_json()
+        assert reply["success"] and reply["result"][-1]["credential"] == "third"
+        await client.close()
+    finally:
+        remove()
+    assert all(relay not in server.urls for server in ice_configuration(hass).iceServers)
+
+
+async def test_companion_ice_ignores_invalid_urls_and_preserves_local_calls(hass, monkeypatch, caplog):
+    from homeassistant.components import web_rtc
+
+    from custom_components.voip_stack.ha.companion.rtc import ice_configuration
+
+    def broken(_hass):
+        raise ValueError("private-ice-material")
+
+    monkeypatch.setattr(web_rtc, "async_get_ice_servers", broken)
+    assert ice_configuration(hass).iceServers == []
+    assert "private-ice-material" not in caplog.text
+    servers = [web_rtc.RTCIceServer(["unsupported:", "stun:bad:70000", "stun:example.test:80"])]
+    monkeypatch.setattr(web_rtc, "async_get_ice_servers", lambda _hass: servers)
+    assert ice_configuration(hass).iceServers[0].urls == ["stun:example.test:80"]
