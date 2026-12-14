@@ -1,5 +1,5 @@
 aiohttp==3.14.5
-av==17.0.1
+av==19.0.2
 coverage==7.15.4
 hypothesis==6.165.0
 Jinja2==3.1.6
@@ -8,11 +8,11 @@ ldap3==2.9.1
 # Phone number normalization for contacts (manifest.json).
 phonenumbers==9.0.45
 numpy==2.3.2
-pytest==9.0.3
-pytest-asyncio==1.4.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
 pytest-cov==7.1.0
 pytest-timeout==2.4.0
-# Home Assistant 2026.11.1 pins 6.0.3 and ESPHome 2026.12 pins 6.0.4.
+# Home Assistant 2026.12.2 pins 6.0.3 and ESPHome 2026.12 pins 6.0.4.
 PyYAML>=6.0.3,<=6.0.4
 requests==2.34.2
 ruff==0.15.21

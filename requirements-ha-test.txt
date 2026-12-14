@@ -4,8 +4,8 @@ mypy==2.4.1
 # Use Python >=3.14.4 for CPython's official autospec/forward-reference fix.
 # Core's runtime minimum remains unchanged; CI selects the latest 3.14 patch.
 # Native fixtures from the same immutable official Core revision as the runtime.
-homeassistant==2026.11.1
-pytest-homeassistant[bluetooth] @ git+https://github.com/home-assistant/core.git@d8a0dc698c8946b44e455d904000db563cfbf1ba#subdirectory=packages/pytest-homeassistant
+homeassistant==2026.12.2
+pytest-homeassistant[bluetooth] @ git+https://github.com/home-assistant/core.git@9bb855bb1b7c3ac0427c71e3f6a77af9b6a27dcd#subdirectory=packages/pytest-homeassistant
 
 # Runtime requirements of the custom integration (manifest.json).
 aiortc==1.17.2
@@ -26,11 +26,11 @@ pymicro-vad==1.0.1
 pyspeex-noise==1.0.2
 # Transitive conversation dependencies loaded by assist_pipeline.
 gazetteer-matcher==1.1.0
-hassil==3.12.1
-home-assistant-intents==2026.10.27
+hassil==3.13.1
+home-assistant-intents==2026.12.1
 
-# ESPHome provider imports used during collection, from HA 2026.11.1.
-aioesphomeapi==46.25.0
+# ESPHome provider imports used during collection, from HA 2026.12.2.
+aioesphomeapi==46.30.0
 esphome-dashboard-api==1.4.0
 bleak-esphome==4.0.0
 
@@ -38,7 +38,7 @@ bleak-esphome==4.0.0
 aiousbwatcher==1.1.2
 serialx==1.15.1
 
-# Public DHCP cache/discovery APIs exercised on the same HA 2026.11.1 tag.
+# Public DHCP cache/discovery APIs exercised on the same HA 2026.12.2 tag.
 aiodhcpwatcher==1.2.7
 aiodiscover==3.3.2
 cached-ipaddress==1.1.2
