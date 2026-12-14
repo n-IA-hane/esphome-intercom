@@ -763,6 +763,7 @@ def test_first_generation_round_feature_composition(tmp_path, removed):
 
 
 @pytest.mark.parametrize('profile_path', [
+    'yamls/voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml',
     'yamls/voip-only/single-bus/spotpear-ball-v2-voip.yaml',
     'yamls/experimental/waveshare-s3-touch-lcd-1.85c/waveshare-s3-touch-lcd-1.85c-box-voip-only-afe.yaml',
 ])
@@ -774,6 +775,15 @@ def test_standalone_display_phone_feature_composition(tmp_path, profile_path, fe
                             capture_output=True, text=True, timeout=150)
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'Could not resolve substitution' not in result.stderr, result.stderr
+    generated = next(tmp_path.rglob('main.cpp')).read_text()
+    assert ('voip_stack::VoipStack' in generated) is ('voip' in features)
+    assert ('lvgl::LvglComponent' in generated) is ('voip' in features and 'display' in features)
+    if 'box-v2' in profile_path or 'spotpear' in profile_path:
+        assert ('template__call_button__pstorage' in generated) is ('voip' in features)
+        assert ('*const status_led =' in generated) is (
+            'spotpear' in profile_path and 'status_led' in features
+        )
+
 
 
 @pytest.mark.parametrize('codec', ['jpeg', 'h264'])
@@ -856,9 +866,9 @@ def test_p4_official_idf_dependency_has_one_owner(tmp_path, features):
     expanded.write_text(result.stdout)
     document = yaml_util.load_yaml(expanded)
     framework = document['esp32']['framework']
-    # The public profile delegates SDK selection to the installed ESPHome.
-    # --no-defaults must not invent an explicit version or source override.
-    assert 'version' not in framework
+    # Both P4 configurations use the SDK version selected by the platform package.
+    assert framework['type'] == 'esp-idf'
+    assert str(framework['version']) == '6.1.1'
     assert 'source' not in framework
     assert not {'esp_driver_ppa', 'esp_video_csi_compat'} & {
         item['name'] for item in framework.get('components', [])}

@@ -1123,5 +1123,5 @@ interval:
 esphome:
   on_boot:
   - priority: 600
-    then: ${ _phone_boot_start + (_phone_boot_led_off if 'status_led' in firmware_features else []) + _phone_boot_rest
+    then: ${ _phone_boot_start + (_phone_boot_led_off if firmware_phone_has_status_led | default(false) else []) + _phone_boot_rest
       }

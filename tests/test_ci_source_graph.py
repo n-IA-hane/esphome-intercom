@@ -28,7 +28,7 @@ def test_mipi_gate_uses_the_exact_core_source_and_all_boundaries():
     assert "set -o pipefail" in execution["run"]
     assert execution["env"]["ESPHOME_BUILD_PATH"].startswith("${{ runner.temp }}")
     assert "--check-source" in execution["run"]
-    assert "len(cases) == 29" in execution["run"]
+    assert "len(cases) == 32" in execution["run"]
     assert "GTEST_OUTPUT" in execution["env"]
     # Upstream's tests package must not shadow this repo's Python software suite.
     software = workflow["jobs"]["software"]

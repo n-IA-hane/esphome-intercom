@@ -7,7 +7,6 @@ defaults:
     call_settings: ${_phone.packages.call_settings}
     voip_transport: ${_phone.packages.voip_transport}
     ringtone_asset: ${_phone.packages.ringtone_asset}
-  _phone_ui: !include '../features/presentation/devices/spotpear-ball-v2-phone.yaml'
   _phone_display: !include '../board/waveshare_s3_box_v2_display.yaml'
   _phone_diagnostics: !include '../diagnostics/native.yaml'
 packages:
@@ -17,9 +16,9 @@ packages:
   # V2 audio already owns microphone mute. Reuse every phone binding except
   # its duplicate mute entity; call controls are included separately below.
   telephone: ${ dict(_phone, packages=_phone_packages) if 'voip' in firmware_features else {} }
-  call_buttons: !include '../voip/call_buttons.yaml'
+  call_buttons: !include ${ '../voip/call_buttons.yaml' if 'voip' in firmware_features else '../features/shared/absent.yaml' }
   display_hardware: ${ _phone_display if 'voip' in firmware_features and 'display' in firmware_features else {} }
-  display: ${ _phone_ui if 'voip' in firmware_features and 'display' in firmware_features else {} }
+  display: !include ${ '../features/presentation/devices/spotpear-ball-v2-phone.yaml' if 'voip' in firmware_features and 'display' in firmware_features else '../features/shared/absent.yaml' }
   diagnostics: ${ _phone_diagnostics if 'diagnostics' in firmware_features else {} }
   status: !include '../features/voip/no_status_light.yaml'
   maintenance: !include '../features/shared/standalone_phone_maintenance.yaml'

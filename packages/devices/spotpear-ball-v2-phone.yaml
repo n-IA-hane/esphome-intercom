@@ -1,7 +1,6 @@
 # Complete standalone telephone composition with the shared OTA lifecycle.
 defaults:
   _phone: !include '../features/voip/devices/spotpear-ball-v2-phone.yaml'
-  _phone_ui: !include '../features/presentation/devices/spotpear-ball-v2-phone.yaml'
   _phone_display: !include '../board/spotpear-ball-v2-phone-display.yaml'
   _phone_diagnostics: !include '../diagnostics/native.yaml'
   _phone_led_hardware: !include '../led/status_spotpear_ball_v2.yaml'
@@ -13,7 +12,7 @@ packages:
   telephone: ${ _phone if 'voip' in firmware_features else {} }
   display_hardware: ${ _phone_display if 'voip' in firmware_features and 'display' in firmware_features else {}
     }
-  display: ${ _phone_ui if 'voip' in firmware_features and 'display' in firmware_features else {} }
+  display: !include ${ '../features/presentation/devices/spotpear-ball-v2-phone.yaml' if 'voip' in firmware_features and 'display' in firmware_features else '../features/shared/absent.yaml' }
   diagnostics: ${ _phone_diagnostics if 'diagnostics' in firmware_features else {} }
   led: ${ _phone_led_hardware if 'status_led' in firmware_features else {} }
   status: ${ _phone_led_status if 'voip' in firmware_features and 'status_led' in firmware_features else _phone_no_led_status
@@ -27,5 +26,6 @@ substitutions:
   - speaker.stop: ringtone_speaker_mix
   firmware_phone_has_ringtone: true
   firmware_phone_has_display: true
+  firmware_phone_has_status_led: ${ 'status_led' in firmware_features }
   firmware_phone_redraw:
   - script.execute: draw_display
