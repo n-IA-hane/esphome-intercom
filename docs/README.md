@@ -1,28 +1,26 @@
 # Documentation
 
-These pages cover installation, protocols, routing, media and diagnostics
-beyond the project overview in the [top-level README](../README.md).
+Start with the [user guide](USER_GUIDE.md) or go straight to a task.
+
+| I want to | Start here |
+| --- | --- |
+| Make my first call | [Two browser phones](USER_GUIDE.md#your-first-call) |
+| Connect a tablet, Android phone, ESP or desk phone | [Choose your phones](USER_GUIDE.md#choose-your-phones) |
+| Share contacts or ring several rooms | [Directories](USER_GUIDE.md#contacts-and-directories) and [groups](USER_GUIDE.md#groups-and-queues) |
+| Connect an outside line | [Trunks and calling permissions](USER_GUIDE.md#outside-lines) |
+| Move a call or take a message | [During a call](USER_GUIDE.md#during-a-call) and [voicemail](USER_GUIDE.md#voicemail) |
+| Build a menu or automate a phone | [Automation recipes](AUTOMATION_DIALPLAN.md) and [action index](USER_GUIDE.md#action-index) |
+| Trace a problem | [Troubleshooting](troubleshooting.md) |
 
 ## Learn in stages
 
-1. **First call:** learn [phone, card and destination](CONCEPTS.md), then follow
-   the [user guide](USER_GUIDE.md). Start with two phones and no external trunk.
-2. **Everyday telephone system:** add [groups](GROUPS.md), a [provider line](SIP_TRUNK.md)
-   and optional [phone defaults](PHONE_ROUTING.md). Use the GUI first.
-3. **Messages and handoffs:** add [voicemail](VOICEMAIL.md), [parking/pickup](CALL_PARKING.md)
-   or [recording](CALL_RECORDING.md) only where you need them.
-4. **Context-dependent behavior:** use the [automation recipes](AUTOMATION_DIALPLAN.md)
-   for schedules, presence, announcements and menus.
-5. **Custom integrations or difficult faults:** continue with the protocol,
-   service and testing references below. They do not replace the user walkthrough.
+Follow the [first call](USER_GUIDE.md#your-first-call) before adding outside
+lines. Use the detailed references below when you need more control.
 
 ## Release channels
 
-These guides cover stable **2026.12.0**, including the VoIP Dashboard, global call
-popups, shared SIP accounts, queues, paging, desk-phone provisioning and managed
-ESP registration. Version notes at the relevant setup steps identify which
-release introduced a feature. Existing PBX functions such as voicemail,
-transfers, parking, SIP BLF and MWI are also available in **2026.11.0**.
+Use the documentation for the version you installed. The development branch
+may describe features that have yet to reach the stable release.
 
 Choose the [release and installation path](../README.md#installation) first.
 Keep the ESP firmware's package and component sources coordinated with the

@@ -308,3 +308,26 @@ download alone does not prove the handset applied a removal.
 
 See [managed phones](PHONE_PROVISIONING.md), [routing](PHONE_ROUTING.md) and
 [groups and queues](GROUPS_AND_QUEUES.md) for the respective controls.
+
+<a id="companion-phone-on-android"></a>
+
+## Android calls with Companion
+
+Sign in to the same Home Assistant server in [Companion Phone](https://github.com/n-IA-hane/companion-phone).
+In **Settings > Companion app > your server > Security**, check **Incoming calls**.
+Allow microphone access and notifications. Set **Persistent connection** to
+**Always** for Local Push. Reopen the SIP account editor and select the handset
+under **Companion phones**. The phone uses its Home Assistant login. SIP
+credentials stay with the PBX.
+
+The phone rings through Local Push and starts WebRTC audio after a manual answer.
+A phone can reach Home Assistant over HTTPS and still have no working media path.
+Experimental builds with remote audio support read the current [Home Assistant WebRTC settings](https://www.home-assistant.io/integrations/web_rtc/)
+for each offer. Companion Phone test.2 also reads the server list through the
+authenticated WebSocket. The initial test.1 app has no client-side lookup.
+
+STUN helps find a direct route. Some mobile networks require a TURN relay.
+The experimental PBX uses the first supported STUN and TURN endpoints in the list. Put a
+reachable relay first if you configure several. Check both directions after
+answering. A call over a VPN tests the VPN route, so test separately over
+cellular with Wi-Fi and the VPN off before relying on remote access.

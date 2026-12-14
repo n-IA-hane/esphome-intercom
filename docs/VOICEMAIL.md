@@ -133,7 +133,7 @@ not an active call.
 
 #### Save transcripts on new messages
 
-In the automation editor, choose **VoIP Stack: Set voicemail settings**, select
+In the automation editor, choose **VoIP Stack: Configure voicemail**, select
 the SIP account by name and enable automatic transcription. Select a Home
 Assistant STT entity and enter a language code it supports, such as `it`.
 Transcription is off by default. It runs after the recording is saved and
