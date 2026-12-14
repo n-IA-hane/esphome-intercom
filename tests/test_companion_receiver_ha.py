@@ -302,7 +302,7 @@ async def test_webrtc_companion_duplex_sip(
     monkeypatch.setattr("aioice.ice.get_host_addresses", lambda **_kwargs: ["127.0.0.1"])
     webhook = uuid4().hex
     mobile = MockConfigEntry(domain="mobile_app", title="Companion", data={
-        "device_id": "handset", "webhook_id": webhook, "user_id": user.id, "app_data": {"native_calls": 1}})
+        "device_id": "handset", "webhook_id": webhook, "user_id": user.id, "app_data": {"native_calls": 2}})
     mobile.add_to_hass(lab.hass)
     phone = dr.async_get(lab.hass).async_get_or_create(config_entry_id=mobile.entry_id,
         identifiers={("mobile_app", "handset")}, name="Companion")

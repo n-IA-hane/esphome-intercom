@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 
 from homeassistant.helpers import device_registry as dr
 
+# Version 1 advertised the incompatible, retired transport.
+WEBRTC_CALLS_VERSION = 2
+
 
 @dataclass(frozen=True)
 class Phone:
@@ -30,7 +33,7 @@ def phones(hass):
         data = entry.data
         if entry.disabled_by or not data.get("user_id") or not data.get("device_id"):
             continue
-        if data.get("app_data", {}).get("native_calls") != 1:
+        if data.get("app_data", {}).get("native_calls") != WEBRTC_CALLS_VERSION:
             continue
         device = registry.async_get_device_by_identifier(("mobile_app", data["device_id"]), entry.entry_id)
         if not device or device.disabled_by:
