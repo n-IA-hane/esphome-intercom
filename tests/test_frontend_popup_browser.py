@@ -2995,3 +2995,78 @@ def test_custom_ringtone_restores_builtin_without_changing_switch(popup_page):
     page.evaluate("push({state:'ringing',call_id:'incoming-A',direction:'incoming',caller:'Front door'})")
     page.wait_for_function("__voipStackEngine._ringtoneTimer!==null")
     assert page.evaluate("ringLoads===0&&ringSources.length===0")
+
+
+def test_popup_size_local_choice_survives_reload_and_rotation(popup_page):
+    """Issue #153. The view grows without changing the persistent receiver or opening media."""
+    page = popup_page
+    page.set_viewport_size({"width": 1280, "height": 800})
+    enable(page)
+    incoming(page)
+    dialog = page.locator("voip-stack-phone-dialog dialog")
+    assert dialog.bounding_box()["width"] == 560
+    page.evaluate("__voipStackPopup.dialog.closeDialog()")
+    before = page.evaluate("[localStorage.getItem('voip_stack_popup_phone'), bindingRequests.length]")
+    for label, width in [("Large", 960), ("Full screen", 1280)]:
+        page.get_by_label(label, exact=True).check()
+        page.get_by_role("button", name="Save", exact=True).click()
+        assert page.evaluate("[localStorage.getItem('voip_stack_popup_phone'), bindingRequests.length]") == before
+        page.evaluate("__voipStackPopup.open()")
+        page.wait_for_function("!!__voipStackPopup.dialog?._dialog.open")
+        assert dialog.bounding_box()["width"] == width
+        page.evaluate("__voipStackPopup.dialog.closeDialog()")
+    page.reload()
+    page.evaluate(BOOTSTRAP)
+    page.wait_for_function("streams.some(s=>s.active&&s.request.type==='voip_stack/subscribe_account_state')")
+    incoming(page, "tablet")
+    for width, height in [(1280, 800), (800, 1280), (390, 844), (844, 390)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_function("document.documentElement.clientWidth===innerWidth")
+        assert dialog.bounding_box() == {"x": 0, "y": 0, "width": width, "height": height}
+        answer = dialog.get_by_role("button", name="Answer", exact=True)
+        # Ringing buttons deliberately pulse. Check the real hit target while they move.
+        assert answer.evaluate("""el=>{
+          const b=el.getBoundingClientRect();
+          return !el.disabled && el.contains(el.getRootNode().elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+        }""")
+        assert answer.bounding_box()["y"] + answer.bounding_box()["height"] <= height
+        assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth && d.scrollHeight<=d.clientHeight")
+    assert page.evaluate("window.mics") == 0
+    page.keyboard.press("Escape")
+    assert not dialog.is_visible()
+    assert page.evaluate("__voipStackPopup.minimized")
+
+
+def test_popup_size_resize_keeps_the_same_video_view_and_call(popup_page):
+    page = popup_page
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.evaluate("localStorage.setItem('voip_stack_popup_size', 'bad-value')")
+    enable(page)
+    incoming(page)
+    dialog = page.locator("voip-stack-phone-dialog dialog")
+    assert dialog.bounding_box()["width"] == 560
+    page.evaluate("""() => {
+      const presenter = __voipStackPopup;
+      window.savedPopupView = presenter.dialog._phone;
+      const view = savedPopupView;
+      const e = view._els;
+      e.card.classList.add('video-active');
+      for (const item of [e.header,e.destRow,e.answerBtn,e.declineBtn,e.callBtn,
+          e.placeholderBtn,e.settingsPanel,e.keypadPanel,e.voicemailPanel]) item.hidden=true;
+      e.hangupBtn.hidden=false;
+      e.videoCanvas.hidden=false;
+      e.videoShade.hidden=false;
+      view._measureLayout();
+      localStorage.setItem('voip_stack_popup_size', 'fullscreen');
+      window.dispatchEvent(new StorageEvent('storage', {key:'voip_stack_popup_size'}));
+    }""")
+    page.wait_for_function("savedPopupView._els.videoCanvas.clientHeight > 610")
+    assert page.evaluate("savedPopupView === __voipStackPopup.dialog._phone")
+    assert page.evaluate("savedPopupView._els.videoCanvas.clientWidth > 1200")
+    assert page.evaluate("""() => {
+      const e=savedPopupView._els;
+      const btn=e.hangupBtn.getBoundingClientRect();
+      const canvas=e.videoCanvas.getBoundingClientRect();
+      return btn.height>=44 && btn.bottom<=innerHeight && canvas.bottom<=btn.top+1;
+    }""")
+    assert page.evaluate("services.length===0 && mics===0")

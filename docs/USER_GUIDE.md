@@ -168,6 +168,11 @@ creating another card type or another phone to provision.
   </tr>
 </table>
 
+In **Options > Call popups > Popup size**, choose **Standard** (up to 560 px),
+**Large** (up to 960 px) or **Full screen** for a wall tablet, then save.
+The size applies to this browser only. Full screen fills the Home Assistant
+view and follows screen rotation. Minimizing a call keeps its audio connected.
+
 The association is saved in Home Assistant for this user and browser or
 Companion instance. The local preference controls whether that instance shows
 popups. Repeat the choice on each receiving device; it does not assign the

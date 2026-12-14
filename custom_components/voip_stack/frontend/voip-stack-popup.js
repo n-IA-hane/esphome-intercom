@@ -11,6 +11,14 @@ const [
 ]);
 const DIALOG = "voip-stack-phone-dialog";
 const PREFERENCE = "voip_stack_popup_phone";
+const SIZE_PREFERENCE = "voip_stack_popup_size";
+const SIZES = { standard: "Standard", large: "Large", fullscreen: "Full screen" };
+function popupSize() {
+  try {
+    const size = localStorage.getItem(SIZE_PREFERENCE);
+    return Object.hasOwn(SIZES, size) ? size : "standard";
+  } catch (_) { return "standard"; }
+}
 const newBindingId = () => "browser-" + Array.from(crypto.getRandomValues(new Uint8Array(16)),
   value => value.toString(16).padStart(2, "0")).join("");
 const ACTIVE = new Set(["ringing", "incoming", "calling", "remote_ringing", "connecting", "in_call"]);
@@ -29,6 +37,20 @@ class VoipStackPhoneDialog extends HTMLElement {
       box-shadow:var(--ha-card-box-shadow,none);
       -webkit-backdrop-filter:var(--ha-card-backdrop-filter,none);
       backdrop-filter:var(--ha-card-backdrop-filter,none); }
+      dialog[open]:is([data-size="large"],[data-size="fullscreen"]) {
+        display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden;
+        max-width:none; font-size:clamp(1rem, 3vmin, 1.65rem); }
+      dialog[data-size="large"] {
+        width:min(960px,calc(100vw - 24px)); height:min(760px,calc(100vh - 24px));
+        height:min(760px,calc(100dvh - 24px)); }
+      dialog[data-size="fullscreen"] {
+        inset:0; margin:0; width:100%; height:100vh; height:100dvh; max-height:none;
+        border:0; border-radius:0;
+        padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right))
+                max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
+      dialog:not([data-size="standard"]) > div { min-width:0; min-height:0; overflow:auto; }
+      dialog:not([data-size="standard"]) h2 { margin:6px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      dialog:not([data-size="standard"]) p:empty { display:none; }
       dialog::backdrop { background:rgba(0,0,0,.32); }
       header { display:flex; align-items:center; gap:8px; } h2 { flex:1; font-size:1.1rem; }
       button { min-width:44px; min-height:44px; cursor:pointer; font:inherit; }
@@ -65,6 +87,7 @@ class VoipStackPhoneDialog extends HTMLElement {
     };
     if (!current()) return;
     this._opening = true;
+    this._dialog.setAttribute("data-size", popupSize());
     this._title.textContent = presenter.phone.name;
     this._error.textContent = "";
     try {
@@ -147,6 +170,7 @@ export class VoipStackPopup extends HTMLElement {
     this._storageChanged = event => {
       // Read current storage, not newValue: an older queued event can follow a
       // newer choice in this tab. No remote event may write the preference back.
+      if (event.key === SIZE_PREFERENCE || event.key === null) this.syncSize();
       if (event.key === PREFERENCE || event.key === null) this.syncPreference(true);
     };
     this.binding = this.readPreference();
@@ -299,6 +323,10 @@ export class VoipStackPopup extends HTMLElement {
       this._unsubscribe = engine.subscribeAccountState(state => this.onState(state), { device_id: phone.device_id });
     } catch (error) { this.error = error?.message || String(error); }
   }
+  syncSize() {
+    this.dialog?._dialog.setAttribute("data-size", popupSize());
+    window.dispatchEvent(new CustomEvent("voip-stack-popup-size-changed"));
+  }
   async bindPhone(phone, enabled) {
     this.syncPreference();
     const selected = phone || this.binding;
@@ -431,6 +459,9 @@ export class VoipStackPopupSettings extends HTMLElement {
     super(); this.attachShadow({ mode: "open" });
     const style = node("style");
     style.textContent = `:host { display:block; padding:24px; color:var(--primary-text-color); }
+      fieldset { display:flex; flex-wrap:wrap; gap:0 20px; margin:16px 0; padding:0; border:0; }
+      fieldset label { display:flex; align-items:center; min-height:44px; margin:0; gap:6px; cursor:pointer; }
+      input { accent-color:var(--primary-color); }
       form { max-width:560px; } label { display:block; margin:16px 0; }
       select,button { min-height:44px; font:inherit; } select { width:100%; }
       p { line-height:1.5; } .error { color:var(--error-color); }`;
@@ -443,32 +474,65 @@ export class VoipStackPopupSettings extends HTMLElement {
     this._enabled = node("input"); this._enabled.type = "checkbox";
     this._enabledText = node("span");
     enabledLabel.append(this._enabled, this._enabledText);
+    const sizes = node("fieldset");
+    this._legend = node("legend");
+    sizes.append(this._legend);
+    this._sizes = Object.entries(SIZES).map(([value, text]) => {
+      const row = node("label");
+      const radio = node("input");
+      radio.type = "radio";
+      radio.name = "popup-size";
+      radio.value = value;
+      const caption = node("span");
+      row.append(radio, caption);
+      sizes.append(row);
+      return { radio, caption, text };
+    });
+    this._sizeChanged = () => {
+      const saved = popupSize();
+      for (const { radio } of this._sizes) radio.checked = radio.value === saved;
+    };
     this._notice = node("p");
     this._save = node("button"); this._save.type = "submit";
     this._message = node("p"); this._message.setAttribute("role", "status");
-    this._form.append(selectLabel, enabledLabel, this._notice, this._save, this._message);
+    this._form.append(selectLabel, enabledLabel, sizes, this._notice, this._save, this._message);
     this.shadowRoot.append(style, this._title, this._form);
     this._form.onsubmit = async event => {
       event.preventDefault();
       const phone = this._phones?.find(item => item.device_id === this._select.value);
       try {
         if (this._enabled.checked && !phone) throw new Error("Select an existing SIP account.");
-        await globalThis.__voipStackPopup.bindPhone(phone, this._enabled.checked);
+        const presenter = globalThis.__voipStackPopup;
+        const size = this._sizes.find(item => item.radio.checked)?.radio.value || "standard";
+        const resize = size !== popupSize();
+        if (!resize || presenter.receivingPopups !== this._enabled.checked ||
+            phone?.device_id !== presenter.binding?.device_id || phone?.endpoint_id !== presenter.binding?.endpoint_id) {
+          await presenter.bindPhone(phone, this._enabled.checked);
+        }
+        if (resize) {
+          localStorage.setItem(SIZE_PREFERENCE, size);
+          presenter.syncSize();
+        }
         this._message.className = ""; this._message.textContent = translate(this._hass, "Saved");
       } catch (error) { this._message.className = "error"; this._message.textContent = translate(this._hass, error?.message || String(error)); }
     };
     this._preferenceChanged = () => { if (this._hass) void this.load(); };
   }
   connectedCallback() {
+    this._sizeChanged();
+    window.addEventListener("voip-stack-popup-size-changed", this._sizeChanged);
     window.addEventListener("voip-stack-popup-preference-changed", this._preferenceChanged);
   }
   disconnectedCallback() {
+    window.removeEventListener("voip-stack-popup-size-changed", this._sizeChanged);
     window.removeEventListener("voip-stack-popup-preference-changed", this._preferenceChanged);
   }
   set hass(value) {
     this._hass = value;
     this._title.textContent = translate(value, "Call popups");
     this._selectText.textContent = translate(value, "SIP account");
+    this._legend.textContent = translate(value, "Popup size");
+    for (const { caption, text } of this._sizes) caption.textContent = translate(value, text);
     this._enabledText.textContent = ` ${translate(value, "Receive call popups on this device")}`;
     this._notice.textContent = translate(value, "When enabled, this account can receive calls with the app or dashboard closed. A Home Assistant notification automation can open the call on your phone. Answer needs microphone permission and prepares audio before connecting. X, Esc and Back minimize the popup.");
     this._save.textContent = translate(value, "Save");
