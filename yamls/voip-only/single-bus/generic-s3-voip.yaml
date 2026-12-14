@@ -102,18 +102,28 @@ substitutions:
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/generic-s3-phone-single.yaml@dev
 
-# Register to another PBX
-# Keep the automatic Home Assistant endpoint and add a second SIP account in parallel.
-# Add pbx_sip_password to secrets.yaml. If voip_stack: is already present, merge
-# these settings into that block instead of adding a duplicate root key.
-# Home Assistant remains the default line. Choose pbx with the line selector,
-# when available, or use start_call_on_line with line: pbx.
+# Optional SIP account on another PBX
+# Keep the Home Assistant line and register a second line named pbx.
+# In secrets.yaml, add pbx_sip_password: "your SIP password"
+# Uncomment voip_stack: and registration: through transport:, then edit the
+# server and login below. Keep only one voip_stack: block in this file.
 # voip_stack:
 #   registration:
-#     max_accounts: 2  # One managed HA account plus one PBX account.
+#     max_accounts: 2
+#     default_line: ha  # Use pbx to place outgoing calls through the other PBX.
 #     accounts:
 #       - account_id: pbx
-#         registrar: pbx.example.org
-#         username: '100'
+#         registrar: pbx.example.org  # SIP server hostname or IP address
+#         port: 5060
+#         # domain: example.org  # Only if the SIP domain differs from the registrar
+#         username: '100'  # SIP username or extension
+#         # auth_username: '100'  # Only if the authentication ID differs
 #         password: !secret pbx_sip_password
-#         transport: udp
+#         transport: udp  # udp or tcp
+
+# Optional registration log for both lines. Uncomment under voip_stack:.
+#   on_registration_state:
+#     then:
+#       - lambda: |-
+#           ESP_LOGI("sip_accounts", "account=%s state=%s SIP=%d",
+#                    account_id.c_str(), state.c_str(), status_code);

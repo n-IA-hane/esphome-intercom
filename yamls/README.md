@@ -70,6 +70,23 @@ ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-t
    FULL voice features, select the device's Assist pipeline as well. An existing
    PBX instead uses the [classic-PBX setup](../docs/CLASSIC_PBX.md).
 
+### Add a second SIP account
+
+To keep your Home Assistant line and register the same phone with another PBX,
+find **Optional SIP account on another PBX** at the end of the device YAML.
+Add `pbx_sip_password` to `secrets.yaml` beside it. Uncomment the example from
+`voip_stack:` through `transport:` and enter the SIP server and username.
+Leave `domain` and `auth_username` commented unless your PBX supplies different
+values for them.
+
+Keep `default_line: ha` for outgoing calls through Home Assistant or change it
+to `pbx` to use the other server. Both lines can receive calls. The optional
+registration log and any extra codecs belong under the same `voip_stack:` key.
+See [registered ESP lines](../docs/ESP_REGISTRATION.md#configuring-a-manual-account)
+for per-call line selection.
+
+### Validate and install
+
 For the headless Waveshare example, the CLI commands are:
 
 ```bash

@@ -168,10 +168,35 @@ substitutions:
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v1-aec.yaml@dev
 
-# Optional SIP codec in addition to the package's PCM defaults.
-# Uncomment the outer keys and the codec you need. Codec modules are compiled
-# only when declared. See docs/ESP_AUDIO_CODECS.md for rates and packet times.
+# Optional SIP account on another PBX
+# Keep the Home Assistant line and register a second line named pbx.
+# In secrets.yaml, add pbx_sip_password: "your SIP password"
+# Uncomment voip_stack: and registration: through transport:, then edit the
+# server and login below. Keep only one voip_stack: block in this file.
 # voip_stack:
+#   registration:
+#     max_accounts: 2
+#     default_line: ha  # Use pbx to place outgoing calls through the other PBX.
+#     accounts:
+#       - account_id: pbx
+#         registrar: pbx.example.org  # SIP server hostname or IP address
+#         port: 5060
+#         # domain: example.org  # Only if the SIP domain differs from the registrar
+#         username: '100'  # SIP username or extension
+#         # auth_username: '100'  # Only if the authentication ID differs
+#         password: !secret pbx_sip_password
+#         transport: udp  # udp or tcp
+
+# Optional registration log for both lines. Uncomment under voip_stack:.
+#   on_registration_state:
+#     then:
+#       - lambda: |-
+#           ESP_LOGI("sip_accounts", "account=%s state=%s SIP=%d",
+#                    account_id.c_str(), state.c_str(), status_code);
+
+# Optional SIP codec in addition to the package's PCM defaults.
+# Use the same voip_stack: key above. Uncomment audio: and the codec you need.
+# See docs/ESP_AUDIO_CODECS.md for rates and packet times.
 #   audio:
 #     codecs:
 #       - codec: g722
