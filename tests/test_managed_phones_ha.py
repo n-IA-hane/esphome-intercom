@@ -21,6 +21,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 import pytest
+from homeassistant.setup import async_setup_component
 
 pytestmark = pytest.mark.ha
 
@@ -164,6 +165,7 @@ async def test_setup_entry_provisions_device_name_on_existing_native_owner(phone
         return True
 
     monkeypatch.setattr(voip_stack, "_async_start_sip_endpoint", start)
+    assert await async_setup_component(lab.hass, "http", {})
     assert await voip_stack.async_setup_entry(lab.hass, lab.entry)
     await lab.hass.async_block_till_done(wait_background_tasks=True)
     pbx_rows = [row for row in lab.entry.subentries.values() if row.subentry_type == "pbx"]

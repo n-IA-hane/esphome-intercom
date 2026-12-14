@@ -55,7 +55,7 @@ async def test_select_projects_each_pair_updates_without_polling_and_tracks_memb
     first = next(entity for entity in added if entity.endpoint_id == "first")
     assert first.options == ["available", "paused", "logged_out"]
     assert not first.should_poll and first.current_option == "available"
-    assert ("voip_stack", f"group:{lab.identity}") in first.device_info["identifiers"]
+    assert ("voip_stack", f"group:{lab.identity}") in first.device_info.identifiers
     lab.manager.set_agent_state(lab.identity, first.endpoint_id, "paused", reason="operator_break")
     assert first.current_option == "paused"
     assert first.extra_state_attributes["pause_reason"] == "operator_break"

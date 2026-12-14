@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry
 
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path, phone_lab as phone_lab
@@ -130,6 +131,7 @@ async def test_setup_cleans_current_dev_fields_before_runtime_initialization(pho
         return True
 
     monkeypatch.setattr(integration, "_async_start_sip_endpoint", start)
+    assert await async_setup_component(lab.hass, "http", {})
     assert await integration.async_setup_entry(lab.hass, lab.entry)
     assert er.async_get(lab.hass).async_get(retired.entity_id) is None
     assert lab.entry.subentries[phone.subentry_id].data["password"] == "isolated-kept-password"

@@ -6,6 +6,7 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.setup import async_setup_component
 from aioesphomeapi import UserService, UserServiceArg, UserServiceArgType
 
 from .test_managed_phones_ha import (
@@ -51,6 +52,7 @@ async def test_public_entry_setup_starts_ldap_and_privately_configures_native(ph
 
     monkeypatch.setattr(voip_stack, "_async_start_sip_endpoint", sip)
     try:
+        assert await async_setup_component(lab.hass, "http", {})
         assert await voip_stack.async_setup_entry(lab.hass, lab.entry)
         await lab.hass.async_block_till_done(wait_background_tasks=True)
         server = getattr(lab.entry.runtime_data, "ldap_server", None)

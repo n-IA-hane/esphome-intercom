@@ -216,7 +216,7 @@ async def test_physical_entities_follow_subentry_owner_state_and_never_publish_p
     original = list(added)
     assert all(subentry == lab.subentry.subentry_id for _entity, subentry in added)
     assert all(not entity.should_poll for entity, _subentry in added)
-    assert all(("voip_stack", "physical_phone:" + lab.inventory["phone_id"]) in entity.device_info["identifiers"]
+    assert all(("voip_stack", "physical_phone:" + lab.inventory["phone_id"]) in entity.device_info.identifiers
                for entity, _subentry in added)
     sensor = next(entity for entity, _ in added if isinstance(entity, SensorEntity))
     assert sensor.native_value == "pending"
@@ -239,7 +239,7 @@ async def test_physical_entities_follow_subentry_owner_state_and_never_publish_p
         data={**lab.inventory, "name": "Renamed desk"}, title="Renamed desk")
     lab.manager._changed("")
     await lab.hass.async_block_till_done()
-    assert len(added) == 3 and sensor.device_info["name"] == "Renamed desk"
+    assert len(added) == 3 and sensor.device_info.name == "Renamed desk"
     second = add(lab, phone(name="New live phone", mac="00:11:22:33:44:66"))
     lab.manager._changed("")
     await lab.hass.async_block_till_done()
@@ -355,9 +355,9 @@ async def test_device_metadata_distinguishes_pbx_and_hardware_without_renaming(p
     assert after.config_subentry_id == before.config_subentry_id
 
     pbx = VoipStackCallEvent(lab.hass, lab.entry).device_info
-    assert pbx["identifiers"] == {("voip_stack", lab.entry.entry_id)}
-    assert pbx["name"] == "VoIP Stack PBX"
-    assert pbx["manufacturer"] == "VoIP Stack" and pbx["model"] == "VoIP Stack PBX"
+    assert pbx.identifiers == {("voip_stack", lab.entry.entry_id)}
+    assert pbx.name == "VoIP Stack PBX"
+    assert pbx.manufacturer == "VoIP Stack" and pbx.model == "VoIP Stack PBX"
 
 
 async def test_physical_buttons_use_real_admin_service_and_context_without_bypassing_permissions(physical_entities, hass_admin_user, hass_read_only_user):

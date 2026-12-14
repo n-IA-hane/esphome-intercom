@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 from homeassistant.config_entries import ConfigSubentry
 import pytest
+from homeassistant.setup import async_setup_component
 
 from .test_group_devices_ha import add_phone
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path
@@ -60,6 +61,7 @@ async def test_startup_consumes_saved_membership_command_before_queue_reconcile(
         return True
 
     monkeypatch.setattr(voip_stack, "_async_start_sip_endpoint", start)
+    assert await async_setup_component(lab.hass, "http", {})
     assert await voip_stack.async_setup_entry(lab.hass, lab.entry)
     manager = lab.entry.runtime_data.queues
     try:
