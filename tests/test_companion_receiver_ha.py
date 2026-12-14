@@ -282,35 +282,55 @@ async def test_revoking_the_only_receiver_ends_its_invitation(canonical_browser,
 
 @pytest.mark.parametrize("route", ["callback", "incoming", "callback_early_ready"])
 async def test_webrtc_companion_duplex_sip(
-    canonical_browser, hass_admin_user, hass_client, hass_read_only_access_token,
+    canonical_browser, hass_admin_user, hass_client, hass_ws_client, hass_read_only_access_token,
     monkeypatch, route, record_property,
 ):
     """Use the production invitation and WebRTC drivers, with loopback ICE and SIP."""
     from fractions import Fraction
     import numpy as np
-    from types import SimpleNamespace
+    from uuid import uuid4
     rtc = pytest.importorskip("aiortc")
     from av import AudioFrame, AudioResampler
     from custom_components.voip_stack.ha import companion
-    from custom_components.voip_stack.ha.companion.mobile import Phone
+    from homeassistant.components.mobile_app import websocket_api as mobile_ws
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.setup import async_setup_component
+    from pytest_homeassistant.common import MockConfigEntry
 
     lab = canonical_browser
     user = hass_admin_user
-    notices = []
-    channel = SimpleNamespace(async_send_notification=lambda message, failed: notices.append(message))
-    phone = Phone("handset", "registration", user.id, "Companion", channel)
-    monkeypatch.setattr(companion, "phones", lambda _hass: {phone.device_id: phone})
     monkeypatch.setattr("aioice.ice.get_host_addresses", lambda **_kwargs: ["127.0.0.1"])
-    from homeassistant.setup import async_setup_component
+    webhook = uuid4().hex
+    mobile = MockConfigEntry(domain="mobile_app", title="Companion", data={
+        "device_id": "handset", "webhook_id": webhook, "user_id": user.id, "app_data": {"native_calls": 1}})
+    mobile.add_to_hass(lab.hass)
+    phone = dr.async_get(lab.hass).async_get_or_create(config_entry_id=mobile.entry_id,
+        identifiers={("mobile_app", "handset")}, name="Companion")
+    lab.hass.data["mobile_app"] = {"config_entries": {webhook: mobile}, "push_channel": {}}
+    assert await async_setup_component(lab.hass, "websocket_api", {})
+    mobile_ws.async_setup_commands(lab.hass)
+    push = await hass_ws_client(lab.hass)
+    await push.send_json({"id": 1, "type": "mobile_app/push_notification_channel",
+                          "webhook_id": webhook, "support_confirm": True})
+    assert (await push.receive_json())["success"]
 
-    assert await async_setup_component(lab.hass, "http", {})
+    async def notification(expected, request_id):
+        message = await asyncio.wait_for(push.receive_json(), 3)
+        assert message["type"] == "event" and message["id"] == 1
+        event = message["event"]
+        assert event["message"] == "command_call" and event["data"]["call_action"] == expected
+        await push.send_json({"id": request_id, "type": "mobile_app/push_notification_confirm",
+                              "webhook_id": webhook, "confirm_id": event["hass_confirm_id"]})
+        assert (await push.receive_json())["success"]
+        return event["data"]
+
     companion.setup(lab.hass)
     manager = lab.hass.data["companion_phone"]
     http = await hass_client()
     lab.hass.bus.async_fire("companion_phone_ready")
     await lab.hass.async_block_till_done()
     provider = manager.providers["voip_stack"]
-    await provider.async_bind(phone.device_id, user.id, lab.browser_endpoint_id)
+    await provider.async_bind(phone.id, user.id, lab.browser_endpoint_id)
     peer = lab.phones[0]
     peer.auto_answer = True
 
@@ -366,10 +386,9 @@ async def test_webrtc_companion_duplex_sip(
             assert await incoming.invite(target="221", remote_host="127.0.0.1",
                 remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3) == "ringing"
             session = lab.calls.get_session(incoming.dialog_ids.call_id)
-        await until(lambda: notices)
-        assert notices[0]["data"]["call_action"] == "ring"
-        path = notices[0]["data"]["call_path"]
-        invitation = manager.calls[notices[0]["data"]["call_id"]]
+        notify = await notification("ring", 2)
+        path = notify["call_path"]
+        invitation = manager.calls[notify["call_id"]]
 
         async def update(action, **data):
             response = await http.post(path, json={"action": action, **data})
@@ -455,7 +474,7 @@ async def test_webrtc_companion_duplex_sip(
             assert (await update("hangup"))["state"] == "ended"
             await asyncio.wait_for(peer.bye.wait(), 3)
         await asyncio.wait_for(session.terminated.wait(), 3)
-        assert [msg["data"]["call_action"] for msg in notices] == ["ring", "cancel"]
+        assert (await notification("cancel", 3))["call_id"] == notify["call_id"]
         assert not manager.calls and not provider.active and not lab.runtime.browser_documents.counts
         assert (await http.post(path, json={"action": "answer"})).status == 404
         assert resources(lab)["call_scoped_quiescent"]
@@ -469,8 +488,9 @@ async def test_webrtc_companion_duplex_sip(
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
         await connection.close()
-        await provider.async_unbind(phone.device_id)
+        await provider.async_unbind(phone.id)
         await companion.shutdown(lab.hass)
+        await push.close()
 
 
 @pytest.mark.parametrize("winner", ["sip", "browser", "companion"])
