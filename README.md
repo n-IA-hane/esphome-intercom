@@ -18,11 +18,13 @@ extensions. Bring existing SIP equipment into the same phone system, turn an
 ESP32 into a real phone, and decide what happens when somebody calls. Answer,
 transfer, ring several rooms, take a message or let Assist deal with the visitor.
 
-**[The PBX](#one-home-every-phone) · [Doorbells and video](#answer-your-door-and-call-another-room) · [ESP phones and FULL experience](#esp-phones-and-full-voice-devices) · [Cards and popups](#cards-dashboard-and-call-popups) · [LDAP and BLF](#shared-contacts-and-live-phone-status-ldap-and-blf) · [Install](#installation)**
+**[The PBX](#your-local-phone-system) · [Doorbells and video](#answer-your-door-and-call-another-room) · [ESP phones and FULL experience](#esp-phones-and-full-voice-devices) · [Cards and popups](#cards-dashboard-and-call-popups) · [LDAP and BLF](#shared-contacts-and-live-phone-status-ldap-and-blf) · [Install](#installation)**
 
-## One home, every phone
+<a id="one-home-every-phone"></a>
 
-![Home Assistant as a local SIP and PBX hub, with the project's metal characters](docs/images/home-assistant-local-sip-pbx.png)
+## Your local phone system
+
+![A doorbell call reaches a dashboard, ESPHome phone, SIP handset and Android phone through Home Assistant](docs/images/home-assistant-local-sip-pbx.png)
 
 Home Assistant runs the telephone system. You can use browser phones in rooms,
 SIP desk phones, desktop softphones, ATAs and compatible door stations together.

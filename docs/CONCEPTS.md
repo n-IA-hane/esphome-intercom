@@ -5,7 +5,7 @@ SIP accounts, their physical and HA clients, ESP endpoints and trunks share its
 routing and call applications. You can start with two room or app phones and
 add external equipment later.
 
-![Illustration of Home Assistant as the local SIP and PBX hub](images/home-assistant-local-sip-pbx.png)
+![A door station calls a household of ringing phones through Home Assistant](images/home-assistant-local-sip-pbx.png)
 
 These are the names you will see in the editor, and when they matter.
 

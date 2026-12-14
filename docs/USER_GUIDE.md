@@ -1,1213 +1,947 @@
-# User guide
+# VoIP Stack user guide
 
-This guide describes the normal VoIP Stack workflow from installation to the
-first local, SIP and trunk calls, then explains the everyday PBX controls.
-ESP hardware is optional: you can use Home Assistant cards and ordinary SIP
-phones on the same account. For the difference between an account, client,
-contact and trunk, see [accounts and clients](ACCOUNTS_AND_CLIENTS.md) and
-[basic concepts](CONCEPTS.md).
+Call the kitchen from a tablet, answer the door from the office or read a
+voicemail while everyone else is asleep. Home Assistant runs the phone system.
+You can make your [first call](#your-first-call) with two browsers on the same
+network. An outside phone line and ESP hardware are optional.
 
-## Find the task you need
+## Contents
 
-| I want to... | Start here |
+- **[How the pieces fit together](#how-the-pieces-fit-together)**
+- **[Your first call](#your-first-call)** · [Install Home Assistant VoIP Stack](#install-home-assistant-voip-stack) · [Add more accounts](#add-more-accounts) · [Add the dashboard phone](#add-the-dashboard-phone) · [Make local calls](#make-local-calls)
+- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
+- **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
+- **[Groups and queues](#groups-and-queues)** · [Ring groups](#ring-groups) · [Call queues](#call-queues) · [Paging groups](#paging-groups) · [Conferences](#conferences)
+- **[Outside lines](#outside-lines)** · [Configure a trunk](#configure-a-trunk) · [Route each incoming number](#route-each-incoming-number) · [Choose the outgoing caller ID](#choose-the-outgoing-caller-id) · [Control external calls](#control-external-calls)
+- **[During a call](#during-a-call)** · [Audio and video calls](#audio-and-video-calls) · [Ringtones and automatic answering](#ringtones-and-automatic-answering) · [Forward or transfer a call](#forward-or-transfer-a-call) · [Parking and picking up calls](#parking-and-picking-up-calls) · [Record a phone call](#record-a-phone-call)
+- **[Missed calls and messages](#missed-calls-and-messages)** · [Choose what happens when nobody answers](#choose-what-happens-when-nobody-answers) · [Voicemail](#voicemail) · [Transcribe new messages](#transcribe-new-messages) · [Read and listen to messages](#read-and-listen-to-messages) · [Send a SIP text message](#send-a-sip-text-message)
+- **[Automations and Assist](#automations-and-assist)** · [Choose the calling phone in the editor](#choose-the-calling-phone-in-the-editor) · [Build a keypad menu](#build-a-keypad-menu) · [Make an announcement without a browser](#make-an-announcement-without-a-browser) · [Notify a phone when the dashboard is closed](#notify-a-phone-when-the-dashboard-is-closed) · [Make Assist callable](#make-assist-callable) · [Recover a ringing call from an automation](#recover-a-ringing-call-from-an-automation) · [Check phone state in a script](#check-phone-state-in-a-script)
+- **[Maintenance and troubleshooting](#maintenance-and-troubleshooting)** · [Update an existing installation](#update-an-existing-installation) · [Rename Home Assistant entities](#rename-home-assistant-entities) · [When something goes wrong](#when-something-goes-wrong)
+- **[Action index](#action-index)** · [Make and manage calls](#make-and-manage-calls) · [Move a call](#move-a-call) · [Handle callers and keypad menus](#handle-callers-and-keypad-menus) · [Choose how incoming calls are handled](#choose-how-incoming-calls-are-handled) · [Make an announcement](#make-an-announcement) · [Manage voicemail and send messages](#manage-voicemail-and-send-messages) · [Record a conversation](#record-a-conversation) · [Set phone preferences](#set-phone-preferences) · [Manage groups and queues](#manage-groups-and-queues) · [Maintain the shared phonebook](#maintain-the-shared-phonebook) · [Manage local SIP accounts](#manage-local-sip-accounts) · [Set up physical phones](#set-up-physical-phones) · [Troubleshoot as an administrator](#troubleshoot-as-an-administrator)
+
+## How the pieces fit together
+
+Suppose you want the kitchen tablet and a desk phone to ring together. Give
+them **one SIP account** called Kitchen, extension **101**. To call the kitchen
+from an office, give Office its own account, **102**.
+
+| Term | What it means in this example |
 | --- | --- |
-| Choose which phone places a call | [Calling phone picker](#choose-the-calling-phone-in-the-editor) |
-| Choose a card or Dashboard | [Available card views](#choose-a-card-view) |
-| Receive a popup over another HA view | [Global call popups](#receive-calls-over-other-home-assistant-views) |
-| Add a provider or another PBX | [SIP trunks](#configure-a-trunk) |
-| Send an unanswered call somewhere else | [Ringing timeout and forwarding](#choose-what-happens-when-nobody-answers) |
-| Move an answered call to someone else | [Transfer a call](#forward-or-transfer-a-call) |
-| Leave and listen to messages | [Voicemail](#voicemail) |
-| Continue a conversation on another phone | [Parking and pickup](#parking-and-picking-up-calls) |
-| Call a phone and play an announcement | [Announcements](#make-an-announcement-without-a-browser) |
-| React when a phone rings or its mailbox changes | [Native automation tools](#phone-state-in-automations) |
+| PBX | The switchboard inside Home Assistant. It decides where a call goes. |
+| SIP account | Kitchen. It owns the extension, forwarding rules, mailbox and Do Not Disturb setting. SIP is the telephone protocol used by desk phones and many intercoms. |
+| Extension | A short number you dial locally. Dialing 101 reaches Kitchen. |
+| Client | Something that can answer for Kitchen, such as a browser card or a handset. The first client to answer takes the conversation. |
+| Contact | A name you can dial. Front door might point to a SIP address. Welcome might start a Home Assistant automation. |
+| Group | A single destination for several accounts. Downstairs could ring Kitchen and Office together. |
+| Trunk | A connection to a phone provider or another PBX. It carries calls beyond your local extensions. |
 
-The screenshots use Home Assistant's visual editors. Choose phones by their
-names; HA stores the identifiers for you.
+**Which one should I add?** If two devices should share a number and a mailbox,
+use two clients on the same account. If they need to call one another, give them
+different accounts. If they need separate numbers *and* sometimes ring together,
+add a [ring group](#ring-groups).
 
-**Release scope:** stable **2026.12.0** includes the Dashboard, global popups,
-shared SIP accounts, persistent LDAP directory, queues, paging, physical-phone
-provisioning and managed ESP registration, with matching firmware where applicable.
-Compact phone cards, routing, groups, voicemail, recording, parking, pickup and
-SIP BLF/MWI are also available in the earlier **2026.11.0** release.
-Choose the intended release in HACS, restart HA and refresh its frontend after
-an update. The [changelog](../CHANGELOG.md) retains release history.
+The rest of this guide uses **VoIP Stack settings** to mean **Settings >
+Devices & services > VoIP Stack** in Home Assistant (HA). A phone card's
+**Options** opens settings for that phone or browser. The integration's
+**Reconfigure** menu changes settings for the whole PBX.
 
-## Install Home Assistant VoIP Stack
+## Your first call
 
-1. Open HACS and download **VoIP Stack**.
-2. Restart Home Assistant.
-3. Open **Settings > Devices & services > Add integration**.
-4. Select **VoIP Stack**.
-5. Keep SIP port `5060` and RTP base port `40000` unless another service uses
-   them.
-6. Set **Advertise host** only when automatic detection does not produce an
-   address reachable by every phone.
+### Install Home Assistant VoIP Stack
 
-In **2026.12.0**, the first setup creates one SIP account. Its default name
-comes from the Home Assistant location name, for example `Casa`. Save a card
-associated with this account and keep that HA page open, register a SIP client,
-or enable call popups once on the receiving device. The enabled popup association
-keeps the account callable when its app or dashboard is closed. Another card or handset on that account does not create another
-extension. The earlier **2026.11.0** release creates a legacy browser phone instead; use
-the stable card labels below when selecting it.
+1. Download **VoIP Stack** in HACS. If it is missing, follow the
+   [installation instructions](../README.md#installation) to add the repository.
+2. Restart Home Assistant. Open **Settings > Devices & services > Add integration**
+   and select **VoIP Stack**.
+3. Keep the default SIP port `5060` and RTP base port `40000` unless something
+   else uses them. SIP sets up the call. RTP carries sound and video for SIP phones.
+4. Save the setup. The first account takes its name from your HA location.
+   Open its configuration gear and give it a recognizable name and a unique
+   extension. In this example, use **Kitchen** and **101**.
 
-## Add the dashboard phone
+If a phone registers but cannot reach the address HA announces, set
+**Advertise host** to an address that phone can reach. Start on your local
+network before adding a provider.
 
-1. Add the **VoIP Stack card** to a dashboard.
-2. Select **SIP account** mode, or **Home Assistant softphone**
-   on the earlier **2026.11.0** release.
-3. Choose the account created during setup in **SIP account**, or the stable
-   phone in **Home Assistant phone**, for example `Casa`. Select it by name in
-   the visual device picker; you do not need to look up its ID.
-4. Save the card.
-5. Grant microphone permission when the browser asks. Grant camera permission
-   only when this phone must transmit video.
+### Add more accounts
 
-After saving, the card controls the phone you selected. Incoming calls for that phone
-move every connected card bound to the same Device to `ringing`. The browser
-that answers becomes the media owner.
+In VoIP Stack settings choose **Add SIP account**. Create **Office** with
+extension **102** and save. Keep the generated SIP password for registering
+a handset. A dashboard uses your HA login.
 
-### Share one account across your phones
+Use a unique extension for each destination. If a number already belongs to a
+phone, contact, group or Assist, choose another. HA lists conflicts it discovers
+later under **Settings > System > Repairs**.
 
-An HA **SIP account** card, an ESP, Zoiper and a desk phone can all use the same
-account and extension. Incoming calls ring every available client; the first
-answer connects the call and the other clients stop ringing.
+### Add the dashboard phone
 
-1. Open **Settings > Devices & services > VoIP Stack** and the configuration
-   gear for the account you want to share. An ESP already enrolled in VoIP Stack
-   has its own **SIP account** here, ready to use.
-2. Enter that account's **SIP username** and **SIP password**, together with your
-   HA server's SIP address and port, in Zoiper or the other SIP phone.
-3. For an HA card, choose **SIP account** mode and select that account. The card
-   uses your HA login, so you do not enter the SIP password in it.
+1. Open a dashboard, edit it and add **VoIP Stack Card**.
+2. Choose **SIP account**, select **Kitchen** by name and save.
+3. On a second dashboard view, add another card for **Office**.
+4. Open Kitchen on one device and Office on another. Keep both views open.
+   Allow microphone access when prompted. Use HTTPS for a browser on the network.
 
-This works with any SIP account, whether you first used it on a card, an ESP or
-another phone. See [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
+### Make local calls
+
+On Office, select **Kitchen** from the contacts or open the keypad and enter
+**101**. Press **Call**. On Kitchen, press **Answer**.
+
+<img src="images/phone-cards/softphone-ringing.png" width="360" alt="Kitchen ringing with Answer and Decline controls">
+
+Say something from each end, then hang up. Both cards should return to idle.
+Now call **102** from Kitchen. If you have only one computer, use separate
+browser profiles and headphones. Two cards on the same page share that page's
+microphone and speaker.
+
+If neither card rings, first check that they point to *different* accounts,
+both are enabled and Do Not Disturb is off. If you can answer but hear nothing,
+start with [audio troubleshooting](#when-something-goes-wrong).
+
+## Choose your phones
 
 ### Choose a card view
 
-The visual card picker exposes two public card types: **VoIP Stack Card** and
-**VoIP Dashboard**. Choose the existing phone by name in the
-visual editor. The compact `custom:voip-stack-card` has three modes:
-
-| Mode | Select | Media owner |
+| What you want to do | What to add | Where you talk and listen |
 | --- | --- | --- |
-| `sip_account` | An existing SIP account | The answering browser or Companion session |
-| `esp_mirror` | An existing physical ESPHome phone | The ESP phone |
-| `phonebook` | Shared directory, without another phone | No separate media session |
+| Use a tablet as an extension | **VoIP Stack Card** in **SIP account** mode | On the tablet that answers |
+| Control a nearby ESP phone from a dashboard | **VoIP Stack Card** in **ESP mirror** mode | On the ESP phone |
+| Browse the shared contacts | **VoIP Stack Card** in **Phonebook** mode | Browse here. Dial from a phone card. |
+| Watch several extensions and call from one place | **VoIP Dashboard** | On the selected calling phone |
 
-The `custom:voip-stack-dashboard-card` uses one selected `device_id`, with no
-mode field. It combines extension status, contacts and the selected HA or ESP
-phone's call controls. Its visual editor asks for **Calling phone**. Its saved
-YAML has this shape:
+The visual editor lists phones by name. In **VoIP Dashboard**, set
+**Calling phone** first. The contact tiles show who is available and who is
+already talking. Selecting a different calling phone changes where the next
+call starts.
 
-```yaml
-type: custom:voip-stack-dashboard-card
-device_id: <phone_device_id>
-```
+If you edit YAML, the compact card is `custom:voip-stack-card`. Its three
+`mode` values are `sip_account`, `esp_mirror` and `phonebook`. The dashboard
+card is `custom:voip-stack-dashboard-card` and uses `device_id`. The visual
+editor fills this in for you.
 
-Choose the phone by name in the visual editor. See the
-[Dashboard demo at the top of the README](../README.md#voip-stack-for-home-assistant-and-esphome).
+### Read the phone card
 
-The phonebook mode shows the shared contacts without creating another phone.
-Select a contact from a phone's card to use it as the destination.
+<img src="images/phone-cards/softphone-idle.png" width="360" alt="Idle phone with contacts, keypad and options">
 
-![Shared phonebook with demo room phones and a door station](images/phone-cards/phonebook.png)
+- **Contacts** lets you select a destination. **Keypad** lets you dial a number.
+  Use **Call** to start the call.
+- **Answer** takes an incoming call. **Decline** refuses it on this phone.
+  **Hang up** ends your conversation.
+- **Options** contains audio, camera and routing choices. A change to the
+  account's Do Not Disturb setting affects every client sharing the account.
+  The microphone and camera used by a browser belong to that browser.
+- **Voicemail** appears once a message exists. The red badge counts unread
+  messages. Open the inbox to [read or listen](#read-and-listen-to-messages).
 
-<a id="browser-phone-availability"></a>
+<img src="images/phone-cards/softphone-options.png" width="360" alt="Phone options for sound, video and call routing">
+
+### Share one account across your phones
+
+Open Kitchen's account settings. Use its SIP credentials on the desk phone
+and select Kitchen on the tablet card. Call **101** from Office. Answer on
+the tablet and the desk phone stops ringing. To move the conversation to the
+desk phone later, [park it and dial its slot](#parking-and-picking-up-calls).
 
 ### Account availability and closed browsers
 
-An enabled account is callable with a valid, unexpired SIP registration, a
-live HA document, or an enabled popup receiving association saved in HA.
-The enabled popup association remains a receiver while the app or dashboard is
-closed. A saved card alone does not do this. With none of these receivers, the
-account's `unavailable` rule applies; an offered call that is not answered reaches
-`no_answer` instead. An association does not create a live browser connection or
-supply audio before its frontend opens and prepares its microphone.
+A phone marked available has a route for incoming calls. It may still be
+silent. For example, a saved popup lets an automation send a notification
+that brings a closed app back to the call. The browser itself can only play
+a ringtone while it is running and allowed to play sound.
 
-Cards, dashboards and popups in the same HA document share one terminal runtime.
-Navigating HA panels or closing a view keeps that document contact and any
-owned call media. Closing the connection withdraws presence; an unobserved
-connection loss expires its server lease. Browser visibility, CONTROL,
-microphone permission, URL scheme and media READY do not filter online presence.
-HA authorization still protects commands, private data and media.
-
-Browser answer/originate uses the shared runtime's audio preparation. The PBX
-publishes its authorized descriptor before waiting for READY. A failure before
-answer rejects only that browser candidate; other candidates can continue, and
-the document remains online while connected. Opening a card during a handset
-call observes the account without acquiring that call's media. Automatic answer
-runs in the document runtime even when no card is mounted.
-
-After editing a YAML dashboard, use **Reload card associations** to reread its
-saved configuration. On upgrade from 2026.11, legacy `ha_softphone` mode is
-read automatically and normalized to `sip_account`; existing `card_mode` and
-`device_id` references remain valid. No manual YAML change is required. See [account/document presence](ACCOUNTS_AND_CLIENTS.md#availability-and-live-documents)
-for lease parameters and migration details.
+| Situation | What to do |
+| --- | --- |
+| Only the view containing a card rings | Enable call popups on that device. |
+| The whole app is closed | Use an [actionable notification](#notify-a-phone-when-the-dashboard-is-closed), a registered handset or a compatible native receiver. |
+| The card shows a call answered elsewhere | Speak on the device that answered. The other cards show the shared account's state. |
+| A room should be unreachable after hours | Set Do Not Disturb or a forwarding rule on its account. Closing a tab leaves other clients available. |
 
 ### Receive calls over other Home Assistant views
 
-Optional global call popups are available for an
-existing account. This associates the HA client with that account, rather than
-creating another card type or another phone to provision.
+For a wall tablet, keep the phone card on a convenient view for outgoing calls.
+An incoming popup can appear over the calendar, a camera or another dashboard.
 
-1. Open the intended phone under **Settings > Devices & services > VoIP Stack**
-   and choose **Visit** on its Device page. Alternatively, open the phone
-   card's **Options > Call popups**.
-2. Select the existing **SIP account**.
-3. Enable **Receive call popups on this device** and choose **Save**.
-4. Allow microphone access and enable browser audio when prompted. Allow
-   camera access only if you want to transmit video.
+1. On the tablet, open the card's **Options > Call popups**.
+2. Select the account, enable **Receive call popups on this device** and save.
+3. In experimental builds with **Popup size**, use **Standard** for a small window
+   (up to 560 px), **Large** for more room (up to 960 px) or **Full screen**
+   for a wall tablet. The choice stays in this browser.
+4. Reload a view without a phone card and call the extension from another
+   phone. Confirm that the first incoming call appears after the reload.
 
-<table>
-  <tr>
-    <td width="50%"><img src="images/voip-popup-settings.png" alt="Enable call popups for an existing SIP account"/></td>
-    <td width="50%"><img src="images/voip-popup-ringing.png" alt="Incoming call displayed over another Home Assistant view"/></td>
-  </tr>
-</table>
+<img src="images/voip-popup-settings.png" width="420" alt="Choose the SIP account and enable call popups on this browser">
 
-In **Options > Call popups > Popup size**, choose **Standard** (up to 560 px),
-**Large** (up to 960 px) or **Full screen** for a wall tablet, then save.
-The size applies to this browser only. Full screen fills the Home Assistant
-view and follows screen rotation. Minimizing a call keeps its audio connected.
+<img src="images/voip-popup-ringing.png" width="420" alt="Incoming call over another Home Assistant view">
 
-The association is saved in Home Assistant for this user and browser or
-Companion instance. The local preference controls whether that instance shows
-popups. Repeat the choice on each receiving device; it does not assign the
-account globally to every browser used by that HA user. Finish the current call
-before selecting a different account for the popup.
-If you reset the saved frontend data, select the account and enable popups again
-on that device.
+Press **X**, **Esc** or **Back** to minimize. Tap the caller in the small bar
+to reopen. The red handset ends the call. The card and popup share one answer,
+so opening either view keeps the same conversation.
 
-On each smartphone, choose the receiving VoIP account in **Call popups**. For
-example, select **Home phone** here and select **Home phone** as **Destination**
-in the **VoIP call received** trigger. The `notify.mobile_app_...` action selects
-the physical smartphone that gets the notice; the popup preference selects the
-account. The primary Answer URL is `/?voip_answer=1`: it prioritizes that account's
-incoming popup, otherwise the unique ringing account among phone cards in the
-opened page. Two different ringing accounts require an explicit choice.
+<img src="images/voip-popup-minimized.png" width="113" alt="Minimized call with a separate hangup button">
 
-To turn popups off, clear **Receive call popups on this device** and save.
-The selected phone is remembered together with the disabled preference.
-Reloading a view, reconnecting to HA or restarting HA does not enable it again.
-Other tabs at the same HA address follow the saved choice. Turning popups off
-removes that instance's closed-app receiving association; another enabled popup,
-live document or SIP registration can still keep the account callable. This does
-not change DND/Auto Answer or hang up media already owned by a phone card.
+To stop receiving popups here, clear the checkbox and save. Repeat setup on
+each receiving device. Clearing browser data also clears its local preferences.
 
-To receive an operating-system notification while the app is closed, configure
-the [native HA notification automation](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification).
-No dashboard needs to be opened before each call. Answer opens the frontend and
-prepares its microphone/audio before connecting the same call. The notification
-has one Answer button; tapping its body opens HA. Its two-trigger automation
-clears the same notification tag when the call ends, including after forwarding.
-Dismissing it removes only the notice, leaving the original ringing timeout and
-configured fallback in place. The popup setting does not turn Companion into a
-native SIP phone.
+### Android incoming calls
 
-Incoming calls now open over other HA views, including views without a phone
-card. The popup uses the same call controls and media as that phone's card.
+The optional [Companion Phone APK](https://github.com/n-IA-hane/companion-phone)
+is an independent Android build of Home Assistant Companion. It adds native
+incoming audio calls. The official Companion app can use the dashboard and
+notification workflow described above.
 
-| Action | Result |
+1. Sign in to the server running VoIP Stack. Give the phone a distinct name.
+2. **Check Incoming calls before opening the SIP account editor.** In Companion
+   Phone open **Settings > Companion app > your server > Security**. Turn on
+   **Incoming calls** if it is off. The first preview requires this step.
+3. Allow microphone access and notifications. Set **Persistent connection**
+   to **Always** so HA can deliver calls while the dashboard is closed.
+4. In VoIP Stack settings, edit Kitchen, select the device in **Companion phones**
+   and save. To give the handset its own number, create another account instead.
+
+**Only see the explanation, with no picker?** Check that the app is connected
+to the same server and has permission to receive calls there. Close the account
+editor and reopen it. The picker appears once a compatible phone reports support.
+
+Test with both devices on the same network first. A ringing phone has received
+the invitation. The conversation needs a separate WebRTC audio connection.
+On mobile networks you may need a VPN or a TURN relay. Check the
+[Android setup and known installation limits](https://github.com/n-IA-hane/companion-phone#give-your-phone-an-extension)
+before relying on it away from home.
+
+### Add an ESPHome phone
+
+1. Choose a [firmware profile for your board](../yamls/README.md#how-to-use).
+   The VoIP-only profiles make a good first phone. Choose a full profile if
+   you also want voice control, music or a display.
+2. Set the device name, network secrets and board-specific options. Build
+   and install the firmware following the instructions for that profile.
+3. Add the device through the **ESPHome** integration. With managed registration
+   enabled, VoIP Stack creates a SIP account for the phone.
+4. Look for its name in the shared contacts and call it from Office.
+   To control the device from HA, add an **ESP mirror** card.
+
+<img src="images/phone-cards/esp-mirror.png" width="360" alt="The ESP mirror controls a physical phone">
+
+The ESPHome device has the hardware controls. The VoIP Stack account has the
+extension, groups and call rules. See [ESP registration](ESP_REGISTRATION.md)
+for additional lines or [classic PBX setup](CLASSIC_PBX.md) for a separate PBX.
+
+### Register a SIP client or IP phone
+
+Use this route if the handset already has an account setup screen. Enable
+the local registrar in VoIP Stack settings and open the SIP account to use.
+
+| Handset field | Value |
 | --- | --- |
-| X, Esc or Back | Minimize the active call; audio continues during a connected call. |
-| Tap the small caller/timer bar | Reopen the same call. |
-| Decline while ringing | Reject the identified incoming call. |
-| Hang up while connected | End the call and release its media. |
+| Registrar or server | Home Assistant's reachable address |
+| SIP port | The local SIP port, normally `5060` |
+| Username and password | The SIP credentials of the selected account |
+| Transport | UDP or TCP, matching the network and phone configuration |
 
-<img src="images/voip-popup-minimized.png" width="113" alt="Minimized call with caller, duration and explicit hangup control"/>
+Save and check that the handset says **Registered**. Dial **101** from Office.
+If the password changes later, update every handset using that account.
 
-<details>
-<summary>Video popup demonstration</summary>
+### Set up a managed desk phone
 
-![Video in the global call popup](images/voip-popup-video-demo.png)
+Use provisioning when you want HA to prepare the handset's lines and keys.
+Discovery finds supported hardware. Provisioning supplies its configuration.
+You can enable either separately.
 
-Doorbell video-call demonstration in the global popup, using an illustrative
-gate-camera feed.
+1. Open **Reconfigure** and enable phone provisioning. Check the address
+   the phone will use to download its configuration.
+2. Choose **Add physical phone** or open the phone's discovery card. Confirm
+   its MAC address and model. Assign an existing account to its first line.
+3. Use **Lines and programmable keys** to add lines and keys. Save and follow
+   the phone profile's instructions to load the configuration.
+4. Check registration on the handset and make a call. A downloaded file
+   only confirms that the phone collected the settings.
 
-</details>
+See [supported discovery methods](PHONE_DISCOVERY_MATRIX.md) and
+[managed phone setup](PHONE_PROVISIONING.md) for DHCP, model profiles and updates.
 
-During a connected call, keep the HA frontend open. Browser permissions and
-mobile background suspension still apply. In the Companion app this runs inside the existing
-WebView, without a native operating-system call channel. Use the
-[notification recipe](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification)
-to open and answer a particular ringing call. To send callers to Assist or
-another destination, choose a routing automation before terminating the call.
+### Connect a door station
 
-To open a particular phone-card view instead, use the recipe's
-`/lovelace/voip?voip_answer=1&voip_account=...` variant with the account name or
-extension. Global popups may remain disabled when that view has its receiving
-card. `voip_call_id` is optional when the link must match one original call
-exactly. Allow Companion microphone permission; if the WebView requests a tap to
-activate audio, use **Answer** on the card. The browser prepares media before
-sending Answer to HA. Notification delivery alone does not run a background
-microphone or an Android call service.
+A door station that can register with a PBX can use its own SIP account.
+Set the button's call destination to Kitchen or a ring group. If the device
+only accepts direct SIP calls, add its SIP address as a contact for calls
+*to* the door. Test the button and calling back separately. See the
+[Dahua guide](DAHUA.md) for model-specific requirements.
 
-## Read the phone card
+## Contacts and directories
 
-The same icons are used in audio and video mode. The compact-card screenshots
-use the Frosted Glass Dark theme with demo contacts and illustrative call states.
+### Add a contact
 
-![Idle phone with keypad and options icons](images/phone-cards/softphone-idle.png)
+Choose **Add contact** in VoIP Stack settings. The type determines what
+happens when someone dials the name.
 
-![Incoming call with Answer and Decline controls](images/phone-cards/softphone-ringing.png)
+| Choose | Example | What happens |
+| --- | --- | --- |
+| **Number or SIP address** | Front door, extension 103, with the door station's SIP address | Calling 103 reaches the station. |
+| **Number or SIP address** | Maintenance, with an external number | The call uses an eligible outside line. |
+| **Automation** | Welcome, extension 200 | Home Assistant runs the automation listening for calls to Welcome. |
 
-| Control | What it does |
+For a normal contact, enter a name and a number or SIP address. Add a short
+extension if you want to dial it from a keypad. Save and try it from Office.
+For an Automation contact, set **Destination if not handled** so callers have
+somewhere to go while you build the [keypad menu](#build-a-keypad-menu).
+
+<img src="images/phone-cards/phonebook.png" width="360" alt="Shared contacts including room phones and a door station">
+
+### Import contacts and sync an address book
+
+For a one-time import, open **Contacts** in the HA sidebar as an administrator.
+Select a CSV or vCard file, choose **Merge** and check the preview. Use
+**Replace manual contacts** only if you intend to replace the saved list.
+Edit contacts created in VoIP Stack settings at their original configuration
+gear. The panel links back to it.
+
+For a directory you maintain elsewhere, use **Add address book**.
+
+1. Enter the CardDAV server or address book URL and its credentials.
+2. Select the books you want and choose a sync interval. Edit synced names
+   and numbers on the CardDAV server. Changes flow from that server to HA.
+3. Choose **Caller ID only** to show names on incoming calls, **All contacts**
+   to publish the entire book or **Selected categories** to publish a subset.
+4. Save, wait for the first sync and search for a known number. If a local
+   number fails to match, check the home region used to interpret it.
+
+A synced contact can identify a caller without appearing on a desk phone.
+If you want a permanent destination for a forwarding rule, create a manual
+contact. See [contact sources](CONTACT_SOURCES.md) for matching, imports
+and the number of entries an ESP phone can display.
+
+### Put the directory on a desk phone
+
+**CardDAV brings contacts into HA. LDAP lets a phone look them up.** If the
+handset supports LDAP, check the listener under **Reconfigure** and enter
+these values in the handset's directory settings.
+
+| Setting | Example for the Kitchen account |
 | --- | --- |
-| Keypad (nine dots) | Enter a number, contact name or SIP URI. During a call, send DTMF digits. The icon changes to Contacts when it can return you to the phonebook. |
-| Voicemail (two linked circles) | Open this phone's messages. It appears when messages are available and the phone is idle, not during dialing, ringing or an active call. |
-| Transfer (handset with arrow) | Open the existing contact/keypad view to choose where to send the current call. Confirm with **Transfer**. |
-| P | Park the established audio call. The returned slot is the number to dial to retrieve it. |
-| Options (sliders) | Open this phone's answer, DND, mailbox, audio/video and routing settings. |
-| Call / Hang up | Start the selected call or end the current conversation. In video mode, use the handset icon in the translucent bottom bar. |
+| Server | Home Assistant's reachable hostname |
+| Port | `1389` by default |
+| Search base | `ou=phonebook,dc=voip` |
+| Bind identity | `uid=kitchen,ou=accounts,ou=phonebook,dc=voip` if the SIP username is `kitchen` |
+| Password | Kitchen's current SIP password |
 
-![Phone options with audio, video and routing settings](images/phone-cards/softphone-options.png)
+Use TLS or a protected network for the directory connection. Search for
+Office on the handset. If the search works but a synced name is missing,
+check **Share with phones** on the address book. See [LDAP phone setup](LDAP_PHONES.md)
+for certificates, search filters and supported fields.
 
-Options includes auto-answer, DND, mailbox, ringtone and media-device settings,
-plus extension, group and queue membership. Under **Queues**, choose the queues
-this account belongs to; each queue's **Available**, **Paused** or **Logged out**
-control changes the operator state separately from membership. See
-[groups and queues](GROUPS_AND_QUEUES.md) for queue policies and fallbacks.
-The operator-state selectors also work when an ESP mirror is the only phone
-card on that page. In ESP mirror mode these controls operate the selected
-ESP's existing queue membership, and audio remains on that physical device.
-For a browser client, **Send Camera** controls the camera of that card or popup.
-In ESP mirror mode it uses the physical phone's native camera control.
-Receiving video remains independent. For example, a dashboard phone with Send
-Camera off can call a Companion phone and receive its camera when that phone
-answers with Send Camera on.
-Disabling **Enable this phone's mailbox** deletes its messages and settings.
+### Busy lamps on SIP phones
 
-For a browser phone, Options also selects the microphone, speaker and camera.
-These device selections are shared by the cards in that browser or Companion
-session. Leaving a selector unset keeps the current choice. During a call,
-the tune button beside Hang up opens these controls, so you can change a headset
-or camera without ending the call. Speaker routing depends on browser support;
-otherwise choose the output in the operating system.
+A busy lamp field (BLF) is a handset key that lights up when another extension
+rings or is busy. Set a key to **BLF** and use Office's SIP username or extension
+as its target. Call Office, answer and hang up. Watch the lamp follow those
+changes. A voicemail lamp indicates new messages. The two indicators have
+separate jobs. See [handset keys](PHONE_PROVISIONING.md#keys-and-directory).
 
-To use a custom sound, put a short audio file in a Home Assistant Media folder.
-Open **Options** on the account card or Dashboard and choose **Ringtone sound**.
-Open a folder in the list to see its audio files. Choose **Parent folder** to go
-back or **Built-in ringtone** to restore the original sound.
+## Groups and queues
 
-**Ringtone** still switches ringing on or off. Choosing a sound leaves the
-switch unchanged. A new card starts silent. A browser opted into incoming
-popups rings by default until you choose otherwise. An explicit setting applies
-to the card, Dashboard and popup for that account in this browser.
-
-VoIP Stack saves the local Media item ID in the browser. At the start of
-ringing it requests a fresh playback URL from Home Assistant. The sound loops
-until ringing ends. Choose audio the browser can decode, up to 30 seconds and
-1 MiB. If the file is unavailable, too large, unsupported or slow to load, the
-built-in tone plays for that call. Browser autoplay rules still apply. ESP
-phones keep their existing local ringtone.
-
-**Microphone anti-alias filter** is enabled by default and saved per browser and
-logical phone. A change takes effect when the next call opens its microphone.
-The filter adds processing only when the negotiated transmit sample rate is
-lower than the browser's capture rate. It is separate from the ESP's AEC/AFE
-configuration. DND and Auto Answer belong to the account in HA. Send Camera,
-browser device selection, ringtone and microphone filtering are client
-preferences; other clients sharing the account keep their own camera choices.
-
-Occupied parking slots appear as a left-aligned bullet list. Other phones that
-are calling, ringing or busy appear on the right, with the bullets at the right
-edge and the text in its normal reading order. These are backend call states,
-shared with SIP BLF; external PBX extensions are not automatically monitored.
-The phone you are currently speaking to is already shown in the call status
-and is omitted from the activity list.
-
-The lists do not move or resize Call, Answer, Decline or the toolbar icons.
-Lists fit the space beside the call controls and scroll when necessary.
-Empty lists occupy no space. They are hidden while
-the keypad, options or video view needs that space. Voicemail stays in its own
-button and is not duplicated in these lists.
-
-![An established audio call, with Parking available](images/phone-cards/softphone-call.png)
-
-The keypad closes when you start or answer a call. Open it again if an IVR or
-door station needs DTMF. On short video cards it scrolls above the call bar.
-
-The [historical MOBOTIX video-call capture](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/pbx-mobotix-video-green.png)
-shows video received from a real door station in the VoIP Stack Home Assistant
-card. **P is available for supported SIP video calls** when the PBX reports
-that the call supports video parking. Unsupported video paths keep it disabled.
-Switching off Send Camera alone does not make a call audio-only when the peer
-is sending video. See [parking and pickup](CALL_PARKING.md) for supported media.
-
-![DTMF keypad open during a call](images/phone-cards/softphone-dtmf.png)
-
-Automations can use `voip_stack.send_dtmf` on an Automation contact's call or
-on a phone's established call. The action uses the call's existing negotiated
-RTP event sender, falling back to its actual SIP INFO dialog when needed.
-It shares the same media transport and cleanup owner as speech and playback.
-
-Inside a native VoIP call trigger, send the digits without selecting a phone.
-As with `tts_say`, the Automation contact answers its incoming call if needed.
-An ordinary HA automation can also originate from an Automation contact and
-then send digits to the destination:
-
-```yaml
-- action: voip_stack.call
-  data:
-    source_automation: Door controller
-    destination: Front door
-    answer_timeout: 30
-  response_variable: door_call
-- action: voip_stack.send_dtmf
-  data:
-    digits: "1234#"
-    duration_ms: 160
-    gap_ms: 100
-- action: voip_stack.hangup
-```
-
-The same execution binds the returned call and generation automatically.
-When it owns multiple outgoing calls, pass `call_id: "{{ door_call.call_id }}"`
-and `expected_generation: "{{ door_call.generation }}"` to select one.
-The action does not transfer control to another automation execution. Digits,
-TTS, media playback and waits share the application's operation lock, so wait
-for one action to finish before starting the next. `wait_for_dtmf` receives
-the remote peer's reply on both incoming and outgoing Automation calls.
-
-For a normal phone call, select its SIP account device. When that phone has
-more than one live call, supply `call_id`; `expected_generation` can guard a
-stored call reference. This path reuses its active browser or PBX relay:
-
-```yaml
-action: voip_stack.send_dtmf
-data:
-  device_id: YOUR_SIP_ACCOUNT_DEVICE_ID
-  call_id: "{{ active_call_id }}"
-  expected_generation: "{{ active_call_generation }}"
-  digits: "1234#"
-  duration_ms: 160
-  gap_ms: 100
-response_variable: keypad_result
-```
-
-The optional response contains `call_id`, `generation`, normalized `digits`
-and the number `sent`. Success means the negotiated sender completed, not
-that the remote IVR accepted a command. An unauthorized phone,
-ambiguous call, changed generation, inactive sender or failed SIP INFO produces
-an action error. Ending the call cancels the sequence before another digit.
-Application control follows the authorization of the other Automation actions:
-internal HA automations and authenticated administrators are allowed, and
-the existing controller and generation must still own the call. Phone actions
-retain their native phone control permission. Other local applications, such
-as an Assist or mailbox session not owned by an Automation contact, are not
-implicitly taken over by this action. The action does not synthesize in-band
-tones when neither negotiated RTP events nor SIP INFO are available.
-
-For parking and retrieval, follow the [parking walkthrough](CALL_PARKING.md).
-For forwarding, ringing timeouts, mailbox setup and line selection, see
-[PBX workflows](PBX_WORKFLOWS.md).
-
-## Rename Home Assistant entities
-
-You can change a VoIP Stack entity ID in **Settings > Devices & services >
-Entities**, for example from `sensor.casa_call_state` to `sensor.living_room_call`.
-The entity stays linked to the same phone. Its extension, settings and active
-call do not change. Access checks use the current entity identity, not its old
-name.
-
-The shared phonebook and call-event entities can also be renamed. VoIP Stack
-finds them through Home Assistant's entity registry, and cards using automatic
-phonebook selection follow the new ID. You do not need to recreate the phone.
-
-If you explicitly entered an entity ID in a card's YAML, a template or an
-external automation, check that reference after renaming. VoIP Stack does not
-rewrite user-authored YAML or retain the old ID as an alias.
-
-This works with the existing remove-and-add lifecycle and Home Assistant's
-in-place entity renaming introduced in Core 2026.11. The minimum supported
-Home Assistant version is 2026.11.1, as declared
-in HACS metadata; the earlier 2026.11.0 release retains its original requirement.
-
-## Choose the calling phone in the editor
-
-In Home Assistant's automation editor or **Developer tools > Actions**, the
-**Calling phone** field in the Call action is a device picker: search for the
-phone's name and select it.
-No YAML editing or identifier lookup is needed. Enable the optional **Calling
-phone** field, open **Select a device**, and choose the phone by name. Home
-Assistant stores the selection for you.
-
-![Find VoIP Stack: Call in the HA action picker](images/call-action-picker-dark.png)
-
-![Choose the calling phone by its readable name](images/call-phone-picker-dark.png)
-
-![Calling phone and Destination filled in the visual action editor](images/call-action-fields-dark.png)
-
-In these screenshots, **Casa** is the calling phone and **Kitchen** is the
-example destination. Nothing is executed just by filling these fields. In an
-automation, save the action; in Developer tools, **Perform action** actually
-starts the call. The optional Automation contact and outgoing trunk fields can
-stay unset for an ordinary internal phone call.
-
-**Calling phone** chooses who places the call. **Destination** chooses who receives it.
-For example, select `Reception` in **Calling phone** and enter `Kitchen` in
-**Destination**: Reception calls Kitchen. Selecting Kitchen as the calling
-phone would reverse their roles.
-
-The selected phone determines how the call starts. A managed ESP with the native
-dial action receives that command and sends its own SIP INVITE. For a registered
-SIP handset, HA first calls the selected account's registered clients. When one
-answers, HA calls the destination and joins the conversation. The callback adds
-no auto-answer request; the handset uses its own answer policy. An HA-only
-account uses its live browser client. See the [Call action](SERVICES.md#voip_stackcall)
-for the source-selection details.
-
-This is a Device selection, rather than an entity ID such as `sensor.*`.
-The picker presents the phone's readable name, just like other Home Assistant
-selectors.
-
-Incoming trunk destinations use their own selector. It lists VoIP Stack
-devices and their entities, and also accepts a manually entered account name,
-extension, group or SIP URI. A new trunk proposes the preferred HA account.
-Ordinary incoming calls go straight to the resolved destination; an interactive
-menu requires an explicitly selected Automation contact. See
-[incoming trunk routing](SIP_TRUNK.md#route-incoming-calls-to-a-particular-phone).
-
-An Automation contact has a native device and call-event entity. In **VoIP call
-received**, choose **Automation contact device** or **Automation contact call
-event**, or retain a manual **Destination** filter. Use one destination selector.
-Its speech, media, keypad and forwarding actions follow that execution's call.
-The [Welcome menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu) shows the full
-sequence. Call-handling actions keep manual phone and call selection under
-**Specific call**. Leave it empty when a native VoIP trigger selects the call;
-the action's own optional controls appear in separate sections.
-
-<details>
-<summary>For advanced users: identifiers in saved YAML</summary>
-
-If you inspect the saved YAML, these fields have different jobs:
-
-```text
-device_id   = the local phone performing the action
-destination = the remote party to call
-```
-
-The same action works whether the local phone is a Home Assistant browser phone
-or a compatible ESPHome phone.
-
-`endpoint_id` remains an internal stable identity used to correlate a logical
-phone, SIP session, media owner and WebSocket snapshot. It is useful to the
-backend because a Device can be temporarily unavailable while its logical
-endpoint and active session still exist. Users do not save it in card YAML and
-do not pass it to phone actions.
-
-</details>
-
-If **Calling phone** is left unselected, VoIP Stack uses the explicitly preferred phone. If
-no preferred phone is configured but exactly one compatible phone exists, that
-phone is used. Otherwise the action asks for a phone selection instead of
-guessing.
-
-For new cards, select the SIP account explicitly in the visual card editor.
-Existing preferred-phone references are retained on upgrade; `Casa` is an
-ordinary account name, not a required global identity.
-
-## Add an ESPHome phone
-
-1. Start from a maintained profile under [`yamls/`](../yamls/).
-2. Change only the documented substitutions, network secrets and hardware pins.
-3. Compile and flash the device.
-4. Add it through the normal ESPHome integration.
-5. Wait for VoIP Stack to discover its endpoint and publish it in the phonebook.
-
-The maintained profiles use ESPHome 2026.11.1, with the coordinated
-component sources supplied by their packages. Custom profiles also enable
-native API actions:
-
-```yaml
-api:
-  custom_services: true
-```
-
-The `voip_stack` component supplies discovery, phonebook reception and these
-call-control actions automatically, without a VoIP HA package:
-
-```text
-start_call
-answer_call
-decline_call
-hangup_call
-```
-
-An ESP mirror card selects the existing ESPHome Device. VoIP Stack does not
-create or own a duplicate Device.
-
-![ESP mirror card ready to call Home Assistant](images/phone-cards/esp-mirror.png)
-
-The ESP owns its microphone and speaker; the receiving browser phone owns its
-browser media. See the [ESP deployment guide](DEPLOYMENT_GUIDE.md#esp-devices)
-for device profiles and the distinction between local Assist and SIP calling.
-
-## Make local calls
-
-The destination may be a phonebook name, extension, group, SIP URI or public
-number.
-
-From a card, select a contact or enter the destination and press Call.
-
-From an automation, use the visual editor:
-
-1. Add the **VoIP Stack: Call** action.
-2. In **Calling phone**, select the phone that should place the call by its name.
-3. In **Destination**, enter who to call, for example `Kitchen`.
-4. Save the automation.
-
-You can make the same selection in **Developer tools > Actions** to try it.
-Leaving **Calling phone** empty uses the preferred or sole compatible phone, as
-explained above.
-
-From an ESPHome phone, choose a contact and invoke its normal call action. The
-ESP calls the selected destination through the route published by Home
-Assistant. Direct ESP-to-ESP SIP remains possible when the phonebook contains a
-direct route.
-
-The public actions are:
-
-| Action | Purpose |
+| When someone calls | Choose |
 | --- | --- |
-| `voip_stack.call` | Start a call from the selected local phone |
-| `voip_stack.answer` | Answer a pending call |
-| `voip_stack.decline` | Reject a pending call |
-| `voip_stack.hangup` | End the selected call |
-| `voip_stack.forward` | Redirect a pending or ringing HA-owned call |
-| `voip_stack.transfer` | Transfer an established call with SIP REFER |
-| `voip_stack.set_dnd` | Change DND on a SIP account |
-| `voip_stack.set_auto_answer` | Persist Auto Answer for a SIP account |
-| `voip_stack.set_send_video` | Change the camera of the HA card or popup that owns the active call |
+| The first person to answer should take the call | [Ring group](#ring-groups) |
+| The caller should wait for an available operator | [Call queue](#call-queues) |
+| The caller should talk to several rooms at once | [Paging group](#paging-groups) |
+| Everyone should hear everyone else | [Conference group](#conferences) |
 
-The camera action requires an active call owned by that card or popup. Without
-one it returns a validation error and does not save an account default. For a
-physical phone, use that phone's own **Send video** control.
+Select **Add ring group or queue** in VoIP Stack settings for ring groups,
+queues and conferences. Choose the group type, give it a name and an unused
+extension, then add members. Paging has its own **Add paging group** entry.
 
-<a id="add-more-home-assistant-phones"></a>
+Each group has an **Enabled** switch on its HA device. Use that switch in a
+schedule to close the office at night and keep the member list for tomorrow.
 
-## Add more accounts
+### Ring groups
 
-Open **Settings > Devices & services > VoIP Stack > Add SIP account**.
+Create **Downstairs**, extension **110**, and add Kitchen and Office. Choose
+**Ring all** to offer the call to both at once. Set a ringing limit and a
+fallback destination for the group. For example, try Downstairs for 20 seconds
+and then send the call to Reception.
 
-Create an account for each independent extension or queue agent, for example:
+Call **110** from a third account. When Kitchen answers, Office stops ringing.
+Check what happens when nobody answers as well. A group has its own routing
+rules, so configure its fallback even if individual members have voicemail.
 
-- `Casa`, extension `666`;
-- `Test`, extension `667`;
-- `Reception`, extension `200`.
+### Call queues
 
-Each account receives its own Device, call state, DND, extension, groups and
-mailbox. Associate physical phones through **Associated physical phones**, with
-an explicit line position, and bind HA cards to the same account Device.
-Auto Answer remains a shared HA account preference and does not change a
-handset's hardware auto-answer configuration. Send Camera belongs to each card
-or popup; physical phones retain their own camera controls. Several clients of one
-account share its policies and compete for the same incoming conversation.
+Create a **Call queue** named **Support**, extension **120**. Add the accounts
+that take support calls. One agent with a tablet and a desk phone counts once.
 
-Numeric extensions must be unique across SIP accounts, ESPHome phones, manual contacts and Assist. If discovery introduces a duplicate,
-**Settings > System > Repairs** lists the extension and the conflicting
-names. Calls to that ambiguous number are rejected instead of selecting a
-phone or falling through to a trunk. Give each destination a different
-extension; for an ESPHome phone, change its extension on the device. The
-repair clears automatically after the phonebook updates. Unique names and
-explicit SIP addresses remain usable while you resolve the conflict.
+1. Under **Ringing and timing**, choose **Call distribution**. When order
+   matters, drag the members into the intended order.
+2. In **Queue limits**, decide how many callers can wait and for how long.
+   An example starting point is three callers waiting up to 60 seconds.
+3. Choose **Hold audio** and a **Common fallback**. If the office closes,
+   you can give **Fallback when disabled** its own destination. You can also
+   choose separate destinations for a full queue, a timeout or no operators.
+4. Save and call **120**. While one agent is talking, call again from
+   another phone to verify who takes the second call.
 
-## Register a SIP client or IP phone
-
-1. Enable the local registrar in **VoIP Stack > Configure**.
-2. Create an account through **Add SIP account**, or use the
-   `voip_stack.create_account` action.
-3. Configure the SIP client with the Home Assistant advertise host, SIP port,
-   username and generated password.
-4. Use UDP or TCP according to the account and network configuration.
-
-The account supplies a persistent phone identity in the directory.
-Its active REGISTER Contact binding supplies the current SIP destination;
-registration expiry removes that SIP route without deleting the account,
-extension, mailbox or directory identity. A live associated HA document can
-still keep the account available. See the [directory contract](PHONEBOOK_PROTOCOL.md).
-Generated account passwords are returned by the account-management action and
-are not placed in entity state.
-
-## Configure groups
-
-Create a ring group, queue or conference group with **Add group** on the
-integration. Each has its own configuration and device. Account editors and
-the phone card select existing groups without
-creating a group from a typed name. The card uses checkbox lists for ring,
-queue, paging and conference membership: select several, reopen the list to add
-another, or clear the selection to leave them.
-HA action fields retain their CSV or list format for existing groups. ESP
-firmware no longer declares group memberships; choose them on its SIP account.
-
-- A **ring group** rings all eligible members. The first answer wins.
-- A **conference group** joins participants to one HA audio mixer.
-- **Ring for conference calls** controls whether a member rings when another
-  participant starts that conference.
-
-Call the group name exactly as shown in the phonebook.
-
-## Make Assist callable
-
-Open **VoIP Stack > Reconfigure**, enable **Include voice assistant**, choose a
-pipeline and assign an extension. Assist then becomes a normal phonebook
-destination.
-
-By default, the call starts listening without an opening text message.
-Enabling **Provide advanced call details to the assistant** adds one initial
-user text turn, such as `Incoming SIP call from "Kitchen".`, with caller ID,
-phonebook match, source and called extension. These are untrusted call metadata,
-not authentication or instructions. VoIP Stack does not add a persistent
-personality prompt; put behavioral instructions in the conversation agent.
-
-Calling this extension uses the selected HA Assist pipeline. It does not start
-or replace the local Voice Assistant on a full-experience ESP. Hanging up
-terminates the Assist media leg and its active pipeline work; it does not leave
-a listening call session behind.
-
-## Dahua door stations
-
-For registered or static Dahua devices, see the [Dahua setup guide](DAHUA.md).
-The contact editor exposes the SIP profile and audio compatibility choices;
-you do not need to change Python code or mark a static contact as registered.
-
-## Configure a trunk
-
-A local-only installation needs no trunk. To connect a provider, FRITZ!Box or
-another PBX:
-
-1. Open **Settings > Devices & services > VoIP Stack**.
-2. Open the integration's three-dot menu and choose **Add SIP trunk**. The
-   integration page also has an **Add SIP trunk** shortcut.
-3. Name the line, choose whether the peer requires REGISTER and press **Next**.
-4. Enter **Provider server**, **SIP username** and **SIP password**, then choose
-   **Incoming call destination**. For a static trunk, open **Incoming calls**
-   and configure its trusted incoming addresses or SIP account binding.
-5. Keep the connection defaults unless the provider requires a change. Open
-   **Connection** for transport, port, domain or proxy, and **Media** to restrict
-   the allowed formats.
-6. For a greeting and extension menu, select an Automation contact such as
-   Welcome and configure its [keypad automation](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
-   Ordinary trunk calls do not collect digits automatically.
-
-![Open the integration menu and choose Add SIP trunk](images/pbx-add-trunk-menu-dark.png)
-
-![Name the line and choose whether it registers](images/pbx-add-trunk-dark.png)
-
-Leave **Register with the provider** enabled when the provider gives you a SIP account.
-Disable it only for a peer configured to accept a static connection. A static
-trunk needs a precise incoming IP allowlist; its Ready indicator means it is
-configured for that mode, not that a REGISTER succeeded.
-
-Each trunk is a separate HA entry with its own device and readiness entity.
-Edit it through the configuration control beside that named trunk, not through
-**Reconfigure > Trunk** on the main integration. The first line becomes the
-outgoing default; additional lines can be selected per phone or per call.
-Incoming destinations are configured independently of that outgoing choice.
-
-See the illustrated [PBX walkthrough](PBX_WORKFLOWS.md), detailed
-[trunk guide](SIP_TRUNK.md) and
-[migration instructions](BREAKING_CHANGES.md#pbx-development-branch-separate-sip-trunk-entries).
-
-Public numbers and service strings such as `*` or `**621` are sent to the trunk
-without destructive normalization. Names and internal extensions are resolved
-through the phonebook first.
-
-Home Assistant trunk and standard SIP legs support UDP, TCP and verified TLS.
-ESP endpoints intentionally remain lightweight local SIP/RTP phones and do not
-terminate SIP TLS or SRTP.
-
-## Choose what happens when nobody answers
-
-Open the phone's card and choose **Options > Call routing**. These are the
-phone's settings in the backend: they still apply when its card is closed.
-The ESP mirror card exposes the same phone-routing policy.
-
-![Phone routing options, including an optional ringing timeout](images/phone-cards/softphone-routing.png)
-
-For a phone that should ring for 20 seconds and then take a message:
-
-1. Enable its mailbox as described in the next section.
-2. Enable **Override PBX ringing limit** and enter **20 seconds**.
-3. Choose **Voicemail** under **After timeout**.
-4. Leave the mailbox destination empty to use this phone's mailbox, or choose
-   another phone with an enabled mailbox.
-5. Press **Save**.
-
-Choose **Forward** and a destination instead to try another phone. Choose
-**Hang up** to finish the unanswered call. Rules for forwarding every call,
-forwarding while busy/DND, and forwarding while unavailable are separate.
-Leave forwarding rules unset when you do not need them. An account without its
-own duration inherits the PBX setting, initially 120 seconds in Reconfigure.
-Explicit zero means unlimited. The no-answer action can use the inherited
-budget. See [ringing policy](RINGING_POLICY.md).
-
-An automation that accepts control with a routing action can override the
-phone's fallback for that call. Merely sending a notification does not take
-control. For example, a native **Call ringing timeout** trigger can use
-**Send to voicemail** or **Forward call**. See [routing precedence and
-examples](PHONE_ROUTING.md).
-
-## Forward or transfer a call
-
-| Situation | Control to use |
+| Distribution | Who gets the next offer? |
 | --- | --- |
-| The phone is still ringing and another destination should answer | **Forward call**, a routing rule, or an automation |
-| You have answered and want another person to take over | **Transfer** |
-| You want to put the caller aside and resume elsewhere yourself | **Park call**, then call the assigned slot |
+| **Ring all** | All agents who can take the call |
+| **Round robin with memory** | The next eligible agent after the last one offered a call |
+| **Longest idle** | The eligible agent who has gone longest since finishing a call |
+| **Configured order with escalation** | The first eligible agent in the list, then the next after an unsuccessful attempt |
 
-### Transfer from the card
+A phone can be **Available**, **Paused** or **Logged out** for each queue.
+Pause an agent for lunch without removing the account. Use **Pause after a
+call** to give operators time to finish notes. If an available agent stays
+silent, check whether that phone is busy, offline or in Do Not Disturb.
 
-1. During the conversation, press the **Transfer call** handset-and-arrow icon.
-2. Select a contact. To enter an extension or SIP address, switch to **Keypad**.
-3. Press **Transfer** to confirm.
-4. On success, your phone becomes free. If the transfer fails, read the error
-   and keep using the existing call; do not assume the destination answered.
+See [queue operation and activity](GROUPS_AND_QUEUES.md) for missed offers,
+automatic pauses, queue statistics and handset keys.
 
-![Choose a destination in the card's transfer view](images/phone-cards/softphone-transfer.png)
+### Paging groups
 
-The card reuses the same contact and keypad view as normal dialing. Opening the
-transfer view does not send the call anywhere until you confirm.
+Create **Upstairs**, extension **130**, with Bedroom and Study as receivers.
+From Kitchen, dial **130** and say "Dinner's ready." A one-way page asks
+compatible phones to answer automatically. A handset may require you to
+allow paging from your PBX first.
 
-A blind transfer of a browser-to-browser call can select another browser or
-route the remaining participant to a SIP phone or trunk. For a browser-to-SIP
-or trunk handoff, turn off both local cameras first: active local video is not
-supported on that handoff. A failed preparation leaves the original
-conversation available.
+Turn on **Two-way audio (intercom)** in the group to let the rooms reply.
+Each recipient accepts the call manually. Kitchen hears both replies, even
+if they overlap. Bedroom and Study hear Kitchen but cannot hear one another.
+When Kitchen hangs up, the page ends for everyone.
 
-### Transfer from a SIP handset or automation
+The **Answer window** limits how long phones have to join. **Maximum duration**
+limits the whole page. Only local callers can start a live page. For a spoken
+message from an automation, use [Announce](#make-an-announcement-without-a-browser).
+It always sends one-way audio. [Paging details](PAGING.md) cover receiver
+limits and compatibility.
 
-For an attended transfer on a SIP handset, hold the caller, call the other
-extension, speak to that person, then complete the transfer. The handset must
-support REFER with Replaces. The destination retains its answered SIP dialog;
-it is not called a second time. On failure, use the handset's normal resume or
-hangup controls. SIP consultation calls can coexist; browser and ESP controls
-retain their single-call behavior.
+### Conferences
 
-A SIP handset can hang up its original call before receiving the final transfer
-result. HA keeps the transfer notification active until that result is delivered,
-using the original SIP account or trusted trunk when authentication is requested.
-Revoking that account or registration still prevents further authenticated retries.
+Choose **Conference group**, give it a name such as **Family** and add the
+participating accounts. Call the group to talk together. Each participant can
+hear the others. In an account's **Groups and queues** settings, use **Ring
+for conferences** to decide whether that phone should ring when someone
+starts the conference. A member can also join by calling the group.
 
-In an HA automation, choose **VoIP Stack: Transfer call** and the destination.
-Native VoIP call triggers supply the current call. For a manually configured
-action, the participating **Phone** picker is under **Specific call**.
-An explicit call ID is only needed for advanced selection between concurrent
-calls. See the [action reference](SERVICES.md#voip_stacktransfer).
+Use the [conference guide](GROUPS.md#conference-group) to check membership
+and which calls start ringing other phones.
 
-For two SIP audio calls already controlled by HA, the backend can join the
-remaining participants locally when appropriate, including static SIP peers.
-This is not a guarantee that every handset supports every REFER target or media
-change. The ESP firmware supports blind audio transfers
-between IPv4 SIP endpoints over UDP or TCP. Rebuild and install the firmware;
-updating HA alone cannot add this support to an ESP. Spotpear Ball V2 FULL has
-been tested with HA browser phones in all four UDP/TCP transport combinations,
-including busy, timeout and cancellation. The replacement call retains its
-active TX codec, so the tested Spotpear transfer uses L16/16 kHz both ways.
-Video transfers, hostname targets and attended REFER with Replaces are outside
-this ESP receiver's supported scope. The original call remains available when
-a transfer fails, provided its caller has not already hung up.
+## Outside lines
 
-## Voicemail
+### Configure a trunk
 
-PBX functions are available by default. There are no global parking or voicemail
-enable switches. Configure resources as needed; registering a function does not
-create mailboxes, record calls or start playback.
+A trunk connects the PBX to a telephone provider or a second PBX. If all
+your calls are between local rooms, you can skip this section.
 
-A **mailbox** is the message inbox belonging to one phone. Voicemail is the PBX
-feature that answers a call, plays a greeting and records the caller.
+1. In VoIP Stack settings, choose **Add SIP trunk**. Give the line a name
+   such as **Office line**.
+2. Select **Register with the provider** if the provider supplied a SIP login.
+   For an address-based connection, follow the provider's instructions and
+   restrict **Trusted incoming addresses** to the actual peer.
+3. Enter **Provider server** and the supplied credentials. Under **Connection**,
+   check the transport, port, domain and any outbound proxy.
+4. Set **Incoming call destination** to Office. If this line should carry
+   ordinary outside calls, choose **Default outgoing connection**.
+5. Call the public number from a mobile phone. Check that Office rings and
+   both sides can hear. Then call out and check which number the recipient sees.
 
-### Enable the mailbox and its routing rule
+<img src="images/pbx-add-trunk-menu-dark.png" width="460" alt="Add SIP trunk in VoIP Stack settings">
 
-1. For spoken mailbox menus, open **VoIP Stack > Reconfigure > Voicemail voice**
-   and choose an HA TTS provider, language and voice. Message deposits use a
-   recording tone or the mailbox greeting and do not require TTS.
-2. Open the phone card's **Options** and enable **Enable this phone's mailbox**.
-3. If unanswered calls should leave a message, configure **Call routing >
-   Ringing timeout > Voicemail** and save it.
+<img src="images/pbx-add-trunk-dark.png" width="460" alt="Name a line and choose whether it registers">
 
-You can also use **VoIP Stack: Configure voicemail** in the action editor and
-select the phone by name. Selecting a mailbox does not itself redirect calls.
+With multiple lines, set a preferred outgoing trunk on an account or choose
+**Outgoing SIP trunk** for a particular **Call** action. See the [SIP trunk
+guide](SIP_TRUNK.md) for network addresses, media, provider requirements and
+large call setup messages.
 
-![Configure a phone's mailbox through the native HA action](images/mailbox-action-dark.png)
+### Route each incoming number
 
-Disabling the mailbox deletes that phone's mailbox, settings and messages.
-Removing its SIP account or ESP endpoint also removes its mailbox. Conversation
-recordings are separate and are not deleted by disabling voicemail.
+One trunk can carry several public numbers. **Caller** tells you who called.
+**Called number** tells you which of your numbers they dialed.
 
-### Listen, delete or use a SIP voicemail key
+Start with a test call to each number. Check the called number in call
+activity or the automation trace. If you see the same login name for both,
+edit the trunk's **Incoming calls > Called number source**. A provider might
+put the public number in the **To** field while sending the same SIP username
+for every call. Ask the provider which field it supplies.
 
-The card shows **Voicemail** while the phone is idle and has messages. Open it
-to see the callers and recording dates. Select a message to listen; use its
-Delete control to delete that message. The browser client calls the same voicemail
-menu used by a SIP handset and sends the keypad commands. Its list remains open.
+Once the numbers are distinct, enable **Let automations route incoming calls**
+and use the native routing trigger to send one number to Support and the
+other to Office. Leave a default destination for unmatched calls. Use
+[the incoming number walkthrough](INBOUND_NUMBERS.md) for number blocks,
+prefix changes and a complete example.
 
-![Mailbox messages with playback and Delete controls](images/phone-cards/softphone-voicemail.png)
+### Choose the outgoing caller ID
 
-| From a phone connected to this PBX | What happens |
+Set **Outgoing caller identity** on the trunk. Use **Trunk identity** for a
+single public number, **Caller identity** to present the account's configured
+public number, or **Account username** for private calls between PBXs.
+Set the account's public number and name in **Outgoing caller ID**. Your
+provider decides which numbers it will accept. Confirm the result on a
+receiving phone. See [caller identity and calls between PBXs](TRUNK_CALLER_IDENTITY.md).
+
+### Control external calls
+
+Accounts can call external numbers by default. To keep the hallway phone
+local, open its account settings, expand **Outgoing caller ID** and turn off
+**Can call external numbers**. Internal calls and incoming calls still work.
+
+To allow only a caretaker's number, add it under **Allowed number exceptions**.
+Enter one exact number per row with digits and an optional leading `+`.
+The entries `0039061234` and `+39061234` are different. Leave the list empty
+to block all outside numbers for that account.
+
+This permission applies to new calls, forwards and transfers through the PBX.
+It affects every client sharing the account. Test one allowed destination and
+one blocked destination. See [external call permissions](SERVICES.md#external-call-permissions)
+for keypad menus and calls involving several accounts.
+
+## During a call
+
+### Audio and video calls
+
+Answer a door station with **Send Camera** off. You can see the visitor as
+soon as the station sends video. Your camera stays off until you choose to
+share it. The native Android receiver handles audio calls. Use a video-capable
+card or handset to see the door.
+
+![Visitor video in a call popup](images/voip-popup-video-demo.png)
+
+To switch headsets during a browser call, open the controls beside **Hang up**.
+Select the microphone and speaker. If the browser offers no speaker selector,
+change the output in the operating system.
+
+Open **Keypad** during the call to send tones (DTMF). For example, press
+**1** to choose a menu item. Before a call, the same keypad enters a number
+to dial.
+
+<img src="images/phone-cards/softphone-dtmf.png" width="360" alt="Keypad for sending tones during a call">
+
+### Ringtones and automatic answering
+
+A new card starts silent. A browser with incoming popups enabled rings by
+default. Set **Options > Ringtone** to choose the behavior for this account
+on this browser, including its dashboard and popup.
+
+For a custom ringtone, put a browser-compatible audio clip in Home Assistant
+Media (up to 30 seconds and 1 MiB). Pick it under **Ringtone sound**.
+The sound repeats until ringing stops. Choose **Built-in ringtone** to reset it.
+
+Use **Auto Answer** only where an incoming call may open the room microphone
+without someone pressing Answer. Grant microphone permission when prompted.
+This preference follows the account. Configure a physical handset's automatic
+answering separately. Companion Phone requires a manual answer.
+
+### Forward or transfer a call
+
+**Forwarding** decides where future calls go. Set it in
+[Call routing](#choose-what-happens-when-nobody-answers).
+**Transfer** moves the conversation you are having right now.
+
+1. Press **Transfer call** on the active card.
+2. Select a contact or use **Keypad** to enter an extension or SIP address.
+3. Press **Transfer**. If it fails, return to the original conversation.
+
+<img src="images/phone-cards/softphone-transfer.png" width="360" alt="Choosing who should take the call">
+
+Before moving a call between two browsers to a SIP handset or trunk, turn
+off both local cameras. To introduce the caller first, use a handset with
+attended transfer. Put the caller on hold, call your colleague, speak to them
+and complete the transfer on the handset. In an automation use **Transfer call**.
+
+### Parking and picking up calls
+
+**Already talking and need to change rooms?** Press **P** on the card during
+an audio call. On a SIP phone, transfer to **700**. The caller waits while
+you move to another phone.
+
+<img src="images/phone-cards/softphone-call.png" width="360" alt="Parking button in an audio call">
+
+Read the assigned slot, for example **701**. Dial that slot on the other
+phone and press **Call**. The slot becomes free when you resume.
+
+<img src="images/phone-cards/softphone-parked.png" width="360" alt="Parked caller and assigned slot">
+
+<img src="images/phone-cards/softphone-retrieve.png" width="360" alt="Dial the assigned slot to resume the conversation">
+
+**Still ringing in the other room?** From Office, dial **`*8101`** to
+answer Kitchen (101). In **Pick up call**, choose Office as **Recovering
+phone**, Kitchen as **Ringing phone** and leave **Parking slot** empty.
+
+![Choosing the phone that rings and the phone that will answer](images/pickup-ringing-action-dark.png)
+
+See [parking and pickup](CALL_PARKING.md) for slot numbers and time limits.
+
+### Record a phone call
+
+Get everyone's consent first. Enable **Show recording controls** in the
+card editor. During a supported two-party call, start recording, then stop
+when you have what you need. Automations can use **Start call recording**
+and **Stop call recording**. Find the audio under **Media > VoIP Stack >
+Kitchen > Recordings** for Kitchen. See [call recording](CALL_RECORDING.md)
+for supported calls and storage.
+
+## Missed calls and messages
+
+### Choose what happens when nobody answers
+
+In Kitchen's **Options > Call routing**, choose the reason for forwarding.
+
+| Situation | Rule to use |
 | --- | --- |
-| Dial `*97`, or configure the handset's voicemail key to use it | Open that identified phone's own mailbox without a PIN |
-| Dial `*98` | Choose another mailbox by extension and enter its PIN |
-| Press `1` during playback | Next message |
-| Press `2` during playback | Delete the selected message |
-| Press `3` during playback | Repeat the selected message |
+| Send every call straight to Office | Always |
+| Kitchen is busy or has Do Not Disturb on | If busy |
+| No client can take the call | If unavailable |
+| A phone rings and nobody picks up | If unanswered |
 
-Another phone cannot open a mailbox unless that mailbox has a PIN configured.
-MWI updates a compatible SIP handset's new-message indicator; it does not
-transfer a list of audio files to the phone.
+For example, enable the ringing timeout, set **20 seconds** and choose
+voicemail for unanswered calls. Leave the mailbox destination empty for
+Kitchen's own mailbox, or select another enabled mailbox. Also configure
+**If unavailable** if callers should leave a message when the tablet is off.
 
-### Notify or transcribe after a message arrives
+<img src="images/phone-cards/softphone-routing.png" width="360" alt="Ringing time and forwarding destinations">
 
-Use the native **Voicemail received** trigger to act on a newly saved recording.
-For example, add **Transcribe voicemail** and then your notification action if
-an HA speech-to-text provider is available. STT is optional and belongs to the
-automation, not to the telephone menu. The recording is stored once in Home
-Assistant Media and can be reused by the notification.
+An unset timeout inherits the PBX limit, initially 120 seconds. Zero lets
+the phone ring indefinitely, so a timeout rule will never run. Check
+[phone routing](PHONE_ROUTING.md) if an automation also handles the call.
 
-Use **Phone mailbox changed** when you want to react to message-count changes,
-including messages being read or deleted. These are different triggers: a count
-change does not necessarily mean a new recording arrived. See the
-[voicemail guide](VOICEMAIL.md) for media access and complete examples.
+### Voicemail
 
-## Busy lamps on SIP phones
+1. Turn on **Enable this phone's mailbox** in Kitchen's options.
+2. Set the [forwarding rule](#choose-what-happens-when-nobody-answers).
+   Creating the mailbox alone leaves the ringing behavior unchanged.
+3. From Office, call 101 and let it ring. Leave a message after the tone.
 
-A registered SIP phone can monitor another phone with a normal BLF key. Choose
-BLF in the handset's key settings and use the monitored phone's username or
-extension as the destination, through its VoIP Stack account.
+To change the greeting, PIN or recording limit, open **Developer tools >
+Actions > VoIP Stack: Configure voicemail**. Choose Kitchen under **Phone
+mailbox**. Tick only the fields you want to change, set their values and run
+the action.
 
-VoIP Stack supports `Event: dialog` subscriptions and sends versioned
-`application/dialog-info+xml` notifications. They reflect HA-owned calls:
-ringing, established conversations and return to idle. A phone with two active
-dialogs stays busy until both end. The state comes from the same call registry
-used by the backend and card; no periodic status polling is added.
+**Turning off Enable mailbox permanently deletes the messages, files, PIN
+and mailbox settings.** To stop accepting messages and keep old ones,
+remove the voicemail routes instead.
 
-This is separate from the voicemail MWI indicator, which uses `message-summary`,
-and online presence, which uses `presence`. Removing the monitored phone ends
-its BLF subscription with `noresource`. Subscriptions can request up to one hour
-and must refresh before expiry.
+For spoken menus, choose a **Voicemail voice** under **Reconfigure**.
+Dial `*97` for your own messages. Dial `*98` and enter the extension and PIN
+for another mailbox. Set its PIN before trying this from another phone.
 
-SIP accounts can be monitored in the same way as registered SIP phones.
-Removing a card from the current view keeps the account available while its
-associated HA document remains connected. Closing the document withdraws that
-client. An enabled popup association keeps the account callable while closed;
-without one, another live document or a SIP registration is required to avoid
-the unavailable rule. LDAP supplies contact identities and destinations; live
-availability and call activity arrive through the standard SIP subscriptions
-above.
+### Transcribe new messages
 
-## Parking and picking up calls
+Read the address or booking number someone left without replaying the
+entire message. First configure a speech-to-text provider in Home Assistant.
 
-### Continue a conversation on another phone
+1. In **Configure voicemail**, choose the mailbox and turn on **Transcribe new messages**.
+2. Select the **Speech-to-text provider** and **Transcription language** and run the action.
+3. Leave a new message. Once the recording is saved, Home Assistant sends
+   it to the selected provider. A cloud provider processes the audio off site.
 
-Parking is available by default. During an audio call,
-press **P** on the card. The phone is released and the left-hand list shows the
-assigned slot, for example **701**.
+The transcript appears beside the recording. The audio remains available
+if recognition fails. Transcription leaves the message unread.
 
-![The occupied slot shown after parking a call](images/phone-cards/softphone-parked.png)
+### Read and listen to messages
 
-On the phone where you want to continue, open the keypad, enter **701** and
-press **Call**. The original card can retrieve it too. The slot disappears when
-the conversation resumes.
+Open the mailbox icon on the phone. The red count shows unread messages.
+The icon stays until you delete the last message. Press the triangle to
+listen, or open a preview to read the full text and mark it read.
 
-![Dial the assigned slot from the receiving phone](images/phone-cards/softphone-retrieve.png)
+<img src="images/mail-inbox.png" width="360" alt="Mailbox with two unread messages and a voice-only message from Reception">
 
-A SIP handset can park by transferring to **700** instead of pressing P.
-**These are two ways to park, not two steps.** Once parked, call the reported
-slot to retrieve it. Do not transfer it to 700 again. HA's slots are separate
-from another PBX's own parking extensions; a trunk must route those numbers to
-HA if they are used from the other PBX.
+<img src="images/mail-theatre.png" width="360" alt="Opened transcript with the new venue and time for a screening">
 
-A handset and card belonging to the same account can use this sequence too:
-park the conversation, then call its reported slot from the other client.
-The remote party stays in the parked call while the account's old client
-releases its line. A provisioned **Monitor/retrieve parking** key watches a slot;
-it is different from the profile's explicit **Park current call** action. See
-[physical phone keys](PHONE_PROVISIONING.md#parking-monitor-and-action).
+In **Media > VoIP Stack**, open the account folder. **Voicemail** holds
+recordings, **Transcripts** holds text files and **Messages** separates
+**Received** and **Sent** text messages. Folders appear when content is
+saved. Playing a file in Media leaves the mailbox's unread count unchanged.
 
-### Answer a phone that is still ringing
+See [voicemail](VOICEMAIL.md) for telephone keys and how to transcribe a
+saved recording.
 
-Choose **VoIP Stack: Pick up call** in the HA action editor:
+### Send a SIP text message
 
-1. **Recovering phone:** where you want to answer, for example Office.
-2. **Ringing phone:** the phone currently ringing, for example Kitchen.
-3. **Wait for answer:** how long to wait for the recovering phone to answer.
-4. Leave **Parking slot** empty for a ringing-call pickup.
+Choose **VoIP Stack: Send SIP message**, select the **Recipient** and type
+a **Message**. To send a transcript instead, select **Source mailbox** and
+supply the **Message ID**. The receiving SIP client must support messages.
+Acceptance by the client gives no read receipt. See
+[SIP text messages](SERVICES.md#send-a-sip-text-message).
 
-![Pick up a ringing call on another phone using the device pickers](images/pickup-ringing-action-dark.png)
+## Automations and Assist
 
-A SIP or ESP recovering phone rings and must answer. For a browser phone, keep
-its card open and its audio connection ready. If another group member answers
-first, that answer wins. A failed pickup leaves the original ringing call
-available. The advanced call and leg fields are only needed when the selected
-phone has more than one eligible call.
+Open **Settings > Automations & scenes > Create automation**. Start with
+an empty automation. Under **When**, use **Add trigger > By type** and
+search for the relevant call or phone event.
 
-To retrieve a parked call through this action, choose **Recovering phone** and
-**Parking slot** instead of Ringing phone. From a telephone keypad, use the slot
-number, `pickup.<phone>`, or `*8` followed by the ringing extension, such as
-`*8101`. These are this PBX's dial-plan codes, not universal SIP codes.
-
-For a native ringing-trigger automation, you can omit Ringing phone: the
-trigger already identifies the call. Follow the
-[complete visual recipe](#recover-a-ringing-call-from-an-automation).
-For return timeouts and supported media, see [parking and pickup](CALL_PARKING.md).
-
-## Recording a conversation
-
-Use **VoIP Stack: Start call recording** with the participating phone selected, then
-**Stop call recording**, or enable **Show recording controls** in that phone card's editor.
-A hangup also finishes the recording. The conversation continues if recording
-fails or reaches its configured limit. Recordings are separate from voicemail
-and do not turn on message-waiting indicators.
-
-The [recording guide](CALL_RECORDING.md) describes file access, automation events
-and supported call paths. Recording is optional and off until requested.
-
-## Make an announcement without a browser
-
-For a single TTS announcement to one or more accounts or saved paging groups,
-choose **VoIP Stack: Announce**. Select up to sixteen targets and either a TTS
-provider plus a message, or an audio file from the media picker. Busy targets
-are skipped. The answer window inherits each account's ringing limit or the
-stored PBX setting unless `answer_timeout` overrides it; `0` is unlimited.
-The separate total job limit is 120 seconds unless configured otherwise.
-Each target is an account. Every eligible registered SIP client and the
-account's active HA audio client can receive the announcement. Each ready
-output starts promptly; a later-answering client receives a finite message
-from its beginning if it can finish within the total job limit. Distinct target
-accounts receive the same announcement too. Ordinary calls still use the first
-answering client.
-
-A physical phone must permit trusted intercom or paging auto-answer from its
-PBX, or be answered within the applicable window. A phone that only rings has
-not played the announcement. A receiving HA card needs an active client able
-to play audio, but its ordinary **Auto Answer** setting can remain off.
-Announcements never open its microphone. For a live intercom call where only
-the caller hears replies, enable [two-way audio](PAGING.md#two-way-audio-for-live-calls)
-on the paging group. A closed browser has no speaker for an
-announcement. A saved association alone does not keep a closed browser
-available; another live client can still make its account available. See [paging compatibility](PAGING.md#automatic-answer-and-compatibility).
-
-This example assumes the existing account `Reception` and a configured TTS
-entity `tts.piper`; select your own account/group and provider in the editor:
-
-```yaml
-action: voip_stack.announce
-data:
-  targets:
-    - Reception
-  tts_entity_id: tts.piper
-  message: "A delivery has arrived at reception."
-  answer_timeout: 5
-  timeout: 120
-  wait: true
-```
-
-`wait: true` waits for playback and recipient cleanup. To continue the automation
-while an announcement runs, use `wait: false` and a `response_variable`, then
-pass its `announcement_id` to `voip_stack.stop_announcement` when needed. Do not
-supply a TTS message and a media file in the same request.
-
-### Chain several messages in one call
-
-An Automation contact can originate an audio call from the HA backend. No
-microphone, open card or ESP caller is required.
-
-For a weekday wake-up call, create an enabled Automation contact named
-`Wakeup-Caller`. Then create an HA automation with a **Time** trigger at
-**07:30** and a **Time** condition allowing Monday through Friday. Add these
-actions in order:
-
-1. **VoIP Stack: Call:** enable **Calling Automation contact**, enter
-   `Wakeup-Caller`, set Destination to the target phone or SIP account, and
-   choose **Wait for answer**, for example 30 seconds. Leave Calling phone unset.
-2. **VoIP Stack: Speak to the caller:** choose the installed TTS provider and
-   enter your message.
-3. **VoIP Stack: Hang up:** keep the current call supplied by this execution.
-
-![Choose the TTS provider and announcement text in the action editor](images/tts-action-dark.png)
-
-Call waits for an answer before the next action runs. Speak waits for the
-announcement to finish transmitting before Hang up runs. If the destination
-is busy or never answers, the call action fails and releases its call; the
-announcement does not play during ringing.
-
-For a sound file, use **Play audio to the caller** and its media picker in
-place of Speak. Both playback actions leave hangup to the next action, so you
-can chain several announcements. Keep the sequence in the same automation
-execution to use its call automatically. You do not need a call-ID template
-for this ordinary sequence.
-
-The same sequence can be triggered by a delivery notification or door sensor.
-See the [automation cookbook](AUTOMATION_DIALPLAN.md) for incoming calls, menus,
-error handling and complete YAML examples.
-
-## Audio and video calls
-
-Browser phones negotiate supported audio codecs and can send or receive video.
-ESP32-P4 profiles provide either JPEG or H.264 SIP video according to the YAML
-selected at compile time.
-
-An audio call can add compatible video through re-INVITE. The previous media
-contract remains active until both dialogs accept the change. Closing the
-camera or browser track does not independently rewrite the PBX call state.
-
-For browser calls:
-
-- microphone permission is required before Answer or Call can start media;
-- camera permission is required only to transmit video;
-- receiving a remote camera does not require local camera permission;
-- reset the Companion frontend cache after upgrading the bundled card.
-
-## Auto answer
-
-Auto Answer on a browser phone needs microphone access before a call arrives.
-When Auto Answer is first turned on, the card opens and releases the microphone
-before saving the setting. The receiving browser or Companion instance must
-have its own microphone permission. Camera access follows the Send Camera
-preference when a call opens its media; enabling Auto Answer does not request
-the camera.
-If the microphone cannot be opened, the card shows why and calls ring for a
-manual answer. A camera that cannot be opened answers without sending video.
-After allowing the microphone in Android settings, reload the dashboard or
-turn Auto Answer off and on again to activate it.
-
-## Health, repairs and diagnostics
-
-Use **Settings > System > Repairs** for actionable problems such as missing
-ESPHome call-control actions, incompatible firmware contracts or enabled media
-capture.
-
-Use **Settings > System > Repairs > System information** or the integration's
-System Health entry to inspect aggregate listener, trunk, endpoint, active-call
-and RTP-resource status. Diagnostics redact credentials, private identities and
-complete Call-IDs.
-
-If a call fails:
-
-1. check that both phone Devices are available;
-2. check DND and Auto Answer;
-3. verify the destination in the phonebook;
-4. verify SIP and RTP firewall rules;
-5. read [`troubleshooting.md`](troubleshooting.md);
-6. collect diagnostics only after reproducing the failure.
-
-## Updating an existing installation
-
-1. Read the target release notes and apply migration instructions relevant to
-   your installed version.
-2. Download the update through HACS and restart Home Assistant.
-3. Reload the dashboard when the card changes. Reset the browser or Companion
-   frontend cache if it still displays the previous card.
-4. Rebuild ESPHome firmware when adopting firmware-side changes, using the
-   component versions and build instructions specified for that release.
-
-Use **Reconfigure**, change card bindings or edit existing automations only when
-the release notes call for it or you want to change your setup. Current examples
-use the visual phone picker and supported action fields; see [Services](SERVICES.md)
-when adapting older YAML.
-
-## Use ESP firmware with a classic PBX
-
-ESP phones can use a static SIP peer configuration with a traditional PBX,
-without REGISTER. See [Use a VoIP Stack firmware with a classic PBX](CLASSIC_PBX.md)
-for Asterisk and FreeSWITCH static extensions, conventional SIP phones, ESP
-contacts, audio formats and call tests. This is a
-firmware-to-PBX path; HA can continue providing the device's Assist features.
-
-## Phone state in automations
-
-Use native triggers for changes and native conditions for decisions. These
-choices appear in the ordinary Home Assistant automation editor; you do not
-need an event-type string or a template to detect a ringing phone.
-
-| Tool | Use it when... |
+| What should happen? | When to run the automation |
 | --- | --- |
-| **Phone state changed** trigger | A particular phone starts ringing, connects, goes on hold or returns to idle |
-| **Phone mailbox changed** trigger | The phone's new/read message counts change |
-| **Call picked up** trigger | A pickup has completed, rather than merely been attempted |
-| **Phone is in state** condition | Continue only if the selected phone is idle, ringing, in a call, held, calling or unavailable |
-| **Phone has a ringing call** condition | Check for a call that can still be answered |
-| **Phone has voicemail** condition | Check for unread messages, or any messages when unread-only is disabled |
-| **Get phone state** action | Read a snapshot into an action response for a more advanced script |
+| Route night calls before anyone wakes up | A route is requested, before the first phone rings |
+| Greet a caller or send a notification | A call is received |
+| Try another room after 15 seconds | A call remains unanswered for 15 seconds |
+| Pause music and resume it later | Call connected and call ended |
+| Respond to a key during a conversation | A keypad digit arrives |
+| Light a lamp for missed messages | The mailbox changes, then check for unread messages |
 
-**Idle** and **Unavailable** are different. A phone can also have DND enabled;
-reading its state does not turn DND off. Calls on an external PBX are not assumed
-idle simply because HA cannot see them. These tools describe phones and calls
-managed by this VoIP Stack instance.
+See [all call triggers and filters](AUTOMATION_DIALPLAN.md#choose-when-to-intervene).
+
+### Choose the calling phone in the editor
+
+Under **Then do**, search for **VoIP Stack: Call**. The calling phone is
+where the conversation starts. The destination is who should ring.
+
+![Finding Call in the action picker](images/call-action-picker-dark.png)
+
+Choose the phone by name. For example, choose Kitchen if the person
+standing in the kitchen wants to talk to Office.
+
+![Choose a calling phone](images/call-phone-picker-dark.png)
+
+Set **Destination** to Office and run the action while Kitchen is available.
+
+![Calling phone and destination in the editor](images/call-action-fields-dark.png)
+
+To have the system speak when someone answers, choose an Automation contact
+as the caller, wait for an answer, use **Speak to the caller**, then **Hang up**.
+
+### Build a keypad menu
+
+Give the [Automation contact](#add-a-contact) Welcome extension **200**.
+Callers will hear "Press one for Kitchen or two for Support."
+
+1. Choose **VoIP call received** and select Welcome as the Automation contact.
+2. Add **Speak to the caller**. Select a text-to-speech provider and enter the prompt.
+3. Add **Wait for keypad input**. A three-second pause completes the entry.
+4. Add **Choose**. Use **Caller keypad input matches** with digit **1**,
+   then **Forward call** to Kitchen. Add another branch for **2** and
+   forward to the Support queue.
+5. In the default branch, forward to Office so callers can reach someone
+   even if they cannot use the keypad.
+6. Call 200 locally and try both choices and silence before routing an
+   outside number to Welcome.
+
+![Text-to-speech action with the message and voice selected](images/tts-action-dark.png)
+
+For a key pressed after a person answers, use the
+[connected call recipe](AUTOMATION_DIALPLAN.md#dtmf-during-a-connected-call).
+**Send keypad input** sends tones in the other direction, for example to navigate
+another phone system's menu.
+
+### Make an announcement without a browser
+
+Choose **Announce**, select a phone or the Upstairs paging group and supply
+a spoken message or audio file. For example, have the washing machine's
+finished cycle trigger "Laundry is ready" upstairs. The receiving phones
+must support paging. Busy phones are skipped. To hear replies, place a
+live call to a [two-way paging group](#paging-groups).
+
+### Notify a phone when the dashboard is closed
+
+Use **VoIP call received** with Kitchen as the destination. Send the
+Companion app an actionable notification. Its Answer button opens
+`/?voip_answer=1` in Home Assistant. Set up the receiving browser's call
+popup and grant microphone access first. Clear the notification when the
+call ends so an old doorbell alert cannot be mistaken for a live call.
+
+Follow the [doorbell notification example](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification)
+for the complete automation. For a native Android call screen, see
+[Android incoming calls](#android-incoming-calls).
+
+### Make Assist callable
+
+In **VoIP Stack > Reconfigure**, enable **Include voice assistant**, pick
+an Assist pipeline and assign an unused extension. Dial that extension
+and speak after connection. You can also forward unanswered calls to it.
+
+For the reverse task, saying "Call Kitchen" to a voice satellite, enable
+**Assist intents**. Copy the [sentences for your language](ASSIST_INTENTS.md)
+into the Home Assistant configuration directory, for example
+`custom_sentences/en/voip_stack.yaml`, and restart Home Assistant. The
+phone that heard the request places the call.
 
 ### Recover a ringing call from an automation
 
-Example: Kitchen is ringing, and you want Office to recover the call if Office
-is free. First ensure Office is available and DND is off. If Office is a browser
-phone, open its card so its audio connection is ready.
+When Kitchen rings, offer the call to Office if Office is idle.
 
-1. Open **Settings > Automations & scenes > Create automation**, then create an
-   empty automation.
-2. Under **When**, choose **Add trigger**. In the trigger chooser, select
-   **By type** if it initially shows targets. Search for **Phone state changed**.
-3. Select **Kitchen** as Phone. Enable **To** and choose **Ringing**. Leave From
-   unset so any transition into ringing can start the automation.
+1. Choose **Phone state changed**. Set **Phone** to Kitchen and **To** to
+   Ringing. Leave **From** unset.
 
-![Native phone-state trigger with Kitchen and To Ringing selected](images/phone-state-trigger-dark.png)
+![Kitchen starts ringing](images/phone-state-trigger-dark.png)
 
-4. Under **And if**, add **Phone is in state**. Select **Office** and **Idle**.
+2. Under **And if**, choose **Phone is in state** and select Office and Idle.
 
-![Native condition requiring Office to be idle](images/phone-state-condition-dark.png)
+![Check whether Office is idle](images/phone-state-condition-dark.png)
 
-5. Under **Then do**, add **VoIP Stack: Pick up call**. Select **Office** as
-   Recovering phone and choose a Wait for answer duration. Leave Ringing phone,
-   Parking slot and Advanced options unset: this native trigger already carries
-   the ringing call.
+3. Add **Pick up call**, choose Office as **Recovering phone** and set
+   **Wait for answer**. The trigger already identifies the ringing call.
+   Leave **Ringing phone** and **Parking slot** empty.
 
-![Pickup action with only the recovering phone selected](images/pickup-action-dark.png)
+![Pickup using the call identified by the trigger](images/pickup-action-dark.png)
 
-6. Save the automation. To test it, call Kitchen from a third phone. Office
-   should receive the recovery attempt; answer it to complete the pickup.
+Call Kitchen from a third phone, then answer Office to finish the pickup.
 
-The condition is an initial check, not a reservation. If another member answers
-first or Office becomes busy, the backend resolves that race. A stale execution
-cannot pick up a later call merely because it rings the same phone.
+### Check phone state in a script
 
-For a button, standalone script or a trigger from another integration, also
-choose **Ringing phone** in Pick up call, or choose **Parking slot** for a parked
-caller. A manual **Run actions** test does not reproduce the native ringing
-trigger's call context. Use the complete test call above to validate the
-triggered sequence.
+For a simple decision, use **Phone is available** or **Phone has voicemail**.
+For several details at once, use **Get phone state** and save its response
+in a variable. The script can then inspect the call and message counts
+from the same moment.
 
-### Read a snapshot when a script needs more detail
+![Read Office's state from the action editor](images/get-phone-state-action-dark.png)
 
-Select **VoIP Stack: Get phone state** and choose Phone with the device picker.
-The response includes availability, DND, active calls and their participants,
-and mailbox new/read counts. In an automation or script, give the action a
-response variable when subsequent steps need those details.
+## Maintenance and troubleshooting
 
-![Read Office's state through the native HA action](images/get-phone-state-action-dark.png)
+### Update an existing installation
 
-Reading state never answers, routes or ends a call. Use the native triggers
-instead of repeatedly polling this action when you only need to react to a
-change. See the [action reference](SERVICES.md#voip_stackget_phone_state) for
-response fields and advanced concurrent-call selection.
+Read the [migration notes](BREAKING_CHANGES.md), update VoIP Stack from
+the Marketplace and restart Home Assistant. Reload each dashboard and
+make a local call. ESP phones keep their installed firmware until you
+[rebuild and upload it](../yamls/README.md#how-to-use).
 
-## Detailed references
+### Rename Home Assistant entities
 
-- [Automation cookbook](AUTOMATION_DIALPLAN.md)
-- [Deployment guide](DEPLOYMENT_GUIDE.md)
-- [Home Assistant actions](SERVICES.md)
-- [Dial plan](DIALPLAN_RESOLVER.md)
-- [Groups](GROUPS.md)
-- [SIP trunk](SIP_TRUNK.md)
-- [SIP video](SIP_VIDEO.md)
-- [Troubleshooting](troubleshooting.md)
-- [Architecture](ARCHITECTURE.md)
+Open **Settings > Devices & services > Entities** and edit the entity ID.
+The phone keeps its extension and settings. Cards using automatic phonebook
+selection follow the change. Update any IDs typed into YAML or templates.
 
-### Optional firmware audio tuning
+### When something goes wrong
 
-Start with your maintained device YAML and its default AEC/AFE profile. For a
-custom two-microphone delivery, analog PGA controls or a recording of individual
-PCM stages, see [Audio Stack's tuning guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md).
-These diagnostic and tuning options are opt-in; removing their YAML excludes the
-corresponding capture/control code. The normal calling and Assist paths continue
-to use the same microphone and speaker owners.
+| Symptom | First check |
+| --- | --- |
+| No phone rings | Call the extension directly. Check registration, Do Not Disturb, forwarding and the account's enabled switch. |
+| A card works only on one view | Enable [call popups](#receive-calls-over-other-home-assistant-views) on that browser. |
+| The call connects but nobody hears you | Check the selected microphone, browser permission, HTTPS and mute. Test a local call before trying the trunk. |
+| Video arrives but the visitor cannot see you | Enable Send Camera and allow camera access if you want to send video. |
+| The mailbox is empty | Check the unanswered route and the ringing limit. Call again and leave a message after the tone. |
+| Only outside calls fail | Check trunk status, the account's calling permissions and the number sent to the provider. |
+
+Open **Activity** for the affected device and find the call by time.
+In the Home Assistant logs, follow the same call number. An arrow
+`->` shows where the call went. A double arrow `<->` marks the two
+parties talking. Use debug logging to investigate a specific failure,
+then turn it off. Leave **Show sensitive data (DTMF, PINs, etc.)** off
+when collecting logs to share.
+
+See [troubleshooting](troubleshooting.md) for diagnostic steps and
+[the service reference](SERVICES.md) for action parameters.
+
+## Action index
+
+In the Home Assistant automation editor, choose **Add action** and search for **VoIP Stack**. The first column shows the English action name. Use the ID in YAML.
+
+### Make and manage calls
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Call | `voip_stack.call` | Dial from a phone. An Automation contact can also place an audio call and wait for an answer before the next step. |
+| Answer call | `voip_stack.answer` | Answer a ringing call on the selected phone. |
+| Decline call | `voip_stack.decline` | Reject a ringing call. |
+| Hang up | `voip_stack.hangup` | End the current call. |
+| Set send video | `voip_stack.set_send_video` | Turn the local camera on or off for this call in the card or popup handling it. Incoming video and saved settings stay unchanged. |
+| Get phone state | `voip_stack.get_phone_state` | Check a phone's status, calls and mailbox counts. |
+
+### Move a call
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Forward call | `voip_stack.forward` | Send a ringing or active call to a destination or to the extension the caller entered. |
+| Transfer call | `voip_stack.transfer` | Move a connected SIP call to another destination. |
+| Park call | `voip_stack.park` | Leave a connected audio call in a numbered slot so another phone can retrieve it. |
+| Pick up call | `voip_stack.pickup` | Take a call ringing on another phone or retrieve a call from a parking slot. |
+
+### Handle callers and keypad menus
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Wait without answering | `voip_stack.wait_unanswered` | Keep the call ringing for a set time. If this is the last step, the call ends unanswered. |
+| Speak to the caller | `voip_stack.tts_say` | Read a message aloud on the Automation call and wait for speech to finish. |
+| Play audio to the caller | `voip_stack.play_media` | Play an audio file on the Automation call. The next step runs when playback finishes. |
+| Wait for keypad input | `voip_stack.wait_for_dtmf` | Collect the caller's digits. A three-second pause completes the entry. Use the result in a condition or forward to that extension. |
+| Send keypad input | `voip_stack.send_dtmf` | Send keypad digits to the other end of an Automation call or a connected phone call. |
+
+### Choose how incoming calls are handled
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Select inbound call destination | `voip_stack.select_inbound_destination` | Choose where a new incoming call goes, for example to a ring group or Assist. |
+| Advanced: Apply route decision | `voip_stack.route` | Decide how to handle a pending inbound SIP call, for example by forwarding it, returning busy or keeping the default route. |
+| Advanced: Set call deadline | `voip_stack.set_deadline` | Set a timer while calling or ringing. When it expires, an event lets your automation decide what happens next. |
+| Advanced: Cancel call deadline | `voip_stack.cancel_deadline` | Cancel the timer and leave the call in its current state. |
+
+### Make an announcement
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Announce | `voip_stack.announce` | Send speech or an audio file to phones or paging groups. Busy phones are skipped. |
+| Stop announcement | `voip_stack.stop_announcement` | Stop one announcement by its ID and end its calls. |
+
+### Manage voicemail and send messages
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Configure voicemail | `voip_stack.set_voicemail_settings` | Set up the mailbox, greeting, PIN and transcription separately from forwarding. **Disabling a mailbox permanently deletes its messages, files, PIN and settings.** |
+| Send call to voicemail | `voip_stack.send_to_voicemail` | Hand the call to an enabled mailbox after any custom greeting. The mailbox ends the call after recording. |
+| Get voicemail message | `voip_stack.get_voicemail` | Get the existing message file and media ID while keeping its read status. |
+| Transcribe voicemail | `voip_stack.transcribe_voicemail` | Turn a saved message into text with a Home Assistant speech-to-text service. Its read status stays the same. |
+| Send SIP message | `voip_stack.send_message` | Send text or a saved transcript to a registered SIP account. Acceptance alone gives no read receipt. |
+
+### Record a conversation
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Start call recording | `voip_stack.start_recording` | Record both sides of a connected call when audio passes through Home Assistant. |
+| Stop call recording | `voip_stack.stop_recording` | Finish the recording and get the file while the call continues. |
+| Get call recording | `voip_stack.get_recording` | Get the saved recording's file path and Home Assistant media ID. |
+| Delete call recording | `voip_stack.delete_recording` | Delete a recording and its details. |
+
+### Set phone preferences
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Set do not disturb | `voip_stack.set_dnd` | Turn Do Not Disturb on or off for a SIP account. |
+| Set auto answer | `voip_stack.set_auto_answer` | Choose whether running browser clients answer automatically for this account. |
+| Configure account settings | `voip_stack.set_account_settings` | Save account preferences such as the extension, group membership and automatic answering. |
+| Configure phone routing | `voip_stack.set_phone_settings` | Set the outgoing trunk and routing rules for future calls. Leave fields out to keep their current values. |
+| Set external call access | `voip_stack.set_external_call_access` | Allow or block new outgoing trunk calls for a phone, including forwards and transfers. Incoming, internal and ongoing calls stay available. |
+
+### Manage groups and queues
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Set phone group membership | `voip_stack.set_phone_memberships` | Choose an account's ring groups, queues, conference groups or paging groups. Paging membership requires an administrator. |
+| Set phone queues | `voip_stack.set_phone_queues` | Choose which queues a SIP account belongs to. |
+| Set queue operator state | `voip_stack.set_queue_agent_state` | Log an existing queue member in or out, or pause and resume new assignments. |
+| Configure queue | `voip_stack.configure_queue` | Change an existing queue's ringing, capacity, fallback destinations or hold audio. |
+| Get queue state | `voip_stack.get_queue_state` | Check the queue rules, waiting callers and available operators now. |
+| Get queue activity | `voip_stack.get_queue_activity` | Review individual queue events saved by Home Assistant Recorder. Requires an administrator. |
+| Get queue metrics | `voip_stack.get_queue_metrics` | Review call counts, wait times and operator workload for a period covered by Recorder. Requires an administrator. |
+
+### Maintain the shared phonebook
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Add Phonebook Contact | `voip_stack.add_contact` | Add a manual contact or replace an existing one. |
+| Remove Phonebook Contact | `voip_stack.remove_contact` | Remove one manual contact by name. |
+| Export Phonebook | `voip_stack.export_phonebook` | Get a private JSON export of the phonebook as an administrator. |
+| Set Phonebook Contacts | `voip_stack.set_contacts` | Replace the manual contact list with a JSON import. Ring groups included in the import also update the shared groups. |
+| Clear Phonebook Contacts | `voip_stack.clear_contacts` | Remove all manual contacts. |
+| Refresh phone directory | `voip_stack.push_phonebook` | Refresh the shared directory and ask configured physical phones to refresh their LDAP directory. |
+
+### Manage local SIP accounts
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| List SIP Endpoint Accounts | `voip_stack.list_accounts` | Review accounts, external call permissions and number exceptions as an administrator. Passwords stay hidden. |
+| Create SIP Account | `voip_stack.create_account` | Create or replace a local account for a SIP phone that registers with Home Assistant. |
+| Enable SIP Endpoint Account | `voip_stack.enable_account` | Allow the account to register again. |
+| Disable SIP Endpoint Account | `voip_stack.disable_account` | Block registration and clear the current registration. The account stays saved. |
+| Rotate SIP Endpoint Password | `voip_stack.rotate_account_password` | Generate a new password and clear the current registration. Save the password from the administrator response and update the phone. |
+| Remove SIP Endpoint Account | `voip_stack.remove_account` | Delete the account and clear its current registration. |
+
+### Set up physical phones
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Refresh catalog of supported phone models | `voip_stack.refresh_phone_profiles` | Download the latest catalog of supported models. Update existing phones' setup instructions separately in their settings. |
+| Prepare phone provisioning | `voip_stack.provision_phone` | Prepare the current configuration for the phone to download. |
+| Get phone provisioning state | `voip_stack.get_phone_provisioning_state` | Compare the prepared and downloaded versions. A download alone cannot confirm that the phone applied the settings. |
+| Rotate phone provisioning credential | `voip_stack.rotate_phone_provisioning_token` | Invalidate the old download link. Set the new private URL on the phone before its next download. |
+
+### Troubleshoot as an administrator
+
+| Action | YAML ID | What it does |
+| --- | --- | --- |
+| Reload card associations | `voip_stack.reload_card_associations` | Read saved dashboards again to update which cards belong to each account. |
+| Capture SIP signaling | `voip_stack.capture_sip` | Start before a test call and stop afterwards to get a temporary capture for Wireshark. It contains SIP signaling, including numbers and addresses. Audio is excluded. |
