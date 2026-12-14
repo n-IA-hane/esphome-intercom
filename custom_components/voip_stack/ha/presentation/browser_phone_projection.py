@@ -264,7 +264,7 @@ def _account_browser_media(runtime, registry, endpoint_id, call_id):
     media = (registry.resource_for(call_id, f"softphone_media_endpoint:{endpoint_id}")
              or registry.resource_for(call_id, "softphone_media"))
     if isinstance(media, dict) and media.get("endpoint_id") == endpoint_id:
-        return True
+        return not media.get("in_process_receiver", False)
     return bool(live_browser_legs)
 
 

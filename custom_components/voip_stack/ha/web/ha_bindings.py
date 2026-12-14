@@ -1,4 +1,4 @@
-"""Declared HA clients from saved dashboards, popup opt-ins and migration data."""
+"""Declared HA clients from dashboards, popup opt-ins and saved SIP accounts."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.helpers.storage import Store
 
 from ...pbx.account.endpoint_registry import EndpointLookup, EndpointRegistryEventType
+from .companion_provider import CompanionProvider
 from .lovelace_adapter import async_dashboard_declarations
 
 _BINDING_ID = re.compile(r"[A-Za-z0-9._~-]{16,128}")
@@ -30,6 +31,7 @@ class HaCardBindings:
         self._task = None
         self._requested = False
         self._closed = False
+        self.companion = CompanionProvider(self)
 
     def _owned(self):
         return not self._closed and self.runtime.ha_bindings is self
@@ -43,7 +45,7 @@ class HaCardBindings:
                                 if isinstance(key, str) and isinstance(value, list)}
             self._popups = {key: value for key, value in saved.get("popups", {}).items()
                             if isinstance(key, str) and isinstance(value, dict)}
-        self._reindex()
+        await self.companion.async_start()
         self._unsubscribers.append(self.hass.bus.async_listen("lovelace_updated", self._schedule))
         self._unsubscribers.append(self.hass.bus.async_listen(EVENT_COMPONENT_LOADED, self._component_loaded))
         self._unsubscribers.append(self.runtime.endpoints.subscribe(self._endpoint_changed))
@@ -61,6 +63,7 @@ class HaCardBindings:
     @callback
     def refresh_config(self):
         """Rebuild declared associations only when their configuration changes."""
+        self.companion.refresh_config()
         self._reindex()
 
     @callback
@@ -148,6 +151,9 @@ class HaCardBindings:
         if len(candidates) == 1:
             for row in implicit:
                 add(self.runtime.endpoints.get(candidates[0]), row)
+        # A native receiver never chooses the implicit account of a card.
+        for endpoint, row in self.companion.references():
+            add(endpoint, row)
         return {identity: tuple(sorted(rows, key=lambda row: (row["source"], row.get("reference", ""))))
                 for identity, rows in result.items()}
 
@@ -163,6 +169,14 @@ class HaCardBindings:
 
     def has_binding(self, endpoint_id):
         return any(row["enabled"] for row in self.references(endpoint_id))
+
+    def has_card_binding(self, endpoint_id):
+        return any(row["enabled"] and row["source"] != "companion_phone"
+                   for row in self.references(endpoint_id))
+
+    def has_receiver_binding(self, endpoint_id):
+        return any(row["enabled"] and row["source"] in {"popup", "companion_phone"}
+                   for row in self.references(endpoint_id))
 
     def has_popup_binding(self, endpoint_id):
         """An enabled popup is a durable receiver, independently of its live page."""
@@ -203,6 +217,7 @@ class HaCardBindings:
         if self._closed:
             return
         self._closed = True
+        await self.companion.async_close()
         for unsubscribe in self._unsubscribers:
             unsubscribe()
         self._unsubscribers.clear()

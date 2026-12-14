@@ -395,6 +395,7 @@
           "extension": "Interno",
           "username": "Nome utente SIP",
           "password": "Password SIP",
+          "companion_receivers": "Telefoni Companion",
           "physical_bindings": "Telefoni fisici"
         },
         "data_description": {
@@ -402,6 +403,7 @@
           "extension": "Numero interno dell'account. Lascia vuoto se verrà chiamato tramite il nome utente SIP.",
           "username": "Usa questo nome utente sui telefoni e sui client SIP. Lascia vuoto per generarlo dal nome dell'account.",
           "password": "Password usata da telefoni e client SIP. Durante la modifica, lascia vuoto per mantenere la password attuale.",
+          "companion_receivers": "Fai squillare questi dispositivi con l’app Companion per le chiamate audio. Ogni telefono risponde manualmente e può condividere l’account con altri client.",
           "physical_bindings": "Scegli i telefoni fisici collegati a questo account. I client browser possono condividere lo stesso account."
         },
         "sections": {
@@ -599,6 +601,7 @@
             "extension": "Interno",
             "username": "Nome utente SIP",
             "password": "Password SIP",
+            "companion_receivers": "Telefoni Companion",
             "physical_bindings": "Telefoni fisici"
           },
           "data_description": {
@@ -606,6 +609,7 @@
             "extension": "Numero interno dell'account. Lascia vuoto se verrà chiamato tramite il nome utente SIP.",
             "username": "Usa questo nome utente sui telefoni e sui client SIP. Lascia vuoto per generarlo dal nome dell'account.",
             "password": "Password usata da telefoni e client SIP. Durante la modifica, lascia vuoto per mantenere la password attuale.",
+            "companion_receivers": "Fai squillare questi dispositivi con l’app Companion per le chiamate audio. Ogni telefono risponde manualmente e può condividere l’account con altri client.",
             "physical_bindings": "Scegli i telefoni fisici collegati a questo account. I client browser possono condividere lo stesso account."
           },
           "sections": {
@@ -688,6 +692,7 @@
             "extension": "Interno",
             "username": "Nome utente SIP",
             "password": "Password SIP",
+            "companion_receivers": "Telefoni Companion",
             "physical_bindings": "Telefoni fisici"
           },
           "data_description": {
@@ -695,6 +700,7 @@
             "extension": "Numero interno dell'account. Lascia vuoto se verrà chiamato tramite il nome utente SIP.",
             "username": "Usa questo nome utente sui telefoni e sui client SIP. Lascia vuoto per generarlo dal nome dell'account.",
             "password": "Password usata da telefoni e client SIP. Durante la modifica, lascia vuoto per mantenere la password attuale.",
+            "companion_receivers": "Fai squillare questi dispositivi con l’app Companion per le chiamate audio. Ogni telefono risponde manualmente e può condividere l’account con altri client.",
             "physical_bindings": "Scegli i telefoni fisici collegati a questo account. I client browser possono condividere lo stesso account."
           },
           "sections": {
@@ -1316,6 +1322,7 @@
             "extension": "Interno",
             "username": "Nome utente SIP",
             "password": "Password SIP",
+            "companion_receivers": "Telefoni Companion",
             "physical_bindings": "Telefoni fisici"
           },
           "data_description": {
@@ -1323,6 +1330,7 @@
             "extension": "Numero interno dell'account. Lascia vuoto se verrà chiamato tramite il nome utente SIP.",
             "username": "Usa questo nome utente sui telefoni e sui client SIP. Lascia vuoto per generarlo dal nome dell'account.",
             "password": "Password usata da telefoni e client SIP. Durante la modifica, lascia vuoto per mantenere la password attuale.",
+            "companion_receivers": "Fai squillare questi dispositivi con l’app Companion per le chiamate audio. Ogni telefono risponde manualmente e può condividere l’account con altri client.",
             "physical_bindings": "Scegli i telefoni fisici collegati a questo account. I client browser possono condividere lo stesso account."
           },
           "sections": {

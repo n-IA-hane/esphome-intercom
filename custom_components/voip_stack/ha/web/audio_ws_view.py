@@ -399,6 +399,8 @@ def _active_softphone_media_session(hass, endpoint_id, *, document_id="", call_i
     if owner_session is None or not owner_session.live:
         return None
     item = browser_media_descriptor(registry, call_id, endpoint_id, document_id=document_id) or {}
+    if item.get("in_process_receiver"):
+        return None
     grant = owner_session.controllers.document_grant_for(active.participant.leg_id)
     if (grant is None or grant.leg is not active.participant or grant.document_id != document_id
             or item.get("leg_id") != active.participant.leg_id or item.get("media_client_id") != document_id):

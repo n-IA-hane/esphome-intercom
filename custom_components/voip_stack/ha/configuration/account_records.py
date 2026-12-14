@@ -58,6 +58,11 @@ def phone_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
     ]
 
 
+def sip_account_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
+    """Only configured SIP accounts can opt into native client delivery."""
+    return [sub for sub in phone_subentries(entry) if sub.data.get("kind") == EndpointKind.SIP_ACCOUNT.value]
+
+
 def phone_endpoint_id(subentry: ConfigSubentry) -> str:
     """Read the native unique identity, with compatibility for legacy records."""
     unique_id = str(getattr(subentry, "unique_id", None) or "")

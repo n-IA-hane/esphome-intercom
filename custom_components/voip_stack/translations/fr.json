@@ -395,6 +395,7 @@
           "extension": "Extension",
           "username": "SIP username",
           "password": "SIP password",
+          "companion_receivers": "Téléphones Companion",
           "physical_bindings": "Physical phones"
         },
         "data_description": {
@@ -402,6 +403,7 @@
           "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
           "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
           "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
+          "companion_receivers": "Faire sonner ces appareils avec l’application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d’autres clients.",
           "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
         },
         "sections": {
@@ -599,6 +601,7 @@
             "extension": "Extension",
             "username": "Identifiant SIP",
             "password": "Mot de passe SIP",
+            "companion_receivers": "Téléphones Companion",
             "physical_bindings": "Physical phones"
           },
           "data_description": {
@@ -606,6 +609,7 @@
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
+            "companion_receivers": "Faire sonner ces appareils avec l’application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d’autres clients.",
             "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
           },
           "sections": {
@@ -688,6 +692,7 @@
             "extension": "Extension",
             "username": "SIP username",
             "password": "SIP password",
+            "companion_receivers": "Téléphones Companion",
             "physical_bindings": "Physical phones"
           },
           "data_description": {
@@ -695,6 +700,7 @@
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
+            "companion_receivers": "Faire sonner ces appareils avec l’application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d’autres clients.",
             "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
           },
           "sections": {
@@ -1255,6 +1261,7 @@
             "extension": "Extension",
             "username": "SIP username",
             "password": "SIP password",
+            "companion_receivers": "Téléphones Companion",
             "physical_bindings": "Physical phones"
           },
           "data_description": {
@@ -1262,6 +1269,7 @@
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
+            "companion_receivers": "Faire sonner ces appareils avec l’application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d’autres clients.",
             "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
           },
           "sections": {

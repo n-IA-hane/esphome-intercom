@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import Protocol, TYPE_CHECKING
 
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.termination import TerminationIntent
@@ -19,11 +19,24 @@ if TYPE_CHECKING:
     from ...pbx.call.session import CallLeg, CallSession
     from ...pbx.account.browser_documents import BrowserDocument
     from ...pbx.dial.dial_attempt import DialAttempt
+    from .document_connections import PreparedDocumentEndpoint
+
+
+class FrameReceiver(Protocol):
+    """An authenticated in-process receiver of one account's audio offer."""
+
+    user_id: str
+    client_id: str
+
+    def current(self) -> bool: ...
+    async def ring(self, offer: BrowserOffer) -> bool: ...
+    def attach(self, endpoint: PreparedDocumentEndpoint) -> None: ...
+    async def close(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
 class BrowserLeg:
-    """A live document or a pending popup receiver offered to an account."""
+    """One live document, pending popup or in-process receiver of a SIP account."""
 
     member: str
     endpoint_id: str
@@ -37,6 +50,7 @@ class BrowserLeg:
     tier: int = 0
     order: int = 0
     popup_pending: bool = False
+    receiver: FrameReceiver | None = None
 
     @property
     def candidate_id(self) -> str:
@@ -91,6 +105,11 @@ class BrowserOffer:
         self.response.set_result(choice)
         return True
 
+    def receiver_withdrawn(self, receiver):
+        """A revoked receiver may wake only its own offer, never submit an answer."""
+        if receiver is self.leg.receiver and not self.response.done():
+            self.response.set_result(None)
+
     async def dial(self):
         try:
             self.outcome = await self._dial()
@@ -99,6 +118,8 @@ class BrowserOffer:
                 self.closed = True
                 if not self.completion.done():
                     self.completion.set_result(None)
+                if self.leg.receiver is not None:
+                    await self.leg.receiver.close()
             return self.outcome
         except asyncio.CancelledError:
             self.outcome = DialOutcome(DialDisposition.CANCELLED, cause=TerminalReason.CANCELLED)
@@ -110,8 +131,10 @@ class BrowserOffer:
             return DialOutcome(DialDisposition.UNAVAILABLE, reason="document_disconnected")
         if not self.owner.account_offered(self.leg.endpoint_id):
             return DialOutcome(DialDisposition.CANCELLED)
+        if self.leg.receiver is not None and not await self.leg.receiver.ring(self):
+            return DialOutcome(DialDisposition.UNAVAILABLE, reason="receiver_unavailable")
         choice = await asyncio.shield(self.response)
-        if not self.documents.current(self.leg):
+        if choice is None or not self.documents.current(self.leg):
             return DialOutcome(DialDisposition.UNAVAILABLE, reason="document_disconnected")
         disposition = (DialDisposition.ANSWERED if choice.action == "answer_ha" else
             DialDisposition.MEDIA_INCOMPATIBLE if choice.decline_reason == "media_incompatible" else
@@ -153,6 +176,8 @@ class BrowserOffer:
                 await self.prepared.rollback()
         finally:
             self.release_slot()
+            if self.leg.receiver is not None:
+                await self.leg.receiver.close()
 
     def release_slot(self):
         if self._prepare_slot is not None:
@@ -176,8 +201,9 @@ class DocumentOffers(DialOffers[BrowserOffer]):
         self.prepare_slots: dict[str, asyncio.Lock] = {}
 
     def current(self, leg):
-        # A durable receiver keeps this Dial waiting without pretending a page
-        # is connected. Only a real document can prepare and commit an answer.
+        if leg.receiver is not None:
+            return leg.receiver.current()
+        # A dormant popup keeps the offer open without acquiring a media grant.
         return leg.popup_pending or self._document_current(leg)
 
     def bind_participant(self, payload, participant, grant, *, prepared=None):
@@ -324,7 +350,7 @@ class DocumentOffers(DialOffers[BrowserOffer]):
             and participant.phase is LegPhase.RINGING), None)
         if template is not None:
             leg = replace(template, media_client_id=record.document_id,
-                presence_token=record.token, presence_record=record, popup_pending=False)
+                presence_token=record.token, presence_record=record, popup_pending=False, receiver=None)
         else:
             # Unlaunched tiers have no current ringing SIP participant. A
             # source/caller leg is never one of this Dial's outbound attempts.
@@ -350,7 +376,8 @@ class DocumentOffers(DialOffers[BrowserOffer]):
     def require_user(self, endpoint_id, document_id, user_id):
         """The command principal may speak only for its own live HA document."""
         offer = self.pending.get(f"browser:{endpoint_id}:{document_id}")
-        if (offer is None or offer.leg.popup_pending or not user_id or not self.current(offer.leg)
+        if (offer is None or offer.leg.popup_pending or offer.leg.receiver is not None
+                or not user_id or not self.current(offer.leg)
                 or offer.leg.presence_record.user_id != user_id):
             raise RuntimeError("The responding document belongs to another HA session")
         return offer

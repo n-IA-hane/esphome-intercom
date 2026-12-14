@@ -216,7 +216,7 @@ def preferred_browser_phone(hass: HomeAssistant) -> PhoneEndpoint | None:
     runtime = require_runtime_data(hass)
     bindings = runtime.ha_bindings
     bound = {endpoint.endpoint_id for endpoint in runtime.endpoints.endpoints
-             if bindings is not None and bindings.has_binding(endpoint.endpoint_id)}
+             if bindings is not None and getattr(bindings, "has_card_binding", bindings.has_binding)(endpoint.endpoint_id)}
     return select_preferred_phone(runtime.endpoints, runtime.preferred_phone_device_id,
                                   ha_bound_endpoint_ids=bound)
 

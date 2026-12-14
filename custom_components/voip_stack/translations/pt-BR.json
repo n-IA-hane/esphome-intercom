@@ -395,6 +395,7 @@
           "extension": "Ramal",
           "username": "Usuário SIP",
           "password": "Senha SIP",
+          "companion_receivers": "Telefones Companion",
           "physical_bindings": "Telefones físicos"
         },
         "data_description": {
@@ -402,6 +403,7 @@
           "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
           "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
           "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
+          "companion_receivers": "Toque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.",
           "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
         },
         "sections": {
@@ -599,6 +601,7 @@
             "extension": "Ramal",
             "username": "Usuário SIP",
             "password": "Senha SIP",
+            "companion_receivers": "Telefones Companion",
             "physical_bindings": "Telefones físicos"
           },
           "data_description": {
@@ -606,6 +609,7 @@
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
+            "companion_receivers": "Toque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.",
             "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
           },
           "sections": {
@@ -688,6 +692,7 @@
             "extension": "Ramal",
             "username": "Usuário SIP",
             "password": "Senha SIP",
+            "companion_receivers": "Telefones Companion",
             "physical_bindings": "Telefones físicos"
           },
           "data_description": {
@@ -695,6 +700,7 @@
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
+            "companion_receivers": "Toque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.",
             "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
           },
           "sections": {
@@ -1316,6 +1322,7 @@
             "extension": "Ramal",
             "username": "Usuário SIP",
             "password": "Senha SIP",
+            "companion_receivers": "Telefones Companion",
             "physical_bindings": "Telefones físicos"
           },
           "data_description": {
@@ -1323,6 +1330,7 @@
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
+            "companion_receivers": "Toque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.",
             "physical_bindings": "Escolha os telefones físicos vinculados a esta conta. Clientes no navegador podem compartilhar a mesma conta."
           },
           "sections": {

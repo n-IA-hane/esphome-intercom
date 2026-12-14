@@ -1,8 +1,8 @@
-"""Account receive paths from SIP contacts, live documents and saved popup opt-ins."""
+"""Account receive paths from SIP contacts, live documents and saved HA receivers."""
 
 from homeassistant.core import callback
 
-from ..runtime.account_availability import project_account_availability
+from ..runtime.account_availability import has_saved_receiver, project_account_availability
 from ..runtime.entry import runtime_data
 
 
@@ -14,12 +14,11 @@ def account_has_ha_binding(hass, endpoint_id):
 
 
 def account_has_ha_receiver(hass, endpoint_id):
-    """Live pages and enabled popup receivers can receive an HA call."""
+    """Live pages and enabled receivers can receive an HA call."""
     runtime = runtime_data(hass)
     return bool(runtime is not None and (
         runtime.browser_documents.count(str(endpoint_id))
-        or (runtime.ha_bindings is not None
-            and runtime.ha_bindings.has_popup_binding(str(endpoint_id)))))
+        or has_saved_receiver(runtime, str(endpoint_id))))
 
 
 @callback

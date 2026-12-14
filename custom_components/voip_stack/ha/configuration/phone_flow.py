@@ -66,6 +66,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _suggested_password = ""
     _account_draft = None
     _physical_binding_options = None
+    _companion_options = None
     _allow_external_calls: bool | None = None
     _external_call_access_initial: bool | None = None
     _permission_record_id: str | None = None
@@ -202,6 +203,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         fields[vol.Optional("physical_bindings", default=account_physical_bindings_form_rows(
             current_bindings, options=self._physical_binding_options))] = account_physical_bindings_selector(
                 self._get_entry(), options=self._physical_binding_options)
+        provider = getattr(getattr(runtime, "ha_bindings", None), "companion", None)
+        self._companion_options = provider.form_devices() if provider is not None else {}
+        if self._companion_options:
+            selected = current.get("companion_receivers", {})
+            fields[vol.Optional("companion_receivers", default=[
+                device for device, (_, user_id) in self._companion_options.items()
+                if selected.get(device) == user_id])] = SelectSelector({
+                    "options": [{"value": key, "label": name} for key, (name, _) in self._companion_options.items()],
+                    "multiple": True, "mode": "dropdown"})
         fields[vol.Optional("voicemail_enabled", default=bool(current.get("voicemail", {}).get("enabled")))] = BooleanSelector()
         return SectionedSchema(vol.Schema(fields), ACCOUNT_FORM_SECTIONS,
             errors=errors, error_key="phone_policy_invalid")
@@ -356,6 +366,23 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 values.get(CONF_PHONE_VIDEO_ENABLED, True)
             ),
         }
+        if "companion_receivers" in user_input:
+            runtime = getattr(self._get_entry(), "runtime_data", None)
+            provider = getattr(getattr(runtime, "ha_bindings", None), "companion", None)
+            known = provider.form_devices() if provider is not None else {}
+            devices = user_input["companion_receivers"]
+            if (not self._companion_options or not isinstance(devices, list)
+                    or any(not isinstance(key, str) or key not in known
+                           or known[key] != self._companion_options.get(key) for key in devices)):
+                errors["companion_receivers"] = "phone_policy_invalid"
+            else:
+                selected = {key: uid for key, uid in current.get("companion_receivers", {}).items()
+                            if key not in self._companion_options}
+                selected.update({key: known[key][1] for key in devices})
+                if selected:
+                    data["companion_receivers"] = selected
+                else:
+                    data.pop("companion_receivers", None)
         # Reconfiguring a name/account must preserve separately edited policies.
         existing_policy = persisted_phone_policy(current)
         policy_data = dict(current.get(CONF_PHONE_POLICY) or existing_policy.as_data())

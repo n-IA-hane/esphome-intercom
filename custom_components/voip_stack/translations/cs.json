@@ -395,6 +395,7 @@
           "extension": "Klapka",
           "username": "Uživatelské jméno SIP",
           "password": "Heslo SIP",
+          "companion_receivers": "Telefony Companion",
           "physical_bindings": "Fyzické telefony"
         },
         "data_description": {
@@ -402,6 +403,7 @@
           "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
           "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
           "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+          "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
           "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
         },
         "sections": {
@@ -599,6 +601,7 @@
             "extension": "Klapka",
             "username": "Uživatelské jméno SIP",
             "password": "Heslo SIP",
+            "companion_receivers": "Telefony Companion",
             "physical_bindings": "Fyzické telefony"
           },
           "data_description": {
@@ -606,6 +609,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
@@ -688,6 +692,7 @@
             "extension": "Klapka",
             "username": "Uživatelské jméno SIP",
             "password": "Heslo SIP",
+            "companion_receivers": "Telefony Companion",
             "physical_bindings": "Fyzické telefony"
           },
           "data_description": {
@@ -695,6 +700,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
@@ -1316,6 +1322,7 @@
             "extension": "Klapka",
             "username": "Uživatelské jméno SIP",
             "password": "Heslo SIP",
+            "companion_receivers": "Telefony Companion",
             "physical_bindings": "Fyzické telefony"
           },
           "data_description": {
@@ -1323,6 +1330,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {

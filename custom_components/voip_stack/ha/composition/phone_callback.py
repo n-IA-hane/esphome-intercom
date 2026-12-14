@@ -223,7 +223,7 @@ class AccountCallback:
             async def prepare_source_document(leg: BrowserLeg, choice: RouteChoice) -> PreparedDocumentEndpoint:
                 prepared = prepare_document_endpoint(call.hass, session, leg.endpoint_id, leg.media_client_id,
                     send_video=choice.send_video, accept_video=choice.accept_video and call.data.get("receive_video", True),
-                    admission=DocumentAdmission.capture(session, required=True))
+                    receiver=leg.receiver, admission=DocumentAdmission.capture(session, required=True))
                 try:
                     await prepared.wait_ready()
                     return prepared

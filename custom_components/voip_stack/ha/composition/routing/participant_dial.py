@@ -87,7 +87,7 @@ async def dial_participation(runtime, session, member, peers, entries, *,
             endpoint = prepare_document_endpoint(runtime.hass, session,
                 candidate.endpoint_id, candidate.media_client_id, selection=candidate.selection,
                 send_video=choice.send_video, accept_video=choice.accept_video,
-                admission=DocumentAdmission.capture(session, required=True))
+                receiver=candidate.receiver, admission=DocumentAdmission.capture(session, required=True))
             try:
                 await endpoint.wait_ready()
                 return endpoint
