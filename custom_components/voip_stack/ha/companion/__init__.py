@@ -72,6 +72,7 @@ class PhoneManager:
                         call.terminate()
                 for provider in self.providers.values():
                     self.hass.async_create_task(provider.async_unbind(key), "companion-revoke")
+            _LOGGER.debug("Mobile phone registration updated, local push available=%s", self.available(key))
             self.hass.bus.async_fire("companion_phone_availability",
                                      {"device_id": key, "available": self.available(key)})
 
@@ -116,6 +117,7 @@ class PhoneManager:
         self.calls[call.key] = call
         try:
             call.notify("ring")
+            _LOGGER.debug("Sent a Local Push phone invitation")
         except Exception:
             await call.cancel()
             raise

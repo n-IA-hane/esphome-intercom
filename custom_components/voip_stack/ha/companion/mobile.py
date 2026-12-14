@@ -32,8 +32,8 @@ def phones(hass):
             continue
         if data.get("app_data", {}).get("native_calls") != 1:
             continue
-        device = registry.async_get_device(identifiers={("mobile_app", data["device_id"])})
-        if not device or device.disabled_by or entry.entry_id not in device.config_entries:
+        device = registry.async_get_device_by_identifier(("mobile_app", data["device_id"]), entry.entry_id)
+        if not device or device.disabled_by:
             continue
         if device.id in seen:
             result.pop(device.id, None)

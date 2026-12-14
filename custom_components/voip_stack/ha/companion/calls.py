@@ -136,7 +136,9 @@ class CallView(HomeAssistantView):
         return call
 
     async def get(self, request, key):
-        return self.json(self._lookup(request, key).describe())
+        call = self._lookup(request, key)
+        _LOGGER.debug("Mobile client checked its invitation (%s)", call.state)
+        return self.json(call.describe())
 
     async def post(self, request, key):
         call = self._lookup(request, key)
@@ -148,6 +150,7 @@ class CallView(HomeAssistantView):
                 raise ValueError("Expected object")
             async with asyncio.timeout(15):
                 result = await call.update(request["hass_user"], data)
+            _LOGGER.debug("Mobile client action completed (%s)", data["action"])
             return self.json(result)
         except web.HTTPException:
             raise

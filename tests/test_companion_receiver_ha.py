@@ -289,7 +289,7 @@ async def test_webrtc_companion_duplex_sip(
     from fractions import Fraction
     import numpy as np
     from uuid import uuid4
-    rtc = pytest.importorskip("aiortc")
+    import aiortc as rtc
     from av import AudioFrame, AudioResampler
     from custom_components.voip_stack.ha import companion
     from homeassistant.components.mobile_app import websocket_api as mobile_ws
