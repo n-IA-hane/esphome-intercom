@@ -8,15 +8,14 @@
 
 _Dashboard demo showing incoming, active and held calls, presence, voicemail and Do Not Disturb._
 
-Receive audio and video calls from your SIP doorbell and answer from Home
-Assistant cards, the Companion app or supported ESP32 videophones. Make and
-receive calls between rooms, SIP phones and softphones through your own Home
-Assistant PBX.
+**Create SIP accounts in Home Assistant and give each one an extension.**
+Use them with dashboard cards, desk phones, apps like Zoiper or a compatible
+SIP video doorbell.
 
-Give the kitchen tablet, office browser and wall phone their own names and
-extensions. Bring existing SIP equipment into the same phone system, turn an
-ESP32 into a real phone, and decide what happens when somebody calls. Answer,
-transfer, ring several rooms, take a message or let Assist deal with the visitor.
+**[Build your own phone with ESPHome](#esp-phones-and-full-voice-devices).**
+Turn an ESP32 into a hands-free kitchen phone or a wall-mounted videophone.
+With a FULL profile, the same device can play music, run timers and answer
+your voice commands through Assist.
 
 **[The PBX](#your-local-phone-system) · [Doorbells and video](#answer-your-door-and-call-another-room) · [ESP phones and FULL experience](#esp-phones-and-full-voice-devices) · [Cards and popups](#cards-dashboard-and-call-popups) · [LDAP and BLF](#shared-contacts-and-live-phone-status-ldap-and-blf) · [Install](#installation)**
 
@@ -26,66 +25,41 @@ transfer, ring several rooms, take a message or let Assist deal with the visitor
 
 ![A doorbell call reaches a dashboard, ESPHome phone, SIP handset and Android phone through Home Assistant](docs/images/home-assistant-local-sip-pbx.png)
 
-Home Assistant runs the telephone system. You can use browser phones in rooms,
-SIP desk phones, desktop softphones, ATAs and compatible door stations together.
-**One SIP account can be shared by an HA card, an ESP, a softphone such as
-Zoiper and a desk phone.** They use the same extension. Incoming calls ring all
-available clients; the first to answer takes the call and the others stop ringing.
+Someone presses the button at your gate. Your kitchen tablet rings.
+Tap **Answer** in Home Assistant to talk to the visitor. If your door
+station sends video, you see who's there as soon as you answer.
 
-For example, if you already use an ESP phone, open **Settings > Devices & services > VoIP Stack** and the configuration gear for its **SIP account**. Use that
-account's **SIP username** and **SIP password**, with your HA server's SIP address,
-to register Zoiper or a desk phone. On a **VoIP Stack card**, choose **SIP account**
-mode and select the same account. You can share any account this way, including
-one created without an ESP. ESP hardware and an external PBX are optional.
+To set this up, create a **Kitchen** account with extension **101** and
+select it on the tablet's phone card. [Connect your SIP door station](docs/USER_GUIDE.md#connect-a-door-station)
+and set its button to call **101**.
 
-Managed ESPHome phones receive their credentials automatically and use ordinary
-SIP REGISTER. An ESP can also register with another compatible PBX. See
-[accounts and clients](docs/ACCOUNTS_AND_CLIENTS.md) and
-[ESP registration](docs/ESP_REGISTRATION.md).
-
-This is also where the ordinary PBX jobs live: forwarding, unanswered-call
-rules, voicemail, transfers, parking, pickup, ring groups and audio conferences.
-Connect a provider trunk when you want an outside line. Add native HA automations
-when calls should follow presence, office hours, doorbell events or keypad input.
-
-**Home Assistant automations are the dialplan.** Ordinary incoming calls already
-work through the destination configured at setup. Add rules when you want time
-conditions, a Schedule helper, Calendar events, presence or a called number/DID
-to override that routing. Use the normal
-[automation editor](docs/AUTOMATION_DIALPLAN.md#start-in-the-home-assistant-editor)
-and [native conditions](docs/AUTOMATION_DIALPLAN.md#choose-conditions-without-writing-templates)
-to choose when and how the call proceeds.
-
-Set a shared ringing duration in Reconfigure, then let accounts and groups
-inherit it or choose explicit overrides. The [ringing policy guide](docs/RINGING_POLICY.md)
-explains the initial 120-second setting, unlimited ringing and no-answer routes.
-
-The house can transfer callers, take messages and keep someone waiting while
-you move to another room. **A decent improvement over shouting "IT'S FOR YOU"
-through three walls.**
-
-The sections below show the system in use. The [user guide](docs/USER_GUIDE.md)
-provides the complete controls and setup steps; the [release choices](#installation)
-describe the available release channels.
+You can [share Kitchen with a desk phone](docs/ACCOUNTS_AND_CLIENTS.md).
+Both devices ring when a visitor calls. Pick up on one and the other falls silent.
 
 ## Answer your door and call another room
 
 ![Doorbell and room-to-room calling, illustrated with the project's original characters](docs/images/voip-doorbell-room-to-room.png)
 
-See the visitor and speak through the door station from a tablet, the Companion
-app, a compatible SIP handset or a supported ESP videophone. Use the in-call
-keypad for a configured door release. You can also make ordinary private audio
-or video calls between rooms, instead of broadcasting every conversation through
-the entire house.
+Give the browser in your office its own extension, **102**. Now you can
+call the kitchen by dialing **101**, or call the office from the tablet
+by dialing **102**. You can [try this with two browsers](docs/USER_GUIDE.md#your-first-call).
 
-A doorbell can ring one phone or a group. Answer in the kitchen, at a desk or
-on a wall panel; no-answer rules decide where the call goes next. Video follows
-the capabilities of the devices and route you choose. Audio conferences are
-audio-only, and not every mixed SIP ring-group route preserves video.
+If the visitor is here for someone upstairs, transfer the call.
+**A decent improvement over shouting "IT'S FOR YOU" through three walls.**
 
 ![Doorbell video-call demonstration in the VoIP Dashboard](docs/images/voip-dashboard-gate-demo.png)
 
 _Dashboard doorbell-call demonstration using an illustrative gate-camera feed._
+
+If your door station supports door release by keypad, enter the configured
+code during the call to open the gate.
+
+To change who answers during the day, use a [Home Assistant automation](docs/AUTOMATION_DIALPLAN.md#start-in-the-home-assistant-editor).
+Have the doorbell ring Office during working hours and Kitchen in the evening.
+You can also ring a [group](docs/USER_GUIDE.md#ring-groups) or send unanswered
+calls to [voicemail](docs/USER_GUIDE.md#voicemail). For video, check that
+the phones and the selected call route support it. Some groups that mix
+SIP phones and browser cards carry audio only.
 
 See the [recorded MOBOTIX door-station call](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/pbx-mobotix-video-green.png)
 for a real door-station example. Its capture uses the earlier card theme.
@@ -96,17 +70,23 @@ cover ringing, notifications, forwarding and what to do when nobody answers.
 
 ## ESP phones and full voice devices
 
-Supported ESP32 boards become real SIP phones. Add the appropriate camera and
-display paths and you have a videophone: send the local camera, see the remote
-party and talk in both directions. Call Home Assistant, another ESP or standard
-SIP equipment. A headless microphone/speaker board can instead be a room phone,
-paging speaker or audio endpoint.
+You're listening to music in the kitchen when the doorbell rings.
+Answer on the ESP32 beside you, see the visitor on its display and talk
+hands-free. Hang up and the music resumes.
 
-VoIP-only profiles provide the telephone. **FULL profiles are complete ESPHome
-voice devices**, combining calls with local Assist, Micro Wake Word, music,
-TTS, announcements, timers and optional Sendspin. On supported display boards,
-contacts, dialing, settings, call feedback and an animated assistant share the
-same device.
+**[Choose your board and firmware](yamls/README.md#how-to-use)**
+
+- **Room phone.** A supported ESP32 with a microphone and speaker lets you
+  call another room or receive a paging announcement hands-free.
+- **Videophone.** A supported display shows the visitor. Add a compatible
+  camera for two-way video.
+- **Phone and voice assistant.** Choose a **FULL** profile for calls, Assist,
+  Micro Wake Word, music, spoken announcements, timers and optional Sendspin.
+  Choose **VoIP-only** for a dedicated phone.
+
+With [automatic registration](docs/ESP_REGISTRATION.md), Home Assistant
+sets up the phone's SIP account. Select that account on a dashboard card
+to let the tablet and the ESP32 share one extension.
 
 <table>
   <tr>
