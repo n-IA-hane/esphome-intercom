@@ -642,8 +642,9 @@ async def test_live_receiver_authorization(canonical_browser, hass_admin_user, h
         await companion.shutdown(lab.hass)
 
 
-@pytest.mark.parametrize("language, phrase", [("en", "official Companion app"), ("it", "Companion ufficiale")])
-async def test_companion_notice_only_without_eligible_devices(canonical_browser, mobile, monkeypatch, language, phrase):
+@pytest.mark.parametrize("language, phrase", [("en", "official Home Assistant app"), ("it", "ufficiale di Home Assistant")])
+async def test_companion_help_without_a_dead_picker(canonical_browser, mobile, monkeypatch, language, phrase):
+    from homeassistant.helpers.translation import async_get_translations
     from custom_components.voip_stack.ha.configuration.phone_flow import PhoneSubentryFlowHandler
 
     lab = canonical_browser
@@ -653,28 +654,22 @@ async def test_companion_notice_only_without_eligible_devices(canonical_browser,
     async def editor():
         flow = PhoneSubentryFlowHandler()
         flow.hass = lab.hass
-        flow.context = {"language": language}
         flow._get_entry = lambda: entry
         flow._get_reconfigure_subentry = lambda: entry.subentries[sub_id]
         schema = (await flow.async_step_reconfigure())["data_schema"]
-        return flow, schema, {key.schema: value for key, value in schema.schema.items()}
+        field = next(key for key in schema.schema if key.schema == "companion_receivers")
+        return flow, schema, schema.schema[field].config
 
-    # An empty selection still has working choices. Only the absence of phones
-    # should replace the selector with a read-only notice.
-    await mobile.provider.async_unbind("one")
-    _, _, fields = await editor()
-    assert "companion_receivers" in fields and "companion_phone_support" not in fields
+    translations = await async_get_translations(lab.hass, language, "config_subentries", ["voip_stack"])
+    text = translations["component.voip_stack.config_subentries.phone.step.sip_account.data_description.companion_receivers"]
+    assert phrase in text and "Companion Phone" in text and "Incoming calls" in text
     with monkeypatch.context() as patch:
         patch.setattr(mobile, "devices", lambda: {})
-        flow, schema, fields = await editor()
-        assert "companion_receivers" not in fields
-        note = fields["companion_phone_support"]
-        assert note.selector_type == "constant" and note.config["value"] == ""
-        assert phrase in note.config["label"]
-        result = await flow.async_step_sip_account(schema({"companion_phone_support": ""}))
+        flow, schema, field = await editor()
+        assert field["mode"] == "list" and field["multiple"] and not field["options"]
+        result = await flow.async_step_sip_account(schema({"companion_receivers": []}))
         assert result["reason"] == "reconfigure_successful"
-        saved = entry.subentries[sub_id].data
-        assert "companion_phone_support" not in saved and not saved.get("companion_receivers")
-    _, _, fields = await editor()
-    assert "companion_phone_support" not in fields
-    assert len(fields["companion_receivers"].config["options"]) == 2
+        # Editing the account while no devices are offered must preserve saved receivers.
+        assert mobile.provider.binding("one") == [lab.browser_endpoint_id]
+    _, _, field = await editor()
+    assert field["mode"] == "dropdown" and len(field["options"]) == 2

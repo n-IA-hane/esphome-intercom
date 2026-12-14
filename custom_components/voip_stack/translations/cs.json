@@ -403,7 +403,7 @@
           "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
           "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
           "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-          "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
+          "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili **Companion Phone** s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nV aplikaci Companion Phone zapněte **Incoming calls**. APK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
           "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
         },
         "sections": {
@@ -609,7 +609,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
+            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili **Companion Phone** s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nV aplikaci Companion Phone zapněte **Incoming calls**. APK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
@@ -700,7 +700,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
+            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili **Companion Phone** s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nV aplikaci Companion Phone zapněte **Incoming calls**. APK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
@@ -1330,7 +1330,7 @@
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
-            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.",
+            "companion_receivers": "Na těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili **Companion Phone** s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nV aplikaci Companion Phone zapněte **Incoming calls**. APK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
           },
           "sections": {
@@ -1469,9 +1469,6 @@
     }
   },
   "selector": {
-    "companion_phone_support": {
-      "value": "Oficiální aplikace Companion zatím nepodporuje nativní hovory. Chcete-li přidat telefon, zapněte v aplikaci Companion Phone volbu „Incoming calls“."
-    },
     "call_ingress": {
       "options": {
         "extension": "Místní hovor",

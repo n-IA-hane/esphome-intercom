@@ -403,7 +403,7 @@
           "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
           "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
           "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
-          "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.",
+          "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn’t support native calls yet. Our signed Android APK, **Companion Phone**, builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car’s Bluetooth speakerphone.\n\nEnable **Incoming calls** in Companion Phone. Android may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
           "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
         },
         "sections": {
@@ -609,7 +609,7 @@
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
-            "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.",
+            "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn’t support native calls yet. Our signed Android APK, **Companion Phone**, builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car’s Bluetooth speakerphone.\n\nEnable **Incoming calls** in Companion Phone. Android may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
             "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
           },
           "sections": {
@@ -700,7 +700,7 @@
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
-            "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.",
+            "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn’t support native calls yet. Our signed Android APK, **Companion Phone**, builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car’s Bluetooth speakerphone.\n\nEnable **Incoming calls** in Companion Phone. Android may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
             "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
           },
           "sections": {
@@ -1330,7 +1330,7 @@
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
-            "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.",
+            "companion_receivers": "Ring these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn’t support native calls yet. Our signed Android APK, **Companion Phone**, builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car’s Bluetooth speakerphone.\n\nEnable **Incoming calls** in Companion Phone. Android may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
             "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
           },
           "sections": {
@@ -1469,9 +1469,6 @@
     }
   },
   "selector": {
-    "companion_phone_support": {
-      "value": "The official Companion app does not support native calls yet. To add a phone, enable “Incoming calls” in Companion Phone."
-    },
     "call_ingress": {
       "options": {
         "extension": "Local call",

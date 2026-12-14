@@ -7,7 +7,6 @@ from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
-    ConstantSelector,
     NumberSelector,
     SelectSelector,
     TextSelector,
@@ -206,25 +205,13 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._get_entry(), options=self._physical_binding_options)
         provider = getattr(getattr(runtime, "ha_bindings", None), "companion", None)
         self._companion_options = provider.form_devices() if provider is not None else {}
-        if self._companion_options:
-            selected = current.get("companion_receivers", {})
-            fields[vol.Optional("companion_receivers", default=[
-                device for device, (_, user_id) in self._companion_options.items()
-                if selected.get(device) == user_id])] = SelectSelector({
-                    "options": [{"value": key, "label": name} for key, (name, _) in self._companion_options.items()],
-                    "multiple": True, "mode": "dropdown"})
-        else:
-            # HA's multiple select has no placeholder. Keep the notice out of the
-            # account's device list and replace it when a phone opts in.
-            fields[vol.Optional("companion_phone_support")] = ConstantSelector({
-                "value": "",
-                "translation_key": "companion_phone_support",
-                "label": translated.get(
-                    f"component.{DOMAIN}.selector.companion_phone_support.value",
-                    "The official Companion app does not support native calls yet. "
-                    "To add a phone, enable “Incoming calls” in Companion Phone.",
-                ),
-            })
+        # An empty list shows the native field description without a dead Add button.
+        selected = current.get("companion_receivers", {})
+        fields[vol.Optional("companion_receivers", default=[
+            device for device, (_, user_id) in self._companion_options.items()
+            if selected.get(device) == user_id])] = SelectSelector({
+                "options": [{"value": key, "label": name} for key, (name, _) in self._companion_options.items()],
+                "multiple": True, "mode": "dropdown" if self._companion_options else "list"})
         fields[vol.Optional("voicemail_enabled", default=bool(current.get("voicemail", {}).get("enabled")))] = BooleanSelector()
         return SectionedSchema(vol.Schema(fields), ACCOUNT_FORM_SECTIONS,
             errors=errors, error_key="phone_policy_invalid")
@@ -379,7 +366,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 values.get(CONF_PHONE_VIDEO_ENABLED, True)
             ),
         }
-        if "companion_receivers" in user_input:
+        if "companion_receivers" in user_input and (self._companion_options or user_input["companion_receivers"] != []):
             runtime = getattr(self._get_entry(), "runtime_data", None)
             provider = getattr(getattr(runtime, "ha_bindings", None), "companion", None)
             known = provider.form_devices() if provider is not None else {}
