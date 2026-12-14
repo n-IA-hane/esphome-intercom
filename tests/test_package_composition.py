@@ -268,7 +268,9 @@ def test_announcement_attenuation_keeps_existing_volume_owners(
 def test_optional_g722_comment_keeps_package_pcm_defaults(tmp_path: Path, profile_path: str) -> None:
     """Validate the actual uncommented example through native package/schema merging."""
     original = (ROOT / profile_path).read_text()
-    commented = original[original.index('# voip_stack:\n'):].split('\n#\n', 1)[0]
+    root = '# voip_stack:\n'
+    assert original.count(root) == 1
+    commented = root + original[original.index('#   audio:\n', original.index(root)):].split('\n#\n', 1)[0]
     assert '#       - codec: g722' in commented
     profile = yaml_util.load_yaml(ROOT / profile_path)
     config = device_config(tmp_path, profile['substitutions']['firmware_features'], profile_path)
