@@ -1,0 +1,82 @@
+name: Bug report
+description: Something that worked before, or should work, does not.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for something that does not work.
+
+        For a new feature, use [Ideas](https://github.com/n-IA-hane/esphome-intercom/discussions/categories/ideas) instead: other users can vote for it there. For a question, use [Q&A](https://github.com/n-IA-hane/esphome-intercom/discussions/categories/q-a).
+  - type: input
+    id: version
+    attributes:
+      label: VoIP Stack version
+      description: Settings > Devices & services > VoIP Stack shows it. For an ESP device, also give the firmware version.
+      placeholder: "2026.12.0"
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Which phone has the problem?
+      description: Choose every phone that takes part in the failing call.
+      multiple: true
+      options:
+        - ESP device
+        - Browser card or popup
+        - SIP desk phone or softphone
+        - Door station or intercom
+        - SIP trunk or provider
+        - Not about a phone (setup, automations, voicemail, other)
+    validations:
+      required: true
+  - type: input
+    id: models
+    attributes:
+      label: Brand and model
+      description: The exact devices, apps or provider involved.
+      placeholder: "Waveshare ESP32-S3 Touch LCD 1.85C V2, Fanvil X3U Pro, FRITZ!Box 7590"
+  - type: textarea
+    id: what_happens
+    attributes:
+      label: What happens?
+      description: Say who calls whom and what goes wrong. One call direction per report is easiest to follow.
+      placeholder: "The kitchen ESP calls the browser card. The card rings and I answer, but I hear nothing. The ESP hears me."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Does it happen every time or only sometimes? Did it work in an earlier version, and which one?
+      placeholder: |
+        1. Call "Kitchen" from the card.
+        2. Answer on the ESP.
+        3. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Home Assistant log lines from the time of the call, and the ESP log if an ESP device is involved. Remove passwords and public phone numbers first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open and closed issues and did not find this problem.
+          required: true
