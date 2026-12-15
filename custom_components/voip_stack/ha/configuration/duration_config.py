@@ -42,11 +42,14 @@ def initial_service_timeouts(value=None) -> dict:
 def initialize_duration_config(data: Mapping) -> dict:
     """Materialize advanced policies only at configuration/migration boundaries."""
     from ...drivers.sip.sip_registration_policy import (registrar_policy_defaults, validate_registrar_policy,
-        AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD, LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD)
+        AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD, LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD,
+        SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD)
     result = dict(data)
     for key, initial in registrar_policy_defaults().items():
         result.setdefault(key, initial)
     validate_registrar_policy(result)
+    result[SIP_INVITE_TIMEOUT] = SIP_INVITE_TIMEOUT_FIELD.validate(
+        result.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default))
     result.setdefault(AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD.default)
     AUDIO_RTCP_INTERVAL_FIELD.validate(result[AUDIO_RTCP_MIN_INTERVAL])
     result.setdefault(LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD.default)

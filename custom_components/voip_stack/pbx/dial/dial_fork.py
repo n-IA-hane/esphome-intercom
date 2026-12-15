@@ -8,6 +8,7 @@ import logging
 import math
 from typing import overload
 
+from .live import LiveInventory, LiveOffers
 from .tier_schedule import AcceptedCandidates, TierSchedule
 from .offers import (
     DialAcceptance,
@@ -48,6 +49,7 @@ class DialForkController:
         clock: Clock | None = None,
         before_timeout: Callable[[], Awaitable[None]] | None = None,
         retire: RetireFork | None = None,
+        live: LiveOffers | None = None,
     ) -> None:
         self.session = session
         self.clock = clock if clock is not None else (
@@ -55,6 +57,7 @@ class DialForkController:
         self.before_adopt: Callable[[], bool] | None = None
         self.before_timeout = before_timeout
         self.retire = retire
+        self.live = live
         self._candidate_cleanup: dict[DialCandidate, asyncio.Task[None]] = {}
         self.token: CallToken = session.token
         self.candidates = tuple(
@@ -91,24 +94,42 @@ class DialForkController:
         if prepare is not None:
             await prepare()
 
+    def _begin_close(
+        self,
+        candidate: DialCandidate,
+        mode: LegCloseMode,
+        worker: asyncio.Task[DialOutcome] | None = None,
+    ) -> asyncio.Task[None] | None:
+        """Retain the cancelled worker and its exact resources through final settlement."""
+        if candidate in self._candidate_cleanup:
+            return self._candidate_cleanup[candidate]
+        if candidate.transferred is not None and candidate.transferred():
+            return None
+
+        async def drain() -> None:
+            # A redirect worker can itself own a child Dial that must finish
+            # unwinding before its parent offer releases any resources.
+            if worker is not None:
+                if not worker.done():
+                    await asyncio.gather(worker, return_exceptions=True)
+                if candidate.transferred is not None and candidate.transferred():
+                    return
+            await candidate.close(mode)
+
+        cleanup = self.session.create_cleanup_task(drain(),
+            name=f"voip-dial-candidate-close:{candidate.candidate_id}")
+        self._candidate_cleanup[candidate] = cleanup
+        return cleanup
+
     async def close_candidates(
         self,
         candidates: Iterable[DialCandidate],
         mode: LegCloseMode,
     ) -> None:
-        unique = tuple(candidate for candidate in dict.fromkeys(candidates)
-            if candidate.transferred is None or not candidate.transferred())
-        if not unique:
+        owners = [task for candidate in dict.fromkeys(candidates)
+                  if (task := self._begin_close(candidate, mode)) is not None]
+        if not owners:
             return
-
-        owners = []
-        for candidate in unique:
-            cleanup = self._candidate_cleanup.get(candidate)
-            if cleanup is None:
-                cleanup = self.session.create_cleanup_task(candidate.close(mode),
-                    name=f"voip-dial-candidate-close:{candidate.candidate_id}")
-                self._candidate_cleanup[candidate] = cleanup
-            owners.append(cleanup)
 
         async def _close() -> None:
             results = await asyncio.gather(*owners, return_exceptions=True)
@@ -161,11 +182,15 @@ class DialForkController:
         if not self.branches:
             return ForkAllResult(()) if accepted is not None else ForkResult(reduce_dial_failures([]))
         deadline = self.clock.time() + self.overall_timeout if deadline is None else deadline
-        schedule = TierSchedule(self.session, self.token, self.clock, deadline, self.step_timeout,
-            self.prepare_timeout, self.close_candidates, self.adopt_candidate)
         attempted: list[str] = []
         failures: list[DialOutcome] = []
         all_candidates = set(self.branches)
+        live = None
+        if self.live is not None and accepted is None:
+            live = LiveInventory(self.live, all_candidates, attempted,
+                {candidate.candidate_id for candidate in self.candidates}, self._begin_close)
+        schedule = TierSchedule(self.session, self.token, self.clock, deadline, self.step_timeout,
+            self.prepare_timeout, self.close_candidates, self.adopt_candidate, live)
         winner: DialCandidate | None = None
         winner_outcome: DialOutcome | None = None
 

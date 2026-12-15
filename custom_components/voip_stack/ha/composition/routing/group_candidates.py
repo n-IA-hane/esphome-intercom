@@ -12,7 +12,7 @@ from ....pbx.plan.roster import find_entry
 from ....drivers.sip.contact_targets import build_sip_contact_targets
 from ....pbx.account.endpoint_registry import EndpointBusyError, EndpointRegistry
 from ....drivers.ws.dial import BrowserLeg
-from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg
+from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg, sip_candidate_id
 from ....pbx.plan.pbx_routing import browser_endpoint_can_ring, caller_matches_group_member
 from ....pbx.call.causes import TerminalReason
 from ....pbx.plan.errors import PlanAdmissionError
@@ -20,6 +20,7 @@ from ....pbx.dial.preflight import endpoint_preflight_disposition
 from ....drivers.sip.endpoint_admission import claim_outbound_phone
 
 if TYPE_CHECKING:
+    from ....drivers.sip.contact_targets import SipContactTarget
     from ....core.media.application_source import ApplicationCallSource
     from ....pbx.call.media_capabilities import SourceMediaCapabilities
     from ....pbx.account.phone_endpoint import PhoneEndpoint
@@ -74,7 +75,28 @@ class GroupCandidates:
     browser_legs: list[BrowserLeg] = field(default_factory=list)
     preflight_failures: list[PreflightFailure] = field(default_factory=list)
     claims: dict[str, EndpointClaimReceipt] = field(default_factory=dict)
+    superseded_call_ids: set[str] = field(default_factory=set)
+    preparing: set[str] = field(default_factory=set)
 
+    def active_sip_leg(self, candidate_ids: set[str]) -> OutboundLeg | None:
+        """A task following a 302 may outlive its original physical SIP offer."""
+        return next((leg for leg in self.attempts
+                     if sip_candidate_id(leg) in candidate_ids
+                     and not leg.ports.released and leg.retirement.signaling_task is None
+                     and getattr(leg.client, "last_sip_status_code", None) != 302), None)
+
+    def try_retire_superseded(self, candidate_id: str) -> bool:
+        """Exclude replaced SIP attempts from pending queue offers, preserving redirects."""
+        leg = self.active_sip_leg({candidate_id})
+        if leg is None:
+            return False
+        self.superseded_call_ids.add(leg.client.dialog_ids.call_id)
+        return True
+
+    def pending_sip(self, endpoint_id: str, completed: set[str]) -> bool:
+        """A retired flow no longer represents a pending queue attempt."""
+        return any(leg.endpoint_id == endpoint_id and leg.client.dialog_ids.call_id not in completed
+                   and leg.client.dialog_ids.call_id not in self.superseded_call_ids for leg in self.attempts)
 
     def release_group_claim(self, endpoint_id: str, *, retain_participant: bool = False) -> bool:
         """Release only this group's recorded reservation for the account."""
@@ -110,6 +132,24 @@ def _caller_matches(
         member,
         peers,
         source_endpoint_id=source_endpoint_id or "",
+    )
+
+
+def prepare_group_contact(
+    runtime: GroupCandidateRuntime, source: GroupOfferSource, *,
+    target: SipContactTarget | None, member: str, peers: list[Peer],
+    roster_entries: list[RosterEntry], local_name: str, candidate_id: str, tier: int, order: int,
+) -> OutboundLeg | None:
+    """Prepare a single transport using the same media and routing policy for every offer."""
+    return runtime.prepare_outbound_leg(
+        member=member, peers=peers, roster_entries=roster_entries, local_name=local_name,
+        invite=source.invite, source_call_id=source.call_id, source_capabilities=source.capabilities,
+        local_rtp_port_index=source.rtp_port_index,
+        uri_override=target.uri if target is not None else "",
+        endpoint_id_override=target.endpoint_id if target is not None else "",
+        peer_user_agent_override=target.user_agent if target is not None else "",
+        roster_entry_override=target.roster_entry if target is not None else None,
+        candidate_id=candidate_id, tier=tier, order=order,
     )
 
 
@@ -286,14 +326,9 @@ async def async_prepare_account_candidates(
             order = target.order if target is not None else fallback_order if detailed_preflight else 0
             endpoint_id = target.endpoint_id if target is not None else ""
             try:
-                leg = runtime.prepare_outbound_leg(
-                    member=member, peers=peers, roster_entries=roster_entries, local_name=local_name,
-                    invite=source.invite, source_call_id=source.call_id, source_capabilities=source.capabilities,
-                    local_rtp_port_index=source.rtp_port_index,
-                    uri_override=target.uri if target is not None else "",
-                    endpoint_id_override=endpoint_id,
-                    peer_user_agent_override=target.user_agent if target is not None else "",
-                    roster_entry_override=target.roster_entry if target is not None else None,
+                leg = prepare_group_contact(
+                    runtime, source, target=target, member=member, peers=peers,
+                    roster_entries=roster_entries, local_name=local_name,
                     candidate_id=candidate_id, tier=tier, order=order,
                 )
             except PlanAdmissionError as error:

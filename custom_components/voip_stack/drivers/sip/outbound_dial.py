@@ -14,6 +14,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ...core.sip import sip_default_port
+from ...core.sip_transaction import DEFAULT_SIP_INVITE_TIMEOUT
 from ...core.task_runtime import create_deferred_task
 from ...pbx.dial.dial_fork import DialDisposition, DialOutcome
 from .outcomes import dial_outcome
@@ -110,7 +111,7 @@ async def async_start_outbound_dial(
     uri: SipUri,
     member: str,
     display_name: str | None = None,
-    invite_timeout: float = 8.0,
+    invite_timeout: float = DEFAULT_SIP_INVITE_TIMEOUT,
     ringing_timeout: float | None = None,
     deadline_from_invite: bool = False,
     answer_mode: str = "",
@@ -154,7 +155,7 @@ async def async_dial_outbound_leg(
     attempt: OutboundLeg,
     *,
     display_name: str | None = None,
-    invite_timeout: float = 8.0,
+    invite_timeout: float = DEFAULT_SIP_INVITE_TIMEOUT,
     ringing_timeout: float | None = None,
     deadline_from_invite: bool = False,
     answer_mode: str = "",

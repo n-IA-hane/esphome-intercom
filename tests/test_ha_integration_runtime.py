@@ -1253,6 +1253,7 @@ async def test_retired_native_phones_migrate_without_removing_supported_phones(h
     from custom_components.voip_stack.ha.configuration.duration_config import initial_service_timeouts
     from custom_components.voip_stack.drivers.sip.sip_registration_policy import (
         registrar_policy_defaults, AUDIO_RTCP_INTERVAL_FIELD, LOCAL_REDIRECT_HOPS_FIELD,
+        SIP_INVITE_TIMEOUT_FIELD,
     )
 
     entry = MockConfigEntry(
@@ -1290,6 +1291,7 @@ async def test_retired_native_phones_migrate_without_removing_supported_phones(h
         'default_ringing_timeout': 37, 'max_dialog_subscription_expires': 90,
         **registrar_policy_defaults(), 'registrar_contact_limit': 23,
         'audio_rtcp_min_interval': AUDIO_RTCP_INTERVAL_FIELD.default,
+        'sip_invite_timeout': SIP_INVITE_TIMEOUT_FIELD.default,
         'local_redirect_max_hops': LOCAL_REDIRECT_HOPS_FIELD.default,
         'service_timeouts': initial_service_timeouts({'automation_timeout': 47}),
         'parking': {'timeout': 321, 'return_destination': ''},

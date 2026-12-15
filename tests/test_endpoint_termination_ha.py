@@ -140,6 +140,40 @@ async def test_pending_softphone_termination_uses_owning_endpoint(termination_ru
     assert not runtime.lab.endpoints.require("kitchen").active_call_id
 
 
+async def test_early_redial_requires_one_pair_and_its_own_silent_contact(command_runtime, monkeypatch):
+    from custom_components.voip_stack.drivers.sip.outbound_attempts import OutboundLeg
+    from custom_components.voip_stack.ha.sip.endpoint_termination import _redial_pair
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+
+    lab = command_runtime
+    session, _ = lab.create(state="in_call", role="source")
+    source = session.legs["browser:kitchen"]
+    source.media_client_id = "document"
+    lab.calls.bind_document_controller(session, source, document_id="document", user_id=lab.context.user_id)
+    lab.calls.claim_endpoint(session.call_id, "bedroom", role="destination")
+    target = lab.calls.add_leg(session.call_id, "winner", kind=LegKind.SIP,
+        role="callee", state="in_call", endpoint_id="bedroom")
+    assert session.claim_answer(session.token, lambda: True)
+    winner = OutboundLeg("bedroom", None, object(), None, endpoint_id="bedroom")
+    silent = OutboundLeg("bedroom", None, SimpleNamespace(awaiting_initial_response=True), None,
+                         endpoint_id="bedroom")
+    dial = SimpleNamespace(selected_payload=winner, acceptance_limit=1, attempts=[winner, silent])
+    monkeypatch.setattr(session.artifacts, "dial_attempt", dial)
+    prepared = SimpleNamespace(outgoing=(target, winner.client), bye_started=None)
+    assert {claim.value.endpoint_id for claim in _redial_pair(session, prepared)} == {"kitchen", "bedroom"}
+
+    dial.acceptance_limit = 2
+    assert not _redial_pair(session, prepared)
+    dial.acceptance_limit = 1
+    silent.endpoint_id = "office"
+    assert not _redial_pair(session, prepared)
+    silent.endpoint_id = "bedroom"
+    lab.endpoints.register(PhoneEndpoint("office", "Office", kind="browser"))
+    lab.calls.claim_endpoint(session.call_id, "office", role="destination")
+    assert not _redial_pair(session, prepared)
+
+
 async def test_early_router_cancel_publishes_one_terminal_event(termination_runtime):
     runtime = termination_runtime
     session, port = unowned_phone_call(runtime.lab, "call-3", "group")

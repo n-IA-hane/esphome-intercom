@@ -7,6 +7,7 @@ a response status, a method name or a diagnostic string as a lifecycle command.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -149,6 +150,9 @@ class SipTerminationPreparation:
     received: tuple[SipResponseObservation, ...] = ()
     sent: list[SipResponseObservation] = field(default_factory=list)
     _ran: bool = False
+    outgoing: tuple[Any, Any] | None = None
+    bye_started: asyncio.Future[bool] | None = None
+    redial_endpoint_id: str = ""
 
     def validate(self, session):
         registry = session.state_runtime
@@ -167,6 +171,18 @@ class SipTerminationPreparation:
             return
         self._ran = True
         errors = []
+        bye_started = False
+        # A silent losing INVITE can retain its sockets until Timer B.
+        # Start the selected client's single BYE owner before draining Dial.
+        if self.outgoing is not None:
+            leg, client = self.outgoing
+            if self.session.legs.get(leg.leg_id) is leg and leg.dialog is client and client.dialog is not None:
+                try:
+                    bye_started = client.bye()
+                except Exception as error:
+                    errors.append(error)
+        if self.bye_started is not None and not self.bye_started.done():
+            self.bye_started.set_result(bye_started)
         for action in self.incoming:
             try:
                 observed = await action.run()
@@ -213,7 +229,20 @@ def prepare_termination(session, intent, *, servers=(), response=None,
                 incoming.append(_IncomingTermination(endpoint, identity, dialog, True, response, intent.reason))
             elif pending is not None and not (source_response_delegated and identity == session.call_id):
                 incoming.append(_IncomingTermination(endpoint, identity, pending, False, response, intent.reason))
-    return SipTerminationPreparation(session, session.control, legs, tuple(incoming), tuple(received))
+    from ...pbx.call.phases import LegPhase
+
+    outgoing = None
+    selected = getattr(session.artifacts.dial_attempt, "selected_payload", None)
+    client = getattr(selected, "client", None)
+    if getattr(client, "dialog", None) is not None:
+        for leg in legs:
+            if (leg.dialog is client and leg.phase in (LegPhase.ANSWERED, LegPhase.HELD)
+                    and not any(item.remote and item.event is SipTerminalEvent.BYE
+                                and item.call_id == leg.sip_call_id for item in received)):
+                outgoing = leg, client
+                break
+    return SipTerminationPreparation(session, session.control, legs, tuple(incoming), tuple(received),
+                                     outgoing=outgoing)
 
 
 def observed_termination(session):

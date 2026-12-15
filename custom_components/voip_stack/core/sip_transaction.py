@@ -19,6 +19,9 @@ SIP_TIMER_B = 64 * SIP_T1
 SIP_TIMER_F = 64 * SIP_T1
 SIP_TIMER_H = 64 * SIP_T1
 
+# Application default for initial outbound INVITEs, independent of Timer B.
+DEFAULT_SIP_INVITE_TIMEOUT = 8
+
 
 def reinvite_retry_delay(*, owns_call_id: bool) -> float:
     """Choose the RFC 3261 glare backoff in ten-millisecond units."""

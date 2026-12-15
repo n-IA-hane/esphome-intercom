@@ -90,6 +90,11 @@ class OutboundLeg:
                                  drain_after_connection=drain)
 
 
+def sip_candidate_id(leg: OutboundLeg) -> str:
+    """Use the SIP dialog identity when the route has no explicit candidate ID."""
+    return leg.candidate_id or f"sip:{leg.client.dialog_ids.call_id}"
+
+
 async def async_close_outbound_leg(
     attempt: OutboundLeg,
     *,

@@ -12,6 +12,7 @@ from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.worker_tasks import WorkerTasks
 from ..call.causes import TerminalReason
 from ..call.session import CallSession, CallToken
+from .live import LiveInventory, LiveStep
 from .offers import DialAcceptance, DialCandidate, DialDisposition, DialOutcome, ForkAllResult, LegCloseMode, WinnerCommit
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ class TierSchedule:
     prepare_timeout: Callable[[], Awaitable[None]]
     close_candidates: CandidateCleanup
     prepare_answer: Callable[[DialCandidate, float], Awaitable[DialOutcome]]
+    live: LiveInventory | None = None
 
     async def parallel(
         self,
@@ -81,13 +83,39 @@ class TierSchedule:
         tasks: dict[asyncio.Task[DialOutcome], DialCandidate] = {}
         failures: list[DialOutcome] = []
         tier = WorkerTasks()
+        live = None
+        placeholders: set[asyncio.Task[DialOutcome]] = set()
+        exhausted = False
         try:
             termination = tier.start(self.session.termination_started.wait(),
                 name="voip-dial-fork-termination-wait")
+
+            async def hold_for_refresh() -> DialOutcome:
+                # Retain this endpoint and tier only through the current refresh.
+                pending_refresh: asyncio.Future[DialOutcome] = asyncio.get_running_loop().create_future()
+                return await pending_refresh
+
+            async def dial_added(candidate: DialCandidate, step: LiveStep) -> DialOutcome:
+                outcome = await candidate.dial()
+                # A second move can revoke the replacement before it sends INVITE.
+                # Admit the update already in flight without waiting for a future one.
+                if outcome.disposition is DialDisposition.CANCELLED and (step.changed.is_set() or step.refreshing):
+                    task = asyncio.current_task()
+                    if task is not None and not task.cancelling():
+                        placeholders.add(task)
+                        return await hold_for_refresh()
+                return outcome
+
             for candidate in candidates:
-                worker = tier.start(candidate.dial(), name=f"voip-dial-fork-{candidate.candidate_id}")
+                stale = self.live is not None and self.live.stale(candidate)
+                worker = tier.start(hold_for_refresh() if stale else candidate.dial(),
+                    name=f"voip-dial-fork-{candidate.candidate_id}")
+                if stale:
+                    placeholders.add(worker)
                 tasks[worker] = candidate
             pending = set(tasks)
+            if self.live is not None and any(item.endpoint_id for item in candidates):
+                live = LiveStep(self.live, tasks)
             while pending:
                 if not self.session.owns(self.token):
                     return None, DialOutcome(DialDisposition.CANCELLED), failures
@@ -99,8 +127,12 @@ class TierSchedule:
                         DialOutcome(DialDisposition.TIMEOUT, cause=TerminalReason.NO_ANSWER)
                         for _task in pending
                     )
+                    exhausted = True
                     return None, None, failures
-                done, _ = await wait_until({*pending, termination}, deadline, clock=self.clock)
+                waiters = {*pending, termination}
+                if live is not None:
+                    waiters.add(live.worker)
+                done, _ = await wait_until(waiters, deadline, clock=self.clock)
                 if self.session.termination_started.is_set():
                     return None, DialOutcome(DialDisposition.CANCELLED), failures
                 completed = [
@@ -144,19 +176,54 @@ class TierSchedule:
                                 if await accepted.record(candidate, outcome):
                                     return candidate, outcome, failures
                                 continue
-                            for loser in candidates:
+                            for loser in tasks.values():
                                 if loser is not candidate and loser.before_close is not None:
                                     loser.before_close(LegCloseMode.ANSWERED_ELSEWHERE)
                             return candidate, outcome, failures
-                        if accepted is None:
+                        if live is not None:
+                            live.inventory.begin_close(candidate, LegCloseMode.CLOSE, None)
+                        elif accepted is None:
                             await self.close_candidates((candidate,), LegCloseMode.CLOSE)
                         outcome = adoption
                     if accepted is not None:
                         await accepted.record(candidate, outcome)
                     failures.append(outcome)
+                if (live is not None and live.worker in done and pending
+                        and self.clock.time() < deadline and self.session.owns(self.token)):
+                    for item in live.take():
+                        new = item.candidate
+                        for previous in tuple(pending):
+                            old = tasks[previous]
+                            if (not previous.done() and old.endpoint_id == new.endpoint_id
+                                    and item.try_retire_leg(old.candidate_id)):
+                                pending.remove(previous)
+                                tasks.pop(previous)
+                                live.retire(old, previous)
+                        worker = tier.start(dial_added(new, live), name=f"voip-dial-fork-{new.candidate_id}")
+                        tasks[worker] = new
+                        pending.add(worker)
+                    # A placeholder made no attempt and contributes no failure.
+                    for placeholder in placeholders.intersection(pending):
+                        pending.remove(placeholder)
+                        live.retire(tasks.pop(placeholder), placeholder)
+                    placeholders.clear()
+            exhausted = True
             return None, None, failures
         finally:
-            await tier.close()
+            tier.cancel()
+            try:
+                if live is not None:
+                    await live.close()
+            finally:
+                if exhausted and live is not None:
+                    # A cancelled redirect can still be joining its child Dial.
+                    # Its result no longer participates in answer selection.
+                    # The next slot may start while the Call drains these workers.
+                    self.session.create_cleanup_task(tier.close(), name="voip-dial-tier-drain")
+                    for worker, candidate in tasks.items():
+                        live.retire(candidate, worker)
+                else:
+                    await tier.close()
 
     async def sequential(
         self,
@@ -172,6 +239,15 @@ class TierSchedule:
             remaining = max(0.0, deadline - self.clock.time())
             if remaining <= 0:
                 break
+            if self.live is not None and candidate.endpoint_id:
+                # The subscriber owns one sequential slot. Its additional
+                # contacts compete in parallel within that same slot.
+                expires = min(deadline, self.clock.time() + self.step_timeout)
+                winner, control, results = await self.parallel((candidate,), expires)
+                failures.extend(results)
+                if winner is not None or control is not None:
+                    return winner, control, failures
+                continue
             try:
                 pending = self.session.create_task(candidate.dial(),
                     name=f"dial-step:{id(self):x}:{candidate.candidate_id}")

@@ -18,6 +18,7 @@ import logging
 
 from .participations import OfferInventory, OfferedContact
 from .dial_fork import DialForkController
+from .live import LiveOffers
 from .answer_gate import ForkAnswerGate, ExternalForkAnswer
 from .offers import (
     RetireFork,
@@ -120,6 +121,7 @@ class ForkLaunchOptions(TypedDict, total=False):
     clock: Clock | None
     before_timeout: Callable[[], Awaitable[None]] | None
     retire: RetireFork | None
+    live: LiveOffers | None
 
 
 class DialAttempt[OfferSet: OfferInventory = OfferInventory,
@@ -639,6 +641,10 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
             adopted = self.adoption.result()
             return adopted if adopted is not None and adopted.payload is payload and adopted.current else None
         finally:
+            # Withdraw a queued answer before yielding to a potentially slow
+            # transport drain. An already selected answer belongs to its arbiter.
+            if ticket is not None and not ticket.accepted:
+                ticket.finish(False)
             retirement = self.session.create_cleanup_task(
                 self._retire_offer(candidate, payload, ticket, task),
                 name=f"dial-offer-retirement:{candidate.candidate_id}",
@@ -682,6 +688,25 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
                 ticket.finish(False)
             await candidate.close(LegCloseMode.CANCEL_OR_BYE)
 
+    def extension_candidate(self, candidate: DialCandidate, payload: object) -> DialCandidate:
+        """Route each initial or late redirect answer through this Dial's commit slot."""
+        async def dial() -> DialOutcome:
+            outcome: DialOutcome | None = None
+
+            async def observe_outcome() -> DialOutcome:
+                nonlocal outcome
+                outcome = await candidate.dial()
+                return outcome
+
+            receipt = await self.offer(replace(candidate, dial=observe_outcome), payload)
+            if outcome is not None and not outcome.answered:
+                return outcome
+            return DialOutcome(DialDisposition.ANSWERED if receipt is not None
+                               else DialDisposition.CANCELLED)
+
+        return replace(candidate, dial=dial, confirm=None, adopt=None,
+                       transferred=partial(self.owns_adoption, payload))
+
     async def extend[Payload](self, candidates: Iterable[DialCandidate], payloads: Mapping[str, Payload],
                               **launch_policy: Unpack[ForkLaunchOptions]) -> ForkResult:
         """Schedule redirected offers under this Dial's existing adoption gate.
@@ -691,30 +716,10 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
         slot as the original contacts and a pickup; they never replace a
         transport by copying fields into an old candidate container.
         """
-        from dataclasses import replace
-        from .dial_fork import DialForkController
-
         admitted = []
         for candidate in candidates:
             payload = payloads.get(candidate.candidate_id)
-            if payload is None:
-                admitted.append(candidate)
-                continue
-            async def dial(candidate: DialCandidate = candidate, payload: Payload = payload) -> DialOutcome:
-                outcome: DialOutcome | None = None
-
-                async def observe_outcome() -> DialOutcome:
-                    nonlocal outcome
-                    outcome = await candidate.dial()
-                    return outcome
-
-                receipt = await self.offer(replace(candidate, dial=observe_outcome), payload)
-                if outcome is not None and not outcome.answered:
-                    return outcome
-                return DialOutcome(DialDisposition.ANSWERED if receipt is not None
-                    else DialDisposition.CANCELLED)
-            admitted.append(replace(candidate, dial=dial, confirm=None, adopt=None,
-                transferred=partial(self.owns_adoption, payload)))
+            admitted.append(candidate if payload is None else self.extension_candidate(candidate, payload))
         return await DialForkController(self.session, admitted, **launch_policy).run(
             lambda candidate, _outcome: self.owns_adoption(payloads.get(candidate.candidate_id)))
 

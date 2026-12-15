@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from ....core.sip_transaction import DEFAULT_SIP_INVITE_TIMEOUT, SIP_TIMER_B
 from ....pbx.dial.dial_fork import (
     DialCandidate,
     DialDisposition,
@@ -17,7 +18,7 @@ from ....pbx.dial.dial_fork import (
     LegCloseMode,
 )
 from ....drivers.ws.dial import BrowserLeg
-from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg, async_retire_outbound_offer
+from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg, async_retire_outbound_offer, sip_candidate_id
 from ....drivers.sip.outbound_dial import async_dial_outbound_leg
 from ....pbx.call.causes import TerminalReason
 
@@ -69,7 +70,7 @@ def build_offer_candidates(
             tier=tier, order=order, endpoint_id=endpoint_id))
 
     for attempt in attempts:
-        candidate_id = attempt.candidate_id or f"sip:{attempt.client.dialog_ids.call_id}"
+        candidate_id = sip_candidate_id(attempt)
         payloads[candidate_id] = attempt
 
         async def dial(outbound=attempt):
@@ -96,6 +97,32 @@ def build_offer_candidates(
     return candidates, payloads
 
 
+def live_sip_candidate(
+    leg: OutboundLeg, *, attempts: list[OutboundLeg], payloads: dict[str, ForkPayload],
+    dial_sip: Callable[[OutboundLeg], Awaitable[DialOutcome]],
+    close_sip: Callable[[OutboundLeg, LegCloseMode], Awaitable[None]],
+    before_close_sip: Callable[[OutboundLeg, LegCloseMode], None] | None = None,
+    redirected_attempts: list[OutboundLeg] | None = None,
+) -> DialCandidate:
+    """Publish a prepared contact only when the scheduler actually starts dialing it."""
+    candidate_id = sip_candidate_id(leg)
+    if candidate_id in payloads:
+        raise ValueError("Duplicate live contact candidate")
+
+    async def dial(outbound: OutboundLeg) -> DialOutcome:
+        attempts.append(outbound)
+        if redirected_attempts is not None:
+            redirected_attempts.append(outbound)
+        payloads[candidate_id] = outbound
+        return await dial_sip(outbound)
+
+    candidates, _ = build_offer_candidates(
+        attempts=[leg], browser_legs=[], preflight_failures=[],
+        dial_sip=dial, close_sip=close_sip, before_close_sip=before_close_sip,
+    )
+    return candidates[0]
+
+
 def build_ring_group_fork(
     *,
     sip_port: int,
@@ -114,8 +141,10 @@ def build_ring_group_fork(
     on_leg_outcome: Callable[[OutboundLeg, DialOutcome], None] | None = None,
     on_leg_close: Callable[[OutboundLeg, LegCloseMode], Awaitable[None]] | None = None,
     ring_timeout: float | None = None,
+    invite_timeout: float | None = None,
     follow_redirect: Callable[..., Awaitable[DialOutcome]] | None = None,
     claims: tuple[EndpointClaimReceipt, ...] = (),
+    bind_live_sip: Callable[[Callable[[OutboundLeg], DialCandidate]], None] | None = None,
 ) -> tuple[
     list[DialCandidate],
     dict[str, ForkPayload],
@@ -123,6 +152,9 @@ def build_ring_group_fork(
 ]:
     """Adapt prepared branches to the common deterministic fork controller."""
 
+    initial_budget = min(SIP_TIMER_B, DEFAULT_SIP_INVITE_TIMEOUT if invite_timeout is None else invite_timeout)
+    if ring_timeout is not None:
+        initial_budget = min(initial_budget, ring_timeout)
     ringing_published = False
 
     from ....pbx.dial.dial_attempt import DialAttempt
@@ -166,7 +198,7 @@ def build_ring_group_fork(
         if not attempt_owner.account_offered(outbound.endpoint_id):
             return DialOutcome(DialDisposition.CANCELLED)
         outcome = await async_dial_outbound_leg(outbound,
-            invite_timeout=8.0 if ring_timeout is None else min(8.0, ring_timeout),
+            invite_timeout=initial_budget,
             ringing_timeout=ring_timeout, on_state=state_changed)
         if outbound.client.last_sip_status_code == 302 and follow_redirect is not None:
             redirected = await follow_redirect(outbound, _dial_sip)
@@ -205,6 +237,15 @@ def build_ring_group_fork(
         dial_sip=_dial_sip, close_sip=_close_sip, before_close_sip=_prepare_close,
         browser_candidate=attempt_owner.offers.candidate,
     )
+
+    if bind_live_sip is not None:
+        def add_contact(leg: OutboundLeg) -> DialCandidate:
+            return live_sip_candidate(
+                leg, attempts=attempts, payloads=candidate_payloads,
+                dial_sip=_dial_sip, close_sip=_close_sip, before_close_sip=_prepare_close,
+            )
+
+        bind_live_sip(add_contact)
 
     control_tier = min(
         (candidate.tier for candidate in fork_candidates),

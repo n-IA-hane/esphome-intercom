@@ -201,16 +201,28 @@ class PhoneStateObserver:
 
     @callback
     def _committed(self, snapshot):
-        runtime = require_runtime_data(self.hass)
         # Terminal DTOs carry their ending occurrence through the state path;
         # only live ownership changes need an unchanged-phone supplement.
+        endpoints = set()
+        if snapshot.phase != SessionPhase.TERMINATED:
+            endpoints.update(snapshot.participants)
+            endpoints.update(leg.endpoint_id for leg in snapshot.legs if leg.endpoint_id)
+        self._refresh_call(snapshot, call_endpoints=tuple(sorted(endpoints)))
+
+    @callback
+    def terminating(self, snapshot):
+        """Remove the dialog while retaining its last committed occurrence for automations."""
+        if self.unsubscribers:
+            self._refresh_call(snapshot)
+
+    @callback
+    def _refresh_call(self, snapshot, *, call_endpoints=()):
+        runtime = require_runtime_data(self.hass)
         self.refresh(SimpleNamespace(
             event_type="call_commit",
             data=self._call_fields(runtime.sip, snapshot),
             context=runtime.sip.ha_context(snapshot.call_id),
-        ), call_endpoints=() if snapshot.phase == SessionPhase.TERMINATED else tuple(sorted(set(snapshot.participants) | {
-            leg.endpoint_id for leg in snapshot.legs if leg.endpoint_id
-        })))
+        ), call_endpoints=call_endpoints)
 
     def _call_fields(self, registry, snapshot):
         fields = {"call_id": snapshot.call_id, "generation": snapshot.generation,

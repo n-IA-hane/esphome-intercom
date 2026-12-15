@@ -46,6 +46,7 @@
           "advanced": {
             "name": "Impostazioni avanzate",
             "data": {
+              "sip_invite_timeout": "Initial SIP INVITE timeout",
               "contact_step_timeout": "Passo tra priorità dei contatti SIP",
               "media_timeout": "Riproduzione audio e sintesi vocale",
               "dtmf_timeout": "Attesa dei tasti",
@@ -70,6 +71,7 @@
               "local_redirect_max_hops": "Numero massimo di inoltri locali"
             },
             "data_description": {
+              "sip_invite_timeout": "Maximum seconds to wait for initial SIP progress on account and group calls (1-32). The default is 8 seconds. A shorter call limit takes precedence. After ringing starts, the call and step limits apply.",
               "contact_step_timeout": "Tempo concesso a una priorità di registrazione SIP prima di passare alla successiva. Il limite complessivo di squillo resta valido.",
               "media_timeout": "Tempo massimo per una riproduzione o sintesi vocale quando l'azione non indica una durata.",
               "dtmf_timeout": "Finestra totale di raccolta per Attendi input da tastiera nelle chiamate Automation, quando il timeout viene omesso. La ricezione di una cifra non riavvia la finestra.",
@@ -1940,6 +1942,7 @@
             "description": "{owner}\n\nImpostazioni da controllare:\n{error}\n\nLe durate sono in secondi; i campi senza unità indicano quantità. Un campo vuoto significa che il valore salvato non può essere mostrato come numero: inserisci lì un valore valido. Conserva gli altri valori precompilati, salvo modifiche volute. Quando confermi, vengono salvate solo le impostazioni di questo elemento. Se altri elementi richiedono attenzione torni all'elenco; altrimenti viene riprovata automaticamente la migrazione.",
             "data": {
               "advanced": "Impostazioni di questo elemento",
+              "sip_invite_timeout": "Initial SIP INVITE timeout",
               "contact_step_timeout": "Passo tra priorità dei contatti SIP",
               "media_timeout": "Riproduzione audio e sintesi vocale",
               "dtmf_timeout": "Attesa dei tasti",

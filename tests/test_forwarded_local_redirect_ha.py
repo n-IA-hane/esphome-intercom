@@ -80,7 +80,55 @@ async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, 
         audio.close()
 
 
-async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, monkeypatch):
+@pytest.mark.parametrize("expire", [False, True])
+async def test_redirect_tries_separate_gruus_of_one_account_in_preference_order(lab, monkeypatch, expire):
+    from dataclasses import replace
+
+    from custom_components.voip_stack.core.sip import parse_sip_uri
+    from custom_components.voip_stack.core.sip_gruu import GruuTokens
+    from custom_components.voip_stack.ha.composition.routing import ring_group_fork
+    from custom_components.voip_stack.pbx.dial.offers import DialDisposition, DialOutcome
+
+    await initial_ha_account(lab)
+    port = lab.runtime.transport_config["sip_port"]
+    registrar = _integration_services(lab.hass).get("registrar")
+    registrar._gruu_tokens = GruuTokens()
+    first, = registrar.registered_contacts("bedroom1")
+    first.instance_id, first.gruu_epoch = "desk", "first"
+    second = registrar.registrations["other"] = replace(
+        first, instance_id="mobile", gruu_epoch="second", capability_generation="other",
+        source_port=6002, contact_uri="sip:bedroom1@127.0.0.1:6002")
+    aor = parse_sip_uri(f"sip:bedroom1@127.0.0.1:{port}")
+    desk, alias = registrar._gruu_tokens.issue(aor, first.instance_id, first.gruu_epoch)
+    _, mobile = registrar._gruu_tokens.issue(aor, second.instance_id, second.gruu_epoch)
+    _redirect_phone(monkeypatch, lab.phones[0], [f"<{desk}>", f"<{alias}>;q=0.8", f"<{mobile}>;q=0.5"])
+    dial = ring_group_fork.async_dial_outbound_leg
+    attempts = []
+
+    async def busy(leg, **kwargs):
+        if leg.endpoint_id != "bedroom1":
+            return await dial(leg, **kwargs)
+        attempts.append(str(leg.uri))
+        if expire:
+            second.gruu_epoch = "renewed"
+        return DialOutcome(DialDisposition.BUSY)
+
+    monkeypatch.setattr(ring_group_fork, "async_dial_outbound_leg", busy)
+    caller, audio = await _source(lab)
+    try:
+        assert await caller.invite(target="default", remote_host="127.0.0.1",
+            remote_sip_port=port, timeout=3) == "ringing"
+        task = await lab.runtime.forwarding.forward(call_id=caller.dialog_ids.call_id,
+            destination="bedroom0", on_failure="terminate")
+        await asyncio.wait_for(task, 3)
+        assert attempts == ([first.contact_uri] if expire else [first.contact_uri, second.contact_uri])
+    finally:
+        await caller.close()
+        audio.close()
+
+
+@pytest.mark.parametrize("late_registration", [False, True], ids=["document", "late-sip"])
+async def test_forwarded_redirect_to_an_account_with_a_document(lab, monkeypatch, late_registration):
     from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
     from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
 
@@ -106,13 +154,35 @@ async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, 
         async with asyncio.timeout(3):
             while lab.runtime.browser_phone_states.get(target.endpoint_id, {}).get("state") != "ringing":
                 await asyncio.sleep(.005)
-        await answer_route_document(lab, target, call_id)
-        await task
+        if late_registration:
+            from .test_automation_originate_ha import register_shared_phone
+
+            # The first INVITE may precede the new contact's OPTIONS response.
+            phone = lab.phones[1]
+            phone.capabilities = (
+                b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Mobile phone\r\n"
+                b"c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n"
+                b"a=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\n"
+            )
+
+            def answer_pcmu():
+                assert b"a=rtpmap:0 PCMU/8000" in phone.last_request.body
+                port = phone.rtp_socket.getsockname()[1]
+                body = phone.capabilities.replace(b"m=audio 0 ", f"m=audio {port} ".encode())
+                phone.respond(phone.last_request, phone.remote, 200, body)
+                phone.answered.set()
+
+            monkeypatch.setattr(phone, "answer", answer_pcmu)
+            await register_shared_phone(lab, 1, network=True)
+        else:
+            await answer_route_document(lab, target, call_id)
+        async with asyncio.timeout(3):
+            await task
         assert await caller.wait_for_final(timeout=3) == "in_call"
         assert lab.calls.get_session(call_id) is session
         assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == call_id
-        assert not lab.phones[1].invites
+        assert len(lab.phones[1].invites) == int(late_registration)
         assert caller.bye()
         async with asyncio.timeout(3):
             while lab.calls.sessions:

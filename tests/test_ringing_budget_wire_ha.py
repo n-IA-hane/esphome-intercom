@@ -25,6 +25,31 @@ async def wait_until(predicate, timeout=3):
             await asyncio.sleep(0.005)
 
 
+@pytest.mark.parametrize("ring,initial,expected", [(45, None, 8), (45, 19, 19), (0, 12, 12)])
+async def test_account_dial_passes_initial_budget_to_sip_client(browser_lab, monkeypatch, ring, initial, expected):
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+
+    lab = browser_lab
+    lab.runtime.transport_config["default_ringing_timeout"] = ring
+    if initial is None:
+        lab.runtime.transport_config.pop("sip_invite_timeout", None)
+    else:
+        lab.runtime.transport_config["sip_invite_timeout"] = initial
+    original = SipCallClient.invite
+    budgets = []
+
+    async def observe(self, *args, **kwargs):
+        budgets.append(kwargs["timeout"])
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(SipCallClient, "invite", observe)
+    session = await originate(lab)
+    try:
+        assert budgets == [expected]
+    finally:
+        await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, 'test_done'))
+
+
 async def test_inherited_global_timeout_cancels_sip_and_reports_no_answer(browser_lab):
     lab = browser_lab
     lab.runtime.transport_config['default_ringing_timeout'] = 0.15
